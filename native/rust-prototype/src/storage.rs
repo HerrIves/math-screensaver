@@ -36,10 +36,17 @@ pub struct LocalData {
         skip_serializing_if = "Option::is_none"
     )]
     pub speed: Option<f32>,
+    #[serde(default, deserialize_with = "read_display", skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
         .as_str()
+        .map(str::to_owned))
+}
+fn read_display<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_str()
+        .filter(|s| s.len() <= 2048 && (s.starts_with("id:") || s.starts_with("pos:")))
         .map(str::to_owned))
 }
 fn read_speed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
@@ -561,6 +568,7 @@ mod tests {
             palette: Some("Garland".into()),
             point_effect: Some("Star".into()),
             speed: Some(0.75),
+            display: Some("id:monitor-b".into()),
         };
         store.save(&local).unwrap();
         assert_eq!(store.load().unwrap().curves, vec![f.clone()]);
@@ -571,6 +579,7 @@ mod tests {
         assert_eq!(store.load().unwrap().palette.as_deref(), Some("Garland"));
         assert_eq!(store.load().unwrap().point_effect.as_deref(), Some("Star"));
         assert_eq!(store.load().unwrap().speed, Some(0.75));
+        assert_eq!(store.load().unwrap().display.as_deref(),Some("id:monitor-b"));
         let bytes = serde_json::to_vec_pretty(&f).unwrap();
         let a = export_to(&dir, &f, &bytes).unwrap();
         let b = export_to(&dir, &f, &bytes).unwrap();
@@ -646,6 +655,7 @@ mod tests {
             palette: Some("Gold".into()),
             point_effect: Some("Star".into()),
             speed: Some(0.75),
+            display: Some("id:monitor-b".into()),
         };
         store.save(&data).unwrap();
         let original = fs::read(dir.join("curves.json")).unwrap();

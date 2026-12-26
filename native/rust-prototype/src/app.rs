@@ -2,6 +2,7 @@ use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
+    host::ScreenOption,
     storage::{open_donation, open_project, LocalData, Store, APPROVED_DONATION},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -106,6 +107,8 @@ pub struct App {
     pub camera: Camera,
     pub palette: Palette,
     pub point_effect: PointEffect,
+    pub display: Option<String>,
+    pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
     pub palette_open: bool,
     pub focus: bool,
@@ -199,6 +202,8 @@ impl App {
             camera,
             palette,
             point_effect,
+            display: data.display,
+            display_choices: Vec::new(),
             settings: false,
             palette_open: false,
             focus: false,
@@ -243,6 +248,7 @@ impl App {
             palette: Some(self.palette.label().into()),
             point_effect: Some(self.point_effect.label().into()),
             speed: Some(self.camera.speed()),
+            display: self.display.clone(),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -257,6 +263,12 @@ impl App {
             self.message.clear();
         }
     }
+    fn choose_display(&mut self, display: Option<String>) {
+        if display != self.display {
+            self.display = display;
+            self.remember_settings("fullscreen screen");
+        }
+    }
     fn remember_settings(&mut self, label: &str) {
         if self.persistence_ok {
             let data = self.data();
@@ -267,6 +279,7 @@ impl App {
                     pending.palette = data.palette;
                     pending.point_effect = data.point_effect;
                     pending.speed = data.speed;
+                    pending.display = data.display;
                     if label == "choice" {
                         pending.selected = data.selected;
                     }
@@ -347,6 +360,7 @@ impl App {
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
                 self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+                self.display = data.display;
                 self.pending_profile = None;
                 self.save_error.clear();
                 self.recovery_notice = true;
@@ -873,6 +887,7 @@ impl App {
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
+        let mut display = self.display.clone();
         let mut donate = false;
         let mut project = false;
         let mut recover = false;
@@ -981,6 +996,22 @@ impl App {
                             speed_commit =
                                 slider.drag_stopped() || (slider.changed() && !slider.dragged());
                             ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                            ui.separator();
+                            ui.label("Fullscreen screen");
+                            let selected = match display.as_deref() {
+                                None => "Auto (largest)".to_owned(),
+                                Some(key) => self.display_choices.iter().find(|d| d.key == key).map(|d| d.label.clone()).unwrap_or_else(|| "Unavailable (Auto fallback)".into()),
+                            };
+                            egui::ComboBox::from_id_source("fullscreen-screen")
+                                .width(w-8.)
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut display, None, "Auto (largest)");
+                                    for option in &self.display_choices {
+                                        ui.selectable_value(&mut display, Some(option.key.clone()), &option.label);
+                                    }
+                                });
+                            ui.small("Applies on next fullscreen launch. Screen numbering: primary first, then desktop position.");
                             if self.message.is_empty() {
                                 ui.small("Applies immediately");
                             } else {
@@ -1020,6 +1051,9 @@ impl App {
         }
         if speed_commit {
             self.remember_settings("speed");
+        }
+        if display != self.display {
+            self.choose_display(display);
         }
         if diagnostic_enabled != self.diagnostics.enabled {
             self.toggle_diagnostics(diagnostic_enabled);
@@ -1788,6 +1822,19 @@ mod tests {
             std::fs::read_to_string(path.join("diagnostics.log")).unwrap(),
             log
         );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn screen_choice_persists_and_auto_resets() {
+        let path = std::env::temp_dir().join(format!("mathsaver-display-test-{}",std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()),false).unwrap();
+        assert_eq!(a.display,None);
+        a.choose_display(Some("id:monitor-b".into()));
+        let mut reopened = App::new(Some(path.clone()),true).unwrap();
+        assert_eq!(reopened.display.as_deref(),Some("id:monitor-b"));
+        reopened.choose_display(None);
+        assert_eq!(App::new(Some(path.clone()),false).unwrap().display,None);
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
