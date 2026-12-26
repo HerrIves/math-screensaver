@@ -27,8 +27,8 @@ for w,c in [(68,'#100903'),(55,'#201005'),(44,'#361a04')]: path([pos(t) for t in
 threads=[(random.uniform(-6,6),random.uniform(-6,6),random.choice(['#99531b','#d18728','#ffca62','#fff2ab'])) for _ in range(36)]
 for i in sorted(range(0,960,12),key=lambda j:xyz(ts[j+6])[2]):
     sub=ts[i:i+13]
-    path([pos(t) for t in sub],'#472406',39)
-    for a,b,c in threads: path([pos(t,a,b) for t in sub],c,0.85)
+    path([pos(t) for t in sub[3:10]],'#472406',39)
+    for a,b,c in threads: path([pos(t,a,b) for t in [j*tau/960 for j in range(i-6,i+19)]],c,0.85)
 x,y=pos(0.94)
 for r,c in [(14,'#dc922f'),(11,'#ffde72'),(8,'white')]: dot(x,y,r,c)
 add('</svg>')
