@@ -39,14 +39,20 @@ struct BlockBounds {
 }
 impl BlockBounds {
     fn new(p: Vec3) -> Self {
-        Self { min: p, max: p, count: 1 }
+        Self {
+            min: p,
+            max: p,
+            count: 1,
+        }
     }
     fn include(&mut self, p: Vec3) {
         self.min = self.min.min(p);
         self.max = self.max.max(p);
         self.count += 1;
     }
-    fn complete(self) -> bool { i64::from(self.count) == BLOCK + 1 }
+    fn complete(self) -> bool {
+        i64::from(self.count) == BLOCK + 1
+    }
 }
 #[derive(Clone, Copy)]
 struct Frustum {
@@ -60,7 +66,9 @@ struct Frustum {
 }
 impl Frustum {
     fn outside(self, b: BlockBounds) -> bool {
-        if !b.complete() { return false; }
+        if !b.complete() {
+            return false;
+        }
         let center = (b.min + b.max) * 0.5 - self.origin;
         let extent = (b.max - b.min) * 0.5;
         let min_dot = |axis: Vec3| axis.dot(center) - axis.abs().dot(extent);
@@ -71,13 +79,22 @@ impl Frustum {
         let mx = self.margin[0];
         let my = self.margin[1];
         if self.perspective {
-            if min_dot(-self.forward) > -0.199 { return true; }
-            [self.right*x-self.forward*mx, -self.right*x-self.forward*mx,
-             self.up*y-self.forward*my, -self.up*y-self.forward*my]
-                .iter().any(|&axis| min_dot(axis) > 0.001)
+            if min_dot(-self.forward) > -0.199 {
+                return true;
+            }
+            [
+                self.right * x - self.forward * mx,
+                -self.right * x - self.forward * mx,
+                self.up * y - self.forward * my,
+                -self.up * y - self.forward * my,
+            ]
+            .iter()
+            .any(|&axis| min_dot(axis) > 0.001)
         } else {
-            min_dot(self.right*x)>mx+0.001 || min_dot(-self.right*x)>mx+0.001 ||
-            min_dot(self.up*y)>my+0.001 || min_dot(-self.up*y)>my+0.001
+            min_dot(self.right * x) > mx + 0.001
+                || min_dot(-self.right * x) > mx + 0.001
+                || min_dot(self.up * y) > my + 0.001
+                || min_dot(-self.up * y) > my + 0.001
         }
     }
 }
@@ -130,53 +147,77 @@ impl PathCache {
             .collect();
         // Aggregate contiguous samples before touching the BTreeMap: one
         // lookup per block, not one lookup per sample during a cold rebuild.
-        let mut i=0;
-        while i<points.len() {
-            let at=first+i as i64;
-            let block=at.div_euclid(BLOCK);
-            let boundary=at.rem_euclid(BLOCK)==0;
-            let n=((block+1)*BLOCK-at) as usize;
-            let end=(i+n).min(points.len());
-            let world=|p:&[f32;4]|Vec3::new(p[0],p[1],p[2]);
-            let first_world=world(&points[i]);
+        let mut i = 0;
+        while i < points.len() {
+            let at = first + i as i64;
+            let block = at.div_euclid(BLOCK);
+            let boundary = at.rem_euclid(BLOCK) == 0;
+            let n = ((block + 1) * BLOCK - at) as usize;
+            let end = (i + n).min(points.len());
+            let world = |p: &[f32; 4]| Vec3::new(p[0], p[1], p[2]);
+            let first_world = world(&points[i]);
             if boundary {
-                self.bounds.entry(block-1).and_modify(|b|b.include(first_world))
-                    .or_insert_with(||BlockBounds::new(first_world));
+                self.bounds
+                    .entry(block - 1)
+                    .and_modify(|b| b.include(first_world))
+                    .or_insert_with(|| BlockBounds::new(first_world));
             }
-            let mut bounds=BlockBounds::new(first_world);
-            for p in &points[i+1..end] { bounds.include(world(p)); }
-            self.bounds.entry(block).and_modify(|b| {
-                b.min=b.min.min(bounds.min);
-                b.max=b.max.max(bounds.max);
-                b.count+=bounds.count;
-            }).or_insert(bounds);
-            i=end;
+            let mut bounds = BlockBounds::new(first_world);
+            for p in &points[i + 1..end] {
+                bounds.include(world(p));
+            }
+            self.bounds
+                .entry(block)
+                .and_modify(|b| {
+                    b.min = b.min.min(bounds.min);
+                    b.max = b.max.max(bounds.max);
+                    b.count += bounds.count;
+                })
+                .or_insert(bounds);
+            i = end;
         }
         if !points.is_empty() {
             let oldest = self.end - cap + 1;
-            self.bounds.retain(|&key,_| (key+1)*BLOCK >= oldest);
+            self.bounds.retain(|&key, _| (key + 1) * BLOCK >= oldest);
         }
         (self.slot(grid - i64::from(segments)), slot, points, full)
     }
     fn visible_ranges(&self, grid: i64, frustum: Frustum) -> Vec<Range<u32>> {
-        let start=grid-i64::from(self.segments);
+        let start = grid - i64::from(self.segments);
         let mut ranges: Vec<Range<u32>> = Vec::new();
-        let mut pos=start;
-        while pos<grid {
-            let block=pos.div_euclid(BLOCK);
-            let end=((block+1)*BLOCK).min(grid);
-            if !self.bounds.get(&block).is_some_and(|&b|frustum.outside(b)) {
-                let r=(pos-start) as u32..(end-start) as u32;
+        let mut pos = start;
+        while pos < grid {
+            let block = pos.div_euclid(BLOCK);
+            let end = ((block + 1) * BLOCK).min(grid);
+            if !self.bounds.get(&block).is_some_and(|&b| frustum.outside(b)) {
+                let r = (pos - start) as u32..(end - start) as u32;
                 // Coalesce short rejected gaps to avoid excessive draw calls.
-                if let Some(last)=ranges.last_mut().filter(|last|last.end+BLOCK as u32>=r.start) {last.end=r.end;} else {ranges.push(r);}
+                if let Some(last) = ranges
+                    .last_mut()
+                    .filter(|last| last.end + BLOCK as u32 >= r.start)
+                {
+                    last.end = r.end;
+                } else {
+                    ranges.push(r);
+                }
             }
-            pos=end;
+            pos = end;
         }
         // Exact moving head is not a cache endpoint. Always draw it.
-        if let Some(last)=ranges.last_mut().filter(|last|last.end+BLOCK as u32>=self.segments) {last.end=self.segments+1;} else {ranges.push(self.segments..self.segments+1);}
+        if let Some(last) = ranges
+            .last_mut()
+            .filter(|last| last.end + BLOCK as u32 >= self.segments)
+        {
+            last.end = self.segments + 1;
+        } else {
+            ranges.push(self.segments..self.segments + 1);
+        }
         // Bound CPU draw submission overhead; merging only adds geometry.
-        while ranges.len()>64 {
-            ranges=ranges.chunks(2).map(|p|p[0].start..p.last().unwrap().end).collect();
+        while ranges.len() > 64 {
+            ranges = ranges
+                .chunks(2)
+                .map(|p| p[0].start..p.last().unwrap().end)
+                .collect();
         }
         ranges
     }
@@ -692,11 +733,7 @@ impl SceneGpu {
             "vs_core",
             Some(additive),
         );
-        let head = make(
-            "Glowing head",
-            "vs_head",
-            Some(additive),
-        );
+        let head = make("Glowing head", "vs_head", Some(additive));
         Self {
             core,
             head,
@@ -704,7 +741,7 @@ impl SceneGpu {
             curve,
             bind,
             cache: PathCache::default(),
-            ranges: vec![0..BASE_SEGMENTS+1],
+            ranges: vec![0..BASE_SEGMENTS + 1],
             star: false,
             comet: Comet::default(),
             cache_event: None,
@@ -780,36 +817,51 @@ impl SceneGpu {
             None
         };
         let view = camera.view.shader_index(curve);
-        let (sa,ca) = camera.yaw.sin_cos();
-        let (sb,cb) = camera.pitch.sin_cos();
+        let (sa, ca) = camera.yaw.sin_cos();
+        let (sb, cb) = camera.pitch.sin_cos();
         let row = |r: Vec3| match view {
-            0 | 4 => Vec3::new(r.x,-r.y,-r.z),
-            2 => Vec3::new(r.x,-r.z,r.y),
-            3 => Vec3::new(r.z,r.x,r.y),
+            0 | 4 => Vec3::new(r.x, -r.y, -r.z),
+            2 => Vec3::new(r.x, -r.z, r.y),
+            3 => Vec3::new(r.z, r.x, r.y),
             _ => r,
         };
         let (right, vertical, forward, eye) = basis
             .map(|b| (b.right, b.vertical, b.forward, b.eye))
-            .unwrap_or_else(|| (
-                row(Vec3::new(ca,0.,sa)),
-                row(Vec3::new(sb*sa,cb,-sb*ca)),
-                row(Vec3::new(-cb*sa,sb,cb*ca)),
-                Vec3::ZERO,
-            ));
-        let span=viewport.w.min(viewport.h);
-        let scale=[span/viewport.w*camera.zoom/3.65,span/viewport.h*camera.zoom/3.65];
-        if segments < 16_384 && camera.follow==Follow::Orbit && camera.zoom<1.5 {
-            self.ranges.clear();
-            self.ranges.push(0..segments+1);
-        } else {
-            self.ranges=self.cache.visible_ranges(grid,Frustum {
-                origin: if camera.follow==Follow::Chase {eye} else {target},
-                right,up:vertical,forward,scale,
-                margin:[1.+32./viewport.w,1.+32./viewport.h],
-                perspective: camera.follow==Follow::Chase,
+            .unwrap_or_else(|| {
+                (
+                    row(Vec3::new(ca, 0., sa)),
+                    row(Vec3::new(sb * sa, cb, -sb * ca)),
+                    row(Vec3::new(-cb * sa, sb, cb * ca)),
+                    Vec3::ZERO,
+                )
             });
+        let span = viewport.w.min(viewport.h);
+        let scale = [
+            span / viewport.w * camera.zoom / 3.65,
+            span / viewport.h * camera.zoom / 3.65,
+        ];
+        if segments < 16_384 && camera.follow == Follow::Orbit && camera.zoom < 1.5 {
+            self.ranges.clear();
+            self.ranges.push(0..segments + 1);
+        } else {
+            self.ranges = self.cache.visible_ranges(
+                grid,
+                Frustum {
+                    origin: if camera.follow == Follow::Chase {
+                        eye
+                    } else {
+                        target
+                    },
+                    right,
+                    up: vertical,
+                    forward,
+                    scale,
+                    margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
+                    perspective: camera.follow == Follow::Chase,
+                },
+            );
         }
-        self.star=point_effect==PointEffect::Star;
+        self.star = point_effect == PointEffect::Star;
         let sparks = self.comet.update(
             curve,
             revision,
@@ -911,7 +963,14 @@ impl SceneGpu {
             pass.draw(0..4, range.clone());
         }
         pass.set_pipeline(&self.head);
-        pass.draw(0..4, 0..if self.star {1} else {(SPARKS+DUST_COUNT) as u32+1});
+        pass.draw(
+            0..4,
+            0..if self.star {
+                1
+            } else {
+                (SPARKS + DUST_COUNT) as u32 + 1
+            },
+        );
     }
 }
 pub async fn request_device(
@@ -969,7 +1028,7 @@ pub fn encode_frame(
         });
         scene.paint(&mut pass, vp);
         if !jobs.is_empty() {
-            pass.set_viewport(0.,0.,dimensions[0] as f32,dimensions[1] as f32,0.,1.);
+            pass.set_viewport(0., 0., dimensions[0] as f32, dimensions[1] as f32, 0., 1.);
             ui.render(&mut pass, &jobs, &screen);
         }
     }
@@ -1161,94 +1220,187 @@ mod tests {
     #[ignore = "explicit render performance measurement"]
     fn paired_render_work_benchmark() {
         use super::*;
-        let instance=wgpu::Instance::default();
-        let adapter=pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface:None,power_preference:wgpu::PowerPreference::LowPower,force_fallback_adapter:false
-        })).expect("benchmark needs a GPU adapter");
-        let timestamp=adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-        let (device,queue)=pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label:Some("paired render benchmark"),
-            required_features:if timestamp {wgpu::Features::TIMESTAMP_QUERY} else {wgpu::Features::empty()},
-            required_limits:wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        },None)).unwrap();
-        let queries=timestamp.then(||device.create_query_set(&wgpu::QuerySetDescriptor {
-            label:None,ty:wgpu::QueryType::Timestamp,count:2,
-        }));
-        let query_buffer=timestamp.then(||device.create_buffer(&wgpu::BufferDescriptor {
-            label:None,size:16,usage:wgpu::BufferUsages::QUERY_RESOLVE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false,
-        }));
-        let query_read=timestamp.then(||device.create_buffer(&wgpu::BufferDescriptor {
-            label:None,size:16,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false,
-        }));
-        let frames=std::env::var("MATHSAVER_BENCH_FRAMES").ok().and_then(|v|v.parse::<u32>().ok()).unwrap_or(60).clamp(10,300);
-        let curve=crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
-        let format=wgpu::TextureFormat::Rgba8Unorm;
-        let percentile=|samples:&mut Vec<f64>,q:f64|->f64{
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: None,
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+        }))
+        .expect("benchmark needs a GPU adapter");
+        let timestamp = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("paired render benchmark"),
+                required_features: if timestamp {
+                    wgpu::Features::TIMESTAMP_QUERY
+                } else {
+                    wgpu::Features::empty()
+                },
+                required_limits:
+                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            },
+            None,
+        ))
+        .unwrap();
+        let queries = timestamp.then(|| {
+            device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: None,
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            })
+        });
+        let query_buffer = timestamp.then(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        });
+        let query_read = timestamp.then(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
+        let frames = std::env::var("MATHSAVER_BENCH_FRAMES")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(60)
+            .clamp(10, 300);
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let percentile = |samples: &mut Vec<f64>, q: f64| -> f64 {
             samples.sort_by(f64::total_cmp);
-            samples[((samples.len()-1) as f64*q).ceil() as usize]
+            samples[((samples.len() - 1) as f64 * q).ceil() as usize]
         };
-        eprintln!("benchmark adapter={:?}, timestamp_query={timestamp}, frames={frames}",adapter.get_info());
-        for [w,h] in [[640,360],[1920,1080]] {
-            let vp=Viewport::for_scene(w,h,false,true,1.);
-            let texture=device.create_texture(&wgpu::TextureDescriptor {
-                label:Some("benchmark color"),size:wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1},
-                mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,
-                usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+        eprintln!(
+            "benchmark adapter={:?}, timestamp_query={timestamp}, frames={frames}",
+            adapter.get_info()
+        );
+        for [w, h] in [[640, 360], [1920, 1080]] {
+            let vp = Viewport::for_scene(w, h, false, true, 1.);
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("benchmark color"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
             });
-            let view=texture.create_view(&Default::default());
-            for follow in [Follow::Orbit,Follow::Chase] {
-                let mut cam=Camera::default();
+            let view = texture.create_view(&Default::default());
+            for follow in [Follow::Orbit, Follow::Chase] {
+                let mut cam = Camera::default();
                 cam.set_follow(follow);
-                if follow==Follow::Chase {cam.zoom=crate::camera::MAX_ZOOM;}
-                let mut scene=SceneGpu::new(&device,format);
-                let mut prepare=Vec::new();let mut wall=Vec::new();let mut gpu=Vec::new();
-                let mut submitted=0u64;let mut total=0u64;
-                let mut cold_ms=0.;
-                for i in 0..frames+8 {
-                    if i>0 {cam.advance(1./60.,true);}
-                    let begin=std::time::Instant::now();
-                    scene.prepare(&queue,&curve,1,&mut cam,Palette::Garland,PointEffect::Comet,vp,i as f32/60.);
-                    let prep_ms=begin.elapsed().as_secs_f64()*1000.;
-                    if i==0 {cold_ms=prep_ms;}
-                    let mut enc=device.create_command_encoder(&Default::default());
-                    {
-                        let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label:Some("benchmark scene"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
-                                view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store},
-                            })],depth_stencil_attachment:None,
-                            timestamp_writes:queries.as_ref().map(|query_set|wgpu::RenderPassTimestampWrites{
-                                query_set,beginning_of_pass_write_index:Some(0),end_of_pass_write_index:Some(1),
-                            }),occlusion_query_set:None,
-                        });
-                        scene.paint(&mut pass,vp);
+                if follow == Follow::Chase {
+                    cam.zoom = crate::camera::MAX_ZOOM;
+                }
+                let mut scene = SceneGpu::new(&device, format);
+                let mut prepare = Vec::new();
+                let mut wall = Vec::new();
+                let mut gpu = Vec::new();
+                let mut submitted = 0u64;
+                let mut total = 0u64;
+                let mut cold_ms = 0.;
+                for i in 0..frames + 8 {
+                    if i > 0 {
+                        cam.advance(1. / 60., true);
                     }
-                    if let (Some(q),Some(b),Some(r))=(&queries,&query_buffer,&query_read) {
-                        enc.resolve_query_set(q,0..2,b,0);
-                        enc.copy_buffer_to_buffer(b,0,r,0,16);
+                    let begin = std::time::Instant::now();
+                    scene.prepare(
+                        &queue,
+                        &curve,
+                        1,
+                        &mut cam,
+                        Palette::Garland,
+                        PointEffect::Comet,
+                        vp,
+                        i as f32 / 60.,
+                    );
+                    let prep_ms = begin.elapsed().as_secs_f64() * 1000.;
+                    if i == 0 {
+                        cold_ms = prep_ms;
+                    }
+                    let mut enc = device.create_command_encoder(&Default::default());
+                    {
+                        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("benchmark scene"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &view,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: queries.as_ref().map(|query_set| {
+                                wgpu::RenderPassTimestampWrites {
+                                    query_set,
+                                    beginning_of_pass_write_index: Some(0),
+                                    end_of_pass_write_index: Some(1),
+                                }
+                            }),
+                            occlusion_query_set: None,
+                        });
+                        scene.paint(&mut pass, vp);
+                    }
+                    if let (Some(q), Some(b), Some(r)) = (&queries, &query_buffer, &query_read) {
+                        enc.resolve_query_set(q, 0..2, b, 0);
+                        enc.copy_buffer_to_buffer(b, 0, r, 0, 16);
                     }
                     queue.submit(Some(enc.finish()));
                     device.poll(wgpu::Maintain::Wait);
-                    let wall_ms=begin.elapsed().as_secs_f64()*1000.;
-                    let mut gpu_ms=None;
-                    if let Some(r)=&query_read {
-                        let (tx,rx)=std::sync::mpsc::channel();
-                        r.slice(..).map_async(wgpu::MapMode::Read,move |r|{let _=tx.send(r);});
+                    let wall_ms = begin.elapsed().as_secs_f64() * 1000.;
+                    let mut gpu_ms = None;
+                    if let Some(r) = &query_read {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        r.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                            let _ = tx.send(r);
+                        });
                         device.poll(wgpu::Maintain::Wait);
                         rx.recv().unwrap().unwrap();
-                        let mapped=r.slice(..).get_mapped_range();
-                        let a=u64::from_ne_bytes(mapped[0..8].try_into().unwrap());
-                        let b=u64::from_ne_bytes(mapped[8..16].try_into().unwrap());
-                        drop(mapped);r.unmap();
-                        gpu_ms=Some(b.saturating_sub(a) as f64*f64::from(queue.get_timestamp_period())/1e6);
+                        let mapped = r.slice(..).get_mapped_range();
+                        let a = u64::from_ne_bytes(mapped[0..8].try_into().unwrap());
+                        let b = u64::from_ne_bytes(mapped[8..16].try_into().unwrap());
+                        drop(mapped);
+                        r.unmap();
+                        gpu_ms = Some(
+                            b.saturating_sub(a) as f64 * f64::from(queue.get_timestamp_period())
+                                / 1e6,
+                        );
                     }
-                    if i>=8 {
-                        prepare.push(prep_ms);wall.push(wall_ms);
-                        if let Some(ms)=gpu_ms {gpu.push(ms);}
-                        submitted+=scene.ranges.iter().map(|r|u64::from(r.end-r.start)).sum::<u64>();
-                        total+=u64::from(scene.cache.segments)+1;
+                    if i >= 8 {
+                        prepare.push(prep_ms);
+                        wall.push(wall_ms);
+                        if let Some(ms) = gpu_ms {
+                            gpu.push(ms);
+                        }
+                        submitted += scene
+                            .ranges
+                            .iter()
+                            .map(|r| u64::from(r.end - r.start))
+                            .sum::<u64>();
+                        total += u64::from(scene.cache.segments) + 1;
                     }
                 }
-                let gpu_report=if gpu.is_empty() {"unavailable".into()} else {format!("{:.3}/{:.3}",percentile(&mut gpu,0.5),percentile(&mut gpu,0.95))};
+                let gpu_report = if gpu.is_empty() {
+                    "unavailable".into()
+                } else {
+                    format!(
+                        "{:.3}/{:.3}",
+                        percentile(&mut gpu, 0.5),
+                        percentile(&mut gpu, 0.95)
+                    )
+                };
                 eprintln!("BENCH {w}x{h} {follow:?} cold_prepare_ms={cold_ms:.3} prepare_p50/p95={:.3}/{:.3} serialized_p50/p95={:.3}/{:.3} gpu_ms_p50/p95={} submitted_segments_pct={:.2}",
                     percentile(&mut prepare,0.5),percentile(&mut prepare,0.95),
                     percentile(&mut wall,0.5),percentile(&mut wall,0.95),gpu_report,100.*submitted as f64/total as f64);
@@ -1257,23 +1409,51 @@ mod tests {
     }
     #[test]
     fn block_culling_only_removes_complete_outside_geometry() {
-        let f=Frustum {origin:Vec3::ZERO,right:Vec3::X,up:Vec3::Y,forward:Vec3::Z,scale:[2.,2.],margin:[1.03,1.03],perspective:false};
-        let bounds=|min,max|BlockBounds{min,max,count:(BLOCK+1) as u16};
-        assert!(f.outside(bounds(Vec3::new(0.7,-0.1,1.),Vec3::new(1.0,0.1,1.1))));
-        assert!(!f.outside(bounds(Vec3::new(-1.,-0.1,1.),Vec3::new(1.,0.1,1.1))));
-        assert!(!f.outside(BlockBounds{count:1,..bounds(Vec3::splat(9.),Vec3::splat(10.))}));
-        let f=Frustum{perspective:true,..f};
-        assert!(f.outside(bounds(Vec3::new(1.,0.,0.5),Vec3::new(1.1,0.1,1.))));
-        assert!(!f.outside(bounds(Vec3::new(1.,0.,0.5),Vec3::new(1.1,0.1,4.))));
-        assert!(f.outside(bounds(Vec3::splat(-2.),Vec3::splat(-1.))));
-        assert!(!f.outside(bounds(Vec3::splat(-1.),Vec3::splat(1.))));
-        let mut cache=PathCache{segments:1024,..Default::default()};
-        for k in -4..0 { cache.bounds.insert(k,bounds(Vec3::splat(20.),Vec3::splat(21.))); }
+        let f = Frustum {
+            origin: Vec3::ZERO,
+            right: Vec3::X,
+            up: Vec3::Y,
+            forward: Vec3::Z,
+            scale: [2., 2.],
+            margin: [1.03, 1.03],
+            perspective: false,
+        };
+        let bounds = |min, max| BlockBounds {
+            min,
+            max,
+            count: (BLOCK + 1) as u16,
+        };
+        assert!(f.outside(bounds(Vec3::new(0.7, -0.1, 1.), Vec3::new(1.0, 0.1, 1.1))));
+        assert!(!f.outside(bounds(Vec3::new(-1., -0.1, 1.), Vec3::new(1., 0.1, 1.1))));
+        assert!(!f.outside(BlockBounds {
+            count: 1,
+            ..bounds(Vec3::splat(9.), Vec3::splat(10.))
+        }));
+        let f = Frustum {
+            perspective: true,
+            ..f
+        };
+        assert!(f.outside(bounds(Vec3::new(1., 0., 0.5), Vec3::new(1.1, 0.1, 1.))));
+        assert!(!f.outside(bounds(Vec3::new(1., 0., 0.5), Vec3::new(1.1, 0.1, 4.))));
+        assert!(f.outside(bounds(Vec3::splat(-2.), Vec3::splat(-1.))));
+        assert!(!f.outside(bounds(Vec3::splat(-1.), Vec3::splat(1.))));
+        let mut cache = PathCache {
+            segments: 1024,
+            ..Default::default()
+        };
+        for k in -4..0 {
+            cache
+                .bounds
+                .insert(k, bounds(Vec3::splat(20.), Vec3::splat(21.)));
+        }
         // Use extreme horizontal bounds rather than far perspective depth.
-        let ortho=Frustum{perspective:false,..f};
-        assert_eq!(cache.visible_ranges(0,ortho),vec![1024..1025]);
+        let ortho = Frustum {
+            perspective: false,
+            ..f
+        };
+        assert_eq!(cache.visible_ranges(0, ortho), vec![1024..1025]);
         cache.bounds.remove(&-2);
-        let ranges=cache.visible_ranges(0,ortho);
+        let ranges = cache.visible_ranges(0, ortho);
         assert!(ranges.iter().any(|r| r.contains(&512)));
         assert!(ranges.iter().any(|r| r.contains(&1024)));
     }
@@ -1494,7 +1674,7 @@ mod tests {
             1.5,
         );
         // Reference draw submits every ribbon (no CPU block culling).
-        fresh.ranges=vec![0..fresh.cache.segments+1];
+        fresh.ranges = vec![0..fresh.cache.segments + 1];
         let render = |scene: &SceneGpu| -> Vec<u8> {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("ring equality target"),
