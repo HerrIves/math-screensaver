@@ -14,9 +14,11 @@ footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility
 #follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
 main{cursor:grab;user-select:none}
 aside button{min-height:0}
+body.figure-only>:not(main):not(script):not(style){display:none!important}
+body.figure-only main{inset:0!important}
 </style>
 <article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
-<main><canvas></canvas></main><aside></aside><button id="follow" title="Track point (F)" aria-pressed="false">◎</button><footer></footer>
+<main aria-keyshortcuts="F"><canvas></canvas></main><aside></aside><button id="follow" title="Track point (G)" aria-label="Track point (G)" aria-keyshortcuts="G" aria-pressed="false">◎</button><footer></footer>
 <script>
 const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
 let active=iso,color='#ffb535'
@@ -56,14 +58,37 @@ function setFollow(mode){
  zoom=follow===1?maxZoom:follow===2?3:orbitZoom
  if(follow===2){active=iso;render()}
  toggle.setAttribute('aria-pressed',String(!!follow));toggle.dataset.mode=['orbit','center','chase'][follow]
- toggle.title=['Track point (F)','Chase point (F)','Return to orbit (F)'][follow]
+ toggle.title=['Track point (G)','Chase point (G)','Return to orbit (G)'][follow]
+ toggle.setAttribute('aria-label',toggle.title)
 }
 center.ondblclick=()=>{setFollow(0);zoom=1;yaw=pitch=0}
 toggle.onclick=()=>setFollow((follow+1)%3)
-let stopped=false
+let stopped=false,overlayFocus=null
+function toggleFigureOnly(){
+ const body=document.body
+ if(body.classList.contains('figure-only')){
+  body.classList.remove('figure-only')
+  render()
+  if(overlayFocus?.isConnected)overlayFocus.focus({preventScroll:true})
+  overlayFocus=null
+ }else{
+  const focused=document.activeElement
+  overlayFocus=focused!==body&&!focused?.closest('main')?focused:null
+  body.classList.add('figure-only')
+  render()
+ }
+}
+function sceneShortcut(e){
+ if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return false
+ const target=e.target
+ return !(target instanceof Element&&(target.closest('input,textarea,select')||target.isContentEditable))
+}
 window.onkeydown=e=>{
  if(stopped||e.repeat)return
- if(e.target.tagName!=='INPUT'&&e.code==='KeyF')toggle.click()
+ if(sceneShortcut(e)){
+  if(e.code==='KeyF'){e.preventDefault();toggleFigureOnly()}
+  else if(e.code==='KeyG'){e.preventDefault();toggle.click()}
+ }
  if(e.key!=='Escape')return
  stopped=true
  if(window.chrome?.webview)window.chrome.webview.postMessage('exit')
@@ -74,6 +99,7 @@ window.onkeydown=e=>{
  restart.textContent='Restart'
  restart.style.cssText='position:fixed;inset:0;margin:auto;width:max-content;height:3em'
  restart.onclick=()=>location.reload()
+ document.body.classList.remove('figure-only')
  document.body.replaceChildren(restart)
  restart.focus()
 }
@@ -169,6 +195,7 @@ for(const name of names){
 function render(){
  $('main').ariaLabel=active
  draw($('main canvas'),active,true)
+ if(document.body.classList.contains('figure-only'))return
  document.querySelectorAll('aside button').forEach((b,i)=>{
  const v=active===names[i]?iso:names[i]
  b.firstChild.textContent=v;draw(b.lastChild,v,false)
