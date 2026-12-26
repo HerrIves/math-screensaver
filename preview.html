@@ -2,7 +2,7 @@
 <style>
 body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
 main{position:absolute;inset:0;z-index:0}
-article{position:absolute;z-index:1;top:6%;left:4%;text-shadow:0 1px 5px #000}
+article{position:absolute;z-index:1;top:max(6%,52px);left:4%;text-shadow:0 1px 5px #000}
 aside{position:absolute;z-index:1;inset:4% 5% 9% 80%;display:grid;grid-template-rows:repeat(3,1fr)}
 button{background:none;color:inherit;font:inherit;border:none;cursor:pointer}
 aside button:hover{filter:brightness(1.6)}canvas{display:block;width:100%;height:100%}aside canvas{height:78%}
@@ -14,8 +14,12 @@ footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility
 #follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
 main{cursor:grab;user-select:none}
 aside button{min-height:0}
+#collection-toggle{position:absolute;z-index:1;top:2%;left:4%;display:grid;place-items:center;width:30px;height:30px;padding:4px;opacity:.72;border-radius:6px;color:#ffebc6;text-shadow:0 1px 5px #000}
+#collection-toggle:hover,#collection-toggle:focus-visible{opacity:1;outline:1px solid currentColor;text-shadow:0 0 8px #f4ba66}
+#collection-toggle svg{width:20px;height:20px}
 </style>
 <article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
+<button id="collection-toggle" type="button" title="Open collection" aria-label="Open collection" aria-controls="panel" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/><circle cx="12" cy="12" r="7"/></svg></button>
 <main><canvas></canvas></main><aside></aside><button id="follow" title="Track point (F)" aria-pressed="false">◎</button><footer></footer>
 <script>
 const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
@@ -68,6 +72,7 @@ function compile(d){
 if(typeof module!=='undefined')module.exports=compile
 
 const library=[{"name": "Trefoil", "x": "sin(t)+2*sin(2*t)", "y": "cos(t)-2*cos(2*t)", "z": "-sin(3*t)", "from": "0", "to": "2*pi"}, {"name": "Lissajous", "x": "sin(2*t)", "y": "sin(3*t)", "z": "cos(5*t)", "from": "0", "to": "2*pi"}, {"name": "Orbit", "x": "(2+cos(7*t))*cos(t)", "y": "(2+cos(7*t))*sin(t)", "z": "sin(7*t)", "from": "0", "to": "2*pi"}, {"name": "Rose", "x": "cos(5*t)*cos(t)", "y": "cos(5*t)*sin(t)", "z": "sin(3*t)/3", "from": "0", "to": "2*pi"}, {"name": "Star knot", "x": "sin(2*t)+2*sin(3*t)", "y": "cos(2*t)-2*cos(3*t)", "z": "sin(5*t)", "from": "0", "to": "2*pi"}, {"name": "Wave", "x": "cos(t)", "y": "sin(t)", "z": "sin(6*t)", "from": "0", "to": "2*pi"}]
+const donationUrl="https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94"
 let points=compile(library[0])
 let zoom=1,yaw=0,pitch=0,drag=null,follow=0,phase=165,orbitZoom=1
 const center=$('main canvas'), toggle=$('#follow')
@@ -365,18 +370,20 @@ article{cursor:pointer;white-space:pre-line;overflow-wrap:anywhere;max-width:18v
 #panel label{display:grid;grid-template-columns:52px 1fr;align-items:center;margin:5px 0;color:#d4cbbd}
 #panel h3{margin:12px 0;font-weight:500;border-top:1px solid #383328;padding-top:12px}
 #panel #save{background:linear-gradient(#ffda87,#dfa039);color:#251700;font-weight:600;margin:8px 0}
+#panel #donate{color:#ebc27b;border-color:#866632;margin-bottom:8px}
+#panel #donate:disabled{opacity:.55;cursor:not-allowed;border-color:#393835}
 #panel #share{color:#ebc27b;border-color:#866632}
 #panel output{display:block;color:#ffce85;font-size:12px;overflow-wrap:anywhere}
 #panel pre{white-space:pre-wrap;overflow-wrap:anywhere}
 body.edit main{left:max(30vw,315px);right:17%}
-body.edit footer,body.edit #follow,body.edit article{display:none}
+body.edit footer,body.edit #follow,body.edit #collection-toggle,body.edit article{display:none}
 @media(max-height:760px){#panel{padding:10px}#panel input,#panel button{padding:5px 8px}#cards{height:103px}#panel h3{margin:5px 0;padding-top:6px}}
 </style>
 <header>Collection<button id="close" aria-label="Close">×</button></header>
 <input type="search" id="search" placeholder="Search curves" aria-label="Search curves">
 <div id="cards"></div><h3>My formula</h3><div id="fields"></div>
 <output id="message"></output><button id="save">Save locally</button>
-<button id="share">Propose to collection</button><div id="export" hidden><pre></pre><a download="curve.json">Download JSON</a><p>Add the file under collections/ in a pull request. Nothing is sent automatically.</p></div>`
+<button id="donate" type="button" disabled>Donate via PayPal</button><button id="share">Propose to collection</button><div id="export" hidden><pre></pre><a download="curve.json">Download JSON</a><p>Add the file under collections/ in a pull request. Nothing is sent automatically.</p></div>`
 document.body.append(panel)
 const fields=['name','x','y','z','from','to']
 let local=[],selected=library[0],editing=-1
@@ -443,11 +450,27 @@ $('#share').onclick=()=>{
  $('#export').hidden=false;$('#export').scrollIntoView({block:'nearest'})
  }catch(e){$('#message').textContent=e.message}
 }
-const title=$('article')
+const donate=$('#donate')
+donate.disabled=!donationUrl
+if(!donationUrl)donate.title='Donation link not configured'
+else donate.onclick=()=>{
+ if(window.chrome?.webview)window.chrome.webview.postMessage({action:'donate',url:donationUrl})
+ else window.open(donationUrl,'_blank','noopener,noreferrer')
+}
+const title=$('article'),collectionToggle=$('#collection-toggle')
+let collectionOpener=null
 title.title='Open collection';title.tabIndex=0;title.role='button'
-title.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')title.click()}
-title.onclick=()=>{panel.hidden=false;document.body.classList.add('edit');choose(selected)}
-$('#close').onclick=()=>{panel.hidden=true;document.body.classList.remove('edit');apply(selected)}
+function openCollection(opener){
+ collectionOpener=opener;panel.hidden=false;collectionToggle.setAttribute('aria-expanded','true')
+ document.body.classList.add('edit');choose(selected);$('#close').focus()
+}
+title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCollection(title)}}
+title.onclick=()=>openCollection(title)
+collectionToggle.onclick=()=>openCollection(collectionToggle)
+$('#close').onclick=()=>{
+ panel.hidden=true;collectionToggle.setAttribute('aria-expanded','false')
+ document.body.classList.remove('edit');apply(selected);collectionOpener?.focus()
+}
 choose(selected)
 if(location.hash==='#collection')title.click()
 
