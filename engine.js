@@ -121,7 +121,7 @@ function makeEngine(canvas){
   g.uniform2f(u.pixel,2*ratio/w,2*ratio/h)
   g.uniform1f(u.time,t);g.uniform1f(u.span,historySize)
   g.uniform1i(u.mode,names.indexOf(active)+1)
-  g.uniform3fv(u.tint,color.length===7?color.slice(1).match(/../g).map(s=>parseInt(s,16)/255):[1,.7,.2])
+  g.uniform3fv(u.tint,ink().slice(1).match(/../g).map(s=>parseInt(s,16)/255))
   g.uniform1i(u.garland,color==='garland'?1:0);g.uniform1i(u.open,pathOpen?1:0)
   g.uniform1f(u.base,((origin%1440)+1440)%1440);g.uniform1f(u.clock,phase/36%20)
   g.enable(g.DEPTH_TEST);g.depthFunc(g.LEQUAL);g.disable(g.BLEND)
