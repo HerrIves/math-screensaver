@@ -116,6 +116,27 @@ impl Palette {
         ]
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointEffect {
+    #[default]
+    Comet,
+    Star,
+}
+impl PointEffect {
+    pub const ALL: [Self; 2] = [Self::Comet, Self::Star];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Comet => "Comet",
+            Self::Star => "Star",
+        }
+    }
+    pub fn from_label(value: Option<&str>) -> Self {
+        match value {
+            Some("Star") => Self::Star,
+            _ => Self::Comet,
+        }
+    }
+}
 #[derive(Clone, Copy)]
 pub struct Viewport {
     pub x: f32,
@@ -315,6 +336,7 @@ impl SceneGpu {
         revision: u64,
         camera: &mut Camera,
         palette: Palette,
+        point_effect: PointEffect,
         viewport: Viewport,
         elapsed: f32,
     ) {
@@ -367,7 +389,16 @@ impl SceneGpu {
             ],
             tint: palette.rgb(),
             right: [right.x, right.y, right.z, elapsed],
-            vertical: [vertical.x, vertical.y, vertical.z, 0.],
+            vertical: [
+                vertical.x,
+                vertical.y,
+                vertical.z,
+                if point_effect == PointEffect::Star {
+                    1.
+                } else {
+                    0.
+                },
+            ],
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
             head: [head.x, head.y, head.z, offset as f32],
@@ -382,7 +413,7 @@ impl SceneGpu {
         pass.set_pipeline(&self.glow);
         pass.draw(0..2 * self.mesh, 0..1);
         pass.set_pipeline(&self.head);
-        pass.draw(3 * self.mesh..3 * self.mesh + 6, 0..1);
+        pass.draw(3 * self.mesh..3 * self.mesh + 42, 0..1);
     }
 }
 pub fn depth_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {

@@ -22,7 +22,7 @@ use winit::{
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
 };
 
-fn capture(app: &mut App, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn capture(app: &mut App, path: &Path, frames: u32) -> Result<(), Box<dyn std::error::Error>> {
     let w = 1280u32;
     let h = 720u32;
     let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -75,6 +75,7 @@ fn capture(app: &mut App, path: &Path) -> Result<(), Box<dyn std::error::Error>>
             app.revision,
             &mut app.camera,
             app.palette,
+            app.point_effect,
             vp,
             i as f32 * 0.2,
         );
@@ -91,61 +92,106 @@ fn capture(app: &mut App, path: &Path) -> Result<(), Box<dyn std::error::Error>>
             [w, h],
         );
     }
-    let bytes_per_row = w * 4;
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Capture readback"),
-        size: (bytes_per_row * h) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    enc.copy_texture_to_buffer(
-        wgpu::ImageCopyTexture {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::ImageCopyBuffer {
-            buffer: &buffer,
-            layout: wgpu::ImageDataLayout {
-                offset: 0,
-                bytes_per_row: Some(bytes_per_row),
-                rows_per_image: Some(h),
-            },
-        },
-        wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit(Some(enc.finish()));
-    let (sender, receiver) = std::sync::mpsc::channel();
-    buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-        let _ = sender.send(r);
-    });
-    device.poll(wgpu::Maintain::Wait);
-    receiver.recv()??;
-    let mapped = buffer.slice(..).get_mapped_range();
-    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    let mut lit = 0usize;
-    for rgba in mapped.chunks_exact(4) {
-        if rgba[..3].iter().any(|&v| v > 8) {
-            lit += 1
+    for frame_index in 0..frames {
+        if frame_index > 0 {
+            app.camera.advance(1. / 60., false);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::Vec2::new(w as f32, h as f32),
+                    )),
+                    time: Some(0.6 + f64::from(frame_index) / 60.),
+                    ..Default::default()
+                },
+                |ctx| app.ui(ctx),
+            );
+            let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
+            scene.prepare(
+                &queue,
+                &app.curve,
+                app.revision,
+                &mut app.camera,
+                app.palette,
+                app.point_effect,
+                vp,
+                0.6 + frame_index as f32 / 60.,
+            );
+            gpu::encode_frame(
+                &device,
+                &queue,
+                &scene,
+                &mut ui,
+                &view,
+                &depth,
+                vp,
+                &ctx,
+                output,
+                [w, h],
+            );
         }
-        rgb.extend_from_slice(&rgba[..3]);
+        let bytes_per_row = w * 4;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Capture readback"),
+            size: (bytes_per_row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        enc.copy_texture_to_buffer(
+            wgpu::ImageCopyTexture {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyBuffer {
+                buffer: &buffer,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(enc.finish()));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = sender.send(r);
+        });
+        device.poll(wgpu::Maintain::Wait);
+        receiver.recv()??;
+        let mapped = buffer.slice(..).get_mapped_range();
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        let mut lit = 0usize;
+        for rgba in mapped.chunks_exact(4) {
+            if rgba[..3].iter().any(|&v| v > 8) {
+                lit += 1
+            }
+            rgb.extend_from_slice(&rgba[..3]);
+        }
+        drop(mapped);
+        buffer.unmap();
+        if lit < 100 {
+            return Err("Offscreen rendering produced no visible scene".into());
+        }
+        use std::io::Write;
+        let path = if frames == 1 {
+            path.to_owned()
+        } else {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("frame");
+            path.with_file_name(format!("{stem}-{frame_index:03}.ppm"))
+        };
+        let mut file = std::fs::File::create(&path)?;
+        write!(file, "P6\n{w} {h}\n255\n")?;
+        file.write_all(&rgb)?;
+        eprintln!("Captured {lit} non-black pixels: {}", path.display());
     }
-    drop(mapped);
-    buffer.unmap();
-    if lit < 100 {
-        return Err("Offscreen rendering produced no visible scene".into());
-    }
-    use std::io::Write;
-    let mut file = std::fs::File::create(path)?;
-    write!(file, "P6\n{w} {h}\n255\n")?;
-    file.write_all(&rgb)?;
-    eprintln!("Captured {lit} non-black pixels: {}", path.display());
     Ok(())
 }
 
@@ -153,7 +199,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-frames N]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -168,13 +214,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.focus = options.focus;
     if let Some(path) = &options.capture {
+        if options.capture_settings {
+            app.editor = false;
+            app.settings = true;
+            app.focus = false;
+        }
         if let Some(phase) = options.capture_phase {
             app.camera.phase = f64::from(phase);
         }
         if options.garland {
             app.palette = gpu::Palette::Garland;
         }
-        return capture(&mut app, path);
+        return capture(&mut app, path, options.capture_frames);
     }
     if options.garland {
         app.palette = gpu::Palette::Garland;
@@ -329,6 +380,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.revision,
                             &mut app.camera,
                             app.palette,
+                            app.point_effect,
                             vp,
                             start.elapsed().as_secs_f32(),
                         );
