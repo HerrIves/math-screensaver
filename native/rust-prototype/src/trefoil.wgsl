@@ -11,6 +11,8 @@ struct Params {
     sparks: array<vec4<f32>,16>, // independent world positions and remaining light
     dust_positions: array<vec4<f32>,30>, // advected xyz, normalized age
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
+    appearance: vec4<f32>, // coma size, dust width, dust energy, extent
+    spark_ages: array<vec4<f32>,4>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
@@ -102,7 +104,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         let head=camera(p.head.xyz);
         if spark == 0u {
             let star=p.vertical.w>0.5;
-            out.pos=clip(head,uv*select(22.0,19.0,star)*pixel());
+            out.pos=clip(head,uv*select(22.0*p.appearance.x,19.0,star)*pixel());
             out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
             return out;
         }
@@ -119,13 +121,14 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
             // dusty near-field at extreme magnification. This is not a
             // fixed-length straight tail or reorientation to today's tangent.
             let delta=screen_delta(v,head);
-            let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale;
+            let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w;
             let age_extent=max(0.1,max_extent*age*(1.35-0.35*age));
             let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(age_extent*age_extent));
             let projected=screen_delta(camera(parcel.xyz+emission.xyz*0.05),v);
             let direction=select(vec2<f32>(1.0,0.0),projected/max(length(projected),0.0001),length(projected)>0.0001);
             let normal=vec2<f32>(-direction.y,direction.x);
-            let width=mix(6.5,20.0,age)*screen_scale;
+            let nominal_width=mix(6.5,20.0,age)*screen_scale;
+            let width=nominal_width*p.appearance.y;
             let stretch=mix(1.0,1.8,smoothstep(0.0,4.0,length(projected)));
             let offset=direction*uv.x*width*stretch+normal*uv.y*width;
             // Each parcel stays broad and diffuse, and snowballing overlap
@@ -137,23 +140,29 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
             let neighbor_extent=max(0.1,max_extent*neighbor.w*(1.35-0.35*neighbor.w));
             let nc=nd*inverseSqrt(1.0+dot(nd,nd)/(neighbor_extent*neighbor_extent));
             let spacing=select(width*0.55,length(nc-compact),p.dust_vectors[neighbor_k].w>0.0);
-            let density=clamp(spacing/(width*stretch*0.40),0.12,1.0);
+            let density=clamp(spacing/(nominal_width*stretch*0.40),0.12,1.0);
             out.pos=clip(head,(compact+offset)*pixel());
             if emission.w<=0.0 || p.vertical.w>0.5 || behind {
                 out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
             }
-            out.uv=uv;out.freshness=emission.w*density;out.depth=age;out.spot=0.0;out.kind=5u;out.radius=width;out.camera_z=v.z;
+            out.uv=uv;out.freshness=emission.w*density*p.appearance.z;out.depth=age;out.spot=0.0;out.kind=5u;out.radius=width;out.camera_z=v.z;
             return out;
         }
-        let particle=p.sparks[spark-1u];
+        let index=spark-1u;
+        let particle=p.sparks[index];
+        let age=p.spark_ages[index/4u][index%4u];
         let v=camera(particle.xyz); 
-        let size=1.8+2.3*sqrt(particle.w);
+        let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x;
         if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
             out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
         } else {
-            out.pos=clip(v,uv*size*pixel());
+            let delta=screen_delta(v,head);
+            let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.6,1.4);
+            let extent=max(0.1,mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*age*(1.4-0.30*age));
+            let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(extent*extent));
+            out.pos=clip(head,(compact+uv*size)*pixel());
         }
-        out.uv=uv;out.freshness=particle.w;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
+        out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
         return out;
     }
     let kind=i/mesh;
