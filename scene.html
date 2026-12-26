@@ -2,7 +2,7 @@
 <style>
 body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
 main{position:absolute;inset:0;z-index:0}
-article{position:absolute;z-index:1;top:6%;left:4%;text-shadow:0 1px 5px #000}
+article{position:absolute;z-index:1;top:max(6%,52px);left:4%;text-shadow:0 1px 5px #000}
 aside{position:absolute;z-index:1;inset:4% 5% 9% 80%;display:grid;grid-template-rows:repeat(3,1fr)}
 button{background:none;color:inherit;font:inherit;border:none;cursor:pointer}
 aside button:hover{filter:brightness(1.6)}canvas{display:block;width:100%;height:100%}aside canvas{height:78%}
@@ -14,16 +14,23 @@ footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility
 #follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
 main{cursor:grab;user-select:none}
 aside button{min-height:0}
+#collection-toggle{position:absolute;z-index:1;top:2%;left:4%;display:grid;place-items:center;width:30px;height:30px;padding:4px;opacity:.72;border-radius:6px;color:#ffebc6;text-shadow:0 1px 5px #000}
+#collection-toggle:hover,#collection-toggle:focus-visible{opacity:1;outline:1px solid currentColor;text-shadow:0 0 8px #f4ba66}
+#collection-toggle svg{width:20px;height:20px}
+body.figure-only>:not(main):not(script):not(style){display:none!important}
+body.figure-only main{inset:0!important}
 </style>
 <article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
-<main><canvas></canvas></main><aside></aside><button id="follow" title="Track point (F)" aria-pressed="false">◎</button><footer></footer>
+<button id="collection-toggle" type="button" title="Open collection" aria-label="Open collection" aria-controls="panel" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/><circle cx="12" cy="12" r="7"/></svg></button>
+<main aria-keyshortcuts="F"><canvas></canvas></main><aside></aside><button id="follow" title="Track point (G)" aria-label="Track point (G)" aria-keyshortcuts="G" aria-pressed="false">◎</button><footer></footer>
 <script>
 const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
 let active=iso,color='#ffb535'
 /*PARSER*/
 const library=/*LIBRARY*/
+const donationUrl=/*DONATION*/
 let points=compile(library[0])
-let zoom=1,yaw=0,pitch=0,drag=null,follow=0,phase=165,orbitZoom=1
+let zoom=1,yaw=0,pitch=0,drag=null,follow=0,phase=165,orbitZoom=1,chaseState=null
 const center=$('main canvas'), toggle=$('#follow')
 const maxZoom=8
 function rotate([x,y,z]){
@@ -54,16 +61,41 @@ function setFollow(mode){
  if(!follow&&mode)orbitZoom=zoom
  follow=mode
  zoom=follow===1?maxZoom:follow===2?3:orbitZoom
- if(follow===2){active=iso;render()}
+ chaseState=null
+ if(follow===2)active=iso
  toggle.setAttribute('aria-pressed',String(!!follow));toggle.dataset.mode=['orbit','center','chase'][follow]
- toggle.title=['Track point (F)','Chase point (F)','Return to orbit (F)'][follow]
+ toggle.title=['Track point (G)','Chase point (G)','Return to orbit (G)'][follow]
+ toggle.setAttribute('aria-label',toggle.title)
+ render()
 }
 center.ondblclick=()=>{setFollow(0);zoom=1;yaw=pitch=0}
 toggle.onclick=()=>setFollow((follow+1)%3)
-let stopped=false
+let stopped=false,overlayFocus=null
+function toggleFigureOnly(){
+ const body=document.body
+ if(body.classList.contains('figure-only')){
+  body.classList.remove('figure-only')
+  render()
+  if(overlayFocus?.isConnected)overlayFocus.focus({preventScroll:true})
+  overlayFocus=null
+ }else{
+  const focused=document.activeElement
+  overlayFocus=focused!==body&&!focused?.closest('main')?focused:null
+  body.classList.add('figure-only')
+  render()
+ }
+}
+function sceneShortcut(e){
+ if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return false
+ const target=e.target
+ return !(target instanceof Element&&(target.closest('input,textarea,select')||target.isContentEditable))
+}
 window.onkeydown=e=>{
  if(stopped||e.repeat)return
- if(e.target.tagName!=='INPUT'&&e.code==='KeyF')toggle.click()
+ if(sceneShortcut(e)){
+  if(e.code==='KeyF'){e.preventDefault();toggleFigureOnly()}
+  else if(e.code==='KeyG'){e.preventDefault();toggle.click()}
+ }
  if(e.key!=='Escape')return
  stopped=true
  if(window.chrome?.webview)window.chrome.webview.postMessage('exit')
@@ -74,26 +106,69 @@ window.onkeydown=e=>{
  restart.textContent='Restart'
  restart.style.cssText='position:fixed;inset:0;margin:auto;width:max-content;height:3em'
  restart.onclick=()=>location.reload()
+ document.body.classList.remove('figure-only')
  document.body.replaceChildren(restart)
  restart.focus()
+}
+// Cache arc length per curve so equal phase steps follow equal distances.
+let pathSource=null,pathLengths=null,pathLength=0,pathOpen=false
+function preparePath(){
+ if(pathSource===points)return
+ pathSource=points
+ pathLengths=[0]
+ for(let i=1;i<points.length;i++)pathLengths.push(pathLengths[i-1]+Math.hypot(...points[i].map((v,k)=>v-points[i-1][k])))
+ pathLength=pathLengths.at(-1)
+ pathOpen=Math.hypot(...points[0].map((v,i)=>v-points[720][i]))>.001
+}
+function basePoint(q){
+ preparePath()
+ const u=((q%1440)+1440)%1440
+ let m=pathOpen?Math.min(u,1440-u):u%720
+ // Ease only the ends of open curves, where the direction must reverse.
+ if(pathOpen){const ease=x=>x*x*(2-x/8)/8;if(m<8)m=ease(m);else if(m>712)m=720-ease(720-m)}
+ const distance=m/720*pathLength
+ if(distance<=0)return points[0]
+ if(distance>=pathLength)return points[720]
+ let lo=0,hi=720
+ while(hi-lo>1){const mid=(lo+hi)>>1;if(pathLengths[mid]<=distance)lo=mid;else hi=mid}
+ const span=pathLengths[hi]-pathLengths[lo]
+ const fraction=span>0?(distance-pathLengths[lo])/span:0
+ return points[lo].map((v,k)=>v+(points[hi][k]-v)*fraction)
 }
 // A slow, incommensurate drift wraps fresh strands around the base knot.
 function track(q){
  const t=q*Math.PI/360,{sin,cos}=Math,a=t*Math.sqrt(2)/5,b=t*Math.sqrt(3)/7
  const r=1+.065*cos(a)
- const u=((q%1440)+1440)%1440
- const open=Math.hypot(...points[0].map((v,i)=>v-points[720][i]))>.001
- const m=open?Math.min(u,1440-u):u%720,j=Math.min(719,Math.floor(m))
- const [x,y,z]=points[j].map((v,k)=>v+(points[j+1][k]-v)*(m-j))
+ const [x,y,z]=basePoint(q)
  return [r*x+.105*sin(b),r*y+.105*cos(b),z+.21*sin(a)]
 }
+const dot3=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0)
+const cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+const unit3=(v,fallback)=>{const n=Math.hypot(...v);return n>1e-8?v.map(x=>x/n):fallback}
+function rotate3(v,axis,angle){
+ const c=Math.cos(angle),s=Math.sin(angle),cross=cross3(axis,v),d=dot3(axis,v)
+ return v.map((x,i)=>x*c+cross[i]*s+axis[i]*d*(1-c))
+}
 function chaseBasis(){
- const a=track(phase-3),b=track(phase+3),d=b.map((v,i)=>v-a[i]),l=Math.hypot(...d)
- const forward=l>1e-8?d.map(v=>v/l):[0,0,1]
- const up=Math.abs(forward[1])>.94?[0,0,1]:[0,1,0]
- const right=[forward[1]*up[2]-forward[2]*up[1],forward[2]*up[0]-forward[0]*up[2],forward[0]*up[1]-forward[1]*up[0]]
- const n=Math.hypot(...right);right.forEach((v,i)=>right[i]=v/n)
- const vertical=[right[1]*forward[2]-right[2]*forward[1],right[2]*forward[0]-right[0]*forward[2],right[0]*forward[1]-right[1]*forward[0]]
+ const a=track(phase-5),b=track(phase+5)
+ const target=unit3(b.map((v,i)=>v-a[i]),chaseState?.forward||[0,0,1])
+ if(!chaseState||chaseState.source!==points||phase<chaseState.phase){
+  const reference=Math.abs(target[1])>.94?[0,0,1]:[0,1,0]
+  const right=unit3(cross3(target,reference),[1,0,0])
+  chaseState={source:points,phase,right,forward:target,vertical:unit3(cross3(right,target),[0,1,0])}
+ }else if(phase>chaseState.phase){
+  // Parallel transport the previous up vector; never switch a world-up axis mid-flight.
+  const prev=chaseState,delta=phase-prev.phase
+  const angle=Math.acos(Math.max(-1,Math.min(1,dot3(prev.forward,target))))
+  const axis=unit3(cross3(prev.forward,target),prev.vertical)
+  // Limit turn speed and damp the tangent, including the reversal of an open curve.
+  const turn=Math.min(angle*(1-Math.exp(-delta/4)),delta*.035)
+  const forward=unit3(rotate3(prev.forward,axis,turn),prev.forward)
+  const vertical0=rotate3(prev.vertical,axis,turn)
+  const right=unit3(cross3(forward,vertical0),prev.right)
+  chaseState={source:points,phase,right,forward,vertical:unit3(cross3(right,forward),prev.vertical)}
+ }
+ const {right,vertical,forward}=chaseState
  const eye=track(phase).map((v,i)=>v-forward[i]*1.3+vertical[i]*.32)
  return {right,vertical,forward,eye}
 }
@@ -169,6 +244,7 @@ for(const name of names){
 function render(){
  $('main').ariaLabel=active
  draw($('main canvas'),active,true)
+ if(document.body.classList.contains('figure-only'))return
  document.querySelectorAll('aside button').forEach((b,i)=>{
  const v=active===names[i]?iso:names[i]
  b.firstChild.textContent=v;draw(b.lastChild,v,false)
@@ -190,7 +266,7 @@ function frame(ms){
  if(stopped)return
  if(document.hidden){last=-1;return}
  if(last>=0&&ms-last<frameInterval-1){schedule();return}
- if(last>=0){const dt=Math.min(100,ms-last);phase+=dt*.036;if(active===iso&&follow!==2&&!drag&&panel.hidden)yaw+=dt*.00012}
+ if(last>=0){const dt=Math.min(100,ms-last);phase+=dt*.036;if(active===iso&&follow===0&&!drag&&panel.hidden)yaw+=dt*.00012}
  last=ms
  draw(center,active,true)
  schedule()
