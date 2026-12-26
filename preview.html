@@ -52,7 +52,22 @@ center.onpointerup=center.onpointercancel=center.onlostpointercapture=()=>{
 }
 center.ondblclick=()=>{zoom=1;yaw=pitch=0}
 toggle.onclick=()=>{follow=!follow;toggle.setAttribute('aria-pressed',String(follow))}
-window.onkeydown=e=>{if(e.code==='KeyF'&&!e.repeat)toggle.click()}
+let stopped=false
+window.onkeydown=e=>{
+ if(stopped||e.repeat)return
+ if(e.code==='KeyF')toggle.click()
+ if(e.key!=='Escape')return
+ stopped=true
+ drag=null
+ window.onresize=null
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
+ const restart=document.createElement('button')
+ restart.textContent='Запустить снова'
+ restart.style.cssText='position:fixed;inset:0;margin:auto;width:max-content;height:3em'
+ restart.onclick=()=>location.reload()
+ document.body.replaceChildren(restart)
+ restart.focus()
+}
 function draw(canvas,view,big){
  const w=canvas.width=canvas.clientWidth*2,h=canvas.height=canvas.clientHeight*2,c=canvas.getContext('2d')
  const base=points.map(([x,y,z])=>view==='XY'?[x,y,z]:view==='XZ'?[x,z,-y]:view==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)])
@@ -99,6 +114,7 @@ for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries
 }
 onresize=render;render()
 function frame(ms){
+ if(stopped)return
  phase=(ms*.036)%720
  draw(center,active,true)
  requestAnimationFrame(frame)
