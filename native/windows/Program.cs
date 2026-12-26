@@ -41,10 +41,12 @@ internal sealed class Saver : Form {
             browser.Settings.IsZoomControlEnabled=false;
             browser.NewWindowRequested+=(_,e)=>e.Handled=true;
             var uri=new Uri(Path.Combine(AppContext.BaseDirectory,"preview.html"));
-            if(!settings)browser.DownloadStarting+=(_,e)=>e.Cancel=true;
+            browser.DownloadStarting+=(_,e)=>{
+                if(!e.DownloadOperation.Uri.StartsWith("data:application/json;charset=utf-8,",StringComparison.OrdinalIgnoreCase))e.Cancel=true;
+            };
             browser.NavigationStarting+=(_,e)=>{if(!e.Uri.Split('#')[0].Equals(uri.AbsoluteUri,StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
             browser.WebMessageReceived+=(_,e)=>{if(e.WebMessageAsJson=="\"exit\"") BeginInvoke(new Action(Close));};
-            browser.Navigate(uri.AbsoluteUri+(settings?"#collection":"#saver"));
+            browser.Navigate(uri.AbsoluteUri+(settings?"#collection":""));
         } catch(Exception error) {
             if(settings)MessageBox.Show(error.Message,Text);
             if(!IsDisposed)Close();
