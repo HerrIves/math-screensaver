@@ -19,4 +19,4 @@ Compared visually with the supplied reference, the three loops and black backgro
 - Browser regression passed with native exit messaging added. No automatic idle, authentication or uninstallation result can be inferred from this.
 
 ## Current-version visual refresh
-The draft includes viewport-sized canvas, transparent overlays, three camera states and a nonlinear trail width/brightness profile. `test_ui.py` checks full viewport bounds, close follow, chase, orbit restoration and taper endpoints. Native runtime interaction and real GPU performance need target-system verification.
+The draft includes viewport-sized canvas, transparent overlays, three camera states and a nonlinear trail width/brightness profile. `test_ui.py` checks full viewport bounds, close follow, chase, orbit restoration and taper endpoints. The native fullscreen entry point uses the ordinary scene; tests open the collection by clicking the formula, edit and save a curve, explicitly export its JSON, and leave via Escape, both with the normal URL and with a historical #saver URL. Native runtime interaction and real GPU performance need target-system verification.
