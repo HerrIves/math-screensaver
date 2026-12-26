@@ -11,7 +11,7 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_CURVES: usize = 256;
 pub const PROJECT_URL: &str = "https://github.com/HerrIves/math-screensaver";
 pub const APPROVED_DONATION: &str = "https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94";
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct LocalData {
     #[serde(default)]
@@ -65,7 +65,7 @@ fn retry_replace(
     for delay in [15, 30, 60, 120, 0] {
         match replace() {
             Ok(()) => return Ok(()),
-            Err(e) if windows && delay != 0 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+            Err(e) if windows && delay != 0 && matches!(e.raw_os_error(), Some(32 | 33)) => {
                 wait(delay)
             }
             Err(e) => return Err(e),
@@ -73,8 +73,115 @@ fn retry_replace(
     }
     unreachable!()
 }
+#[derive(Debug)]
+pub struct SaveFailure {
+    message: String,
+    recoverable: bool,
+}
+impl std::fmt::Display for SaveFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl SaveFailure {
+    fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            recoverable: false,
+        }
+    }
+    fn io(stage: &str, e: &std::io::Error) -> Self {
+        Self::plain(save_error(stage, e))
+    }
+    pub fn can_recover(&self) -> bool {
+        self.recoverable
+    }
+}
+fn read_profile(path: &Path, strict: bool) -> Result<LocalData, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("Local collection is too large; original file was not changed.".into());
+    }
+    let mut data: LocalData = serde_json::from_slice(&bytes)
+        .map_err(|_| "Invalid local collection; original file kept.")?;
+    if data.curves.len() > MAX_CURVES {
+        return Err("Local collection exceeds the maximum number of curves.".into());
+    }
+    if data.curves.iter().any(|f| compile(f).is_err()) {
+        return Err("Local collection contains an invalid formula; original file kept.".into());
+    }
+    if data.selected.as_ref().is_some_and(|f| compile(f).is_err()) {
+        if strict {
+            return Err("Invalid generation selection".into());
+        }
+        data.selected = None;
+    }
+    Ok(data)
+}
+fn generation_key(name: &str) -> Option<(u128, u32, u16)> {
+    let core = name.strip_prefix("curves-v1-")?.strip_suffix(".json")?;
+    let mut parts = core.split('-');
+    let t = parts.next()?;
+    let p = parts.next()?;
+    let c = parts.next()?;
+    if parts.next().is_some()
+        || t.len() != 39
+        || p.len() != 10
+        || c.len() != 3
+        || !t
+            .bytes()
+            .chain(p.bytes())
+            .chain(c.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((t.parse().ok()?, p.parse().ok()?, c.parse().ok()?))
+}
+fn generations(dir: &Path) -> Vec<((u128, u32, u16), PathBuf)> {
+    let mut out: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            if !e.file_type().ok()?.is_file() {
+                return None;
+            }
+            let name = e.file_name();
+            Some((generation_key(name.to_str()?)?, e.path()))
+        })
+        .collect();
+    out.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    out
+}
+#[cfg(windows)]
+fn publish_new(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    let a: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+    let b: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
+    // MOVEFILE_WRITE_THROUGH only: no replace-existing and no copy-across-volumes.
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 8) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+#[cfg(not(windows))]
+fn publish_new(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    // Atomic no-overwrite publication; the temp is removed by the caller.
+    fs::hard_link(temp, dest)
+}
 pub struct Store {
     dir: PathBuf,
+    active_path: std::cell::RefCell<Option<PathBuf>>,
 }
 impl Store {
     pub fn new(override_dir: Option<PathBuf>) -> Result<Self, String> {
@@ -84,78 +191,163 @@ impl Store {
                     .map(|p| p.data_local_dir().to_owned())
             })
             .ok_or("No local profile directory")?;
-        Ok(Self { dir })
+        Ok(Self {
+            dir,
+            active_path: std::cell::RefCell::new(None),
+        })
     }
     pub fn load(&self) -> Result<LocalData, String> {
-        let p = self.dir.join("curves.json");
-        let file = match fs::File::open(&p) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LocalData::default()),
-            Err(e) => return Err(e.to_string()),
-        };
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err("Local collection is too large; original file was not changed.".into());
+        let versions = generations(&self.dir);
+        for (_, path) in &versions {
+            if let Ok(data) = read_profile(path, true) {
+                *self.active_path.borrow_mut() = Some(path.clone());
+                return Ok(data);
+            }
         }
-        let mut data: LocalData = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("Invalid local collection: {e}; original file kept."))?;
-        if data.curves.len() > MAX_CURVES {
-            return Err("Local collection exceeds the maximum number of curves.".into());
+        let original = self.dir.join("curves.json");
+        match fs::symlink_metadata(&original) {
+            Ok(_) => {
+                let data = read_profile(&original, false)?;
+                *self.active_path.borrow_mut() = Some(original);
+                Ok(data)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && versions.is_empty() => {
+                Ok(LocalData::default())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err("No valid recovery profile; existing versions kept.".into())
+            }
+            Err(e) => Err(e.to_string()),
         }
-        if data.curves.iter().any(|f| compile(f).is_err()) {
-            return Err("Local collection contains an invalid formula; original file kept.".into());
-        }
-        if data.selected.as_ref().is_some_and(|f| compile(f).is_err()) {
-            data.selected = None;
-        }
-        Ok(data)
     }
-    pub fn save(&self, data: &LocalData) -> Result<(), String> {
+    pub fn save(&self, data: &LocalData) -> Result<(), SaveFailure> {
+        self.save_impl(
+            data,
+            false,
+            cfg!(windows),
+            |a, b| fs::rename(a, b),
+            |a, b| publish_new(a, b),
+        )
+    }
+    // Called only from an explicit user recovery action after failed replacement.
+    pub fn save_to_new_profile(&self, data: &LocalData) -> Result<(), SaveFailure> {
+        self.save_impl(
+            data,
+            true,
+            cfg!(windows),
+            |a, b| fs::rename(a, b),
+            |a, b| publish_new(a, b),
+        )
+    }
+    fn save_impl(
+        &self,
+        data: &LocalData,
+        explicit_new: bool,
+        windows: bool,
+        mut replace: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+        mut publish: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<(), SaveFailure> {
         if data.curves.len() > MAX_CURVES {
-            return Err("Maximum local collection size reached.".into());
+            return Err(SaveFailure::plain("Maximum local collection size reached."));
         }
-        let bytes = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(data)
+            .map_err(|_| SaveFailure::plain("Could not encode local collection"))?;
         if bytes.len() as u64 > MAX_BYTES {
-            return Err("Local collection is too large.".into());
+            return Err(SaveFailure::plain("Local collection is too large."));
         }
-        fs::create_dir_all(&self.dir).map_err(|e| save_error("Create profile folder", &e))?;
+        fs::create_dir_all(&self.dir).map_err(|e| SaveFailure::io("Create profile folder", &e))?;
         let temp = self
             .dir
             .join(format!(".curves-{}-{}.tmp", std::process::id(), stamp()));
-        let dest = self.dir.join("curves.json");
         let mut file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&temp)
-            .map_err(|e| save_error("Create temporary profile", &e))?;
+            .map_err(|e| SaveFailure::io("Create temporary profile", &e))?;
         let result = file.write_all(&bytes).and_then(|_| file.sync_all());
         drop(file);
         if let Err(e) = result {
             let _ = fs::remove_file(&temp);
-            return Err(save_error("Write/sync temporary profile", &e));
+            return Err(SaveFailure::io("Write/sync temporary profile", &e));
         }
-        // Never delete the previous file to work around Windows sharing errors.
-        // Retry only transient Windows access/sharing/lock violations, then report.
-        let result = retry_replace(
-            || fs::rename(&temp, &dest),
-            cfg!(windows),
-            |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
-        );
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
+        let result = (|| {
+            let versions = generations(&self.dir);
+            // Only a previously validated recovery version indicates that the user
+            // has chosen versioned storage. Corrupt names do not switch the mode.
+            let versioned =
+                explicit_new || versions.iter().any(|(_, p)| read_profile(p, true).is_ok());
+            if !versioned {
+                let dest = self.dir.join("curves.json");
+                return retry_replace(||replace(&temp,&dest),windows,|ms|std::thread::sleep(std::time::Duration::from_millis(ms)))
+                    .map(|()| { *self.active_path.borrow_mut()=Some(dest); })
+                    .map_err(|e|SaveFailure {
+                        message:save_error("Replace profile; check folder/file permissions or another running instance",&e),
+                        recoverable: windows && matches!(e.raw_os_error(),Some(5|32|33)),
+                    });
+            }
+            if read_profile(&temp, true).map_err(SaveFailure::plain)? != *data {
+                return Err(SaveFailure::plain(
+                    "Temporary recovery profile did not validate; original kept.",
+                ));
+            }
+            let highest = versions
+                .iter()
+                .find(|(_, p)| read_profile(p, true).is_ok())
+                .map(|(key, _)| key.0)
+                .unwrap_or(0);
+            let epoch = stamp().max(
+                highest
+                    .checked_add(1)
+                    .ok_or_else(|| SaveFailure::plain("Invalid profile generation counter"))?,
+            );
+            for attempt in 0..100u16 {
+                let dest = self.dir.join(format!(
+                    "curves-v1-{epoch:039}-{:010}-{attempt:03}.json",
+                    std::process::id()
+                ));
+                match publish(&temp,&dest) {
+                    Ok(()) => {
+                        if read_profile(&dest,true).map_err(SaveFailure::plain)? != *data {
+                            return Err(SaveFailure::plain("Published recovery profile did not validate; original kept."));
+                        }
+                        // Never delete the canonical original; retain the newest eight
+                        // versions and any older snapshot with distinct user formulas.
+                        self.cleanup_redundant(&dest,data);
+                        *self.active_path.borrow_mut()=Some(dest);
+                        return Ok(());
+                    }
+                    Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists || (windows && matches!(e.raw_os_error(),Some(80|183))) => continue,
+                    Err(e) => return Err(SaveFailure::plain(format!("Publish new profile (profile/curves-v1-*.json): {:?}, OS error {:?}. Original profile kept.",e.kind(),e.raw_os_error()))),
+                }
+            }
+            Err(SaveFailure::plain(
+                "Could not reserve unique recovery profile. Original profile kept.",
+            ))
+        })();
+        // Windows move consumed temp; Unix publication links it; failed temp is ignored by load.
+        let _ = fs::remove_file(&temp);
+        result
+    }
+    fn cleanup_redundant(&self, published: &Path, data: &LocalData) {
+        let versions = generations(&self.dir);
+        // Only prune when this exact verified file is still the newest candidate;
+        // never remove snapshots produced by a parallel writer after publication.
+        if versions.first().map(|(_, p)| p.as_path()) != Some(published) {
+            return;
         }
-        result.map_err(|e| {
-            save_error(
-                "Replace profile; check folder/file permissions or another running instance",
-                &e,
-            )
-        })
+        for (_, path) in versions.iter().skip(8).take(32) {
+            if let Ok(old) = read_profile(path, true) {
+                if old.curves == data.curves && old.selected == data.selected {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
     }
     pub fn profile_path(&self) -> PathBuf {
-        self.dir.join("curves.json")
+        self.active_path
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| self.dir.join("curves.json"))
     }
     pub fn write_diagnostics(&self, sanitized: &str) -> Result<(), String> {
         if sanitized.len() > 8192 {
@@ -259,13 +451,69 @@ pub fn validate_donation(s: &str) -> Option<String> {
         None
     }
 }
+#[derive(Clone, Copy)]
+enum ApprovedLink {
+    PayPal,
+    GitHub,
+}
+impl ApprovedLink {
+    fn url(self) -> &'static str {
+        match self {
+            Self::PayPal => APPROVED_DONATION,
+            Self::GitHub => PROJECT_URL,
+        }
+    }
+}
+#[cfg(any(windows, test))]
+fn shell_result(result: isize) -> Result<(), String> {
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Windows could not open the approved link (ShellExecuteW code {result})."
+        ))
+    }
+}
+#[cfg(windows)]
+fn open_approved(link: ApprovedLink) -> Result<(), String> {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+    let url: Vec<u16> = link.url().encode_utf16().chain(Some(0)).collect();
+    // Only the two static, owner-approved HTTPS constants reach this native API.
+    // No command interpreter, parameters, hidden launch, elevation, or retry.
+    let result = unsafe {
+        ShellExecuteW(
+            0,
+            operation.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    shell_result(result)
+}
+#[cfg(not(windows))]
+fn open_approved(link: ApprovedLink) -> Result<(), String> {
+    open::that(link.url()).map_err(|_| "Could not open approved link".into())
+}
 pub fn open_project() -> Result<(), String> {
-    open::that(PROJECT_URL).map_err(|_| "Could not open GitHub".into())
+    open_approved(ApprovedLink::GitHub)
 }
 pub fn open_donation(url: &str) -> Result<(), String> {
-    let approved = validate_donation(url)
+    validate_donation(url)
         .ok_or("PayPal link is not configured or is not the owner-approved HTTPS link.")?;
-    open::that(approved).map_err(|_| "Could not open PayPal".into())
+    open_approved(ApprovedLink::PayPal)
 }
 #[cfg(test)]
 mod tests {
@@ -340,7 +588,7 @@ mod tests {
             |_| {},
         )
         .unwrap_err();
-        assert_eq!(attempts, 5);
+        assert_eq!(attempts, 1);
         assert_eq!(fs::read(&old).unwrap(), b"original");
         assert!(save_error("Replace profile", &err).contains("OS error 5"));
         attempts = 0;
@@ -355,6 +603,139 @@ mod tests {
         .is_err());
         assert_eq!(attempts, 1);
         let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn denied_replace_needs_explicit_recovery_and_versions_reload_without_touching_original() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-generation-test-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        let f = builtin_formulas().unwrap().remove(0);
+        let mut data = LocalData {
+            curves: vec![f.clone()],
+            selected: Some(f.clone()),
+            palette: Some("Gold".into()),
+            point_effect: Some("Star".into()),
+            speed: Some(0.75),
+        };
+        store.save(&data).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        data.palette = Some("Blue".into());
+        let err = store
+            .save_impl(
+                &data,
+                false,
+                true,
+                |_, _| Err(std::io::Error::from_raw_os_error(5)),
+                |_, _| panic!("Must not silently publish recovery"),
+            )
+            .unwrap_err();
+        assert!(err.can_recover());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        assert!(generations(&dir).is_empty());
+        let err = store
+            .save_impl(
+                &data,
+                true,
+                true,
+                |_, _| panic!("Explicit recovery must not replace original"),
+                |_, _| Err(std::io::Error::from_raw_os_error(5)),
+            )
+            .unwrap_err();
+        assert!(!err.can_recover());
+        assert!(generations(&dir).is_empty());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        store.save_to_new_profile(&data).unwrap();
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        let reopened = Store::new(Some(dir.clone())).unwrap();
+        assert_eq!(reopened.load().unwrap(), data);
+        assert_ne!(reopened.profile_path(), dir.join("curves.json"));
+        // Later settings persist through versioning without attempting the protected path.
+        data.speed = Some(1.4);
+        data.point_effect = Some("Comet".into());
+        reopened
+            .save_impl(
+                &data,
+                false,
+                true,
+                |_, _| panic!("Versioned mode must not replace original"),
+                |a, b| publish_new(a, b),
+            )
+            .unwrap();
+        assert_eq!(reopened.load().unwrap(), data);
+        // Unknown naming scheme and syntactically corrupt or unknown-field generation are ignored.
+        fs::write(dir.join("curves-v2-invalid.json"), b"{}").unwrap();
+        fs::write(
+            dir.join(format!("curves-v1-{:039}-0000000000-000.json", u128::MAX)),
+            b"{\"curves\":[42]}",
+        )
+        .unwrap();
+        fs::write(
+            dir.join(format!("curves-v1-{:039}-0000000000-001.json", u128::MAX)),
+            b"{\"unknown\":true}",
+        )
+        .unwrap();
+        fs::write(dir.join(".curves-torn.tmp"), b"{}").unwrap();
+        assert_eq!(Store::new(Some(dir.clone())).unwrap().load().unwrap(), data);
+        // A corrupt newer candidate must not block new valid save or force original replacement.
+        data.palette = Some("Pink".into());
+        reopened.save(&data).unwrap();
+        assert_eq!(reopened.load().unwrap(), data);
+        for (_, path) in generations(&dir) {
+            fs::remove_file(path).unwrap();
+        }
+        assert_eq!(
+            Store::new(Some(dir.clone()))
+                .unwrap()
+                .load()
+                .unwrap()
+                .palette
+                .as_deref(),
+            Some("Gold")
+        );
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn verified_generation_cleanup_keeps_distinct_formula_history_and_original() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-generation-cleanup-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        let f = builtin_formulas().unwrap().remove(0);
+        let data = LocalData {
+            curves: vec![f.clone()],
+            selected: Some(f),
+            ..Default::default()
+        };
+        store.save(&data).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        store.save_to_new_profile(&LocalData::default()).unwrap(); // distinct older history
+        for n in 0..15 {
+            let mut d = data.clone();
+            d.speed = Some(0.25 + n as f32 * 0.05);
+            store.save(&d).unwrap();
+        }
+        let versions = generations(&dir);
+        assert_eq!(versions.len(), 9);
+        assert_eq!(
+            read_profile(&versions.last().unwrap().1, true).unwrap(),
+            LocalData::default()
+        );
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn native_shell_result_and_static_url_allowlist() {
+        assert!(shell_result(33).is_ok());
+        assert!(shell_result(32).is_err());
+        assert!(shell_result(5).is_err());
+        assert_eq!(ApprovedLink::GitHub.url(), PROJECT_URL);
+        assert_eq!(ApprovedLink::PayPal.url(), APPROVED_DONATION);
     }
     #[test]
     fn donation_is_exact_allowlisted_url() {

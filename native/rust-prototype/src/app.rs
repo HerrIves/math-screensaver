@@ -48,6 +48,41 @@ fn safe_adapter(text: &str) -> String {
         .take(80)
         .collect()
 }
+#[derive(Clone, Copy)]
+struct BottomLayout {
+    track_y: f32,
+    palette_y: f32,
+    menu_bottom: f32,
+    collection_bottom: f32,
+    diagnostics_height: f32,
+}
+fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
+    let h = screen.height();
+    if !enabled {
+        return BottomLayout {
+            track_y: screen.top() + h * 0.81,
+            palette_y: screen.top() + h * 0.89,
+            menu_bottom: screen.bottom(),
+            collection_bottom: screen.bottom(),
+            diagnostics_height: 0.,
+        };
+    }
+    let diagnostics_height = (h * 0.23).clamp(34., 112.).min(h * 0.45);
+    let diagnostics_top = screen.bottom() - 8. - diagnostics_height;
+    let palette_y = (screen.top() + h * 0.89)
+        .min(diagnostics_top - 36.)
+        .max(screen.top());
+    let track_y = (screen.top() + h * 0.81)
+        .min(palette_y - 36.)
+        .max(screen.top());
+    BottomLayout {
+        track_y,
+        palette_y,
+        menu_bottom: (track_y - 8.).max(screen.top() + 48.),
+        collection_bottom: (diagnostics_top - 8.).max(screen.top() + 48.),
+        diagnostics_height,
+    }
+}
 pub struct App {
     builtins: Vec<Entry>,
     local: Vec<Entry>,
@@ -69,6 +104,8 @@ pub struct App {
     export_json: Option<String>,
     diagnostics: Diagnostics,
     save_error: String,
+    pending_profile: Option<LocalData>,
+    recovery_notice: bool,
     store: Store,
     persistence_ok: bool,
     overlay_focus: Option<egui::Id>,
@@ -157,6 +194,8 @@ impl App {
             export_json: None,
             diagnostics: Diagnostics::default(),
             save_error: String::new(),
+            pending_profile: None,
+            recovery_notice: false,
             store,
             persistence_ok,
             overlay_focus: None,
@@ -197,20 +236,103 @@ impl App {
     }
     fn remember_settings(&mut self, label: &str) {
         if self.persistence_ok {
-            self.message = match self.store.save(&self.data()) {
+            let data = self.data();
+            if let Some(pending) = &mut self.pending_profile {
+                if pending.curves != data.curves {
+                    // A previously failed editor save may contain a new formula;
+                    // retain it while the user changes appearance settings.
+                    pending.palette = data.palette;
+                    pending.point_effect = data.point_effect;
+                    pending.speed = data.speed;
+                    if label == "choice" {
+                        pending.selected = data.selected;
+                    }
+                    self.message="Original profile still protected; save to a new profile to keep pending changes.".into();
+                    return;
+                }
+            }
+            self.message = match self.store.save(&data) {
                 Ok(()) => {
                     self.save_error.clear();
+                    self.pending_profile = None;
+                    self.recovery_notice = false;
                     String::new()
                 }
                 Err(e) => {
-                    self.save_error = e.clone();
+                    self.pending_profile = e.can_recover().then_some(data);
+                    self.save_error = e.to_string();
                     format!("Could not remember {label}: {e}")
                 }
             };
         } else {
+            self.pending_profile = None;
             self.save_error = "Profile could not be read; original file kept".into();
             self.message =
                 "Local collection could not be read; original file was not changed.".into();
+        }
+    }
+    fn recover_profile(&mut self) {
+        let Some(data) = self.pending_profile.clone() else {
+            return;
+        };
+        // Build/validate the candidate before writing, without discarding the
+        // live collection or the protected original if any later step fails.
+        let local = match data
+            .curves
+            .iter()
+            .cloned()
+            .map(Entry::new)
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(local) => local,
+            Err(_) => {
+                self.message = "New profile validation failed; original kept.".into();
+                return;
+            }
+        };
+        let selection = data
+            .selected
+            .as_ref()
+            .and_then(|f| {
+                self.builtins
+                    .iter()
+                    .position(|e| &e.formula == f)
+                    .map(Selection::Builtin)
+                    .or_else(|| {
+                        local
+                            .iter()
+                            .position(|e| &e.formula == f)
+                            .map(Selection::Local)
+                    })
+            })
+            .unwrap_or(Selection::Builtin(0));
+        match self.store.save_to_new_profile(&data) {
+            Ok(()) => {
+                self.local = local;
+                self.selected = selection;
+                let entry = self.entry(selection).clone();
+                self.draft = entry.formula.clone();
+                if self.current_formula != entry.formula {
+                    self.update_curve(entry.formula, entry.curve);
+                }
+                self.export_json = None;
+                if let Some(color) = Palette::ALL
+                    .into_iter()
+                    .find(|p| Some(p.label()) == data.palette.as_deref())
+                {
+                    self.palette = color;
+                }
+                self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
+                self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+                self.pending_profile = None;
+                self.save_error.clear();
+                self.recovery_notice = true;
+                self.message = "Saved to new profile; original kept.".into();
+            }
+            Err(e) => {
+                self.save_error = e.to_string();
+                self.message = format!("Could not save new profile: {e}");
+            }
         }
     }
     pub fn set_adapter(&mut self, name: &str) {
@@ -260,7 +382,11 @@ impl App {
             d.adapter,
             d.render_error,
             if self.save_error.is_empty() {
-                "OK"
+                if self.recovery_notice {
+                    "New profile saved by explicit user action; original kept"
+                } else {
+                    "OK"
+                }
             } else {
                 self.save_error.as_str()
             }
@@ -338,8 +464,9 @@ impl App {
         };
         data.selected = Some(f.clone());
         if let Err(e) = self.store.save(&data) {
-            self.save_error = e.clone();
-            self.message = e;
+            self.pending_profile = e.can_recover().then_some(data);
+            self.save_error = e.to_string();
+            self.message = e.to_string();
             return;
         }
         if i == self.local.len() {
@@ -348,6 +475,8 @@ impl App {
             self.local[i] = entry.clone()
         }
         self.save_error.clear();
+        self.pending_profile = None;
+        self.recovery_notice = false;
         self.selected = Selection::Local(i);
         self.update_curve(entry.formula, entry.curve);
         self.message = "Saved on this device.".into();
@@ -430,8 +559,9 @@ impl App {
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
+        let bottom = bottom_layout(screen, self.diagnostics.enabled);
         if self.editor {
-            self.collection_ui(ctx, screen);
+            self.collection_ui(ctx, screen, bottom.collection_bottom);
         } else {
             let formula_area = egui::Area::new(egui::Id::new("formula"))
                 .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
@@ -514,10 +644,15 @@ impl App {
                     }
                 });
             if self.settings && !self.editor {
-                self.settings_ui(ctx, screen, formula_area.response.rect.bottom());
+                self.settings_ui(
+                    ctx,
+                    screen,
+                    formula_area.response.rect.bottom(),
+                    bottom.menu_bottom,
+                );
             }
             egui::Area::new(egui::Id::new("follow"))
-                .fixed_pos(Pos2::new(width * 0.04, height * 0.81))
+                .fixed_pos(Pos2::new(width * 0.04, bottom.track_y))
                 .show(ctx, |ui| {
                     let title = match self.camera.follow {
                         Follow::Orbit => "Track point (G)",
@@ -541,7 +676,7 @@ impl App {
                     }
                 });
             egui::Area::new(egui::Id::new("palette"))
-                .fixed_pos(Pos2::new(width * 0.04, height * 0.89))
+                .fixed_pos(Pos2::new(width * 0.04, bottom.palette_y))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         if swatch(ui, self.palette, "Palette", true) {
@@ -571,37 +706,53 @@ impl App {
             });
         if self.diagnostics.enabled {
             let d = &self.diagnostics;
-            let position = Pos2::new(screen.width() * 0.32, screen.height() * 0.02);
+            let w = (screen.width() - 30.).max(1.).min(320.);
             egui::Area::new(egui::Id::new("diagnostics-overlay"))
-                .fixed_pos(position)
+                .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(8., -8.))
                 .show(ctx, |ui| {
                     egui::Frame::none()
                         .fill(PANEL)
                         .rounding(7.)
                         .inner_margin(7.)
                         .show(ui, |ui| {
-                            ui.small(if d.latest.is_empty() {
-                                "Measuring frame intervals…"
-                            } else {
-                                &d.latest
-                            });
-                            ui.small(format!("GPU: {}", d.adapter));
-                            if !d.render_error.is_empty() {
-                                ui.small(format!("Surface: {}", d.render_error));
-                            }
-                            if !self.save_error.is_empty() {
-                                ui.small(&self.save_error);
-                            }
-                            if !d.disk_error.is_empty() {
-                                ui.small(&d.disk_error);
-                            }
+                            ui.set_width(w);
+                            egui::ScrollArea::vertical()
+                                .id_source("diagnostics-scroll")
+                                .max_height((bottom.diagnostics_height - 14.).max(12.))
+                                .show(ui, |ui| {
+                                    ui.set_max_width(w);
+                                    ui.small(if d.latest.is_empty() {
+                                        "Measuring frame intervals…"
+                                    } else {
+                                        &d.latest
+                                    });
+                                    ui.small(format!("GPU: {}", d.adapter));
+                                    if !d.render_error.is_empty() {
+                                        ui.small(format!("Surface: {}", d.render_error));
+                                    }
+                                    if !self.save_error.is_empty() {
+                                        ui.small(&self.save_error);
+                                    }
+                                    if self.recovery_notice {
+                                        ui.small("New profile saved; original kept.");
+                                    }
+                                    if !d.disk_error.is_empty() {
+                                        ui.small(&d.disk_error);
+                                    }
+                                });
                         });
                 });
         }
     }
-    fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, formula_bottom: f32) {
+    fn settings_ui(
+        &mut self,
+        ctx: &egui::Context,
+        screen: Rect,
+        formula_bottom: f32,
+        menu_bottom: f32,
+    ) {
         let w = 248.0_f32.min((screen.width() - 24.).max(60.));
-        let y = (formula_bottom + 12.).min((screen.bottom() - 300.).max(0.));
+        let y = (formula_bottom + 12.).min((menu_bottom - 280.).max(screen.top()));
         let mut close = false;
         let mut chosen = None;
         let mut speed = self.camera.speed();
@@ -609,6 +760,7 @@ impl App {
         let mut diagnostic_enabled = self.diagnostics.enabled;
         let mut donate = false;
         let mut project = false;
+        let mut recover = false;
         let frame = egui::Frame::none()
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
@@ -629,7 +781,7 @@ impl App {
                     });
                     egui::ScrollArea::vertical()
                         .id_source("settings-scroll")
-                        .max_height((screen.bottom() - y - 48.).max(65.))
+                        .max_height((menu_bottom - y - 48.).max(12.))
                         .show(ui, |ui| {
                             ui.label("Point effect");
                             for effect in PointEffect::ALL {
@@ -719,11 +871,15 @@ impl App {
                             } else {
                                 ui.small(&self.message);
                             }
-                            if !self.save_error.is_empty() {
+                            if !self.save_error.is_empty() || self.recovery_notice {
                                 ui.small(format!(
                                     "Profile: {}",
                                     self.store.profile_path().display()
                                 ));
+                            }
+                            if self.pending_profile.is_some() {
+                                ui.small("Keep the original file and save a validated new profile in the same folder.");
+                                if ui.button("Save settings to new profile").clicked() { recover=true; }
                             }
                             ui.separator();
                             if ui
@@ -753,6 +909,9 @@ impl App {
         if diagnostic_enabled != self.diagnostics.enabled {
             self.toggle_diagnostics(diagnostic_enabled);
         }
+        if recover {
+            self.recover_profile();
+        }
         if donate {
             if let Err(e) = open_donation(APPROVED_DONATION) {
                 self.message = e;
@@ -767,17 +926,18 @@ impl App {
             self.settings = false;
         }
     }
-    fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect) {
+    fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect, collection_bottom: f32) {
         let width = (screen.width() * 0.24)
             .clamp(280., 390.)
             .min((screen.width() - 12.).max(80.));
-        let max_height = (screen.height() - 20.).max(60.);
+        let max_height = (collection_bottom - screen.top() - screen.height() * 0.03 - 24.).max(30.);
         let mut close = false;
         let mut selected = None;
         let mut changed = false;
         let mut save = false;
         let mut prepare = false;
         let mut export = false;
+        let mut recover = false;
         let frame = egui::Frame::none()
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
@@ -787,7 +947,7 @@ impl App {
             frame.show(ui,|ui|{
                 ui.set_width((width-24.).max(60.));ui.set_max_height(max_height);
                 ui.horizontal(|ui|{ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
-                egui::ScrollArea::vertical().id_source("collection-scroll").max_height((max_height-46.).max(30.)).show(ui,|ui|{
+                egui::ScrollArea::vertical().id_source("collection-scroll").max_height((max_height-46.).max(12.)).show(ui,|ui|{
                     let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
                     self.typing|=r.has_focus();
                     let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
@@ -815,6 +975,7 @@ impl App {
                         }
                     });
                     if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
+                    if self.pending_profile.is_some() {ui.small("Keep the original file and save a validated new profile."); if ui.button("Save settings to new profile").clicked(){recover=true;}}
                     if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
                     if let Some(json)=&self.export_json{
@@ -851,6 +1012,9 @@ impl App {
                 Ok(path) => self.message = format!("Exported: {}", path.display()),
                 Err(e) => self.message = e,
             }
+        }
+        if recover {
+            self.recover_profile();
         }
         if close {
             self.close_collection()
@@ -1248,6 +1412,73 @@ mod tests {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
         assert!(label_position(&out, "GitHub").y > label_position(&out, "Donate via PayPal").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn diagnostic_layout_reserves_bottom_band_and_controls_at_small_sizes() {
+        for (w, h) in [(1280., 720.), (640., 360.), (320., 240.)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+            let b = bottom_layout(screen, true);
+            let diag_top = h - 8. - b.diagnostics_height;
+            assert!(b.track_y + 30. <= b.palette_y);
+            assert!(b.palette_y + 30. <= diag_top);
+            assert!(b.menu_bottom < b.track_y);
+            assert!(b.collection_bottom < diag_top);
+        }
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let label = label_position(&out, "Measuring frame intervals…");
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            true,
+        );
+        assert!(label.x < 360. && label.y > b.palette_y + 30. && label.y < 720.);
+        assert!(label_position(&out, "Settings").y < label.y);
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(hidden
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+    }
+    #[test]
+    fn explicit_recovery_button_preserves_original_and_pending_settings() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-recovery-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        a.palette = Palette::Blue;
+        a.point_effect = PointEffect::Star;
+        a.camera.set_speed(0.9);
+        a.pending_profile = Some(a.data());
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        let button = label_position(&out, "Save settings to new profile");
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        click(&mut a, &ctx, &mut t, button);
+        assert!(a.pending_profile.is_none() && a.recovery_notice);
+        let reopened = App::new(Some(path.clone()), true).unwrap();
+        assert_eq!(reopened.palette, Palette::Blue);
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        assert_eq!(reopened.camera.speed(), 0.9);
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
