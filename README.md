@@ -1,2 +1,7 @@
-# math-screensaver
-Interactive 3D mathematical curves, shared formula collection and experimental screensaver hosts for Windows, macOS and Linux.
+# Math Screensaver для Windows
+
+[Требования](requirements.md) · [Векторный эскиз](trefoil.svg)
+
+![Трилистник со свёрнутой палитрой](trefoil.png)
+
+Концепция. Эскиз восстановлен по последнему макету из обсуждения. Проекции рассчитаны по формуле. Для обновления SVG запустите `python sketch.py`. Исполняемой заставки пока нет.
