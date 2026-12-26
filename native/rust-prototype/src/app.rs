@@ -55,6 +55,10 @@ impl App {
             Ok(d) => (d, String::new(), true),
             Err(e) => (LocalData::default(), e, false),
         };
+        let palette = Palette::ALL
+            .into_iter()
+            .find(|color| Some(color.label()) == data.palette.as_deref())
+            .unwrap_or(Palette::Gold);
         let builtins = builtin_formulas()?
             .into_iter()
             .map(Entry::new)
@@ -96,7 +100,7 @@ impl App {
             selected,
             revision: 1,
             camera: Camera::default(),
-            palette: Palette::Gold,
+            palette,
             palette_open: false,
             focus: false,
             editor: configure,
@@ -126,6 +130,7 @@ impl App {
         LocalData {
             curves: self.local.iter().map(|e| e.formula.clone()).collect(),
             selected: Some(self.entry(self.selected).formula.clone()),
+            palette: Some(self.palette.label().into()),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -146,6 +151,19 @@ impl App {
             }
         } else if self.persistence_ok {
             self.message.clear();
+        }
+    }
+    fn choose_palette(&mut self, color: Palette) {
+        self.palette = color;
+        self.palette_open = false;
+        if self.persistence_ok {
+            self.message = match self.store.save(&self.data()) {
+                Ok(()) => String::new(),
+                Err(e) => format!("Could not remember palette: {e}"),
+            };
+        } else {
+            self.message =
+                "Local collection could not be read; original file was not changed.".into();
         }
     }
     fn preview(&mut self) {
@@ -356,8 +374,7 @@ impl App {
                         if self.palette_open {
                             for color in Palette::ALL {
                                 if swatch(ui, color, color.label(), false) {
-                                    self.palette = color;
-                                    self.palette_open = false;
+                                    self.choose_palette(color);
                                 }
                             }
                         }
@@ -764,6 +781,82 @@ mod tests {
             .all(|s| matches!(s.shape, egui::Shape::Noop)));
         a.shortcut(egui::Key::F);
         assert!(a.editor && a.export_json.is_some());
+    }
+    #[test]
+    fn palette_click_survives_restart_and_preserves_selection() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-palette-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), true).unwrap();
+        let tree = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.name == "Christmas tree")
+            .unwrap();
+        a.choose(Selection::Builtin(tree), true);
+        a.draft.name = "My Christmas tree".into();
+        a.save();
+        let chosen = a.current_formula.clone();
+        a.close_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let swatch_pos = |out: &egui::FullOutput, color: Palette| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 10. && c.fill == color.color() => {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("Palette swatch")
+        };
+        click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Gold));
+        assert!(a.palette_open);
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Garland));
+        assert_eq!(a.palette, Palette::Garland);
+        drop(a);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.palette, Palette::Garland);
+        assert_eq!(reopened.current_formula, chosen);
+        assert_eq!(reopened.local.len(), 1);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn old_or_unknown_palette_defaults_to_gold_without_losing_formulas() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-old-palette-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        let formula = builtin_formulas().unwrap().remove(0);
+        for palette in [
+            None,
+            Some(serde_json::json!("unknown")),
+            Some(serde_json::json!(123)),
+        ] {
+            let mut profile =
+                serde_json::json!({"curves": [formula.clone()], "selected": formula.clone()});
+            if let Some(value) = palette {
+                profile["palette"] = value;
+            }
+            std::fs::write(
+                path.join("curves.json"),
+                serde_json::to_vec(&profile).unwrap(),
+            )
+            .unwrap();
+            let reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, Palette::Gold);
+            assert_eq!(reopened.current_formula, formula);
+            assert_eq!(reopened.local.len(), 1);
+            assert!(reopened.persistence_ok);
+        }
+        let _ = std::fs::remove_dir_all(path);
     }
     #[test]
     fn invalid_draft_retains_previous_valid_scene() {

@@ -17,6 +17,17 @@ pub struct LocalData {
     pub curves: Vec<Formula>,
     #[serde(default)]
     pub selected: Option<Formula>,
+    #[serde(
+        default,
+        deserialize_with = "read_palette",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub palette: Option<String>,
+}
+fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_str()
+        .map(str::to_owned))
 }
 pub struct Store {
     dir: PathBuf,
@@ -191,6 +202,7 @@ mod tests {
         let mut local = LocalData {
             curves: vec![f.clone()],
             selected: Some(f.clone()),
+            palette: Some("Garland".into()),
         };
         store.save(&local).unwrap();
         assert_eq!(store.load().unwrap().curves, vec![f.clone()]);
@@ -198,6 +210,7 @@ mod tests {
         store.save(&local).unwrap();
         assert!(store.load().unwrap().curves.is_empty());
         assert_eq!(store.load().unwrap().selected, Some(f.clone()));
+        assert_eq!(store.load().unwrap().palette.as_deref(), Some("Garland"));
         let bytes = serde_json::to_vec_pretty(&f).unwrap();
         let a = export_to(&dir, &f, &bytes).unwrap();
         let b = export_to(&dir, &f, &bytes).unwrap();
