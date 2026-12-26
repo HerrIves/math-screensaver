@@ -1,0 +1,48 @@
+name: Build experimental hosts
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: node validate.cjs
+      - run: python build.py
+      - if: runner.os == 'macOS'
+        run: |
+          native/macos/build.sh
+          mkdir artifacts
+          ditto -c -k --keepParent ../MathSaver.saver artifacts/MathSaver-macOS.zip
+      - if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet publish native/windows/MathSaver.csproj -c Release -r win-x64 --self-contained false -o artifacts
+          Rename-Item artifacts/MathSaver.exe MathSaver.scr
+          Copy-Item "$HOME/.nuget/packages/microsoft.web.webview2/1.0.3405.78/*.txt" artifacts
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 xvfb xdotool imagemagick
+          mkdir artifacts
+          native/linux/package.sh artifacts/math-screensaver.deb
+          dpkg-deb -x artifacts/math-screensaver.deb "$RUNNER_TEMP/pkg"
+          xvfb-run -a bash native/linux/smoke.sh "$RUNNER_TEMP/pkg/usr/bin/math-screensaver"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MathSaver-${{ runner.os }}
+          path: artifacts/
+          if-no-files-found: error
