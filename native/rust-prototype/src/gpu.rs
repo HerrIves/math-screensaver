@@ -128,13 +128,29 @@ impl PathCache {
                 [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
             })
             .collect();
-        for (i,p) in points.iter().enumerate() {
-            let at = first + i as i64;
-            let block = at.div_euclid(BLOCK);
-            let world = Vec3::new(p[0],p[1],p[2]);
-            let mut add = |key| { self.bounds.entry(key).and_modify(|b| b.include(world)).or_insert_with(|| BlockBounds::new(world)); };
-            add(block);
-            if at.rem_euclid(BLOCK)==0 { add(block-1); }
+        // Aggregate contiguous samples before touching the BTreeMap: one
+        // lookup per block, not one lookup per sample during a cold rebuild.
+        let mut i=0;
+        while i<points.len() {
+            let at=first+i as i64;
+            let block=at.div_euclid(BLOCK);
+            let boundary=at.rem_euclid(BLOCK)==0;
+            let n=((block+1)*BLOCK-at) as usize;
+            let end=(i+n).min(points.len());
+            let world=|p:&[f32;4]|Vec3::new(p[0],p[1],p[2]);
+            let first_world=world(&points[i]);
+            if boundary {
+                self.bounds.entry(block-1).and_modify(|b|b.include(first_world))
+                    .or_insert_with(||BlockBounds::new(first_world));
+            }
+            let mut bounds=BlockBounds::new(first_world);
+            for p in &points[i+1..end] { bounds.include(world(p)); }
+            self.bounds.entry(block).and_modify(|b| {
+                b.min=b.min.min(bounds.min);
+                b.max=b.max.max(bounds.max);
+                b.count+=bounds.count;
+            }).or_insert(bounds);
+            i=end;
         }
         if !points.is_empty() {
             let oldest = self.end - cap + 1;
