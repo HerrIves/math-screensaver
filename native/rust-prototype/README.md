@@ -1,34 +1,65 @@
-# MathSaver — native GPU pilot (Rust)
+# MathSaver — Rust / wgpu, native feature parity candidate
 
-This experiment is independent of the existing HTML/WebGL and native hosts. It is an interactive standalone viewer, **not an installable Windows .scr or replacement for any screen lock**.
+Rust-версия 0.2.0 переносит функции существующей Legacy-заставки без WebView2, WebKit и .NET. Исходная HTML-версия и первый Rust-прототип сохранены. Базовые правила интерфейса взяты из интегрированной Legacy-сборки `ded29b8921b853fedbbe6d850f0b225b9655737a` (включая дерево и Garland), правила мониторов из PR #7 `70bfadf29ef149167a84e06cbc88d817ab27a6c8`. Это кандидат на испытания, а не утверждение о готовности выпуска.
 
-## Try on Windows 10/11 x64
+## Windows 10/11 x64: попробовать
 
-Extract the Windows ZIP into a folder, then double-click `math-saver-native.exe` (unsigned test binary). The viewer opens fullscreen; Esc exits, F follows the point at higher zoom, +/- zooms. Do not select it as a system screensaver. For timing and a smaller window, in PowerShell:
+1. Распакуйте весь архив, включая `donation-url.txt`. Двойной щелчок по **math-saver-native.exe** запускает полноэкранную заставку. В архиве также есть **MathSaver.scr** — те же самые байты, предназначенные для системной интеграции.
+2. **Esc** — выход. **F** — только фигура/возврат интерфейса. **G** или значок ◎ — обычная камера → максимальный масштаб с точкой в центре → камера вдоль траектории → обычная камера. Колесо и +/− меняют масштаб, правая кнопка и движение мыши поворачивают фигуру, двойной щелчок возвращает обычную камеру и масштаб. Нажмите проекцию, чтобы поменять её с основной сценой.
+3. Значок коллекции или формула открывает редактор. Поиск, галерея из двух колонок, редактируемые поля, предварительный просмотр, Save locally и Propose to collection. Последняя кнопка показывает JSON; только отдельная кнопка Export JSON создаёт файл в папке Downloads (если она недоступна — в папке exports профиля). Ничего не отправляется автоматически. Donate via PayPal открывает только подтверждённую владельцем ссылку; пустой или отсутствующий `donation-url.txt` отключает кнопку.
+4. Для отдельного окна/настроек: PowerShell `Start-Process .\math-saver-native.exe -ArgumentList '--window'` или `Start-Process .\MathSaver.scr -ArgumentList '/c'`. Для полноценной системной проверки используйте штатный выбор заставки Windows только на тестовом сеансе. Когда системная оболочка предоставляет действующий HWND, `/p <HWND>` создаёт настоящее дочернее окно, а не полноэкранную имитацию. Не подставляйте вымышленный HWND.
 
-    .\math-saver-native.exe --window --seconds 30
-    .\math-saver-native.exe --window --follow --seconds 30
+Тестовый бинарник не подписан. Он не меняет блокировку/пароль, не устанавливает ничего и не заменяет механизм аутентификации. Оставляйте системную блокировку включённой. При блокировке Windows может перехватывать ввод. На нормально обновлённой Windows 10/11 x64 нужны только системные DLL (включая UCRT и d3dcompiler_47) и совместимый графический драйвер DX12/Vulkan/OpenGL; .NET, браузерный движок, Rust и Python пользователю устанавливать не нужно. Если запуск не удался, попробуйте `--window` или `/c`: эти режимы показывают окно ошибки. Ошибка также записывается в `last-error.txt` в профиле MathSaver (Windows: `%LOCALAPPDATA%\HerrIves\MathSaver\data`; Linux обычно `~/.local/share/mathsaver`).
 
-The program prints the graphics adapter and actual presented frame count. GPU support and a working OS graphics driver are still needed. It has no .NET or browser runtime dependency. It uses standard Windows system DLLs, including d3dcompiler_47, OpenGL/Win32 and the Universal CRT. There is no separate runtime install planned on a normally updated Windows 10/11 machine.
+У Rust отдельное локальное хранилище JSON. Выбор и сохранённые формулы общие для его полноэкранного и конфигурационного режимов. Данные прежнего WebView2-профиля намеренно не считываются и не перезаписываются автоматически.
 
-## Build from this directory
+## Linux / macOS
 
-Install stable Rust on the **development** machine, not on the end-user machine. On Windows with the standard MSVC Cargo toolchain, first install the Visual Studio C++ Build Tools and Windows SDK. On Linux/macOS, install the normal build toolchain and, if necessary, Linux graphics/display development libraries.
+Linux: бинарник `math-saver-native --window`, полноэкранный запуск без аргументов, `--configure`, Esc. Нативный X11 host использует `XSCREENSAVER_WINDOW` из XScreenSaver или `/p <XID>`, проверяет и подстраивает размер дочернего окна. Wayland поддерживается обычным winit viewer; системная интеграция Wayland не заявлена. Не заменяйте штатный lock screen. Тестовая сборка Linux сделана на Debian 13 x86-64 с системными glibc/X11/Wayland/графическими драйверами; переносимость на старые дистрибутивы не проверена.
 
-    cargo test --locked
-    cargo build --locked --release
-    cargo run --locked --release -- --window --seconds 10
+macOS: общий renderer/UI предназначен также для winit/Metal fullscreen viewer; на Mac с Xcode Command Line Tools сборка должна быть проверена отдельно. Попытка `cargo check --target aarch64-apple-darwin` на Linux остановилась в Objective-C зависимости `objc_exception` (нужен Apple Objective-C compiler/SDK; Linux cc не понимает `-arch` и `-mmacosx-version-min`). Нативный системный `.saver` **ещё не перенесён**: требуется отдельный ScreenSaverView/Metal bridge, который нельзя проверить на этом Linux-стенде. Сохраните Legacy .saver до разработки и проверки нативного хоста на Mac. Это реальный оставшийся функциональный пробел, не просто отсутствующий тест.
 
-For Linux, winit and wgpu themselves are compiled into the binary but system X11/Wayland, GPU drivers and standard libraries are still required. On macOS, Metal and system window libraries are expected; real OS testing is pending. A platform-specific screen-saver embed/lock lifecycle is explicitly out of scope.
+## Карта переноса и доказательства
 
-The scene uses the existing trefoil formula. Three glowing revolutions taper smoothly, gold glow and the head are generated procedurally on the GPU; only a small uniform block is updated per frame, one draw call; no geometry uploads or browser. Rendering is capped at 30 fps and suspended when occlusion is reported or the surface is zero-size. The pilot has automatic orbit, follow, zoom and Escape. It does not have depth occlusion, the side projections/formula overlay, editor, collection, palette, multi-monitor support or OS screen saver integration. It is not a full replacement for the existing viewer.
+| Функция Legacy | Rust 0.2.0 | Доказательство / ограничения |
+|---|---|---|
+| Золотые тонкие нити, яркая головка, 14 витков, затухание толщины/света, перекрытие по глубине | GPU-генерация ленты, depth buffer, три слоя свечения, полоса затухает по степени 1.5; буфер кривой обновляется только при изменении | WGSL/Naga тест; реальные offscreen снимки orbit, follow, chase через Vulkan/lavapipe. Не пиксельная копия Legacy, шрифты egui и число GPU сегментов отличаются. |
+| Полноэкранная прозрачная формула, три реальные проекции, обмен с центральным видом | Нативные egui-элементы поверх сцены, прозрачный фон, проекции считаются из той же кривой; клик меняет вид | Реальный offscreen orbit/editor, тест фактического egui pointer input, модель переходов проекций. |
+| Палитра Gold/Teal/Blue/Violet/Pink/Garland | Нативные swatches; Garland — зелёная нить, цвет ламп цикл 20 с, пульсация 4 с, на любой кривой | Реальный снимок Christmas tree/Garland; WGSL validation. |
+| Auto orbit, ручной поворот и zoom, reset, центрированное слежение max 8, гладкая chase камера | Те же режимы и правила, равномерная дуговая длина, сглаживание разворота незамкнутой кривой, parallel transport для chase | Unit tests для camera/arc length; реальные offscreen follow/chase; ввод на целевой ОС ещё не проверен. |
+| F скрывает все overlays, G меняет камеру, Esc выход | Нативная сцена без egui shapes в режиме F; хранится состояние и ID предыдущего фокуса, F/G защищены при вводе в поля, повторе и Ctrl/Alt/Win; Esc обрабатывается отдельно | Тест фактического egui ввода и скрытия UI, модель состояния; доставка клавиш Windows/Linux/macOS host и OS screen-reader access ещё не проверены (нет заявления о полной системной accessibility). |
+| Семь общих JSON формул | build.rs включает канонические `collections/*.json`, Trefoil первый, точное Christmas tree из принятых изменений | Все семь прошли parser/compile test; tree offscreen. |
+| Коллекция: значок и формула, поиск, 2 колонки, прокрутка, редактируемые формулы, preview | Нативный редактор, безопасный Pratt parser с whitelisted t, pi, sin, cos, abs, sqrt и арифметикой; никакого eval/кода; невалидный черновик не портит предыдущую сцену | Тесты грамматики/инвалидности и реального egui gear→search→выбор→save→propose, offscreen editor. |
+| Локальное сохранение/выбор после перезапуска, явный JSON export/suggestion | Ограниченный JSON профиль, атомарное сохранение, выбор только существующей формулы, явный экспорт без перезаписи | Round-trip persistence/export unit test; фактический egui save/propose. Никакой автоматической миграции WebView2-профиля или публикации. |
+| Donate via PayPal под Save | Только точный owner-approved HTTPS URL, конфигурация файла, открывается системный браузер при явном клике | Unit test точного allowlist/отклонения и offscreen UI; внешняя ссылка намеренно не открывалась при тестировании. |
+| Windows /s, крупнейший физический монитор, pixel fallback/primary tie | Winit DPI-aware borderless fullscreen на выбранном monitor handle; активный уникальный интерфейс через EnumDisplayDevices/SetupAPI, EDID read-only, checksum + размер, fallback если хоть один размер невалиден | Windows PE x64 скомпилирован, unit tests выбора/EDID. Физические мониторы, системный запуск и actual lock/wake ещё не проверены. |
+| Windows /c, /p | /c открывает нативный редактор; /p проверяет HWND и создаёт настоящий WS_CHILD через raw-window-handle/winit, проверяет размер родителя | Parser/host logic tests, Windows cross-release compile; Windows runtime и shell embedding ещё не проверены. |
+| Linux XScreenSaver, macOS | Linux X11 raw child с XSCREENSAVER_WINDOW, окно fullscreen/configure; macOS общий viewer source | Linux release и offscreen GPU; Xvfb не смог создать Unix/local sockets в executor, поэтому X11 idle/embedding не подтверждены. macOS .saver ещё не реализован; macOS SDK/host acceptance отсутствуют. |
 
-## Evidence (2026-12-26)
+## Build & package
 
-- Rust 1.101.0, Debian 13 x86-64: `cargo test --locked --offline` **1 passed** (WGSL parsing and Naga validation); compile successful. An initial test found a reserved keyword, fixed.
-- `cargo build --locked --offline` successful, native entry point `--help` successful. Xvfb could not establish local sockets in the executor, so no successful on-screen run.
-- Windows x64 release cross-compiled with Rust target `x86_64-pc-windows-gnullvm` and checksum-verified LLVM-MinGW 20261215. File reports PE32+ x86-64 (console), ~6.1 MiB. Imported DLL names checked; no .NET or WebView imports. It is unsigned and has not run on a Windows machine. No CI triggered.
-- SHA-256 Windows binary: `c086a7ee2092b80d44180e5b2cb0891eef8d8844bfed6072041caada6f5e2598`.
-- No GPU FPS, CPU, RAM or power comparison is claimed. Compare both versions at the same resolution, actual GPU, camera mode, 30 fps cap, brightness and equivalent visuals; browser software-render evidence in ../../TESTS.md is not comparable against this binary.
+Разработка требует Rust toolchain, а на Windows с MSVC — Visual Studio C++ Build Tools и Windows SDK; пользователю готового пакета эти инструменты не нужны. Зависимости зафиксированы в Cargo.lock. Проверенный компилятор: Rust 1.101.0; Windows cross-release built from Linux using LLVM-MinGW 20261215 UCRT x86_64 (SHA-256 toolchain archive verified).
 
-Before considering production use, check system screensaver activation/preview/lock and return, multi-monitor exit/wake, hardware GPU performance and visual parity separately on every target OS.
+```text
+cd native/rust-prototype
+cargo test --locked
+cargo build --locked --release
+cargo run --locked --release -- --window --seconds 10
+```
+
+Windows build on Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`. On Linux cross-build used `x86_64-pc-windows-gnullvm` with LLVM-MinGW clang as `CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER` and `CC_x86_64_pc_windows_gnullvm` (Rust target installed). Optional build-time Python packager includes the executable, matching .scr, approved donation config, exact lock file, dependency/font licenses and SHA-256:
+
+```text
+python package.py --target x86_64-pc-windows-gnullvm --binary <release/math-saver-native.exe> --output MathSaver-native-win-x64.zip --revision <commit>
+python package.py --target x86_64-unknown-linux-gnu --binary <release/math-saver-native> --output MathSaver-native-linux-x64.zip --revision <commit>
+```
+
+Use the correct target/binary path. Optional `--evidence-dir <actual-captures>` includes rendered PNGs. For offscreen verification without a display: run the locally built program with `--capture orbit.ppm`, `--configure --capture editor.ppm`, `--curve "Christmas tree" --garland --focus --capture tree.ppm`, `--follow --focus --capture follow.ppm`, and `--chase --focus --capture chase.ppm`. `--profile <directory>` selects an isolated test profile. The capture uses the real wgpu/egui pipeline, not a browser or generated illustration.
+
+## Validation boundary
+
+- `cargo test --locked --offline`: 16 passed, including actual egui pointer/text interactions; `cargo fmt --check` passed.
+- Native Linux build and Windows x64 cross-release build verified in Debian 13; Windows file is a PE32+ GUI binary, checked imports contain OS DLLs only (no .NET/WebView). Linux dynamic libraries are OS/glibc and display/graphics libraries.
+- Five real 1280×720 offscreen captures on Mesa 25.0.7 llvmpipe (Vulkan CPU software adapter), no physical-display/GPU benchmark; Xvfb local socket blocked. Screenshots are evidence of pipeline output and UI layout, not actual Windows runtime.
+- No CI triggered manually, no Legacy code overwritten, no merge. Before production: actual Windows /s /c /p, multi-monitor EDID selection with real devices, idle/locked resume/Esc, Linux XScreenSaver and macOS host, and comparable hardware measurements. Pilot benchmark results do not describe this fuller build.
+

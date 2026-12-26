@@ -1,78 +1,136 @@
 struct Params {
-    scene: vec4<f32>,
-    camera: vec4<f32>,
+    scene: vec4<f32>,       // phase, viewport width, height, zoom
+    camera: vec4<f32>,      // yaw, pitch, follow mode, projection
+    focus: vec4<f32>,       // centered target, open flag
+    tint: vec4<f32>,        // RGB, garland flag
+    right: vec4<f32>,       // chase right, elapsed seconds
+    vertical: vec4<f32>,
+    forward: vec4<f32>,
+    eye: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
+@group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
+const SEGMENTS:u32=4096u;
+const MESH:u32=SEGMENTS*6u;
+const HISTORY:f32=10080.0;
 
-const SEGMENTS: u32 = 1536u;
-const TRAIL: f32 = 18.8495559215;
-const MESH: u32 = SEGMENTS * 6u;
-
-fn curve(t: f32, age: f32) -> vec3<f32> {
-    let drift = age * 0.12;
-    return vec3<f32>(sin(t) + 2.0*sin(2.0*t), cos(t)-2.0*cos(2.0*t), -sin(3.0*t))
-        + vec3<f32>(sin(t*0.49), cos(t*0.49), sin(t*0.31))*drift;
+fn mod_positive(x:f32,y:f32)->f32{return x-floor(x/y)*y;}
+fn ease(x:f32)->f32{return x*x*(2.0-x/8.0)/8.0;}
+fn base_point(q:f32)->vec3<f32>{
+    let u=mod_positive(q,1440.0);
+    var m=mod_positive(u,720.0);
+    if p.focus.w>0.5 {
+        m=min(u,1440.0-u);
+        if m<8.0{m=ease(m);}else if m>712.0{m=720.0-ease(720.0-m);}
+    }
+    let i=min(719u,u32(floor(m)));
+    return mix(curve[i].xyz,curve[i+1u].xyz,m-f32(i));
 }
-fn rotate(v: vec3<f32>) -> vec3<f32> {
-    let a = p.camera.x;
-    let b = p.camera.y;
-    let x = cos(a)*v.x + sin(a)*v.z;
-    let z = -sin(a)*v.x + cos(a)*v.z;
-    return vec3<f32>(x, cos(b)*v.y - sin(b)*z, sin(b)*v.y + cos(b)*z);
+fn track(q:f32)->vec3<f32>{
+    let t=q*3.14159265359/360.0;
+    let a=t*1.41421356237/5.0;
+    let b=t*1.73205080757/7.0;
+    let r=1.0+0.065*cos(a);
+    let v=base_point(q);
+    return vec3<f32>(r*v.x+0.105*sin(b),r*v.y+0.105*cos(b),v.z+0.21*sin(a));
 }
-fn projected(v: vec3<f32>) -> vec2<f32> {
-    let span = min(p.scene.y, p.scene.z);
-    return v.xy * vec2<f32>(span / p.scene.y, span / p.scene.z) * p.camera.z / 3.65;
+fn direction(v:vec3<f32>)->vec3<f32>{
+    if p.camera.z>1.5 {
+        return vec3<f32>(dot(v,p.right.xyz),dot(v,p.vertical.xyz),dot(v,p.forward.xyz));
+    }
+    let view=u32(p.camera.w);
+    var point=v;
+    if view==0u {point=vec3<f32>(v.x,-v.y,-v.z);}
+    if view==2u {point=vec3<f32>(v.x,v.z,-v.y);}
+    if view==3u {point=v.yzx;}
+    let a=p.camera.x;let b=p.camera.y;
+    let x=cos(a)*point.x+sin(a)*point.z;
+    let z=-sin(a)*point.x+cos(a)*point.z;
+    return vec3<f32>(x,cos(b)*point.y-sin(b)*z,sin(b)*point.y+cos(b)*z);
 }
-fn ndc_pixel() -> vec2<f32> { return vec2<f32>(2.0 / p.scene.y, 2.0 / p.scene.z); }
-
+fn camera(v:vec3<f32>)->vec3<f32>{
+    if p.camera.z>1.5{return direction(v-p.eye.xyz);}
+    return direction(v-p.focus.xyz);
+}
+fn scale()->vec2<f32>{
+    let span=min(p.scene.y,p.scene.z);
+    return vec2<f32>(span/p.scene.y,span/p.scene.z)*p.scene.w/3.65;
+}
+fn pixel()->vec2<f32>{return vec2<f32>(2.0/p.scene.y,2.0/p.scene.z);}
+fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
+    if p.camera.z>1.5{
+        return vec4<f32>(v.xy*scale()+offset*v.z,v.z-0.15,v.z);
+    }
+    return vec4<f32>(v.xy*scale()+offset,clamp(0.5-v.z*0.06,0.001,0.999),1.0);
+}
 struct VertexOut {
-    @builtin(position) pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) fade: f32,
-    @location(2) @interpolate(flat) kind: u32,
+    @builtin(position) pos:vec4<f32>,
+    @location(0) uv:vec2<f32>,
+    @location(1) freshness:f32,
+    @location(2) depth:f32,
+    @location(3) spot:f32,
+    @location(4) @interpolate(flat) kind:u32,
 }
 @vertex
-fn vs(@builtin(vertex_index) i: u32) -> VertexOut {
-    var out: VertexOut;
-    let phase = p.scene.x * 2.2;
-    let head = curve(phase, 0.0);
-    let focus = head * p.scene.w;
-    let edge = i % 6u;
-    let endpoint = select(0.0, 1.0, edge == 1u || edge == 2u || edge == 4u);
-    let side = select(-1.0, 1.0, edge == 2u || edge == 4u || edge == 5u);
-    if i >= 2u*MESH {
-        let uv = vec2<f32>(endpoint*2.0-1.0, side);
-        out.pos = vec4<f32>(projected(rotate(head-focus)) + uv*14.0*ndc_pixel(), 0.0, 1.0);
-        out.uv = uv;
-        out.fade = 1.0;
-        out.kind = 2u;
+fn vs(@builtin(vertex_index) i:u32)->VertexOut{
+    let edge=i%6u;
+    let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
+    let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
+    var out:VertexOut;
+    if i>=3u*MESH{
+        let uv=vec2<f32>(endpoint*2.0-1.0,side);
+        let head=camera(track(p.scene.x));
+        out.pos=clip(head,uv*19.0*pixel());
+        out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;
         return out;
     }
-    let kind = i / MESH;
-    let seg = (i % MESH) / 6u;
-    let age = 1.0 - (f32(seg) + endpoint) / f32(SEGMENTS);
-    let t = phase - TRAIL*age;
-    let v = rotate(curve(t, age) - focus);
-    let tangent = rotate(curve(t+0.002, age) - curve(t-0.002, age)).xy;
-    let normal = vec2<f32>(-tangent.y,tangent.x) / max(length(tangent),0.00001);
-    let fade = pow(clamp(1.0-age,0.0,1.0),1.7);
-    let width = select(4.8, 1.1, kind == 1u) * fade;
-    out.pos = vec4<f32>(projected(v)+normal*side*width*ndc_pixel(), 0.0, 1.0);
-    out.uv = vec2<f32>(side,0.0);
-    out.fade = fade * clamp(0.72+0.20*v.z,0.25,1.0);
-    out.kind = kind;
+    let kind=i/MESH;
+    let seg=(i%MESH)/6u;
+    let freshness=(f32(seg)+endpoint)/f32(SEGMENTS);
+    let q=p.scene.x-HISTORY*(1.0-freshness);
+    let v=camera(track(q));
+    let before=camera(track(q-1.0));
+    let after=camera(track(q+1.0));
+    var tangent=(after-before).xy;
+    if p.camera.z>1.5 {
+        tangent=after.xy/max(0.15,after.z)-before.xy/max(0.15,before.z);
+    }
+    let normal=vec2<f32>(-tangent.y,tangent.x)/max(length(tangent),0.00001);
+    var width=17.0;
+    if kind==1u{width=7.0;}
+    if kind==2u{width=1.2;}
+    width*=pow(clamp(freshness,0.0,1.0),1.5);
+    out.pos=clip(v,normal*side*width*pixel());
+    out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
+    out.depth=direction(track(q)).z;out.spot=q;out.kind=kind;
     return out;
 }
+fn lights(q:f32)->vec3<f32>{
+    let u=mod_positive(q,1440.0);
+    let along=select(mod_positive(u,720.0),min(u,1440.0-u),p.focus.w>0.5)/12.0;
+    let i=mod_positive(floor(along),60.0);
+    let d=fract(along)-0.5;
+    let hue=fract(i*0.618+p.right.w/20.0);
+    let k=vec3<f32>(hue*6.0)+vec3<f32>(0.0,4.0,2.0);
+    let bulb=clamp(abs(k-floor(k/vec3<f32>(6.0))*vec3<f32>(6.0)-vec3<f32>(3.0))-vec3<f32>(1.0),vec3<f32>(0.0),vec3<f32>(1.0));
+    let light=0.6+0.4*sin(p.right.w*1.570796327+i*2.4);
+    return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
+}
 @fragment
-fn fs(vertex: VertexOut) -> @location(0) vec4<f32> {
-    let gold = vec3<f32>(1.0,0.48,0.07);
-    var strength: f32;
-    if vertex.kind == 2u {
-        let d = dot(vertex.uv,vertex.uv);
-        strength = 0.5 * exp(-d*6.0)+1.2*exp(-d*70.0);
-        return vec4<f32>(gold*strength+vec3<f32>(0.12)*exp(-d*110.0),1.0);
+fn fs(v:VertexOut)->@location(0) vec4<f32>{
+    if v.kind==3u{
+        let d=dot(v.uv,v.uv);
+        let light=0.25*exp(-5.0*d)+0.72*exp(-64.0*d);
+        return vec4<f32>(p.tint.xyz*light+vec3<f32>(0.18)*exp(-160.0*d),1.0);
     }
-    strength = exp(-vertex.uv.x*vertex.uv.x*3.0)*vertex.fade*select(0.045,0.55,vertex.kind == 1u);
-    return vec4<f32>(gold*strength,1.0);
+    let age=1.0-v.freshness;
+    if age<0.0||age>=1.0{discard;}
+    let fade=pow(v.freshness,1.5);
+    let near_light=clamp(0.65+0.26*v.depth,0.14,1.1);
+    let value=fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0);
+    var strength=0.065*exp(-v.uv.x*v.uv.x*4.0);
+    if v.kind==1u{strength=0.25*exp(-v.uv.x*v.uv.x*4.0);}
+    if v.kind==2u{strength=1.7*exp(-v.uv.x*v.uv.x*2.7);}
+    let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
+    return vec4<f32>(ink*strength*value,1.0);
 }

@@ -1,0 +1,777 @@
+use crate::{
+    camera::{Camera, Follow, View},
+    curve::{builtin_formulas, compile, Curve, Formula},
+    gpu::Palette,
+    storage::{configured_donation, open_donation, LocalData, Store},
+};
+use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use std::path::PathBuf;
+const TEXT: Color32 = Color32::from_rgb(255, 235, 198);
+const PANEL: Color32 = Color32::from_rgb(20, 19, 17);
+const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Selection {
+    Builtin(usize),
+    Local(usize),
+}
+#[derive(Clone)]
+struct Entry {
+    formula: Formula,
+    curve: Curve,
+}
+impl Entry {
+    fn new(formula: Formula) -> Result<Self, String> {
+        let curve = compile(&formula)?;
+        Ok(Self { formula, curve })
+    }
+}
+pub struct App {
+    builtins: Vec<Entry>,
+    local: Vec<Entry>,
+    selected: Selection,
+    draft: Formula,
+    pub current_formula: Formula,
+    pub curve: Curve,
+    pub revision: u64,
+    pub camera: Camera,
+    pub palette: Palette,
+    pub palette_open: bool,
+    pub focus: bool,
+    pub editor: bool,
+    pub typing: bool,
+    search: String,
+    message: String,
+    export_json: Option<String>,
+    donation: Option<String>,
+    store: Store,
+    persistence_ok: bool,
+    overlay_focus: Option<egui::Id>,
+}
+impl App {
+    pub fn new(profile: Option<PathBuf>, configure: bool) -> Result<Self, String> {
+        let store = Store::new(profile)?;
+        let (data, message, persistence_ok) = match store.load() {
+            Ok(d) => (d, String::new(), true),
+            Err(e) => (LocalData::default(), e, false),
+        };
+        let builtins = builtin_formulas()?
+            .into_iter()
+            .map(Entry::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        if builtins.is_empty() {
+            return Err("Built-in collection missing".into());
+        }
+        let local = data
+            .curves
+            .into_iter()
+            .map(Entry::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        let selected = data
+            .selected
+            .as_ref()
+            .and_then(|f| {
+                builtins
+                    .iter()
+                    .position(|e| &e.formula == f)
+                    .map(Selection::Builtin)
+                    .or_else(|| {
+                        local
+                            .iter()
+                            .position(|e| &e.formula == f)
+                            .map(Selection::Local)
+                    })
+            })
+            .unwrap_or(Selection::Builtin(0));
+        let entry = match selected {
+            Selection::Builtin(i) => &builtins[i],
+            Selection::Local(i) => &local[i],
+        };
+        Ok(Self {
+            current_formula: entry.formula.clone(),
+            draft: entry.formula.clone(),
+            curve: entry.curve.clone(),
+            builtins,
+            local,
+            selected,
+            revision: 1,
+            camera: Camera::default(),
+            palette: Palette::Gold,
+            palette_open: false,
+            focus: false,
+            editor: configure,
+            typing: false,
+            search: String::new(),
+            message,
+            export_json: None,
+            donation: configured_donation(),
+            store,
+            persistence_ok,
+            overlay_focus: None,
+        })
+    }
+    fn entry(&self, id: Selection) -> &Entry {
+        match id {
+            Selection::Builtin(i) => &self.builtins[i],
+            Selection::Local(i) => &self.local[i],
+        }
+    }
+    fn update_curve(&mut self, formula: Formula, curve: Curve) {
+        self.curve = curve;
+        self.current_formula = formula;
+        self.revision = self.revision.wrapping_add(1);
+        self.camera.curve_changed();
+    }
+    fn data(&self) -> LocalData {
+        LocalData {
+            curves: self.local.iter().map(|e| e.formula.clone()).collect(),
+            selected: Some(self.entry(self.selected).formula.clone()),
+        }
+    }
+    fn choose(&mut self, id: Selection, persist: bool) {
+        let e = self.entry(id).clone();
+        self.selected = id;
+        self.draft = e.formula.clone();
+        self.update_curve(e.formula, e.curve);
+        self.export_json = None;
+        if persist {
+            if self.persistence_ok {
+                self.message = match self.store.save(&self.data()) {
+                    Ok(()) => String::new(),
+                    Err(e) => format!("Could not remember choice: {e}"),
+                };
+            } else {
+                self.message =
+                    "Local collection could not be read; original file was not changed.".into();
+            }
+        } else if self.persistence_ok {
+            self.message.clear();
+        }
+    }
+    fn preview(&mut self) {
+        self.export_json = None;
+        match compile(&self.draft) {
+            Ok(c) => {
+                self.update_curve(self.draft.clone(), c);
+                self.message.clear()
+            }
+            Err(e) => self.message = e,
+        }
+    }
+    fn save(&mut self) {
+        if !self.persistence_ok {
+            self.message =
+                "Local collection could not be read; original file was not changed.".into();
+            return;
+        }
+        let f = self.draft.clone();
+        let entry = match Entry::new(f.clone()) {
+            Ok(e) => e,
+            Err(e) => {
+                self.message = e;
+                return;
+            }
+        };
+        let mut data = self.data();
+        let i = if let Selection::Local(i) = self.selected {
+            data.curves[i] = f.clone();
+            i
+        } else {
+            data.curves.push(f.clone());
+            data.curves.len() - 1
+        };
+        data.selected = Some(f.clone());
+        if let Err(e) = self.store.save(&data) {
+            self.message = e;
+            return;
+        }
+        if i == self.local.len() {
+            self.local.push(entry.clone())
+        } else {
+            self.local[i] = entry.clone()
+        }
+        self.selected = Selection::Local(i);
+        self.update_curve(entry.formula, entry.curve);
+        self.message = "Saved on this device.".into();
+        self.export_json = None;
+    }
+    pub fn choose_named(&mut self, name: &str) -> Result<(), String> {
+        let id = self
+            .builtins
+            .iter()
+            .position(|e| e.formula.name.eq_ignore_ascii_case(name))
+            .map(Selection::Builtin)
+            .or_else(|| {
+                self.local
+                    .iter()
+                    .position(|e| e.formula.name.eq_ignore_ascii_case(name))
+                    .map(Selection::Local)
+            })
+            .ok_or_else(|| format!("Unknown curve: {name}"))?;
+        self.choose(id, false);
+        Ok(())
+    }
+    fn open_collection(&mut self) {
+        self.editor = true;
+        self.choose(self.selected, false);
+    }
+    fn close_collection(&mut self) {
+        self.editor = false;
+        self.typing = false;
+        self.choose(self.selected, false);
+    }
+    pub fn shortcut(&mut self, key: egui::Key) {
+        if self.typing {
+            return;
+        }
+        match key {
+            egui::Key::F => self.focus = !self.focus,
+            egui::Key::G => self.camera.cycle(),
+            _ => {}
+        }
+    }
+    pub fn native_shortcut(&mut self, ctx: &egui::Context, key: egui::Key) {
+        if self.typing {
+            return;
+        }
+        if key == egui::Key::F {
+            if self.focus {
+                self.shortcut(key);
+                if let Some(id) = self.overlay_focus.take() {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+            } else {
+                self.overlay_focus = ctx.memory(|m| m.focused());
+                self.shortcut(key);
+            }
+        } else {
+            self.shortcut(key)
+        }
+    }
+    pub fn apply_style(ctx: &egui::Context) {
+        let mut visual = egui::Visuals::dark();
+        visual.override_text_color = Some(TEXT);
+        visual.window_fill = PANEL;
+        visual.panel_fill = PANEL;
+        visual.widgets.inactive.bg_fill = Color32::from_rgb(25, 24, 21);
+        visual.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        visual.widgets.hovered.bg_fill = Color32::from_rgb(45, 34, 22);
+        visual.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        visual.widgets.active.bg_fill = Color32::from_rgb(61, 44, 21);
+        visual.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        visual.window_stroke = Stroke::new(1.0_f32, BORDER);
+        ctx.set_visuals(visual);
+    }
+    pub fn ui(&mut self, ctx: &egui::Context) {
+        self.typing = false;
+        if self.focus {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let width = screen.width();
+        let height = screen.height();
+        if self.editor {
+            self.collection_ui(ctx, screen);
+        } else {
+            egui::Area::new(egui::Id::new("formula"))
+                .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
+                .show(ctx, |ui| {
+                    ui.set_max_width((width * 0.20).max(110.));
+                    let f = &self.current_formula;
+                    let label = format!(
+                        "x(t) = {}\ny(t) = {}\nz(t) = {}\n{} ≤ t ≤ {}",
+                        f.x, f.y, f.z, f.from, f.to
+                    );
+                    let text = RichText::new(label)
+                        .size((width * 0.0135).clamp(12., 25.))
+                        .italics()
+                        .color(TEXT);
+                    if ui
+                        .add(egui::Button::new(text).frame(false))
+                        .on_hover_text("Open collection")
+                        .clicked()
+                    {
+                        self.open_collection();
+                    }
+                });
+            egui::Area::new(egui::Id::new("collection-toggle"))
+                .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
+                .show(ctx, |ui| {
+                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open collection")
+                    });
+                    let c = r.center();
+                    let paint = ui.painter();
+                    let stroke = Stroke::new(
+                        1.3_f32,
+                        if response.hovered() || response.has_focus() {
+                            TEXT
+                        } else {
+                            Color32::from_rgb(170, 154, 127)
+                        },
+                    );
+                    paint.circle_stroke(c, 8., stroke);
+                    paint.circle_stroke(c, 3., stroke);
+                    for i in 0..8 {
+                        let a = i as f32 * std::f32::consts::TAU / 8.;
+                        let d = Vec2::new(a.cos(), a.sin());
+                        paint.line_segment([c + d * 8., c + d * 12.], stroke);
+                    }
+                    if response.on_hover_text("Open collection").clicked() {
+                        self.open_collection()
+                    }
+                });
+            egui::Area::new(egui::Id::new("follow"))
+                .fixed_pos(Pos2::new(width * 0.04, height * 0.81))
+                .show(ctx, |ui| {
+                    let title = match self.camera.follow {
+                        Follow::Orbit => "Track point (G)",
+                        Follow::Center => "Chase point (G)",
+                        Follow::Chase => "Return to orbit (G)",
+                    };
+                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                    response
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
+                    let color = if self.camera.follow == Follow::Orbit {
+                        TEXT
+                    } else {
+                        self.palette.color()
+                    };
+                    ui.painter()
+                        .circle_stroke(r.center(), 9., Stroke::new(1.3_f32, color));
+                    ui.painter()
+                        .circle_stroke(r.center(), 3., Stroke::new(1.3_f32, color));
+                    if response.on_hover_text(title).clicked() {
+                        self.camera.cycle()
+                    }
+                });
+            egui::Area::new(egui::Id::new("palette"))
+                .fixed_pos(Pos2::new(width * 0.04, height * 0.89))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if swatch(ui, self.palette, "Palette", true) {
+                            self.palette_open = !self.palette_open
+                        }
+                        if self.palette_open {
+                            for color in Palette::ALL {
+                                if swatch(ui, color, color.label(), false) {
+                                    self.palette = color;
+                                    self.palette_open = false;
+                                }
+                            }
+                        }
+                    });
+                });
+        }
+        egui::Area::new(egui::Id::new("projections"))
+            .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
+            .show(ctx, |ui| {
+                let w = (width * 0.15).max(42.);
+                let h = (height * 0.27).max(30.);
+                for side in View::SIDES {
+                    let view = self.camera.side_view(side);
+                    if projection(ui, &self.curve, view, w, h, self.palette.color(), true) {
+                        self.camera.choose_projection(side);
+                    }
+                }
+            });
+    }
+    fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect) {
+        let width = (screen.width() * 0.24)
+            .clamp(280., 390.)
+            .min((screen.width() - 12.).max(80.));
+        let max_height = (screen.height() - 20.).max(60.);
+        let mut close = false;
+        let mut selected = None;
+        let mut changed = false;
+        let mut save = false;
+        let mut prepare = false;
+        let mut export = false;
+        let mut donate = false;
+        let frame = egui::Frame::none()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .rounding(14.)
+            .inner_margin(12.);
+        egui::Area::new(egui::Id::new("collection-panel")).fixed_pos(Pos2::new(screen.width()*0.02,screen.height()*0.03)).show(ctx,|ui|{
+            frame.show(ui,|ui|{
+                ui.set_width((width-24.).max(60.));ui.set_max_height(max_height);
+                ui.horizontal(|ui|{ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
+                egui::ScrollArea::vertical().id_source("collection-scroll").max_height((max_height-46.).max(30.)).show(ui,|ui|{
+                    let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
+                    self.typing|=r.has_focus();
+                    let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
+                    let entries=self.builtins.iter().enumerate().map(|(i,e)|(Selection::Builtin(i),e))
+                        .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)));
+                    let mut visible=0;
+                    egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
+                        egui::Grid::new("gallery-grid").num_columns(2).spacing(Vec2::splat(6.)).show(ui,|ui|{
+                            for (id,e) in entries.filter(|(_,e)|e.formula.name.to_lowercase().contains(&q)){
+                                if card(ui,e,card_w,id==self.selected){selected=Some(id)}
+                                visible+=1;if visible%2==0{ui.end_row();}
+                            }
+                        });
+                        if visible==0{ui.label("No matches");}
+                    });
+                    ui.separator();ui.label(RichText::new("My formula").size(17.));
+                    let fields:[(&str,&mut String,usize);6]=[
+                        ("Name",&mut self.draft.name,42),("x(t)",&mut self.draft.x,120),("y(t)",&mut self.draft.y,120),
+                        ("z(t)",&mut self.draft.z,120),("From",&mut self.draft.from,120),("To",&mut self.draft.to,120)];
+                    egui::Grid::new("formula-fields").num_columns(2).show(ui,|ui|{
+                        for(label,field,limit) in fields{
+                            ui.label(label);
+                            let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-88.).max(28.)));
+                            changed|=r.changed();self.typing|=r.has_focus();ui.end_row();
+                        }
+                    });
+                    if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
+                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgb(255,194,88))).clicked(){save=true}
+                    if ui.add_enabled(self.donation.is_some(),egui::Button::new("Donate via PayPal").min_size(Vec2::new(ui.available_width(),28.))).on_disabled_hover_text("Owner-approved link is not configured.").clicked(){donate=true}
+                    if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
+                    if let Some(json)=&self.export_json{
+                        ui.separator();ui.label("Review the JSON before exporting:");
+                        ui.label(RichText::new(json).monospace().small());
+                        if ui.button("Export JSON").clicked(){export=true}
+                        ui.small("Add the exported file under collections/ in a pull request. Nothing is sent automatically.");
+                    }
+                });
+            });
+        });
+        if let Some(id) = selected {
+            self.choose(id, true)
+        }
+        if changed {
+            self.preview()
+        }
+        if save {
+            self.save()
+        }
+        if prepare {
+            match compile(&self.draft)
+                .and_then(|_| serde_json::to_string_pretty(&self.draft).map_err(|e| e.to_string()))
+            {
+                Ok(s) => {
+                    self.export_json = Some(s);
+                    self.message.clear()
+                }
+                Err(e) => self.message = e,
+            }
+        }
+        if export {
+            match self.store.export(&self.draft) {
+                Ok(path) => self.message = format!("Exported: {}", path.display()),
+                Err(e) => self.message = e,
+            }
+        }
+        if donate {
+            if let Some(url) = &self.donation {
+                if let Err(e) = open_donation(url) {
+                    self.message = format!("Could not open PayPal: {e}")
+                }
+            }
+        }
+        if close {
+            self.close_collection()
+        }
+    }
+}
+fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::splat(26.), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, label));
+    let c = r.center();
+    ui.painter().circle_filled(c, 10., palette.color());
+    if palette == Palette::Garland {
+        for (i, color) in [
+            Color32::RED,
+            Color32::YELLOW,
+            Color32::GREEN,
+            Color32::BLUE,
+            Color32::from_rgb(190, 132, 255),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let a = i as f32 * std::f32::consts::TAU / 5.;
+            ui.painter()
+                .circle_filled(c + Vec2::new(a.cos(), a.sin()) * 5., 3.4, *color);
+        }
+    }
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter()
+            .circle_stroke(c, 12., Stroke::new(1.0_f32, Color32::WHITE));
+    }
+    response.on_hover_text(label).clicked()
+}
+fn draw_curve(
+    painter: &egui::Painter,
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    axes: bool,
+    step: usize,
+) {
+    let c = r.center();
+    let scale = r.width().min(r.height()) / 7.6;
+    if axes && view != View::Iso {
+        let stroke = Stroke::new(0.6_f32, Color32::from_gray(68));
+        painter.line_segment(
+            [c - Vec2::X * scale * 3.5, c + Vec2::X * scale * 3.5],
+            stroke,
+        );
+        painter.line_segment(
+            [c - Vec2::Y * scale * 3.5, c + Vec2::Y * scale * 3.5],
+            stroke,
+        );
+    }
+    let pts = curve
+        .points
+        .iter()
+        .step_by(step)
+        .map(|p| {
+            let v = view.project(*p);
+            c + Vec2::new(v.x, -v.y) * scale
+        })
+        .collect();
+    painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, color)));
+}
+fn projection(
+    ui: &mut egui::Ui,
+    curve: &Curve,
+    view: View,
+    w: f32,
+    h: f32,
+    color: Color32,
+    axes: bool,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    let p = ui.painter();
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, format!("Show {}", view.label()))
+    });
+    let font = (w * 0.11).clamp(11., 23.);
+    p.text(
+        rect.center_top(),
+        egui::Align2::CENTER_TOP,
+        view.label(),
+        egui::FontId::proportional(font),
+        TEXT,
+    );
+    let r = Rect::from_min_max(rect.min + Vec2::new(0., font * 1.5), rect.max);
+    if r.height() > 0. {
+        draw_curve(p, r, curve, view, color, axes, 2);
+    }
+    if response.hovered() || response.has_focus() {
+        p.rect_stroke(rect, 4., Stroke::new(0.8_f32, TEXT));
+    }
+    response
+        .on_hover_text(format!("Show {}", view.label()))
+        .clicked()
+}
+fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::new(w, 92.), Sense::click());
+    if !ui.is_rect_visible(r) {
+        return false;
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, entry.formula.name.clone())
+    });
+    let paint = ui.painter().with_clip_rect(r);
+    paint.rect_filled(r, 6., Color32::from_rgb(15, 16, 16));
+    paint.rect_stroke(
+        r,
+        6.,
+        Stroke::new(
+            1.0_f32,
+            if selected || response.hovered() || response.has_focus() {
+                Color32::from_rgb(237, 179, 83)
+            } else {
+                BORDER
+            },
+        ),
+    );
+    let plot = Rect::from_min_max(r.min + Vec2::new(4., 4.), r.max - Vec2::new(4., 23.));
+    draw_curve(
+        &paint,
+        plot,
+        &entry.curve,
+        View::Iso,
+        Color32::from_rgb(255, 198, 108),
+        false,
+        4,
+    );
+    paint.text(
+        r.center_bottom() - Vec2::new(0., 5.),
+        egui::Align2::CENTER_BOTTOM,
+        &entry.formula.name,
+        egui::FontId::proportional(11.),
+        TEXT,
+    );
+    response.on_hover_text(&entry.formula.name).clicked()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app() -> App {
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-app-test-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        App::new(Some(path), false).unwrap()
+    }
+    #[test]
+    fn focus_keeps_editor_draft_camera_and_palette() {
+        let mut a = app();
+        a.open_collection();
+        a.draft.name = "Draft".into();
+        a.palette = Palette::Garland;
+        a.camera.cycle();
+        a.shortcut(egui::Key::F);
+        assert!(a.focus && a.editor);
+        a.shortcut(egui::Key::F);
+        assert!(!a.focus && a.editor);
+        assert_eq!(a.draft.name, "Draft");
+        assert_eq!(a.camera.follow, Follow::Center);
+        assert_eq!(a.palette, Palette::Garland);
+        a.typing = true;
+        a.shortcut(egui::Key::F);
+        a.shortcut(egui::Key::G);
+        assert!(!a.focus);
+        assert_eq!(a.camera.follow, Follow::Center);
+    }
+    fn frame(
+        a: &mut App,
+        ctx: &egui::Context,
+        t: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        *t += 0.2;
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.))),
+                time: Some(*t),
+                events,
+                ..Default::default()
+            },
+            |ctx| a.ui(ctx),
+        )
+    }
+    fn click(a: &mut App, ctx: &egui::Context, t: &mut f64, pos: Pos2) -> egui::FullOutput {
+        frame(
+            a,
+            ctx,
+            t,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        frame(
+            a,
+            ctx,
+            t,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        )
+    }
+    fn label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|s| {
+                if let egui::Shape::Text(text) = &s.shape {
+                    if text.galley.text() == label {
+                        Some(text.pos + text.galley.size() * 0.5)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("Missing UI label {label}"))
+    }
+    #[test]
+    fn actual_egui_pointer_and_text_workflow() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let xy = label_position(&out, "XY");
+        click(&mut a, &ctx, &mut time, xy + Vec2::new(0., 60.));
+        assert_eq!(a.camera.view, View::Xy);
+        let gear = Pos2::new(66., 29.);
+        click(&mut a, &ctx, &mut time, gear);
+        assert!(a.editor);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let search = label_position(&out, "Search curves");
+        click(&mut a, &ctx, &mut time, search);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::Text("Wave".into())],
+        );
+        assert_eq!(a.search, "Wave");
+        assert!(a.typing);
+        a.shortcut(egui::Key::F);
+        assert!(!a.focus);
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let wave = label_position(&out, "Wave");
+        click(&mut a, &ctx, &mut time, wave - Vec2::new(0., 25.));
+        assert_eq!(a.current_formula.name, "Wave");
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(!a.typing);
+        a.draft.name = "Test native save".into();
+        a.preview();
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let save = label_position(&out, "Save locally");
+        click(&mut a, &ctx, &mut time, save);
+        assert!(a.local.iter().any(|e| e.formula.name == "Test native save"));
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let propose = label_position(&out, "Propose to collection");
+        click(&mut a, &ctx, &mut time, propose);
+        assert!(a
+            .export_json
+            .as_ref()
+            .is_some_and(|s| s.contains("Test native save")));
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(hidden
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        a.shortcut(egui::Key::F);
+        assert!(a.editor && a.export_json.is_some());
+    }
+    #[test]
+    fn invalid_draft_retains_previous_valid_scene() {
+        let mut a = app();
+        let rev = a.revision;
+        a.draft.x = "invalid()".into();
+        a.preview();
+        assert_eq!(a.revision, rev);
+        assert!(!a.message.is_empty());
+    }
+}
