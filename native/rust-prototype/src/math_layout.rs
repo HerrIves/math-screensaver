@@ -15,16 +15,26 @@ struct MathBox {
     marks: Vec<Mark>,
 }
 impl MathBox {
-    fn height(&self) -> f32 { self.above + self.below }
+    fn height(&self) -> f32 {
+        self.above + self.below
+    }
     fn new(width: f32, above: f32, below: f32) -> Self {
-        Self { width, above, below, marks: Vec::new() }
+        Self {
+            width,
+            above,
+            below,
+            marks: Vec::new(),
+        }
     }
     fn place(&mut self, mut other: Self, x: f32, y: f32) {
         let d = Vec2::new(x, y);
         for mark in &mut other.marks {
             match mark {
                 Mark::Glyph(p, _) => *p += d,
-                Mark::Line(a, b, _) => { *a += d; *b += d; }
+                Mark::Line(a, b, _) => {
+                    *a += d;
+                    *b += d;
+                }
             }
         }
         self.marks.append(&mut other.marks);
@@ -32,8 +42,12 @@ impl MathBox {
     fn paint(self, painter: &Painter, baseline: Pos2, color: Color32) {
         for mark in self.marks {
             match mark {
-                Mark::Glyph(p, galley) => { painter.galley(baseline + p, galley, color); },
-                Mark::Line(a,b,w) => { painter.line_segment([baseline+a,baseline+b],Stroke::new(w,color)); },
+                Mark::Glyph(p, galley) => {
+                    painter.galley(baseline + p, galley, color);
+                }
+                Mark::Line(a, b, w) => {
+                    painter.line_segment([baseline + a, baseline + b], Stroke::new(w, color));
+                }
             };
         }
     }
@@ -44,166 +58,315 @@ struct Layout<'a> {
 }
 impl Layout<'_> {
     fn text(&self, value: impl Into<String>, size: f32) -> MathBox {
-        let galley = self.painter.layout_no_wrap(value.into(), FontId::proportional(size), self.color);
+        let galley =
+            self.painter
+                .layout_no_wrap(value.into(), FontId::proportional(size), self.color);
         let dim = galley.size();
         let above = dim.y * 0.79;
-        let mut b = MathBox::new(dim.x, above, dim.y-above);
-        b.marks.push(Mark::Glyph(Vec2::new(0.,-above),galley));
+        let mut b = MathBox::new(dim.x, above, dim.y - above);
+        b.marks.push(Mark::Glyph(Vec2::new(0., -above), galley));
         b
     }
     fn horizontal(&self, parts: Vec<MathBox>, gap: f32) -> MathBox {
-        let above = parts.iter().map(|b|b.above).fold(0.,f32::max);
-        let below = parts.iter().map(|b|b.below).fold(0.,f32::max);
-        let width = parts.iter().map(|b|b.width).sum::<f32>() + gap * parts.len().saturating_sub(1) as f32;
-        let mut out = MathBox::new(width,above,below);
-        let mut x=0.;
-        for b in parts { let w=b.width; out.place(b,x,0.); x+=w+gap; }
+        let above = parts.iter().map(|b| b.above).fold(0., f32::max);
+        let below = parts.iter().map(|b| b.below).fold(0., f32::max);
+        let width =
+            parts.iter().map(|b| b.width).sum::<f32>() + gap * parts.len().saturating_sub(1) as f32;
+        let mut out = MathBox::new(width, above, below);
+        let mut x = 0.;
+        for b in parts {
+            let w = b.width;
+            out.place(b, x, 0.);
+            x += w + gap;
+        }
         out
     }
     fn surround(&self, child: MathBox, left: &str, right: &str, size: f32) -> MathBox {
         // Scale the delimiter to the body; balance it around the mathematical axis.
-        let delimiter_size = size.max(child.height()*0.72);
-        let axis = -size*0.25;
-        let l=self.text(left,delimiter_size); let r=self.text(right,delimiter_size);
-        let ly=axis+(l.above-l.below)*0.5;
-        let ry=axis+(r.above-r.below)*0.5;
-        let mut out=MathBox::new(l.width+child.width+r.width,
-            child.above.max(l.above-ly).max(r.above-ry),
-            child.below.max(l.below+ly).max(r.below+ry));
-        let lx=l.width; let cx=child.width;
-        out.place(l,0.,ly); out.place(child,lx,0.); out.place(r,lx+cx,ry);
+        let delimiter_size = size.max(child.height() * 0.72);
+        let axis = -size * 0.25;
+        let l = self.text(left, delimiter_size);
+        let r = self.text(right, delimiter_size);
+        let ly = axis + (l.above - l.below) * 0.5;
+        let ry = axis + (r.above - r.below) * 0.5;
+        let mut out = MathBox::new(
+            l.width + child.width + r.width,
+            child.above.max(l.above - ly).max(r.above - ry),
+            child.below.max(l.below + ly).max(r.below + ry),
+        );
+        let lx = l.width;
+        let cx = child.width;
+        out.place(l, 0., ly);
+        out.place(child, lx, 0.);
+        out.place(r, lx + cx, ry);
         out
     }
     fn frac(&self, a: MathBox, b: MathBox, size: f32) -> MathBox {
-        let pad=size*0.16; let axis=-size*0.24; let gap=size*0.1;
-        let w=a.width.max(b.width)+2.*pad;
-        let na=axis-gap-a.below; let db=axis+gap+b.above;
-        let mut out=MathBox::new(w,a.above-na,b.below+db);
-        let ax=(w-a.width)*0.5; let bx=(w-b.width)*0.5;
-        out.place(a,ax,na); out.place(b,bx,db);
-        out.marks.push(Mark::Line(Vec2::new(0.,axis),Vec2::new(w,axis),(size*0.065).max(0.5)));
+        let pad = size * 0.16;
+        let axis = -size * 0.24;
+        let gap = size * 0.1;
+        let w = a.width.max(b.width) + 2. * pad;
+        let na = axis - gap - a.below;
+        let db = axis + gap + b.above;
+        let mut out = MathBox::new(w, a.above - na, b.below + db);
+        let ax = (w - a.width) * 0.5;
+        let bx = (w - b.width) * 0.5;
+        out.place(a, ax, na);
+        out.place(b, bx, db);
+        out.marks.push(Mark::Line(
+            Vec2::new(0., axis),
+            Vec2::new(w, axis),
+            (size * 0.065).max(0.5),
+        ));
         out
     }
-    fn power(&self, base: MathBox, exp: MathBox, size: f32)->MathBox {
-        let ex_y=-base.above*0.8-exp.below;
-        let x=base.width+size*0.05;
-        let mut out=MathBox::new(x+exp.width,base.above.max(exp.above-ex_y),base.below.max(ex_y+exp.below));
-        out.place(base,0.,0.); out.place(exp,x,ex_y); out
+    fn power(&self, base: MathBox, exp: MathBox, size: f32) -> MathBox {
+        let ex_y = -base.above * 0.8 - exp.below;
+        let x = base.width + size * 0.05;
+        let mut out = MathBox::new(
+            x + exp.width,
+            base.above.max(exp.above - ex_y),
+            base.below.max(ex_y + exp.below),
+        );
+        out.place(base, 0., 0.);
+        out.place(exp, x, ex_y);
+        out
     }
-    fn radical(&self,arg: MathBox,size:f32)->MathBox {
-        let sign=self.text("√",size.max(arg.height()*0.74));
-        let x=sign.width; let roof=-arg.above-size*0.06;
-        let mut out=MathBox::new(x+arg.width,sign.above.max(-roof),sign.below.max(arg.below));
-        out.marks.push(Mark::Line(Vec2::new(x*0.8,roof),Vec2::new(out.width,roof),(size*0.065).max(0.5)));
-        out.place(sign,0.,0.);out.place(arg,x,0.);out
+    fn radical(&self, arg: MathBox, size: f32) -> MathBox {
+        let sign = self.text("√", size.max(arg.height() * 0.74));
+        let x = sign.width;
+        let roof = -arg.above - size * 0.06;
+        let mut out = MathBox::new(
+            x + arg.width,
+            sign.above.max(-roof),
+            sign.below.max(arg.below),
+        );
+        out.marks.push(Mark::Line(
+            Vec2::new(x * 0.8, roof),
+            Vec2::new(out.width, roof),
+            (size * 0.065).max(0.5),
+        ));
+        out.place(sign, 0., 0.);
+        out.place(arg, x, 0.);
+        out
     }
-    fn expr(&self,e:&Expr,size:f32,minimum:u8)->MathBox {
-        let (b,prec) = match e {
-            Expr::Number(n)=>(self.text(n.to_string(),size),4),
-            Expr::Pi=>(self.text("π",size),4),
-            Expr::T=>(self.text("t",size),4),
-            Expr::Neg(a)=>(self.horizontal(vec![self.text("−",size),self.expr(a,size,3)],0.),3),
-            Expr::Function(f,a)=>{
-                let arg=self.expr(a,size,0);
-                let b=match f.as_str() {
-                    "abs"=>self.surround(arg,"|","|",size),
-                    "sqrt"=>self.radical(arg,size),
-                    _=>self.horizontal(vec![self.text(f,size),self.surround(arg,"(",")",size)],size*0.06),
+    fn expr(&self, e: &Expr, size: f32, minimum: u8) -> MathBox {
+        let (b, prec) = match e {
+            Expr::Number(n) => (self.text(n.to_string(), size), 4),
+            Expr::Pi => (self.text("π", size), 4),
+            Expr::T => (self.text("t", size), 4),
+            Expr::Neg(a) => (
+                self.horizontal(vec![self.text("−", size), self.expr(a, size, 3)], 0.),
+                3,
+            ),
+            Expr::Function(f, a) => {
+                let arg = self.expr(a, size, 0);
+                let b = match f.as_str() {
+                    "abs" => self.surround(arg, "|", "|", size),
+                    "sqrt" => self.radical(arg, size),
+                    _ => self.horizontal(
+                        vec![self.text(f, size), self.surround(arg, "(", ")", size)],
+                        size * 0.06,
+                    ),
                 };
-                (b,4)
-            },
-            Expr::Binary('/',a,b)=>(self.frac(self.expr(a,size*0.87,0),self.expr(b,size*0.87,0),size),4),
-            Expr::Binary('^',a,b)=>(self.power(self.expr(a,size,4),self.expr(b,size*0.68,0),size),3),
-            Expr::Binary(op,a,b)=>{
-                let (p,label)=match op {'+'=> (1,"+"),'-'=>(1,"−"),'*'=>(2,"·"),_ => (1,"?")};
-                (self.horizontal(vec![self.expr(a,size,p),self.text(label,size),self.expr(b,size,p+1)],size*0.11),p)
+                (b, 4)
+            }
+            Expr::Binary('/', a, b) => (
+                self.frac(
+                    self.expr(a, size * 0.87, 0),
+                    self.expr(b, size * 0.87, 0),
+                    size,
+                ),
+                4,
+            ),
+            Expr::Binary('^', a, b) => (
+                self.power(self.expr(a, size, 4), self.expr(b, size * 0.68, 0), size),
+                3,
+            ),
+            Expr::Binary(op, a, b) => {
+                let (p, label) = match op {
+                    '+' => (1, "+"),
+                    '-' => (1, "−"),
+                    '*' => (2, "·"),
+                    _ => (1, "?"),
+                };
+                (
+                    self.horizontal(
+                        vec![
+                            self.expr(a, size, p),
+                            self.text(label, size),
+                            self.expr(b, size, p + 1),
+                        ],
+                        size * 0.11,
+                    ),
+                    p,
+                )
             }
         };
-        if prec<minimum {self.surround(b,"(",")",size)} else {b}
+        if prec < minimum {
+            self.surround(b, "(", ")", size)
+        } else {
+            b
+        }
     }
 
-    fn coordinate(&self, label:&str, source:&str, size:f32, limit:f32)->Vec<MathBox>{
-        let Ok(expr)=expression(source,true) else {return vec![self.text(format!("{label} = {source}"),size)]};
-        let prefix=|| self.text(format!("{label} ="),size);
-        let whole=self.horizontal(vec![prefix(),self.expr(&expr,size,0)],size*0.25);
-        if whole.width<=limit {return vec![whole]}
-        // Split only top-level left-associated plus/minus terms to preserve exact grouping.
-        fn terms<'a>(e:&'a Expr, out:&mut Vec<(Option<char>, &'a Expr)>){
-            if let Expr::Binary(op @ ('+'|'-'),a,b)=e {terms(a,out);out.push((Some(*op),b))}
-            else{out.push((None,e))}
+    fn coordinate(&self, label: &str, source: &str, size: f32, limit: f32) -> Vec<MathBox> {
+        let Ok(expr) = expression(source, true) else {
+            return vec![self.text(format!("{label} = {source}"), size)];
+        };
+        let prefix = || self.text(format!("{label} ="), size);
+        let whole = self.horizontal(vec![prefix(), self.expr(&expr, size, 0)], size * 0.25);
+        if whole.width <= limit {
+            return vec![whole];
         }
-        let mut nodes=Vec::new();terms(&expr,&mut nodes);
-        let mut lines=Vec::new();let mut current=vec![prefix()];let mut used=current[0].width;
-        let gap=size*0.25;
-        for (sign, node) in nodes {
-            let term=self.expr(node,size,if sign.is_some(){2}else{0});
-            let term=if let Some(sign)=sign{self.horizontal(vec![self.text(if sign=='-'{"−"}else{"+"},size),term],size*0.11)}else{term};
-            if used+gap+term.width>limit && current.len()>1{
-                lines.push(self.horizontal(current,gap));current=Vec::new();used=0.;
+        // Split only top-level left-associated plus/minus terms to preserve exact grouping.
+        fn terms<'a>(e: &'a Expr, out: &mut Vec<(Option<char>, &'a Expr)>) {
+            if let Expr::Binary(op @ ('+' | '-'), a, b) = e {
+                terms(a, out);
+                out.push((Some(*op), b))
+            } else {
+                out.push((None, e))
             }
-            used+=if current.is_empty(){term.width}else{gap+term.width};
+        }
+        let mut nodes = Vec::new();
+        terms(&expr, &mut nodes);
+        let mut lines = Vec::new();
+        let mut current = vec![prefix()];
+        let mut used = current[0].width;
+        let gap = size * 0.25;
+        for (sign, node) in nodes {
+            let term = self.expr(node, size, if sign.is_some() { 2 } else { 0 });
+            let term = if let Some(sign) = sign {
+                self.horizontal(
+                    vec![self.text(if sign == '-' { "−" } else { "+" }, size), term],
+                    size * 0.11,
+                )
+            } else {
+                term
+            };
+            if used + gap + term.width > limit && current.len() > 1 {
+                lines.push(self.horizontal(current, gap));
+                current = Vec::new();
+                used = 0.;
+            }
+            used += if current.is_empty() {
+                term.width
+            } else {
+                gap + term.width
+            };
             current.push(term);
         }
-        if !current.is_empty(){lines.push(self.horizontal(current,gap))}
+        if !current.is_empty() {
+            lines.push(self.horizontal(current, gap))
+        }
         lines
     }
-    fn rows(&self,f:&Formula,size:f32,max_width:f32)->Vec<MathBox>{
-        let mut out=Vec::new();
-        for (name,expr) in [("x(t)",&f.x),("y(t)",&f.y),("z(t)",&f.z)] {
-            out.extend(self.coordinate(name,expr,size,max_width));
+    fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
+        let mut out = Vec::new();
+        for (name, expr) in [("x(t)", &f.x), ("y(t)", &f.y), ("z(t)", &f.z)] {
+            out.extend(self.coordinate(name, expr, size, max_width));
         }
-        let range=match (expression(&f.from,false),expression(&f.to,false)){
-            (Ok(a),Ok(b))=>self.horizontal(vec![self.expr(&a,size,0),self.text("≤ t ≤",size),self.expr(&b,size,0)],size*0.22),
-            _=>self.text(format!("{} ≤ t ≤ {}",f.from,f.to),size),
+        let range = match (expression(&f.from, false), expression(&f.to, false)) {
+            (Ok(a), Ok(b)) => self.horizontal(
+                vec![
+                    self.expr(&a, size, 0),
+                    self.text("≤ t ≤", size),
+                    self.expr(&b, size, 0),
+                ],
+                size * 0.22,
+            ),
+            _ => self.text(format!("{} ≤ t ≤ {}", f.from, f.to), size),
         };
-        out.push(range);out
+        out.push(range);
+        out
     }
 }
-fn dimensions(rows:&[MathBox], gap:f32)->Vec2{
-    Vec2::new(rows.iter().map(|b|b.width).fold(0.,f32::max),
-        rows.iter().map(MathBox::height).sum::<f32>()+gap*rows.len().saturating_sub(1) as f32)
+fn dimensions(rows: &[MathBox], gap: f32) -> Vec2 {
+    Vec2::new(
+        rows.iter().map(|b| b.width).fold(0., f32::max),
+        rows.iter().map(MathBox::height).sum::<f32>() + gap * rows.len().saturating_sub(1) as f32,
+    )
 }
-fn fit(layout:&Layout<'_>,formula:&Formula,size:f32,max:Vec2)->(Vec<MathBox>,f32,Vec2){
-    let mut font=size;
+fn fit(layout: &Layout<'_>, formula: &Formula, size: f32, max: Vec2) -> (Vec<MathBox>, f32, Vec2) {
+    let mut font = size;
     for _ in 0..18 {
-        let rows=layout.rows(formula,font,max.x); let gap=font*0.21; let dim=dimensions(&rows,gap);
-        if dim.x<=max.x && dim.y<=max.y {return (rows,gap,dim)}
-        font*=0.91;
+        let rows = layout.rows(formula, font, max.x);
+        let gap = font * 0.21;
+        let dim = dimensions(&rows, gap);
+        if dim.x <= max.x && dim.y <= max.y {
+            return (rows, gap, dim);
+        }
+        font *= 0.91;
     }
-    let rows=layout.rows(formula,font,max.x);let gap=font*0.21;let dim=dimensions(&rows,gap);(rows,gap,dim)
+    let rows = layout.rows(formula, font, max.x);
+    let gap = font * 0.21;
+    let dim = dimensions(&rows, gap);
+    (rows, gap, dim)
 }
-pub(crate) fn formula_widget(ui:&mut Ui,formula:&Formula,max:Vec2,color:Color32)->egui::Response{
-    let layout=Layout{painter:ui.painter(),color};
-    let size=(max.x*0.052).clamp(10.,17.);
-    let (rows,gap,dim)=fit(&layout,formula,size,max);
-    let (rect,response)=ui.allocate_exact_size(dim,Sense::click());
-    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,"Open collection — mathematical formula"));
-    let p=ui.painter().with_clip_rect(Rect::from_min_size(rect.min,max));
-    let mut y=rect.top();
-    for row in rows{
-        let h=row.height();let base=row.above;
-        row.paint(&p,Pos2::new(rect.left(),y+base),color);
-        y+=h+gap;
+pub(crate) fn formula_widget(
+    ui: &mut Ui,
+    formula: &Formula,
+    max: Vec2,
+    color: Color32,
+) -> egui::Response {
+    let layout = Layout {
+        painter: ui.painter(),
+        color,
+    };
+    let size = (max.x * 0.052).clamp(10., 17.);
+    let (rows, gap, dim) = fit(&layout, formula, size, max);
+    let (rect, response) = ui.allocate_exact_size(dim, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            "Open collection — mathematical formula",
+        )
+    });
+    let p = ui
+        .painter()
+        .with_clip_rect(Rect::from_min_size(rect.min, max));
+    let mut y = rect.top();
+    for row in rows {
+        let h = row.height();
+        let base = row.above;
+        row.paint(&p, Pos2::new(rect.left(), y + base), color);
+        y += h + gap;
     }
     response.on_hover_text("Open collection")
 }
 #[cfg(test)]
-mod tests{
+mod tests {
     use super::*;
     #[test]
-    fn actual_math_box_contains_fraction_line_and_pi_and_fits_builtins(){
-        let ctx=egui::Context::default();
-        let _=ctx.run(egui::RawInput::default(),|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{
-                let l=Layout{painter:ui.painter(),color:Color32::WHITE};
-                let expr=expression("abs(t^2)/(sqrt(pi)+1)",true).unwrap();
-                let b=l.expr(&expr,14.,0);
-                assert!(b.marks.iter().filter(|m|matches!(m,Mark::Line(..))).count()>=2);
-                assert!(b.marks.iter().any(|m|matches!(m,Mark::Glyph(_,g) if g.job.text=="π")));
-                for formula in crate::curve::builtin_formulas().unwrap(){
-                    for max in [Vec2::new(248.,170.),Vec2::new(130.,112.)]{
-                        let (_,_,d)=fit(&l,&formula,13.,max);
-                        assert!(d.x<=max.x+0.1&&d.y<=max.y+0.1,"{}: {d:?} / {max:?}",formula.name);
+    fn actual_math_box_contains_fraction_line_and_pi_and_fits_builtins() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let l = Layout {
+                    painter: ui.painter(),
+                    color: Color32::WHITE,
+                };
+                let expr = expression("abs(t^2)/(sqrt(pi)+1)", true).unwrap();
+                let b = l.expr(&expr, 14., 0);
+                assert!(
+                    b.marks
+                        .iter()
+                        .filter(|m| matches!(m, Mark::Line(..)))
+                        .count()
+                        >= 2
+                );
+                assert!(b
+                    .marks
+                    .iter()
+                    .any(|m| matches!(m,Mark::Glyph(_,g) if g.job.text=="π")));
+                for formula in crate::curve::builtin_formulas().unwrap() {
+                    for max in [Vec2::new(248., 170.), Vec2::new(130., 112.)] {
+                        let (_, _, d) = fit(&l, &formula, 13., max);
+                        assert!(
+                            d.x <= max.x + 0.1 && d.y <= max.y + 0.1,
+                            "{}: {d:?} / {max:?}",
+                            formula.name
+                        );
                     }
                 }
             });
