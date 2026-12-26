@@ -520,6 +520,33 @@ mod tests {
     use super::*;
     use crate::curve::builtin_formulas;
     #[test]
+    fn recurrence_export_keeps_typed_equations_and_parameters() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-map-export-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let formula = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Sin-Cos Map")
+            .unwrap();
+        let data = serde_json::to_vec_pretty(&formula).unwrap();
+        let first = export_to(&dir, &formula, &data).unwrap();
+        let second = export_to(&dir, &formula, &data).unwrap();
+        assert_ne!(first, second);
+        for path in [first, second] {
+            let output: serde_json::Value =
+                serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert!(output.get("x").is_none());
+            assert_eq!(output["recurrence"]["kind"], "sin-cos-map");
+            let restored: Formula = serde_json::from_value(output).unwrap();
+            assert_eq!(restored, formula);
+            assert_eq!(compile(&restored).unwrap().points.len(), 385);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
     fn local_save_reload_and_export_no_overwrite() {
         let dir = std::env::temp_dir().join(format!(
             "mathsaver-storage-test-{}-{}",

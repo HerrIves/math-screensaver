@@ -124,3 +124,21 @@ Diagnostics is a bounded scrollable panel at the lower left. While enabled, the 
 Chase follows exactly behind the mathematical point with its existing smoothly transported orientation; removing the old fixed vertical eye offset centers the luminous head even at 16×. Comet uses a stronger warm-white 3–5-pixel core, a curved short tapered glow and sixteen independent fading world-space sparks, rather than a fixed trail of dots. Formula rendering separates aligned equation groups and indents continued rows. Diagnostic overlay now reserves a lower-left band; menu and controls remain separate at small resolutions, F hides all UI. Capture-only flags include `--capture-zoom N`, `--capture-diagnostics`, `--capture-size WIDTHxHEIGHT` (width divisible by 64); these do not fabricate real display FPS.
 
 Windows opens only the fixed approved HTTPS Donate/GitHub links through ShellExecuteW, not the command interpreter. The pinned open dependency is non-Windows only. Profile access denied never triggers a silent new-profile action; the user may explicitly choose the safe no-overwrite recovery, preserving the original and validating a newly published version. Actual Windows acceptance for R10 and Bitdefender detection R16 remains open; this build is not antivirus clearance. 41 combined release tests, formatting and native Linux/Windows cross-compilation succeeded; actual software Vulkan captures verified R12–R15.
+
+## Native iterative map (R17)
+
+**Sin-Cos Map** uses the owner's exact simultaneous recurrence:
+
+```
+x[n+1] = sin(x[n]^2 - y[n]^2 + a)
+y[n+1] = cos(2*x[n]*y[n] + b)
+z[n]   = 0
+```
+
+Defaults are exploratory, not supplied by the owner: a=0.7, b=-1.6, x0=0.11, y0=0.13, 384 iterations. These were selected by a numeric parameter grid scan for broad, structured sample coverage with relatively short successive links; actual native visual checks at phases 165 and 720 now verify the resulting Gold and Blue two-lobed map. Each next pair is computed from the same previous pair in f64. The chosen values are editable in the normal collection editor and can be saved locally or exported as JSON. Parameters a,b are finite numbers in [-100,100], x0,y0 in [-10,10], and integer iterations are bounded to 32–2048. No scripts or arbitrary recurrence expressions are executed. This native-only schema is in `native/rust-prototype/collections/` to leave the existing Legacy parametric collection/validation untouched.
+
+The display normalizes the finite sampled coordinates into the existing scene units, with z=0, and joins only consecutive iterates by straight segments. Interpolation is a display operation, not a new iteration or a fitted continuous curve; it does not apply the parametric-path wobble or spline. The trace travels from the seed to the last computed iterate, then retraces the same finite sample sequence as an animation (not a numerical inverse of the map). The one-traversal history and mesh aligned to iteration boundaries avoid repeated overlay saturation and skipped iterates. XY is the initial view; XZ/YZ naturally collapse to a line because z=0. Existing parametric formulas retain their original semantics.
+
+### R17 integrated evidence
+
+The actual native `--curve "Sin-Cos Map" --capture` yields a planar two-lobed map; identical parameters/phase produce a pixel-identical repeat capture. Gold/Blue normal views, recurrence editor, Settings and a persistent 12-frame Chase 16× sequence through the finite traversal turnaround were captured. The inner bright center varied ~1.32 pixels horizontally and 0.38 vertically in software Vulkan captures; angular corners remain true discrete-iterate edges. 45 native release tests, including typed no-overwrite export round-trip, numerical first updates, grid alignment, settings/profile, WGSL and previous regressions, passed. Current Linux release and Windows cross-release builds succeeded; actual Windows execution/antivirus clearance are not claimed.

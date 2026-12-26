@@ -335,7 +335,17 @@ mod tests {
                 let delta = current - previous;
                 assert!(current.is_finite() && delta.is_finite());
                 assert!(c.phase >= phase && c.phase - phase <= 0.61);
-                if i > 0 {
+                if let Some(n) = curve.recurrence_steps {
+                    // A discrete recurrence has genuine corners. Its display interpolates
+                    // only between successive points, never splines through an iterate.
+                    let max_edge = curve
+                        .points
+                        .windows(2)
+                        .map(|p| p[0].distance(p[1]))
+                        .fold(0., f32::max);
+                    let bound = max_edge * (c.phase - phase) as f32 * n as f32 / 720.;
+                    assert!(delta.length() <= bound + 0.001, "{}", formula.name);
+                } else if i > 0 {
                     assert!((delta - last_delta).length() < 0.12, "{}", formula.name);
                 }
                 previous = current;
