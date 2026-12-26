@@ -11,6 +11,8 @@ const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
 const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
 const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
+/// Size of the two top-left icons; their centers and 30-point click areas stay.
+const MENU_ICON: f32 = 0.85;
 const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -739,21 +741,17 @@ impl App {
                             overlay
                         },
                     );
-                    paint.rect_stroke(
-                        Rect::from_center_size(c + Vec2::new(3., -3.), Vec2::new(16., 12.)),
-                        2.,
-                        stroke,
-                    );
+                    // The two overlapping sheets are centered half a point off `c`.
+                    let middle = c + Vec2::new(0.5, -0.5);
+                    let shift = Vec2::new(2.5, -2.5) * MENU_ICON;
+                    let sheet = Vec2::new(16., 12.) * MENU_ICON;
+                    paint.rect_stroke(Rect::from_center_size(middle + shift, sheet), 2., stroke);
                     paint.rect_filled(
-                        Rect::from_center_size(c + Vec2::new(-2., 2.), Vec2::new(16., 12.)),
+                        Rect::from_center_size(middle - shift, sheet),
                         2.,
                         Color32::BLACK,
                     );
-                    paint.rect_stroke(
-                        Rect::from_center_size(c + Vec2::new(-2., 2.), Vec2::new(16., 12.)),
-                        2.,
-                        stroke,
-                    );
+                    paint.rect_stroke(Rect::from_center_size(middle - shift, sheet), 2., stroke);
                     if response.on_hover_text("Open collection").clicked() {
                         self.open_collection()
                     }
@@ -775,11 +773,11 @@ impl App {
                         },
                     );
                     let paint = ui.painter();
-                    paint.circle_stroke(c, 8., stroke);
-                    paint.circle_stroke(c, 3., stroke);
+                    paint.circle_stroke(c, 8. * MENU_ICON, stroke);
+                    paint.circle_stroke(c, 3. * MENU_ICON, stroke);
                     for i in 0..8 {
                         let angle = i as f32 * std::f32::consts::TAU / 8.;
-                        let d = Vec2::new(angle.cos(), angle.sin());
+                        let d = Vec2::new(angle.cos(), angle.sin()) * MENU_ICON;
                         paint.line_segment([c + d * 8., c + d * 12.], stroke);
                     }
                     if response.on_hover_text("Open settings").clicked() {
