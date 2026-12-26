@@ -2143,6 +2143,47 @@ mod tests {
         );
         assert!(a.diagnostics.enabled);
     }
+    #[test]
+    fn settings_small_viewport_scroll_reaches_last_link_without_overflow() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut out = egui::FullOutput::default();
+        for i in 0..15 {
+            let events = if i >= 4 {
+                vec![
+                    egui::Event::PointerMoved(Pos2::new(100., 110.)),
+                    egui::Event::Scroll(Vec2::new(0., -160.)),
+                ]
+            } else {
+                vec![]
+            };
+            out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(i as f64 * 0.2),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
+        let visible = |label: &str| {
+            out.shapes.iter().any(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let center = t.pos + t.galley.size() * 0.5;
+                    t.galley.text() == label
+                        && screen.contains(center)
+                        && s.clip_rect.contains(center)
+                } else {
+                    false
+                }
+            })
+        };
+        assert!(visible("GitHub") && visible("Donate via PayPal"));
+    }
     /// Makes every write to the profile fail for real: a plain file takes the
     /// folder's place until `unblock` puts the folder back.
     fn block(path: &std::path::Path) {

@@ -13,6 +13,7 @@ struct Params {
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
     appearance: vec4<f32>, // coma size, dust width, dust energy, extent
     spark_ages: array<vec4<f32>,4>,
+    geometry: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
@@ -25,25 +26,14 @@ const FADE_NEAR:f32=0.85;
 fn history_span()->f32{return select(HISTORY,720.0,p.focus.w>1.5);}
 fn step_size()->f32{return history_span()/p.eye.w;}
 fn anchor_phase()->f32{return p.scene.x-p.forward.w;}
-fn sample_at(index:i32)->vec3<f32>{
+fn sample_value(index:i32)->vec4<f32>{
     let capacity=i32(p.eye.w)+1028;
     let raw=i32(p.head.w)+index;
     let slot=select(raw,raw-capacity,raw>=capacity);
-    return curve[u32(select(slot,slot+capacity,slot<0))].xyz;
+    return curve[u32(select(slot,slot+capacity,slot<0))];
 }
-// Continuous interpolation of the same stable cached grid for moving endpoint
-// and projected tangent; phase stays in a small repeat domain.
-fn track(q:f32)->vec3<f32>{
-    let step=step_size();
-    let last=i32(p.eye.w);
-    let anchor=anchor_phase();
-    if q>=anchor && q<=p.scene.x {
-        return mix(sample_at(last),p.head.xyz,clamp((q-anchor)/max(p.forward.w,0.000001),0.0,1.0));
-    }
-    let sample=clamp((q-anchor)/step+p.eye.w,-1.0,p.eye.w+1.0);
-    let i=i32(floor(sample));
-    return mix(sample_at(i),sample_at(i+1),sample-f32(i));
-}
+fn sample_at(index:i32)->vec3<f32>{return sample_value(index).xyz;}
+fn unwrap_phase(stored:f32,expected:f32)->f32{return stored+round((expected-stored)/1440.0)*1440.0;}
 fn direction(v:vec3<f32>)->vec3<f32>{
     if p.camera.z>1.5 {
         return vec3<f32>(dot(v,p.right.xyz),dot(v,p.vertical.xyz),dot(v,p.forward.xyz));
@@ -171,12 +161,16 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     let anchor=anchor_phase();
     var q0=anchor-history_span()+f32(seg)*step;
     var q1=q0+step;
-    var a=sample_at(i32(seg));
-    var b=sample_at(i32(seg)+1);
+    let a_sample=sample_value(i32(seg));
+    let b_sample=sample_value(i32(seg)+1);
+    var a=a_sample.xyz;var b=b_sample.xyz;
+    if p.geometry.x>0.5 {
+        q0=unwrap_phase(a_sample.w,q0);q1=unwrap_phase(b_sample.w,q1);
+    }
     // Exact tail and head cut only the first/last segment; all other
     // positions remain identical from frame to frame.
     if seg==0u {
-        a=mix(a,b,clamp(p.forward.w/step,0.0,1.0));
+        a=mix(a,b,clamp((p.scene.x-history_span()-q0)/max(q1-q0,0.000001),0.0,1.0));
         q0=p.scene.x-history_span();
     }
     if seg==segments {
