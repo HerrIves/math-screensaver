@@ -37,13 +37,13 @@ fn vs(@builtin(vertex_index) i: u32) -> VertexOut {
     var out: VertexOut;
     let phase = p.scene.x * 2.2;
     let head = curve(phase, 0.0);
-    let target = head * p.scene.w;
+    let focus = head * p.scene.w;
     let edge = i % 6u;
     let endpoint = select(0.0, 1.0, edge == 1u || edge == 2u || edge == 4u);
     let side = select(-1.0, 1.0, edge == 2u || edge == 4u || edge == 5u);
     if i >= 2u*MESH {
         let uv = vec2<f32>(endpoint*2.0-1.0, side);
-        out.pos = vec4<f32>(projected(rotate(head-target)) + uv*14.0*ndc_pixel(), 0.0, 1.0);
+        out.pos = vec4<f32>(projected(rotate(head-focus)) + uv*14.0*ndc_pixel(), 0.0, 1.0);
         out.uv = uv;
         out.fade = 1.0;
         out.kind = 2u;
@@ -53,7 +53,7 @@ fn vs(@builtin(vertex_index) i: u32) -> VertexOut {
     let seg = (i % MESH) / 6u;
     let age = 1.0 - (f32(seg) + endpoint) / f32(SEGMENTS);
     let t = phase - TRAIL*age;
-    let v = rotate(curve(t, age) - target);
+    let v = rotate(curve(t, age) - focus);
     let tangent = rotate(curve(t+0.002, age) - curve(t-0.002, age)).xy;
     let normal = vec2<f32>(-tangent.y,tangent.x) / max(length(tangent),0.00001);
     let fade = pow(clamp(1.0-age,0.0,1.0),1.7);
@@ -65,14 +65,14 @@ fn vs(@builtin(vertex_index) i: u32) -> VertexOut {
     return out;
 }
 @fragment
-fn fs(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs(vertex: VertexOut) -> @location(0) vec4<f32> {
     let gold = vec3<f32>(1.0,0.48,0.07);
     var strength: f32;
-    if in.kind == 2u {
-        let d = dot(in.uv,in.uv);
+    if vertex.kind == 2u {
+        let d = dot(vertex.uv,vertex.uv);
         strength = 0.5 * exp(-d*6.0)+1.2*exp(-d*70.0);
         return vec4<f32>(gold*strength+vec3<f32>(0.12)*exp(-d*110.0),1.0);
     }
-    strength = exp(-in.uv.x*in.uv.x*3.0)*in.fade*select(0.045,0.55,in.kind == 1u);
+    strength = exp(-vertex.uv.x*vertex.uv.x*3.0)*vertex.fade*select(0.045,0.55,vertex.kind == 1u);
     return vec4<f32>(gold*strength,1.0);
 }
