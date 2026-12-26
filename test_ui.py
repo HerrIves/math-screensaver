@@ -8,7 +8,9 @@ with sync_playwright() as pw:
  errors=[]
  page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(Path('preview.html').resolve().as_uri()+'#collection')
+ assert not errors,errors
  page.evaluate('cancelAnimationFrame(pending)')
+ assert page.evaluate('!!paint3D && center.getContext("webgl2").getError()===0'), errors
  page.screenshot(path='/tmp/editor.png')
  assert page.eval_on_selector('#cards','e=>e.scrollHeight>e.clientHeight')
  page.fill('#search','liss')

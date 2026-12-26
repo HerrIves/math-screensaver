@@ -10,3 +10,6 @@ Esc останавливает макет и оставляет кнопку п�
 
 ## Коллекция
 [Общие формулы](collections/) хранятся в этом же репозитории. Для вклада добавьте один JSON по образцу и предложите изменение через pull request.
+
+## WebGL preview
+Open preview.html offline. Click the formula for the collection. Run python build.py after editing scene.html, curves.js, editor.js, engine.js or collections. See [measurements](TESTS.md).

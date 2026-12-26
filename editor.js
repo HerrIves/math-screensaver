@@ -19,7 +19,7 @@ article{cursor:pointer;white-space:pre-line;overflow-wrap:anywhere;max-width:18v
 #panel output{display:block;color:#ffce85;font-size:12px;overflow-wrap:anywhere}
 #panel pre{white-space:pre-wrap;overflow-wrap:anywhere}
 body.edit main{left:max(30vw,315px);right:17%}
-body.edit footer,body.edit #follow,body.edit article{visibility:hidden}
+body.edit footer,body.edit #follow,body.edit article{display:none}
 @media(max-height:760px){#panel{padding:10px}#panel input,#panel button{padding:5px 8px}#cards{height:103px}#panel h3{margin:5px 0;padding-top:6px}}
 </style>
 <header>Collection<button id="close" aria-label="Close">×</button></header>
@@ -96,4 +96,4 @@ title.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')title.click()}
 title.onclick=()=>{panel.hidden=false;document.body.classList.add('edit');choose(selected)}
 $('#close').onclick=()=>{panel.hidden=true;document.body.classList.remove('edit');apply(selected)}
 choose(selected)
-title.click()
+if(location.hash==='#collection')title.click()

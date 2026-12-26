@@ -22,7 +22,7 @@ let active=iso,color='#ffb535'
 /*PARSER*/
 const library=/*LIBRARY*/
 let points=compile(library[0])
-let zoom=1,yaw=0,pitch=0,drag=null,follow=false,phase=0
+let zoom=1,yaw=0,pitch=0,drag=null,follow=false,phase=165
 const center=$('main canvas'), toggle=$('#follow')
 function rotate([x,y,z]){
  const a=x*Math.cos(yaw)+z*Math.sin(yaw),b=z*Math.cos(yaw)-x*Math.sin(yaw)
@@ -80,17 +80,19 @@ function project([x,y,z],v){
  return v==='XY'?[x,y,z]:v==='XZ'?[x,z,-y]:v==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)]
 }
 const historySize=720*14, samples=new Array(historySize+2)
-let last=-1, pending=0
+let last=-1, pending=0, frameInterval=32
 function sample(i){
  const slot=((i%samples.length)+samples.length)%samples.length
  if(samples[slot]?.id!==i)samples[slot]={id:i,p:track(i)}
  return samples[slot].p
 }
+/*ENGINE*/
 function draw(canvas,view,big){
  const ratio=Math.min(devicePixelRatio||1,1.5)
  const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
  if(canvas.width!==w)canvas.width=w
  if(canvas.height!==h)canvas.height=h
+ if(big&&paint3D)return paint3D(w,h,ratio)
  const c=canvas.getContext('2d')
  c.resetTransform();c.clearRect(0,0,w,h);c.globalAlpha=1;c.globalCompositeOperation='source-over'
  const s=(big?zoom:1)*Math.min(w,h)/7.6
@@ -154,7 +156,7 @@ function frame(ms){
  pending=0
  if(stopped)return
  if(document.hidden){last=-1;return}
- if(last>=0&&ms-last<32){schedule();return}
+ if(last>=0&&ms-last<frameInterval-1){schedule();return}
  if(last>=0){const dt=Math.min(100,ms-last);phase+=dt*.036;if(active===iso&&!drag&&panel.hidden)yaw+=dt*.00012}
  last=ms
  draw(center,active,true)

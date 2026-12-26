@@ -1,0 +1,13 @@
+# Verification — WebGL preview
+
+Chromium 131.0.6778.0, Linux ARM64 headless, software SwiftShader. The browser test checks WebGL initialisation, scrolling, filtering, preview validation, local save and reload, JSON staging, view changes, tracking and Escape. Run `python build.py`, then `CHROME=/path/to/chromium python test_ui.py`. Requires Python Playwright. For `benchmark.py` also install psutil. The benchmark uses three-second samples at 1280 × 720, counting submitted frames and aggregate CPU time of Chromium processes (100% per logical core). Summed RSS can double count shared pages.
+
+|Mode|Before fps / CPU / MiB|Software preset fps / CPU / MiB|
+|---|---|---|
+|Orbit|26.8 / 780% / 400|20.3 / 221% / 393|
+|Follow|30 / 788% / 413|19.9 / 207% / 405|
+|Paused, after two seconds|Not sampled|0 / 1% / 401|
+
+The software preset trades frame rate, sampling density and the outer glow pass for lower CPU use. This remains expensive on software rendering. No hardware GPU or power measurements. Short samples are diagnostic, not release thresholds.
+
+Compared visually with the supplied reference, the three loops and black background are present, the strands are still narrower and less diffuse and the analytical side plots differ from the sketch. No native OS installation, idle or secure lock tests yet.
