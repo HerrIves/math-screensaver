@@ -17,3 +17,6 @@ Compared visually with the supplied reference, the three loops and black backgro
 - Debian amd64 compiled, package extracted, linked dependencies resolved. Xvfb could not create a local socket in the executor. The GTK window and XScreenSaver embedding did not run.
 - macOS build script passed shell syntax checking only. No Apple SDK or desktop available.
 - Browser regression passed with native exit messaging added. No automatic idle, authentication or uninstallation result can be inferred from this.
+
+## Current-version visual refresh
+The draft includes viewport-sized canvas, transparent overlays, three camera states and a nonlinear trail width/brightness profile. `test_ui.py` checks full viewport bounds, close follow, chase, orbit restoration and taper endpoints. Native runtime interaction and real GPU performance need target-system verification.
