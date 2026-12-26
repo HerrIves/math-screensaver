@@ -212,7 +212,14 @@ impl Layout<'_> {
 
     /// One mathematical equation as a visual group. Labels and equals signs use
     /// fixed columns; every continuation starts underneath the right-hand side.
-    fn coordinate(&self, label: &str, source: &str, size: f32, limit: f32, label_width: f32) -> MathBox {
+    fn coordinate(
+        &self,
+        label: &str,
+        source: &str,
+        size: f32,
+        limit: f32,
+        label_width: f32,
+    ) -> MathBox {
         let label_box = self.text(label, size);
         let equals = self.text("=", size);
         let equals_x = label_width + size * 0.30;
@@ -229,7 +236,9 @@ impl Layout<'_> {
                     if let Expr::Binary(op @ ('+' | '-'), a, b) = e {
                         terms(a, out);
                         out.push((Some(*op), b));
-                    } else { out.push((None, e)); }
+                    } else {
+                        out.push((None, e));
+                    }
                 }
                 let mut nodes = Vec::new();
                 terms(&expr, &mut nodes);
@@ -239,17 +248,28 @@ impl Layout<'_> {
                 for (sign, node) in nodes {
                     let term = self.expr(node, size, if sign.is_some() { 2 } else { 0 });
                     let term = if let Some(sign) = sign {
-                        self.horizontal(vec![self.text(if sign == '-' { "−" } else { "+" }, size),term],size*0.17)
-                    } else { term };
+                        self.horizontal(
+                            vec![self.text(if sign == '-' { "−" } else { "+" }, size), term],
+                            size * 0.17,
+                        )
+                    } else {
+                        term
+                    };
                     if !current.is_empty() && used + gap + term.width > rhs_limit {
                         lines.push(self.horizontal(current, gap));
                         current = Vec::new();
                         used = 0.;
                     }
-                    used += if current.is_empty() { term.width } else { gap + term.width };
+                    used += if current.is_empty() {
+                        term.width
+                    } else {
+                        gap + term.width
+                    };
                     current.push(term);
                 }
-                if !current.is_empty() { lines.push(self.horizontal(current, gap)); }
+                if !current.is_empty() {
+                    lines.push(self.horizontal(current, gap));
+                }
             }
         } else {
             lines.push(self.text(source, size));
@@ -257,26 +277,35 @@ impl Layout<'_> {
         let first = &lines[0];
         let first_above = first.above.max(label_box.above).max(equals.above);
         let first_below = first.below.max(label_box.below).max(equals.below);
-        let width = rhs_x + lines.iter().map(|b| b.width).fold(0.,f32::max);
+        let width = rhs_x + lines.iter().map(|b| b.width).fold(0., f32::max);
         let continuation_gap = size * 0.32;
-        let below = first_below + lines.iter().skip(1).map(|row| row.height() + continuation_gap).sum::<f32>();
+        let below = first_below
+            + lines
+                .iter()
+                .skip(1)
+                .map(|row| row.height() + continuation_gap)
+                .sum::<f32>();
         let mut out = MathBox::new(width, first_above, below);
-        let label_x = label_width-label_box.width;
-        out.place(label_box,label_x,0.);
-        out.place(equals,equals_x,0.);
+        let label_x = label_width - label_box.width;
+        out.place(label_box, label_x, 0.);
+        out.place(equals, equals_x, 0.);
         let mut y = 0.;
         let mut previous_below = first_below;
-        for (i,line) in lines.into_iter().enumerate() {
-            if i > 0 { y += previous_below + continuation_gap + line.above; }
+        for (i, line) in lines.into_iter().enumerate() {
+            if i > 0 {
+                y += previous_below + continuation_gap + line.above;
+            }
             previous_below = if i == 0 { first_below } else { line.below };
-            out.place(line,rhs_x,y);
+            out.place(line, rhs_x, y);
         }
         out
     }
     fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
         let mut out = Vec::new();
-        let label_width = ["x(t)", "y(t)", "z(t)"].iter()
-            .map(|name| self.text(*name,size).width).fold(0.,f32::max);
+        let label_width = ["x(t)", "y(t)", "z(t)"]
+            .iter()
+            .map(|name| self.text(*name, size).width)
+            .fold(0., f32::max);
         for (name, expr) in [("x(t)", &f.x), ("y(t)", &f.y), ("z(t)", &f.z)] {
             out.push(self.coordinate(name, expr, size, max_width, label_width));
         }
@@ -356,31 +385,61 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let l = Layout { painter: ui.painter(), color: Color32::WHITE };
-                let size=13.;
-                let label_width=["x(t)","y(t)","z(t)"].iter().map(|n|l.text(*n,size).width).fold(0.,f32::max);
-                let a=l.coordinate("x(t)","sin(t)+cos(t)+sin(t)+cos(t)",size,110.,label_width);
-                let b=l.coordinate("y(t)","t",size,110.,label_width);
-                let position=|row:&MathBox,label:&str| row.marks.iter().find_map(|m| match m {
-                    Mark::Glyph(p,g) if g.job.text==label=>Some(*p), _=>None,
-                }).unwrap();
-                let eq_a=position(&a,"=");
-                let eq_b=position(&b,"=");
-                assert!((eq_a.x-eq_b.x).abs()<0.01);
-                let rhs_x=eq_a.x+l.text("=",size).width+size*0.38;
-                let pluses:Vec<_>=a.marks.iter().filter_map(|m|match m{
-                    Mark::Glyph(p,g) if g.job.text=="+" =>Some(*p),_=>None,
-                }).collect();
+                let l = Layout {
+                    painter: ui.painter(),
+                    color: Color32::WHITE,
+                };
+                let size = 13.;
+                let label_width = ["x(t)", "y(t)", "z(t)"]
+                    .iter()
+                    .map(|n| l.text(*n, size).width)
+                    .fold(0., f32::max);
+                let a = l.coordinate(
+                    "x(t)",
+                    "sin(t)+cos(t)+sin(t)+cos(t)",
+                    size,
+                    110.,
+                    label_width,
+                );
+                let b = l.coordinate("y(t)", "t", size, 110., label_width);
+                let position = |row: &MathBox, label: &str| {
+                    row.marks
+                        .iter()
+                        .find_map(|m| match m {
+                            Mark::Glyph(p, g) if g.job.text == label => Some(*p),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let eq_a = position(&a, "=");
+                let eq_b = position(&b, "=");
+                assert!((eq_a.x - eq_b.x).abs() < 0.01);
+                let rhs_x = eq_a.x + l.text("=", size).width + size * 0.38;
+                let pluses: Vec<_> = a
+                    .marks
+                    .iter()
+                    .filter_map(|m| match m {
+                        Mark::Glyph(p, g) if g.job.text == "+" => Some(*p),
+                        _ => None,
+                    })
+                    .collect();
                 assert!(!pluses.is_empty());
-                assert!(pluses.iter().any(|p|(p.x-rhs_x).abs()<0.01 && p.y>eq_a.y));
-                assert!(pluses.iter().all(|p|p.x>=rhs_x-0.01));
-                assert!(a.below>b.below);
-                let tree=crate::curve::builtin_formulas().unwrap().into_iter()
-                    .find(|f|f.name=="Christmas tree").unwrap();
-                let (groups,gap,dim)=fit(&l,&tree,size,Vec2::new(248.,194.));
-                assert_eq!(groups.len(),4); // x, y, z, and domain, never crowded into a shared line
-                assert!(gap>=4. && dim.x<=248.1 && dim.y<=194.1);
-                assert!(groups.iter().all(|group|group.width.is_finite()&&group.height()>0.));
+                assert!(pluses
+                    .iter()
+                    .any(|p| (p.x - rhs_x).abs() < 0.01 && p.y > eq_a.y));
+                assert!(pluses.iter().all(|p| p.x >= rhs_x - 0.01));
+                assert!(a.below > b.below);
+                let tree = crate::curve::builtin_formulas()
+                    .unwrap()
+                    .into_iter()
+                    .find(|f| f.name == "Christmas tree")
+                    .unwrap();
+                let (groups, gap, dim) = fit(&l, &tree, size, Vec2::new(248., 194.));
+                assert_eq!(groups.len(), 4); // x, y, z, and domain, never crowded into a shared line
+                assert!(gap >= 4. && dim.x <= 248.1 && dim.y <= 194.1);
+                assert!(groups
+                    .iter()
+                    .all(|group| group.width.is_finite() && group.height() > 0.));
             });
         });
     }
