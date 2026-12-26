@@ -11,11 +11,84 @@ pub const RADIUS: f64 = 2.86;
 #[serde(deny_unknown_fields)]
 pub struct Formula {
     pub name: String,
+    #[serde(default, skip_serializing_if="String::is_empty")]
     pub x: String,
+    #[serde(default, skip_serializing_if="String::is_empty")]
     pub y: String,
+    #[serde(default, skip_serializing_if="String::is_empty")]
     pub z: String,
+    #[serde(default, skip_serializing_if="String::is_empty")]
     pub from: String,
+    #[serde(default, skip_serializing_if="String::is_empty")]
     pub to: String,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub recurrence: Option<Recurrence>,
+}
+/// Only the explicitly supported iterative map; no evaluated user expressions.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Recurrence {
+    pub kind: RecurrenceKind,
+    pub a: String,
+    pub b: String,
+    pub x0: String,
+    pub y0: String,
+    pub iterations: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RecurrenceKind {
+    #[serde(rename="sin-cos-map")]
+    SinCosMap,
+}
+pub(crate) struct MapParameters {
+    pub a: f64,
+    pub b: f64,
+    pub x0: f64,
+    pub y0: f64,
+    pub iterations: usize,
+}
+impl Recurrence {
+    pub(crate) fn parameters(&self) -> Result<MapParameters,String> {
+        fn number(s: &str, max:f64, name:&str)->Result<f64,String>{
+            let v=s.trim();
+            if v.len()>24 { return Err(format!("{name}: use a finite decimal value.")); }
+            let n=v.parse::<f64>().map_err(|_|format!("{name}: use a finite decimal value."))?;
+            if !n.is_finite() || n.abs()>max {return Err(format!("{name}: use a value between {} and {max}.",-max));}
+            Ok(n)
+        }
+        let iterations=self.iterations.trim().parse::<usize>().map_err(|_|"Iterations: enter an integer from 32 to 2048.")?;
+        if !(32..=2048).contains(&iterations) || self.iterations.len()>8{
+            return Err("Iterations: enter an integer from 32 to 2048.".into());
+        }
+        Ok(MapParameters{a:number(&self.a,100.,"a")?,b:number(&self.b,100.,"b")?,x0:number(&self.x0,10.,"x0")?,y0:number(&self.y0,10.,"y0")?,iterations})
+    }
+}
+fn map_step(x:f64,y:f64,a:f64,b:f64)->(f64,f64){
+    // Both right-hand sides use the same old pair (x_n,y_n).
+    ((x*x-y*y+a).sin(),(2.*x*y+b).cos())
+}
+fn map_points(p:&MapParameters)->Vec<[f64;3]>{
+    let mut result=Vec::with_capacity(p.iterations+1);
+    let mut x=p.x0;let mut y=p.y0;
+    result.push([x,y,0.]);
+    for _ in 0..p.iterations {
+        (x,y)=map_step(x,y,p.a,p.b);
+        result.push([x,y,0.]);
+    }
+    result
+}
+fn compile_recurrence(r:&Recurrence)->Result<Curve,String>{
+    let p=r.parameters()?;
+    let raw=map_points(&p);
+    let mut lo=[f64::INFINITY;2];let mut hi=[f64::NEG_INFINITY;2];
+    for point in &raw {for k in 0..2 {lo[k]=lo[k].min(point[k]);hi[k]=hi[k].max(point[k]);}}
+    let center=[(lo[0]+hi[0])*0.5,(lo[1]+hi[1])*0.5];
+    let radius=raw.iter().map(|p|(p[0]-center[0]).hypot(p[1]-center[1])).fold(0.,f64::max);
+    if radius<1e-8 {return Err("The iteration does not move; choose different parameters.".into());}
+    let points:Vec<Vec3>=raw.iter().map(|p|Vec3::new(((p[0]-center[0])*RADIUS/radius) as f32,((p[1]-center[1])*RADIUS/radius) as f32,0.)).collect();
+    // Exact ordered samples. Only the displayed traversal interpolates linearly
+    // between adjacent samples, then retraces at the endpoint without an invented closing edge.
+    Ok(Curve{arc:points.clone(),points,open:true,xy_upright:false,recurrence_steps:Some(p.iterations)})
 }
 #[derive(Clone, Debug)]
 pub struct Curve {
@@ -23,9 +96,11 @@ pub struct Curve {
     pub arc: Vec<Vec3>,
     pub open: bool,
     pub xy_upright: bool,
+    pub recurrence_steps: Option<usize>,
 }
 impl Curve {
     pub fn base_point(&self, phase: f32) -> Vec3 {
+        if self.recurrence_steps.is_some() { return self.map_display_point(f64::from(phase)); }
         let u = phase.rem_euclid(1440.);
         let mut m = if self.open {
             u.min(1440. - u)
@@ -60,8 +135,16 @@ impl Curve {
         let w = (d - b) * 0.5;
         b + t * (v + t * (3. * (c - b) - 2. * v - w + t * (2. * (b - c) + v + w)))
     }
+    fn map_display_point(&self, phase:f64)->Vec3 {
+        let n=self.recurrence_steps.expect("recurrence point");
+        let u=phase.rem_euclid(1440.);
+        let index=u.min(1440.-u)*n as f64/720.;
+        let i=(index.floor() as usize).min(n-1);
+        self.points[i].lerp(self.points[i+1],(index-i as f64) as f32)
+    }
     pub fn track(&self, phase: impl Into<f64>) -> Vec3 {
         let q = phase.into();
+        if self.recurrence_steps.is_some(){ return self.map_display_point(q); }
         let t = q * std::f64::consts::PI / 360.;
         let a = t * 2_f64.sqrt() / 5.;
         let b = t * 3_f64.sqrt() / 7.;
@@ -236,6 +319,12 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
     if formula.name.trim().is_empty() || formula.name.chars().count() > 42 {
         return Err("Enter a name (1–42 characters).".into());
     }
+    if let Some(recurrence)=&formula.recurrence {
+        if [&formula.x,&formula.y,&formula.z,&formula.from,&formula.to].iter().any(|s|!s.is_empty()){
+            return Err("Choose either a parametric formula or a recurrence, not both.".into());
+        }
+        return compile_recurrence(recurrence);
+    }
     let from = expression(&formula.from, false)?.eval(0.);
     let to = expression(&formula.to, false)?.eval(0.);
     if !(to > from && from >= -10_000. && to <= 10_000.) {
@@ -315,6 +404,7 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
         arc,
         open,
         xy_upright,
+        recurrence_steps: None,
     })
 }
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
@@ -328,13 +418,45 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 mod tests {
     use super::*;
     #[test]
+    fn exact_simultaneous_map_and_bounded_recurrence() {
+        let map=builtin_formulas().unwrap().into_iter().find(|f|f.recurrence.is_some()).unwrap();
+        let r=map.recurrence.as_ref().unwrap();
+        let p=r.parameters().unwrap();
+        let raw=map_points(&p);
+        assert_eq!(raw[0],[0.11,0.13,0.]);
+        for (i,(x,y)) in [(0.6405390374627725,-0.0006036731684382785),(0.8958275527884566,-0.02997253619786729),(0.9976074874158826,-0.08280918538346393)].into_iter().enumerate(){
+            assert!((raw[i+1][0]-x).abs()<1e-13 && (raw[i+1][1]-y).abs()<1e-13);
+        }
+        assert_eq!(raw.len(),385);
+        assert_eq!(raw,map_points(&p));
+        assert!(raw.iter().skip(1).all(|p|p[0].abs()<=1. && p[1].abs()<=1. && p[2]==0.));
+        let c=compile(&map).unwrap();
+        assert_eq!(c.recurrence_steps,Some(384));assert!(c.open);
+        for n in 0..=384 {
+            let phase=n as f64*720./384.;
+            assert!(c.track(phase).distance(c.points[n])<1e-5);
+            assert!(c.track(1440.-phase).distance(c.points[n])<1e-5);
+        }
+        let midpoint=360.5*720./384.;
+        assert!(c.track(midpoint).distance(c.points[360].lerp(c.points[361],0.5))<1e-5);
+        assert!(c.points.iter().all(|v|v.z==0.));
+        for bad in ["NaN","inf","101","2+3",""] {
+            let mut r=r.clone();r.a=bad.into();assert!(r.parameters().is_err());
+        }
+        let mut bad=r.clone();bad.iterations="2049".into();assert!(bad.parameters().is_err());
+        let serialized=serde_json::to_value(&map).unwrap();
+        assert!(serialized.get("x").is_none());
+        assert_eq!(serde_json::from_value::<Formula>(serialized).unwrap(),map);
+        let mut ambiguous=map.clone();ambiguous.x="0".into();assert!(compile(&ambiguous).is_err());
+    }
+    #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 7);
+        assert_eq!(all.len(), 8);
         assert_eq!(all[0].name, "Trefoil");
         assert!(all.iter().any(|f| f.name == "Christmas tree"));
         for f in all {
-            assert_eq!(compile(&f).unwrap().points.len(), 721)
+            assert_eq!(compile(&f).unwrap().points.len(), f.recurrence.as_ref().map(|m|m.parameters().unwrap().iterations+1).unwrap_or(721))
         }
     }
     #[test]
@@ -378,6 +500,7 @@ mod tests {
     fn dense_curve_has_continuous_tangent_across_knots_and_seams() {
         for formula in builtin_formulas().unwrap() {
             let c = compile(&formula).unwrap();
+            if c.recurrence_steps.is_some(){continue;}
             assert_eq!(c.arc.len(), ARC_STEPS + 1);
             let eps = 0.001;
             // Relative angular change at exact dense atlas knots and wrap/reflection seams.
@@ -413,6 +536,7 @@ mod tests {
             z: "0".into(),
             from: "0".into(),
             to: "3".into(),
+            recurrence: None,
         };
         let c = compile(&f).unwrap();
         assert!(c.open);
