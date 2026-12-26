@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
 const BASE_SEGMENTS: u32 = 4096;
-const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 32;
+const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 64;
 const CACHE_EXTRA: u32 = 1024;
 const HISTORY: f64 = 10080.;
 const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
@@ -72,6 +72,11 @@ fn segments_for_zoom(zoom: f32) -> u32 {
     } else {
         BASE_SEGMENTS
     }
+}
+fn continuous_segments(target: u32) -> u32 {
+    // One analytic ribbon means two times the geometric resolution with
+    // fewer submitted vertices than three former layer passes.
+    (target * 2).min(MAX_SEGMENTS)
 }
 fn recurrence_segments(target: u32, iterations: usize) -> u32 {
     // All discrete iterates lie on anchored mesh boundaries; no chord skips
@@ -301,7 +306,6 @@ struct Params {
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
-    glow: wgpu::RenderPipeline,
     head: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     curve: wgpu::Buffer,
@@ -427,12 +431,6 @@ impl SceneGpu {
             wgpu::CompareFunction::Always,
             Some(additive),
         );
-        let glow = make(
-            "Tapered glow",
-            false,
-            wgpu::CompareFunction::Always,
-            Some(additive),
-        );
         let head = make(
             "Glowing head",
             false,
@@ -441,7 +439,6 @@ impl SceneGpu {
         );
         Self {
             core,
-            glow,
             head,
             uniforms: uniform,
             curve,
@@ -476,13 +473,14 @@ impl SceneGpu {
         };
         let detail = camera.zoom * screen_scale * perspective_scale;
         let baseline = segments_for_zoom(detail);
+        let continuous_detail = continuous_segments(baseline);
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
             let segments = recurrence_segments(baseline, iterations);
             let (grid, step) = phase_grid_with_history(camera.phase, segments, 720.);
             (segments, grid, step)
         } else {
-            let (grid, step) = phase_grid(camera.phase, baseline);
-            (baseline, grid, step)
+            let (grid, step) = phase_grid(camera.phase, continuous_detail);
+            (continuous_detail, grid, step)
         };
         let offset = self
             .cache
@@ -566,9 +564,7 @@ impl SceneGpu {
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_pipeline(&self.core);
-        pass.draw(2 * self.mesh..3 * self.mesh, 0..1);
-        pass.set_pipeline(&self.glow);
-        pass.draw(0..2 * self.mesh, 0..1);
+        pass.draw(0..self.mesh, 0..1);
         pass.set_pipeline(&self.head);
         pass.draw(
             3 * self.mesh..3 * self.mesh + ((SPARKS as u32 + 1) * 6),
@@ -809,6 +805,44 @@ mod tests {
         assert_eq!(segments_for_zoom(8.), 32768);
         assert_eq!(segments_for_zoom(16.), 65536);
         assert_eq!(segments_for_zoom(32.), 131072);
+    }
+    #[test]
+    fn wave_mesh_doubles_detail_and_preserves_exact_curve() {
+        let c = crate::curve::compile(
+            &crate::curve::builtin_formulas()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.name == "Wave")
+                .unwrap(),
+        )
+        .unwrap();
+        for zoom in [1., 3., 8., 16., 32.] {
+            let old = super::segments_for_zoom(zoom);
+            let new = super::continuous_segments(old);
+            assert_eq!(new, old * 2);
+            assert!(new <= super::MAX_SEGMENTS);
+            assert!(new * 6 < old * 18);
+            let step = super::HISTORY / f64::from(old);
+            let mut old_error = 0f32;
+            let mut new_error = 0f32;
+            // Mathematical path itself is untouched; finer samples reduce chord error.
+            for i in 0..(720. / step).ceil() as u32 {
+                let a = f64::from(i) * step;
+                let b = a + step;
+                let m = (a + b) * 0.5;
+                old_error = old_error.max(c.track(m).distance(c.track(a).lerp(c.track(b), 0.5)));
+                for (u, v) in [(a, m), (m, b)] {
+                    new_error = new_error.max(
+                        c.track((u + v) * 0.5)
+                            .distance(c.track(u).lerp(c.track(v), 0.5)),
+                    );
+                }
+            }
+            assert!(
+                new_error < old_error * 0.70,
+                "{zoom}x {new_error} vs {old_error}"
+            );
+        }
     }
     #[test]
     fn recurrence_grid_keeps_every_iterate_on_a_vertex() {

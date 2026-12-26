@@ -97,14 +97,23 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         let head=camera(p.head.xyz);
         if spark == 0u {
             let star=p.vertical.w>0.5;
-            out.pos=clip(head,uv*select(38.0,19.0,star)*pixel());
             let recent=screen_delta(camera(track(p.scene.x-0.8)),head);
             let earlier=screen_delta(camera(track(p.scene.x-4.0)),head);
-            let direction=recent/max(length(recent),0.0001);
+            let vector=mix(earlier*0.2,recent,smoothstep(0.10,0.55,length(recent)));
+            let direction=select(vec2<f32>(1.0,0.0),vector/max(length(vector),0.0001),length(vector)>0.0001);
             let normal=vec2<f32>(-direction.y,direction.x);
-            let tail_len=clamp(length(earlier)*2.2,10.0,25.0)*smoothstep(0.10,1.0,length(recent));
-            let bend=clamp(dot(earlier,normal)/max(length(earlier),0.001),-0.36,0.36);
-            out.uv=uv;out.freshness=bend;out.depth=direction.x;out.spot=direction.y;out.kind=3u;out.radius=tail_len;out.camera_z=head.z;
+            let tail_len=clamp(min(p.scene.y,p.scene.z)*0.24,56.0,174.0)*smoothstep(0.03,0.65,length(vector));
+            let bend=clamp(dot(earlier,normal)/max(length(earlier),0.001),-0.18,0.18);
+            if star {
+                out.pos=clip(head,uv*19.0*pixel());
+                out.uv=uv;
+            }else{
+                let local=vec2<f32>(mix(-18.0,max(18.0,tail_len+4.0),endpoint),side*25.0);
+                let world=direction*local.x+normal*local.y;
+                out.pos=clip(head,world*pixel());
+                out.uv=local;
+            }
+            out.freshness=bend;out.depth=direction.x;out.spot=direction.y;out.kind=3u;out.radius=tail_len;out.camera_z=head.z;
             return out;
         }
         let particle=p.sparks[spark-1u];
@@ -172,19 +181,21 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     }
     var chord=(vb-va).xy;
     if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
-    // A projected fold can reverse its average tangent. Keep each ribbon
-    // oriented with its own visible chord instead of twisting its triangles.
-    if dot(tangent,chord)<0.0 {tangent=-tangent;}
-    if length(tangent)<0.00001 {tangent=chord;}
+    // Shared tangents normally join the ribbons, but at a projected near-cusp
+    // the average may be perpendicular or reversed relative to this chord.
+    // Use this chord in that case, rather than flipping a near-perpendicular
+    // ribbon and expanding a thin triangle out of the mathematical path.
+    let tangent_len=length(tangent);
+    let chord_len=length(chord);
+    if tangent_len<0.00001 || dot(tangent,chord)<0.35*tangent_len*chord_len {
+        tangent=chord;
+    }
     let normal=vec2<f32>(-tangent.y,tangent.x)/max(length(tangent),0.00001);
-    var width=12.0;
-    if kind==1u{width=7.0;}
-    if kind==2u{width=1.2;}
-    width*=pow(clamp(freshness,0.0,1.0),1.5);
+    // One analytic additive ribbon replaces three overlapping ribbons.
+    // Same physical widths, with enough footprint for the subpixel core.
+    let f=pow(clamp(freshness,0.0,1.0),1.5);
+    let width=max(12.0*f,1.2*f+1.2);
     let radius=width;
-    // Keep at least a one-pixel footprint for subpixel core ribbons;
-    // fragment coverage scales their energy instead of leaving dotted holes.
-    if kind==2u{width+=1.2;}
     out.pos=clip(v,normal*side*width*pixel());
     out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
@@ -221,21 +232,25 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let rays=tint*(rayx*0.30+rayy*0.37);
             return vec4<f32>(halo+core+rays,1.0);
         }
-        // A compact hot center, subtle warm halo and a graded organic plume.
-        let px=v.uv*38.0;
+        // A white nucleus plus a long translucent, layered, widening
+        // dust fan, oriented into recent motion. Compact geometry bounds fill.
+        let px=v.uv;
         let r2=dot(px,px);
         let ink=mix(p.tint.xyz,warm,0.18);
-        let halo=ink*(0.12*exp(-r2/52.0)+0.38*exp(-r2/13.0));
-        let core=warm*1.18*exp(-r2/3.9);
-        let dir=vec2<f32>(v.depth,v.spot);
-        let along=dot(px,dir);
-        let across=dot(px,vec2<f32>(-dir.y,dir.x));
+        let halo=ink*(0.18*exp(-r2/84.0)+0.55*exp(-r2/21.0));
+        let core=warm*1.35*exp(-r2/8.2);
+        let along=px.x;
+        let across=px.y;
         let age=clamp(along/max(v.radius,0.001),0.0,1.0);
-        let offset=v.freshness*along*age;
-        let taper=mix(2.4,0.50,age);
-        let strength=smoothstep(0.0,2.4,along)*pow(max(1.0-age,0.0),1.8)*smoothstep(0.5,5.0,v.radius);
-        let distance=across-offset;
-        let tail=mix(ink,warm,0.16*(1.0-age))*strength*(0.52*exp(-distance*distance/(taper*taper))+0.13*exp(-distance*distance/(taper*taper*4.0)));
+        let offset=v.freshness*along*age*0.65;
+        let spread=mix(4.0,12.5,age);
+        let dust=across-offset;
+        let strength=smoothstep(-1.0,3.0,along)*pow(max(1.0-age,0.0),1.45)*smoothstep(0.5,12.0,v.radius);
+        let inner=exp(-dust*dust/(spread*spread*0.30));
+        let fan=exp(-dust*dust/(spread*spread));
+        let feather=dust-spread*0.36*age;
+        let strand=exp(-feather*feather/(spread*spread*0.12));
+        let tail=mix(ink,warm,0.24*(1.0-age))*strength*(0.75*inner+0.52*fan+0.22*strand);
         return vec4<f32>(halo+core+tail,1.0);
     }
     if v.kind==4u{
@@ -255,15 +270,17 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
     let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0))*near_visibility;
-    var strength=0.035*exp(-v.uv.x*v.uv.x*4.0);
-    if v.kind==1u{strength=0.18*exp(-v.uv.x*v.uv.x*4.0);}
-    if v.kind==2u{
-        let r=max(v.radius,0.00001);
-        let distance=v.uv.x*(r+1.2);
-        let footprint=sqrt(r*r+0.52*0.52);
-        strength=1.15*exp(-distance*distance/(footprint*footprint)*2.7)*(r/footprint);
-        if strength*value<0.002{discard;}
-    }
+    let distance=v.uv.x*v.radius;
+    let d2=distance*distance;
+    let glow_width=max(12.0*fade,0.00001);
+    let mid_width=max(7.0*fade,0.00001);
+    let r=max(1.2*fade,0.00001);
+    let footprint=sqrt(r*r+0.52*0.52);
+    let outer=select(0.0,0.035*exp(-d2/(glow_width*glow_width)*4.0),abs(distance)<=glow_width);
+    let middle=select(0.0,0.18*exp(-d2/(mid_width*mid_width)*4.0),abs(distance)<=mid_width);
+    let core=select(0.0,1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint),abs(distance)<=r+1.2);
+    let strength=outer+middle+core;
+    if strength*value<0.002{discard;}
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
 }

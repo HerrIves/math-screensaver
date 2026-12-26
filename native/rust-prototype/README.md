@@ -66,7 +66,7 @@ Use the correct target/binary path. Optional `--evidence-dir <actual-captures>` 
 
 ### Visual polish and startup behavior
 
-Fresh profiles start with Christmas tree and Garland. Existing saved formula and palette selections remain authoritative; an older profile with a formula but no valid palette uses Gold. Donate via PayPal and GitHub are the final actions in Settings, not Collection.
+Fresh profiles start with Christmas tree and Garland. Existing saved formula and palette selections remain authoritative; an older profile with a formula but no valid palette uses Gold. GitHub and Donate via PayPal are the final actions in Settings, not Collection; Donate is last.
 
 The Legacy WebGL canvas blends shader RGB in display space. The native renderer originally applied those same RGB values to an sRGB render target as though they were linear light, lifting the dark gold halos and washing out the fine colored strands. Both the scene and egui use a non-sRGB view of the presentation texture (including surfaces whose base format is sRGB); the far glow is slightly narrowed and dimmed to retain the separate luminous tracks. Garland phase uses the same scene clock as Legacy.
 
@@ -156,3 +156,36 @@ Diagnostics now occupies the compact translucent rectangle immediately to the ri
 Comet and Star use compact natural pixel-space lighting: graduated warm core/halo, soft tapered comet glow and variable independent particles, or subtle stable Star diffraction. At tight zoom/track modes the renderer no longer layers a fixed 60Hz wake timer over FIFO presentation; actual display cadence paces acquisition. Ordinary orbit retains anchored 30Hz deadlines, skipped missed periods rather than catch-up bursts. Successful presentation-call interval diagnostics include p95, max and relative gaps, not measured display-refresh FPS. 360 real software-Vulkan frames at simulated 60Hz through seams/turnarounds confirmed a continuously bright central point; real Windows strobe acceptance remains open.
 
 R21 clear-only secondaries also verified 512 opaque RGBA pixels in actual GPU readback. 52 native release tests passed; Linux release and Windows cross-release built. No physical Windows multi-monitor execution or antivirus clearance is claimed.
+
+### Fullscreen screen selection (R27)
+
+Settings offers Auto (largest) or a connected screen. The list is ordered primary first, then desktop position and name, with the system display name and resolution; these labels are not necessarily Windows Display Settings numbers. Selection is remembered by available monitor identity, not list index, and applies on the next fullscreen launch. If the screen is disconnected, Auto chooses the largest available display without discarding the saved preference; reconnect and relaunch to restore it. Mirrored outputs appear once. Configuration, preview and windowed mode are unaffected. Other fullscreen displays remain black. Actual dual-monitor Windows selection and persistence require owner verification.
+
+### Performance budget and optional paired capture benchmark
+
+Every rendering iteration must compare the old and new binaries on identical
+workloads. Maximum acceptable increase is 20% each in p50/p95 frame intervals,
+CPU consumption, peak memory and GPU metrics where actually measurable.
+Retain runs that exceed the budget; repeat noisy cases with longer paired
+measurements and revise or reject if confirmed. See WORKLIST R25 and
+PERFORMANCE-R23-R28.json for actual software-Vulkan results and limitations.
+
+On Windows, optional `Benchmark-Native.ps1` accepts explicit paths to two
+security-approved native executables. It uses standard PowerShell/.NET, no
+installation or network. Run only binaries your security software permits;
+do not restore quarantined executables or change security settings.
+
+```powershell
+.\Benchmark-Native.ps1 -Baseline 'C:\path\old\math-saver-native.exe' -Candidate 'C:\path\new\math-saver-native.exe' -Output 'MathSaver-native-paired.json'
+```
+
+The script uses isolated temporary profiles, paired ABBA order, fixed phase,
+viewport and frame count, and removes only its own temporary capture data.
+Intervals include native capture/readback/PPM output, not display-refresh FPS.
+CPU times and peak working-set bytes may be unavailable on some systems; it
+does not measure physical GPU utilization or power. This Windows script is
+provided for owner qualification and was not executed in the Linux lab.
+
+If diagnostics.log cannot be written, live metrics continue and the original
+error remains visible. Turning diagnostics off and on retries the same path
+explicitly. Do not modify security permissions or bypass antivirus restrictions.

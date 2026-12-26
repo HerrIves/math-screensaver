@@ -48,7 +48,7 @@ def main():
     with zipfile.ZipFile(args.output, "w") as archive:
         for name in names:
             add(archive, name, binary, executable=True)
-        for file in ("README.md", "Cargo.lock"):
+        for file in ("README.md", "Cargo.lock", "PERFORMANCE-R23-R28.json", *(( "Benchmark-Native.ps1",) if windows else ())):
             add(archive, file, (HERE / file).read_bytes())
         add(archive, "BUILD-INFO.json", (json.dumps(manifest, indent=2) + "\n").encode())
         notices = []

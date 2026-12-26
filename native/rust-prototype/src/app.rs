@@ -2,6 +2,7 @@ use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
+    host::ScreenOption,
     storage::{open_donation, open_project, LocalData, Store, APPROVED_DONATION},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -64,15 +65,15 @@ struct BottomLayout {
 fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
     let h = screen.height();
     let w = screen.width();
-    let x = screen.left() + w * 0.04 + 15.;
-    let palette_y = (screen.top() + h * 0.89 + 13.).min(screen.bottom() - 15.);
-    let track_y = (screen.top() + h * 0.81 + 15.)
+    let x = screen.left() + w * 0.04 + 27.;
+    let palette_y = (screen.top() + h * 0.95 + 13.).min(screen.bottom() - 15.);
+    let track_y = (screen.top() + h * 0.87 + 15.)
         .min(palette_y - 60.)
         .max(screen.top() + 15.);
     let track = Rect::from_center_size(Pos2::new(x, track_y), Vec2::splat(30.));
     let palette = Rect::from_center_size(Pos2::new(x, palette_y), Vec2::splat(26.));
     let fade = Rect::from_center_size(track.center().lerp(palette.center(), 0.5), Vec2::splat(26.));
-    let left = x + PALETTE_RING + 10.;
+    let left = x + PALETTE_RING + 22.;
     let right = (left + 365.)
         .min(screen.left() + w * 0.78)
         .min(screen.right() - 8.)
@@ -106,6 +107,8 @@ pub struct App {
     pub camera: Camera,
     pub palette: Palette,
     pub point_effect: PointEffect,
+    pub display: Option<String>,
+    pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
     pub palette_open: bool,
     pub focus: bool,
@@ -199,6 +202,8 @@ impl App {
             camera,
             palette,
             point_effect,
+            display: data.display,
+            display_choices: Vec::new(),
             settings: false,
             palette_open: false,
             focus: false,
@@ -243,6 +248,7 @@ impl App {
             palette: Some(self.palette.label().into()),
             point_effect: Some(self.point_effect.label().into()),
             speed: Some(self.camera.speed()),
+            display: self.display.clone(),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -257,6 +263,12 @@ impl App {
             self.message.clear();
         }
     }
+    fn choose_display(&mut self, display: Option<String>) {
+        if display != self.display {
+            self.display = display;
+            self.remember_settings("fullscreen screen");
+        }
+    }
     fn remember_settings(&mut self, label: &str) {
         if self.persistence_ok {
             let data = self.data();
@@ -267,6 +279,7 @@ impl App {
                     pending.palette = data.palette;
                     pending.point_effect = data.point_effect;
                     pending.speed = data.speed;
+                    pending.display = data.display;
                     if label == "choice" {
                         pending.selected = data.selected;
                     }
@@ -347,6 +360,7 @@ impl App {
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
                 self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+                self.display = data.display;
                 self.pending_profile = None;
                 self.save_error.clear();
                 self.recovery_notice = true;
@@ -442,7 +456,14 @@ impl App {
             d.lines.pop_front();
             log = d.lines.iter().cloned().collect::<Vec<_>>().join("\n");
         }
-        d.disk_error = self.store.write_diagnostics(&log).err().unwrap_or_default();
+        // Do not retry a denied file every second from the render loop.
+        // Toggling diagnostics off/on gives an explicit retry of the same path.
+        if d.disk_error.is_empty() {
+            if let Err(error) = self.store.write_diagnostics(&log) {
+                d.disk_error =
+                    format!("{error} — live metrics continue; toggle diagnostics to retry.");
+            }
+        }
         d.intervals = 0;
         d.interval_sum = 0.;
         d.interval_samples.clear();
@@ -873,6 +894,7 @@ impl App {
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
+        let mut display = self.display.clone();
         let mut donate = false;
         let mut project = false;
         let mut recover = false;
@@ -981,8 +1003,24 @@ impl App {
                             speed_commit =
                                 slider.drag_stopped() || (slider.changed() && !slider.dragged());
                             ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                            ui.separator();
+                            ui.label("Fullscreen screen");
+                            let selected = match display.as_deref() {
+                                None => "Auto (largest)".to_owned(),
+                                Some(key) => self.display_choices.iter().find(|d| d.key == key).map(|d| d.label.clone()).unwrap_or_else(|| "Unavailable (Auto fallback)".into()),
+                            };
+                            egui::ComboBox::from_id_source("fullscreen-screen")
+                                .width(w-8.)
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut display, None, "Auto (largest)");
+                                    for option in &self.display_choices {
+                                        ui.selectable_value(&mut display, Some(option.key.clone()), &option.label);
+                                    }
+                                });
+                            ui.small("Applies on next fullscreen launch. Screen numbering: primary first, then desktop position.");
                             if self.message.is_empty() {
-                                ui.small("Applies immediately");
+                                ui.small("Effect, speed and diagnostics apply immediately.");
                             } else {
                                 ui.small(&self.message);
                             }
@@ -998,16 +1036,16 @@ impl App {
                             }
                             ui.separator();
                             if ui
-                                .add_sized([w, 26.], egui::Button::new("Donate via PayPal"))
-                                .clicked()
-                            {
-                                donate = true;
-                            }
-                            if ui
                                 .add_sized([w, 26.], egui::Button::new("GitHub"))
                                 .clicked()
                             {
                                 project = true;
+                            }
+                            if ui
+                                .add_sized([w, 26.], egui::Button::new("Donate via PayPal"))
+                                .clicked()
+                            {
+                                donate = true;
                             }
                         });
                 });
@@ -1020,6 +1058,9 @@ impl App {
         }
         if speed_commit {
             self.remember_settings("speed");
+        }
+        if display != self.display {
+            self.choose_display(display);
         }
         if diagnostic_enabled != self.diagnostics.enabled {
             self.toggle_diagnostics(diagnostic_enabled);
@@ -1621,7 +1662,7 @@ mod tests {
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        assert!(label_position(&out, "GitHub").y > label_position(&out, "Donate via PayPal").y);
+        assert!(label_position(&out, "Donate via PayPal").y > label_position(&out, "GitHub").y);
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
@@ -1731,6 +1772,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn diagnostics_failure_is_local_and_retry_is_explicit() {
+        let path = std::env::temp_dir().join(format!(
+            "mathsaver-diagnostic-denied-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(path.join("diagnostics.log")).unwrap();
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.toggle_diagnostics(true);
+        for n in 0..90 {
+            a.record_present(n as f64 / 60.);
+        }
+        assert!(!a.diagnostics.disk_error.is_empty());
+        assert!(!a.diagnostics.latest.is_empty());
+        std::fs::remove_dir(path.join("diagnostics.log")).unwrap();
+        for n in 90..180 {
+            a.record_present(n as f64 / 60.);
+        }
+        assert!(!path.join("diagnostics.log").exists());
+        a.toggle_diagnostics(false);
+        a.toggle_diagnostics(true);
+        for n in 180..270 {
+            a.record_present(n as f64 / 60.);
+        }
+        assert!(path.join("diagnostics.log").is_file());
+        assert!(a.diagnostics.disk_error.is_empty());
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn controls_shift_down_and_right_and_increase_log_gap() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let b = bottom_layout(bounds, true);
+        assert!(b.track.center().x > 66.);
+        assert!(b.palette.center().y > 654.);
+        assert!(b.diagnostics.left() - b.palette.center().x - PALETTE_RING >= 22.);
+        assert!(bounds.contains_rect(b.diagnostics));
+    }
+    #[test]
     fn diagnostic_interval_percentile_and_gap_are_observed_not_display_fps() {
         let mut a = app();
         a.toggle_diagnostics(true);
@@ -1787,6 +1866,59 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(path.join("diagnostics.log")).unwrap(),
             log
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn screen_choice_persists_and_auto_resets() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-display-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.display, None);
+        a.choose_display(Some("id:monitor-b".into()));
+        let mut reopened = App::new(Some(path.clone()), true).unwrap();
+        assert_eq!(reopened.display.as_deref(), Some("id:monitor-b"));
+        reopened.choose_display(None);
+        assert_eq!(App::new(Some(path.clone()), false).unwrap().display, None);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn screen_dropdown_uses_two_simulated_displays_and_auto() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-display-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.display_choices = vec![
+            ScreenOption {
+                key: "id:monitor-a".into(),
+                label: "Screen 1 · Primary".into(),
+            },
+            ScreenOption {
+                key: "id:monitor-b".into(),
+                label: "Screen 2".into(),
+            },
+        ];
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let auto = label_position(&out, "Auto (largest)");
+        click(&mut a, &ctx, &mut time, auto);
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let second = label_position(&out, "Screen 2");
+        click(&mut a, &ctx, &mut time, second);
+        assert_eq!(a.display.as_deref(), Some("id:monitor-b"));
+        assert_eq!(
+            App::new(Some(path.clone()), false)
+                .unwrap()
+                .display
+                .as_deref(),
+            Some("id:monitor-b")
         );
         let _ = std::fs::remove_dir_all(path);
     }

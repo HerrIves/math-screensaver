@@ -209,6 +209,72 @@ struct Display {
     primary: bool,
     name: String,
     physical: Option<(u8, u8)>,
+    position: (i32, i32),
+    identity: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenOption {
+    pub key: String,
+    pub label: String,
+}
+fn screen_options(displays: &[Display]) -> Vec<(usize, ScreenOption)> {
+    let mut usable: Vec<_> = displays
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.width > 0 && d.height > 0)
+        .collect();
+    // Primary first, then desktop position and name, independent of OS enumeration order.
+    usable.sort_by(|(_, a), (_, b)| {
+        b.primary
+            .cmp(&a.primary)
+            .then(a.position.cmp(&b.position))
+            .then(a.name.cmp(&b.name))
+            .then(a.identity.cmp(&b.identity))
+    });
+    let mut result = Vec::new();
+    let mut rectangles = Vec::new();
+    for (i, d) in usable {
+        let rect = (d.position, d.width, d.height);
+        if rectangles.contains(&rect) {
+            continue;
+        } // mirrored outputs are one desktop rectangle
+        rectangles.push(rect);
+        let unique = !d.identity.is_empty()
+            && displays
+                .iter()
+                .filter(|other| other.identity == d.identity)
+                .count()
+                == 1;
+        let key = if unique {
+            format!("id:{}", d.identity)
+        } else {
+            format!("pos:{}:{}:{}", d.identity, d.position.0, d.position.1)
+        };
+        let label = format!(
+            "Screen {} · {} · {}×{}{}",
+            result.len() + 1,
+            if d.name.is_empty() {
+                "Display"
+            } else {
+                &d.name
+            },
+            d.width,
+            d.height,
+            if d.primary { " (primary)" } else { "" }
+        );
+        result.push((i, ScreenOption { key, label }));
+    }
+    result
+}
+fn selected_screen(displays: &[Display], requested: Option<&str>) -> Option<usize> {
+    requested
+        .and_then(|key| {
+            screen_options(displays)
+                .into_iter()
+                .find(|(_, d)| d.key == key)
+                .map(|(i, _)| i)
+        })
+        .or_else(|| select_displays(displays))
 }
 fn select_displays(displays: &[Display]) -> Option<usize> {
     let usable: Vec<_> = displays
@@ -255,14 +321,18 @@ struct FullscreenIndices {
     scene: Option<usize>,
     black: Vec<usize>,
 }
-fn fullscreen_indices(mode: Mode, displays: &[Display]) -> FullscreenIndices {
+fn fullscreen_indices(
+    mode: Mode,
+    displays: &[Display],
+    requested: Option<&str>,
+) -> FullscreenIndices {
     if mode != Mode::Fullscreen {
         return FullscreenIndices {
             scene: None,
             black: vec![],
         };
     }
-    let scene = select_displays(displays);
+    let scene = selected_screen(displays, requested);
     let black = displays
         .iter()
         .enumerate()
@@ -313,31 +383,63 @@ impl FullscreenPlan {
                 .all(|m| current.iter().any(|n| m.matches(n)))
     }
 }
-pub fn fullscreen_plan(event_loop: &EventLoop<()>, mode: Mode) -> Option<FullscreenPlan> {
-    if mode != Mode::Fullscreen {
-        return None;
-    }
+fn discover_displays(
+    event_loop: &EventLoop<()>,
+    with_physical: bool,
+) -> (Vec<MonitorHandle>, Vec<Display>) {
     let monitors: Vec<_> = event_loop.available_monitors().collect();
     let primary = event_loop.primary_monitor();
     #[cfg(target_os = "windows")]
-    let physical = windows::physical_dimensions(&monitors);
+    let physical = if with_physical {
+        windows::physical_dimensions(&monitors)
+    } else {
+        vec![None; monitors.len()]
+    };
     #[cfg(not(target_os = "windows"))]
-    let physical = vec![None; monitors.len()];
+    let physical = {
+        let _ = with_physical;
+        vec![None; monitors.len()]
+    };
     let displays: Vec<_> = monitors
         .iter()
         .enumerate()
         .map(|(i, m)| {
             let size = m.size();
+            let name = m.name().unwrap_or_default();
+            #[cfg(target_os = "windows")]
+            let identity = windows::active_interface(&name).unwrap_or_else(|| name.clone());
+            #[cfg(not(target_os = "windows"))]
+            let identity = name.clone();
             Display {
                 width: size.width,
                 height: size.height,
                 primary: primary.as_ref() == Some(m),
-                name: m.name().unwrap_or_default(),
+                name,
                 physical: physical[i],
+                position: (m.position().x, m.position().y),
+                identity,
             }
         })
         .collect();
-    let indices = fullscreen_indices(mode, &displays);
+    (monitors, displays)
+}
+pub fn display_choices(event_loop: &EventLoop<()>) -> Vec<ScreenOption> {
+    let (_, displays) = discover_displays(event_loop, false);
+    screen_options(&displays)
+        .into_iter()
+        .map(|(_, d)| d)
+        .collect()
+}
+pub fn fullscreen_plan(
+    event_loop: &EventLoop<()>,
+    mode: Mode,
+    requested: Option<&str>,
+) -> Option<FullscreenPlan> {
+    if mode != Mode::Fullscreen {
+        return None;
+    }
+    let (monitors, displays) = discover_displays(event_loop, true);
+    let indices = fullscreen_indices(mode, &displays, requested);
     if let Some(selected) = indices.scene {
         eprintln!("Selected monitor: {:?}, {}x{}, physical size {:?} cm (physical comparison only if all known)",
             displays[selected].name,displays[selected].width,displays[selected].height,displays[selected].physical);
@@ -617,7 +719,7 @@ mod windows {
             ))
         }
     }
-    fn active_interface(name: &str) -> Option<String> {
+    pub(super) fn active_interface(name: &str) -> Option<String> {
         let name = wide(name);
         let mut ids = Vec::new();
         for i in 0..64 {
@@ -774,6 +876,8 @@ mod tests {
                 height: 2160,
                 primary: true,
                 name: "a".into(),
+                identity: "a".into(),
+                position: (0, 0),
                 physical: Some((25, 15)),
             },
             Display {
@@ -781,6 +885,8 @@ mod tests {
                 height: 1080,
                 primary: false,
                 name: "b".into(),
+                identity: "b".into(),
+                position: (1920, 0),
                 physical: Some((70, 40)),
             },
         ];
@@ -799,6 +905,8 @@ mod tests {
                 height: 2160,
                 primary: true,
                 name: "4K laptop".into(),
+                identity: "4K laptop".into(),
+                position: (0, 0),
                 physical: Some((25, 15)),
             },
             Display {
@@ -806,6 +914,8 @@ mod tests {
                 height: 1080,
                 primary: false,
                 name: "large TV".into(),
+                identity: "large TV".into(),
+                position: (1920, 0),
                 physical: Some((70, 40)),
             },
             Display {
@@ -813,6 +923,8 @@ mod tests {
                 height: 1024,
                 primary: false,
                 name: "side display".into(),
+                identity: "side display".into(),
+                position: (3840, 0),
                 physical: Some((30, 20)),
             },
             Display {
@@ -820,25 +932,85 @@ mod tests {
                 height: 0,
                 primary: false,
                 name: "detached".into(),
+                identity: "detached".into(),
+                position: (3840, 0),
                 physical: None,
             },
         ];
-        let p = fullscreen_indices(Mode::Fullscreen, &d);
+        let p = fullscreen_indices(Mode::Fullscreen, &d, None);
         assert_eq!(p.scene, Some(1));
         assert_eq!(p.black, vec![0, 2]);
         for mode in [Mode::Configure, Mode::Window, Mode::Preview(42)] {
-            let p = fullscreen_indices(mode, &d);
+            let p = fullscreen_indices(mode, &d, None);
             assert_eq!(p.scene, None);
             assert!(p.black.is_empty());
         }
         d[1].physical = None;
-        let p = fullscreen_indices(Mode::Fullscreen, &d);
+        let p = fullscreen_indices(Mode::Fullscreen, &d, None);
         assert_eq!(p.scene, Some(0));
         assert_eq!(p.black, vec![1, 2]);
-        assert!(fullscreen_indices(Mode::Fullscreen, &d[..1])
+        assert!(fullscreen_indices(Mode::Fullscreen, &d[..1], None)
             .black
             .is_empty());
-        assert_eq!(fullscreen_indices(Mode::Fullscreen, &[]).scene, None);
+        assert_eq!(fullscreen_indices(Mode::Fullscreen, &[], None).scene, None);
+    }
+    #[test]
+    fn explicit_screen_identity_survives_reordering_and_disconnect_falls_back() {
+        let first = Display {
+            width: 1920,
+            height: 1080,
+            primary: true,
+            name: "Laptop".into(),
+            physical: None,
+            position: (0, 0),
+            identity: "a".into(),
+        };
+        let second = Display {
+            width: 2560,
+            height: 1440,
+            primary: false,
+            name: "External".into(),
+            physical: None,
+            position: (-2560, 0),
+            identity: "b".into(),
+        };
+        let d = [second.clone(), first.clone()];
+        let opts = screen_options(&d);
+        assert_eq!(opts[0].0, 1);
+        assert!(opts[0].1.label.starts_with("Screen 1 · Laptop"));
+        assert!(opts[1].1.label.starts_with("Screen 2 · External"));
+        let key = &opts[0].1.key;
+        assert_eq!(
+            fullscreen_indices(Mode::Fullscreen, &d, Some(key)),
+            FullscreenIndices {
+                scene: Some(1),
+                black: vec![0]
+            }
+        );
+        assert_eq!(
+            fullscreen_indices(
+                Mode::Fullscreen,
+                &[first.clone(), second.clone()],
+                Some(key)
+            )
+            .scene,
+            Some(0)
+        );
+        assert_eq!(
+            fullscreen_indices(Mode::Fullscreen, &[second.clone()], Some(key)).scene,
+            Some(0)
+        );
+        assert_eq!(
+            fullscreen_indices(Mode::Configure, &d, Some(key)).scene,
+            None
+        );
+        let mirrored = Display {
+            position: first.position,
+            width: first.width,
+            height: first.height,
+            ..second
+        };
+        assert_eq!(screen_options(&[first, mirrored]).len(), 1);
     }
     #[test]
     fn edid_validation() {

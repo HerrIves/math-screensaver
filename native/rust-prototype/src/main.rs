@@ -292,7 +292,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         builder.with_x11();
     }
     let event_loop = builder.build()?;
-    let fullscreen = host::fullscreen_plan(&event_loop, options.mode);
+    if !matches!(options.mode, Mode::Preview(_)) {
+        app.display_choices = host::display_choices(&event_loop);
+    }
+    let fullscreen = host::fullscreen_plan(&event_loop, options.mode, app.display.as_deref());
     let window = Arc::new(host::create_window(
         &event_loop,
         options.mode,
