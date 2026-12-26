@@ -333,21 +333,8 @@ impl App {
             let formula_area = egui::Area::new(egui::Id::new("formula"))
                 .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
                 .show(ctx, |ui| {
-                    ui.set_max_width((width * 0.20).max(110.));
-                    let f = &self.current_formula;
-                    let label = format!(
-                        "x(t) = {}\ny(t) = {}\nz(t) = {}\n{} ≤ t ≤ {}",
-                        f.x, f.y, f.z, f.from, f.to
-                    );
-                    let text = RichText::new(label)
-                        .size((width * 0.0135).clamp(12., 25.))
-                        .italics()
-                        .color(TEXT);
-                    if ui
-                        .add(egui::Button::new(text).frame(false))
-                        .on_hover_text("Open collection")
-                        .clicked()
-                    {
+                    let max = Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
+                    if crate::math_layout::formula_widget(ui, &self.current_formula, max, TEXT).clicked() {
                         self.open_collection();
                     }
                 });
