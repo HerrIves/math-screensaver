@@ -94,13 +94,9 @@ $('#share').onclick=()=>{
  }catch(e){$('#message').textContent=e.message}
 }
 const title=$('article')
-// The full-screen saver runs unattended: no editor and no download link there.
-if(location.hash==='#saver')title.style.cursor='default'
-else{
 title.title='Open collection';title.tabIndex=0;title.role='button'
 title.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')title.click()}
 title.onclick=()=>{panel.hidden=false;document.body.classList.add('edit');choose(selected)}
-}
 $('#close').onclick=()=>{panel.hidden=true;document.body.classList.remove('edit');apply(selected)}
 choose(selected)
 if(location.hash==='#collection')title.click()
