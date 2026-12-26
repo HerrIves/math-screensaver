@@ -81,13 +81,16 @@ struct VertexOut {
     @location(6) camera_z:f32,
 }
 @vertex
-fn vs_head(@builtin(vertex_index) i:u32)->VertexOut{
-    let spark=i/6u;
+fn vs(@builtin(vertex_index) i:u32)->VertexOut{
+    let segments=u32(p.eye.w);
+    let mesh=(segments+1u)*6u;
     let edge=i%6u;
     let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
     let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
     var out:VertexOut;
+    if i>=3u*mesh{
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
+        let spark=(i-3u*mesh)/6u;
         let head=camera(p.head.xyz);
         if spark == 0u {
             let star=p.vertical.w>0.5;
@@ -151,16 +154,9 @@ fn vs_head(@builtin(vertex_index) i:u32)->VertexOut{
         }
         out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
         return out;
-}
-@vertex
-fn vs_core(@builtin(vertex_index) i:u32)->VertexOut{
-    let segments=u32(p.eye.w);
-    let seg=i/6u;
-    let edge=i%6u;
-    let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
-    let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
-    var out:VertexOut;
-    let kind=0u;
+    }
+    let kind=i/mesh;
+    let seg=(i%mesh)/6u;
     let step=step_size();
     let anchor=anchor_phase();
     var q0=anchor-history_span()+f32(seg)*step;
@@ -197,22 +193,6 @@ fn vs_core(@builtin(vertex_index) i:u32)->VertexOut{
         if vb.z<CLEAR_NEAR {
             let t=clamp((CLEAR_NEAR-va.z)/(vb.z-va.z),0.0,1.0);
             b=mix(a,b,t);vb=mix(va,vb,t);q1=mix(q0,q1,t);clipped=true;
-        }
-    }
-    // Conservative homogeneous frustum rejection: maximum ribbon offset
-    // is 12 screen pixels; keep 16 plus arithmetic safety margin. Both
-    // endpoints must be outside the same plane, so crossing chords survive.
-    if p.scene.w>=1.5 || p.camera.z>1.5 {
-        let ca=clip(va,vec2<f32>(0.0));
-        let cb=clip(vb,vec2<f32>(0.0));
-        let margin=vec2<f32>(1.0)+16.0*pixel();
-        if (ca.x>ca.w*margin.x && cb.x>cb.w*margin.x) ||
-           (ca.x< -ca.w*margin.x && cb.x< -cb.w*margin.x) ||
-           (ca.y>ca.w*margin.y && cb.y>cb.w*margin.y) ||
-           (ca.y< -ca.w*margin.y && cb.y< -cb.w*margin.y) {
-            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
-            out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=kind;out.radius=0.0;out.camera_z=0.0;
-            return out;
         }
     }
     let q=mix(q0,q1,endpoint);
@@ -345,7 +325,6 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
     let strength=outer+middle+core;
     if strength*value<0.002{discard;}
-    var ink=p.tint.xyz;
-    if p.tint.w>0.5 { ink=lights(v.spot); }
+    let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
 }

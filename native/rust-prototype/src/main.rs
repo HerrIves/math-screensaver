@@ -44,6 +44,7 @@ fn capture(
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
+    let depth = gpu::depth_texture(&device, w, h);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Offscreen capture"),
         size: wgpu::Extent3d {
@@ -91,6 +92,7 @@ fn capture(
             &scene,
             &mut ui,
             &view,
+            &depth,
             vp,
             &ctx,
             output,
@@ -128,6 +130,7 @@ fn capture(
                 &scene,
                 &mut ui,
                 &view,
+                &depth,
                 vp,
                 &ctx,
                 output,
