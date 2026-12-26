@@ -1,0 +1,64 @@
+<!doctype html><html lang="ru"><meta charset=utf-8><title>Трилистник</title>
+<style>
+body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
+article{position:absolute;top:6%;left:4%}main{position:absolute;inset:5% 21% 5% 19%}
+aside{position:absolute;inset:4% 5% 9% 80%;display:grid;grid-template-rows:repeat(3,1fr)}
+button{background:none;color:inherit;font:inherit;border:none;cursor:pointer}
+aside button:hover{filter:brightness(1.6)}canvas{display:block;width:100%;height:100%}aside canvas{height:78%}
+footer{position:absolute;bottom:9%;left:4%;display:flex;gap:14px}
+footer button{border-radius:50%;width:24px;height:24px;box-shadow:inset 0 -6px 9px #0006;transition:.3s}
+footer button:first-child{outline:1px solid white;outline-offset:3px}
+footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility:hidden}
+</style>
+<article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
+<main><canvas></canvas></main><aside></aside><footer></footer>
+<script>
+const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Изометрия'
+let active=iso,color='#ffb535'
+const points=Array.from({length:721},(_,i)=>{
+ const t=i*Math.PI/360,{sin,cos}=Math
+ return [sin(t)+2*sin(2*t),cos(t)-2*cos(2*t),-sin(3*t)]
+})
+function draw(canvas,view,big){
+ const w=canvas.width=canvas.clientWidth*2,h=canvas.height=canvas.clientHeight*2,c=canvas.getContext('2d')
+ const pts=points.map(([x,y,z])=>view==='XY'?[x,y]:view==='XZ'?[x,z]:view==='YZ'?[y,z]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),x+y+z])
+ const bounds=[0,1].map(k=>{const a=pts.map(p=>p[k]);return [Math.min(...a),Math.max(...a)]})
+ const s=.80*Math.min(...bounds.map(([a,b],k)=>(k?h:w)/(b-a)))
+ c.translate(w/2,h/2);c.scale(s,-s);c.translate(...bounds.map(([a,b])=>-(a+b)/2))
+ if(view!==iso){
+ c.strokeStyle='#454545';c.lineWidth=1.5/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
+ }
+ c.strokeStyle=color;c.globalCompositeOperation='lighter'
+ const threads=big?(view===iso?52:9):1
+ for(let k=0;k<threads;k++){
+ c.beginPath()
+ pts.forEach(([x,y,z],i)=>{
+ const t=i*Math.PI/360,r=big?(view===iso?.19:.019)*Math.sin(k*17):0
+ c.lineTo(x+r*Math.cos(2*t+k*5),y+r*Math.sin(3*t+k*7))
+ })
+ c.globalAlpha=big?(view===iso?.13+.15*Math.cos(k)**8:.34):.9
+ c.lineWidth=(big?1.7:2)/s;c.shadowColor=color;c.shadowBlur=big?10:1;c.stroke()
+ }
+ const [x,y]=pts[107];c.globalAlpha=1;c.fillStyle='white';c.shadowBlur=25
+ c.beginPath();c.arc(x,y,(big?15:3)/s,0,7);c.fill();c.fill()
+}
+for(const name of names){
+ const b=document.createElement('button');b.innerHTML='<span></span><canvas></canvas>'
+ b.onclick=()=>{active=active===name?iso:name;render()}
+ $('aside').append(b)
+}
+function render(){
+ $('main').ariaLabel=active
+ draw($('main canvas'),active,true)
+ document.querySelectorAll('aside button').forEach((b,i)=>{
+ const v=active===names[i]?iso:names[i]
+ b.firstChild.textContent=v;draw(b.lastChild,v,false)
+ })
+}
+for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries()){
+ const b=document.createElement('button');b.style.background=v;b.ariaLabel=['Палитра','Золото','Бирюза','Голубой','Фиолетовый','Розовый'][i]
+ b.onclick=()=>{if(i){color=v;$('footer button').style.background=v;render()}$('footer').classList.toggle('open')}
+ $('footer').append(b)
+}
+onresize=render;render()
+</script></html>
