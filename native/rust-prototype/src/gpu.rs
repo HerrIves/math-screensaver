@@ -379,7 +379,7 @@ impl SceneGpu {
                 camera.yaw,
                 camera.pitch,
                 camera.follow as u32 as f32,
-                camera.view as u32 as f32,
+                camera.view.shader_index(curve) as f32,
             ],
             focus: [
                 target.x,
