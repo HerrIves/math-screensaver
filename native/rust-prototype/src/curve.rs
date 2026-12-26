@@ -83,8 +83,9 @@ enum Token {
     Char(char),
 }
 #[derive(Clone, Debug)]
-enum Expr {
+pub(crate) enum Expr {
     Number(f64),
+    Pi,
     T,
     Neg(Box<Expr>),
     Function(String, Box<Expr>),
@@ -94,6 +95,7 @@ impl Expr {
     fn eval(&self, t: f64) -> f64 {
         match self {
             Self::Number(n) => *n,
+            Self::Pi => PI,
             Self::T => t,
             Self::Neg(a) => -a.eval(t),
             Self::Function(f, a) => {
@@ -143,7 +145,7 @@ impl Parser {
         let mut a = match self.take() {
             Some(Token::Num(n)) => Expr::Number(n),
             Some(Token::Word(w)) if w == "t" && self.variable => Expr::T,
-            Some(Token::Word(w)) if w == "pi" => Expr::Number(PI),
+            Some(Token::Word(w)) if w == "pi" => Expr::Pi,
             Some(Token::Char('-')) => Expr::Neg(Box::new(self.read(3)?)),
             Some(Token::Char('(')) => {
                 let v = self.read(0)?;
@@ -175,7 +177,7 @@ impl Parser {
         Ok(a)
     }
 }
-fn expression(s: &str, variable: bool) -> Result<Expr, String> {
+pub(crate) fn expression(s: &str, variable: bool) -> Result<Expr, String> {
     if s.chars().count() > 120 {
         return Err("Use up to 120 characters.".into());
     }
