@@ -167,7 +167,7 @@ impl Camera {
     }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
         let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
-            0.035
+            0.050
         } else {
             0.1
         };

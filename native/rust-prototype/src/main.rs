@@ -1,5 +1,6 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 mod app;
+mod blackout;
 mod camera;
 mod curve;
 mod gpu;
@@ -38,7 +39,8 @@ fn capture(
     }))
     .ok_or("No offscreen graphics adapter")?;
     eprintln!("Offscreen adapter: {:?}", adapter.get_info());
-    app.set_adapter(&format!("{:?}", adapter.get_info()));
+    let info = adapter.get_info();
+    app.set_adapter(&format!("{} ({:?})", info.name, info.backend));
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
@@ -200,11 +202,39 @@ fn capture(
     Ok(())
 }
 
+fn next_orbit_deadline(deadline: Instant, now: Instant, interval: Duration) -> Instant {
+    if now < deadline {
+        return deadline;
+    }
+    let periods = now.duration_since(deadline).as_nanos() / interval.as_nanos() + 1;
+    deadline + interval.saturating_mul(periods.min(u32::MAX as u128) as u32)
+}
+#[cfg(test)]
+mod pacing_tests {
+    use super::*;
+    #[test]
+    fn orbit_deadline_does_not_drift_and_skips_missed_intervals() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(33);
+        assert_eq!(
+            next_orbit_deadline(start, start + Duration::from_millis(2), interval),
+            start + interval
+        );
+        assert_eq!(
+            next_orbit_deadline(start, start + Duration::from_millis(100), interval),
+            start + interval * 4
+        );
+        assert_eq!(
+            next_orbit_deadline(start + interval, start, interval),
+            start + interval
+        );
+    }
+}
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-zoom N] [--capture-diagnostics] [--capture-size WIDTHxHEIGHT] [--capture-frames N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -236,6 +266,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if options.garland {
             app.palette = gpu::Palette::Garland;
         }
+        if options.capture_palette {
+            app.palette_open = true;
+            app.editor = false;
+            app.settings = false;
+            app.focus = false;
+        }
         if options.capture_diagnostics {
             app.toggle_diagnostics(true);
         }
@@ -256,8 +292,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         builder.with_x11();
     }
     let event_loop = builder.build()?;
-    let window = Arc::new(host::create_window(&event_loop, options.mode)?);
+    let fullscreen = host::fullscreen_plan(&event_loop, options.mode);
+    let window = Arc::new(host::create_window(
+        &event_loop,
+        options.mode,
+        fullscreen.as_ref(),
+    )?);
     let mut renderer = pollster::block_on(Renderer::new(window.clone()))?;
+    let mut blackouts = Vec::new();
+    if let Some(plan) = &fullscreen {
+        for monitor in &plan.black {
+            let secondary = Arc::new(host::create_black_window(&event_loop, monitor)?);
+            blackouts.push(pollster::block_on(blackout::BlackWindow::new(
+                secondary,
+                &renderer,
+                monitor.size(),
+            ))?);
+        }
+        // Only show initialized black surfaces once all have succeeded.
+        for black in &blackouts {
+            black.show();
+        }
+        // Fullscreen was explicitly requested. Return keyboard interaction
+        // to the scene once (some desktop compositors ignore inactive hints).
+        if !blackouts.is_empty() {
+            window.focus_window();
+        }
+    }
     app.set_adapter(&renderer.adapter_name);
     let context = egui::Context::default();
     App::apply_style(&context);
@@ -282,10 +343,44 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut shortcuts = Vec::new();
     event_loop.run(move |event, target| {
         match event {
+            Event::WindowEvent { window_id, event } if window_id != window.id() => {
+                if let Some(black) = blackouts.iter_mut().find(|b| b.window.id() == window_id) {
+                    match event {
+                        WindowEvent::CloseRequested | WindowEvent::Destroyed => target.exit(),
+                        WindowEvent::KeyboardInput { event, .. }
+                            if event.state == ElementState::Pressed
+                                && event.logical_key == Key::Named(NamedKey::Escape) =>
+                        {
+                            target.exit()
+                        }
+                        WindowEvent::Resized(size) => {
+                            if let Err(e) = black.resize(&renderer, size) {
+                                eprintln!("Secondary display resize failed: {e}");
+                                target.exit();
+                            }
+                        }
+                        WindowEvent::ScaleFactorChanged { .. } => {
+                            let size = black.window.inner_size();
+                            if let Err(e) = black.resize(&renderer, size) {
+                                eprintln!("Secondary display resize failed: {e}");
+                                target.exit();
+                            }
+                        }
+                        WindowEvent::Occluded(false) => black.window.request_redraw(),
+                        WindowEvent::RedrawRequested => {
+                            if let Err(e) = black.paint(&renderer) {
+                                eprintln!("Secondary display clear failed: {e}");
+                                target.exit();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Event::WindowEvent { window_id, event } if window_id == window.id() => {
                 let response = state.on_window_event(window.as_ref(), &event);
                 match event {
-                    WindowEvent::CloseRequested => target.exit(),
+                    WindowEvent::CloseRequested | WindowEvent::Destroyed => target.exit(),
                     WindowEvent::Focused(false) => {
                         drag = false;
                         shortcuts.clear();
@@ -299,6 +394,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     WindowEvent::Occluded(value) => {
                         occluded = value;
                         last = Instant::now();
+                        app.reset_present_clock();
                     }
                     WindowEvent::ModifiersChanged(value) => modifiers = value.state(),
                     WindowEvent::KeyboardInput { event, .. }
@@ -412,6 +508,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                                 app.surface_error("Lost/outdated surface");
+                                app.reset_present_clock();
                                 renderer.resize(window.inner_size())
                             }
                             Err(wgpu::SurfaceError::OutOfMemory) => {
@@ -437,6 +534,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if now.duration_since(last_parent_check) >= Duration::from_millis(500) {
                     last_parent_check = now;
+                    // If any monitor is added, removed, moved, or changes DPI,
+                    // close this session instead of leaving a stale black window
+                    // on the wrong screen. The next launch selects the new topology.
+                    if fullscreen.as_ref().is_some_and(|p| !p.unchanged(&window)) {
+                        target.exit();
+                        return;
+                    }
                     if let Mode::Preview(id) = options.mode {
                         if let Some(size) = host::parent_size(id) {
                             if window.inner_size() != size {
@@ -450,32 +554,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                if !occluded && drawable && now >= next {
+                if occluded || !drawable {
+                    next = now;
+                    target
+                        .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
+                } else if app.camera.zoom >= 1.5 || app.camera.follow != Follow::Orbit {
+                    // FIFO presentation already paces to the actual display cadence.
+                    // A second fixed 60 Hz timer races vblank and can miss alternating intervals.
                     window.request_redraw();
-                    // Tight views benefit from the display's normal 60 Hz cadence;
-                    // retain the previous 30 Hz budget for ordinary orbit.
-                    let interval = Duration::from_secs_f64(
-                        if app.camera.zoom >= 1.5 || app.camera.follow != Follow::Orbit {
-                            1. / 60.
-                        } else {
-                            1. / 30.
-                        },
-                    );
-                    // Preserve the deadline grid on ordinary wakes, but never burst
-                    // missed frames after the renderer/OS stalls.
-                    next += interval;
-                    if next <= now {
-                        next = now + interval;
-                    }
-                }
-                let wake = if occluded || !drawable {
-                    now + Duration::from_millis(500)
+                    next = now;
+                    target.set_control_flow(ControlFlow::Poll);
                 } else {
-                    next
-                };
-                target.set_control_flow(ControlFlow::WaitUntil(wake));
+                    if now >= next {
+                        window.request_redraw();
+                        next = next_orbit_deadline(next, now, Duration::from_secs_f64(1. / 30.));
+                    }
+                    target.set_control_flow(ControlFlow::WaitUntil(next));
+                }
             }
             Event::LoopExiting => {
+                for black in &blackouts {
+                    black.window.set_visible(false);
+                }
+                blackouts.clear();
                 let elapsed = start.elapsed().as_secs_f64();
                 eprintln!(
                     "Presented {frames} frames in {elapsed:.3}s ({:.1} fps)",

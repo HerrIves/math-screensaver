@@ -29,6 +29,7 @@ pub struct Options {
     pub capture_xy: bool,
     pub capture_zoom: Option<f32>,
     pub capture_diagnostics: bool,
+    pub capture_palette: bool,
     pub capture_size: Option<[u32; 2]>,
     pub capture_frames: u32,
     pub garland: bool,
@@ -49,6 +50,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_xy: false,
         capture_zoom: None,
         capture_diagnostics: false,
+        capture_palette: false,
         capture_size: None,
         capture_frames: 1,
         garland: false,
@@ -90,6 +92,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             "--capture-settings" => opt.capture_settings = true,
             "--capture-xy" => opt.capture_xy = true,
             "--capture-diagnostics" => opt.capture_diagnostics = true,
+            "--capture-palette" => opt.capture_palette = true,
             "--capture-size" => {
                 i += 1;
                 let value = args.get(i).ok_or("Missing capture dimensions")?;
@@ -164,7 +167,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             opt.mode = Mode::Preview(parse_handle(&h)?);
         }
     }
-    if (opt.capture_diagnostics || opt.capture_size.is_some()) && opt.capture.is_none() {
+    if (opt.capture_diagnostics || opt.capture_palette || opt.capture_size.is_some())
+        && opt.capture.is_none()
+    {
         return Err("Capture diagnostics/size requires --capture".into());
     }
     if opt.capture_zoom.is_some() && opt.capture.is_none() {
@@ -245,7 +250,73 @@ fn read_edid(data: &[u8]) -> Option<(u8, u8)> {
     }
     Some((data[21], data[22]))
 }
-fn largest_monitor(event_loop: &EventLoop<()>) -> Option<MonitorHandle> {
+#[derive(Debug, PartialEq, Eq)]
+struct FullscreenIndices {
+    scene: Option<usize>,
+    black: Vec<usize>,
+}
+fn fullscreen_indices(mode: Mode, displays: &[Display]) -> FullscreenIndices {
+    if mode != Mode::Fullscreen {
+        return FullscreenIndices {
+            scene: None,
+            black: vec![],
+        };
+    }
+    let scene = select_displays(displays);
+    let black = displays
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            (scene.is_some() && Some(i) != scene && d.width > 0 && d.height > 0).then_some(i)
+        })
+        .collect();
+    FullscreenIndices { scene, black }
+}
+#[derive(Clone)]
+struct MonitorGeometry {
+    monitor: MonitorHandle,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    scale: f64,
+}
+impl MonitorGeometry {
+    fn new(monitor: MonitorHandle) -> Self {
+        Self {
+            position: monitor.position(),
+            size: monitor.size(),
+            scale: monitor.scale_factor(),
+            monitor,
+        }
+    }
+    fn matches(&self, other: &Self) -> bool {
+        self.monitor == other.monitor
+            && self.position == other.position
+            && self.size == other.size
+            && self.scale == other.scale
+    }
+}
+pub struct FullscreenPlan {
+    pub scene: Option<MonitorHandle>,
+    pub black: Vec<MonitorHandle>,
+    topology: Vec<MonitorGeometry>,
+}
+impl FullscreenPlan {
+    pub fn unchanged(&self, window: &Window) -> bool {
+        let current: Vec<_> = window
+            .available_monitors()
+            .map(MonitorGeometry::new)
+            .collect();
+        current.len() == self.topology.len()
+            && self
+                .topology
+                .iter()
+                .all(|m| current.iter().any(|n| m.matches(n)))
+    }
+}
+pub fn fullscreen_plan(event_loop: &EventLoop<()>, mode: Mode) -> Option<FullscreenPlan> {
+    if mode != Mode::Fullscreen {
+        return None;
+    }
     let monitors: Vec<_> = event_loop.available_monitors().collect();
     let primary = event_loop.primary_monitor();
     #[cfg(target_os = "windows")]
@@ -266,21 +337,58 @@ fn largest_monitor(event_loop: &EventLoop<()>) -> Option<MonitorHandle> {
             }
         })
         .collect();
-    let selected = select_displays(&displays)?;
-    eprintln!("Selected monitor: {:?}, {}x{}, physical size {:?} cm (physical comparison only if all known)",
-        displays[selected].name,displays[selected].width,displays[selected].height,displays[selected].physical);
-    Some(monitors[selected].clone())
+    let indices = fullscreen_indices(mode, &displays);
+    if let Some(selected) = indices.scene {
+        eprintln!("Selected monitor: {:?}, {}x{}, physical size {:?} cm (physical comparison only if all known)",
+            displays[selected].name,displays[selected].width,displays[selected].height,displays[selected].physical);
+    }
+    // A mirrored output can be represented twice by some systems. A black
+    // window cannot cover one copy independently; skip overlapping mirroring
+    // of the actual scene rectangle rather than blacking out the scene.
+    let scene = indices.scene.map(|i| monitors[i].clone());
+    let black = indices
+        .black
+        .into_iter()
+        .map(|i| monitors[i].clone())
+        .filter(|m| {
+            scene
+                .as_ref()
+                .is_none_or(|s| m.position() != s.position() || m.size() != s.size())
+        })
+        .collect();
+    Some(FullscreenPlan {
+        scene,
+        black,
+        topology: monitors.into_iter().map(MonitorGeometry::new).collect(),
+    })
+}
+pub fn create_black_window(
+    event_loop: &EventLoop<()>,
+    monitor: &MonitorHandle,
+) -> Result<Window, Box<dyn std::error::Error>> {
+    Ok(WindowBuilder::new()
+        .with_title("Math Screensaver")
+        .with_position(monitor.position())
+        .with_inner_size(monitor.size())
+        .with_fullscreen(Some(Fullscreen::Borderless(Some(monitor.clone()))))
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_transparent(false)
+        .with_visible(false)
+        .with_active(false)
+        .build(event_loop)?)
 }
 pub fn create_window(
     event_loop: &EventLoop<()>,
     mode: Mode,
+    plan: Option<&FullscreenPlan>,
 ) -> Result<Window, Box<dyn std::error::Error>> {
     let mut builder = WindowBuilder::new()
         .with_title("Math Screensaver")
         .with_inner_size(PhysicalSize::new(1100, 720));
     match mode {
         Mode::Fullscreen => {
-            let monitor = largest_monitor(event_loop);
+            let monitor = plan.and_then(|p| p.scene.clone());
             if let Some(m) = &monitor {
                 builder = builder
                     .with_position(m.position())
@@ -682,6 +790,55 @@ mod tests {
         d[1].width = 3840;
         d[1].height = 2160;
         assert_eq!(select_displays(&d), Some(0));
+    }
+    #[test]
+    fn fullscreen_plan_covers_all_other_usable_displays_only_in_fullscreen() {
+        let mut d = vec![
+            Display {
+                width: 3840,
+                height: 2160,
+                primary: true,
+                name: "4K laptop".into(),
+                physical: Some((25, 15)),
+            },
+            Display {
+                width: 1920,
+                height: 1080,
+                primary: false,
+                name: "large TV".into(),
+                physical: Some((70, 40)),
+            },
+            Display {
+                width: 1280,
+                height: 1024,
+                primary: false,
+                name: "side display".into(),
+                physical: Some((30, 20)),
+            },
+            Display {
+                width: 0,
+                height: 0,
+                primary: false,
+                name: "detached".into(),
+                physical: None,
+            },
+        ];
+        let p = fullscreen_indices(Mode::Fullscreen, &d);
+        assert_eq!(p.scene, Some(1));
+        assert_eq!(p.black, vec![0, 2]);
+        for mode in [Mode::Configure, Mode::Window, Mode::Preview(42)] {
+            let p = fullscreen_indices(mode, &d);
+            assert_eq!(p.scene, None);
+            assert!(p.black.is_empty());
+        }
+        d[1].physical = None;
+        let p = fullscreen_indices(Mode::Fullscreen, &d);
+        assert_eq!(p.scene, Some(0));
+        assert_eq!(p.black, vec![1, 2]);
+        assert!(fullscreen_indices(Mode::Fullscreen, &d[..1])
+            .black
+            .is_empty());
+        assert_eq!(fullscreen_indices(Mode::Fullscreen, &[]).scene, None);
     }
     #[test]
     fn edid_validation() {

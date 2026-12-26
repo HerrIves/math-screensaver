@@ -102,14 +102,14 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
             let earlier=screen_delta(camera(track(p.scene.x-4.0)),head);
             let direction=recent/max(length(recent),0.0001);
             let normal=vec2<f32>(-direction.y,direction.x);
-            let tail_len=clamp(length(earlier)*2.5,12.0,29.0)*smoothstep(0.10,1.0,length(recent));
+            let tail_len=clamp(length(earlier)*2.2,10.0,25.0)*smoothstep(0.10,1.0,length(recent));
             let bend=clamp(dot(earlier,normal)/max(length(earlier),0.001),-0.36,0.36);
             out.uv=uv;out.freshness=bend;out.depth=direction.x;out.spot=direction.y;out.kind=3u;out.radius=tail_len;out.camera_z=head.z;
             return out;
         }
         let particle=p.sparks[spark-1u];
         let v=camera(particle.xyz); 
-        let size=2.8+2.1*sqrt(particle.w);
+        let size=1.8+2.3*sqrt(particle.w);
         if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
             out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
         } else {
@@ -204,31 +204,38 @@ fn lights(q:f32)->vec3<f32>{
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if v.kind==3u{
-        let d=dot(v.uv,v.uv);
-        let light=0.19*exp(-6.0*d)+0.78*exp(-75.0*d);
-        let glow=p.tint.xyz*light+vec3<f32>(0.62)*exp(-160.0*d);
+        let warm=vec3<f32>(1.0,0.97,0.90);
+        let tint=mix(p.tint.xyz,warm,0.13);
         if p.vertical.w>0.5 {
-            // Fixed screen-aligned fine rays, no time modulation or rotation.
-            let xy=abs(v.uv);
-            let rays=exp(-xy.x*3.4-xy.y*xy.y*230.0)+exp(-xy.y*3.4-xy.x*xy.x*230.0);
-            return vec4<f32>(glow+p.tint.xyz*rays*0.86,1.0);
+            // Small diffraction glint in screen pixels: soft radial central
+            // light and graded, unequal, subpixel-antialiased rays.
+            let px=v.uv*19.0;
+            let r2=dot(px,px);
+            let xy=abs(px);
+            let halo=tint*(0.10*exp(-r2/48.0)+0.36*exp(-r2/12.0));
+            let core=warm*1.12*exp(-r2/3.2);
+            let h=0.68+0.20*exp(-xy.x*0.12);
+            let w=0.68+0.20*exp(-xy.y*0.12);
+            let rayx=exp(-xy.x*0.28-xy.y*xy.y/(h*h));
+            let rayy=exp(-xy.y*0.22-xy.x*xy.x/(w*w));
+            let rays=tint*(rayx*0.30+rayy*0.37);
+            return vec4<f32>(halo+core+rays,1.0);
         }
-        // Comet uses a pixel-sized white/hot center and a thin directed,
-        // gently curved tail; its independent particles are drawn separately.
+        // A compact hot center, subtle warm halo and a graded organic plume.
         let px=v.uv*38.0;
         let r2=dot(px,px);
-        let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.95,0.8),0.13);
-        let halo=ink*(0.16*exp(-r2/60.0)+0.48*exp(-r2/16.0));
-        let core=vec3<f32>(1.0,0.96,0.85)*1.3*exp(-r2/4.0);
+        let ink=mix(p.tint.xyz,warm,0.18);
+        let halo=ink*(0.12*exp(-r2/52.0)+0.38*exp(-r2/13.0));
+        let core=warm*1.18*exp(-r2/3.9);
         let dir=vec2<f32>(v.depth,v.spot);
         let along=dot(px,dir);
         let across=dot(px,vec2<f32>(-dir.y,dir.x));
         let age=clamp(along/max(v.radius,0.001),0.0,1.0);
         let offset=v.freshness*along*age;
-        let taper=mix(3.2,0.55,age);
-        let strength=smoothstep(0.0,3.8,along)*pow(max(1.0-age,0.0),1.6)*smoothstep(0.5,5.0,v.radius);
+        let taper=mix(2.4,0.50,age);
+        let strength=smoothstep(0.0,2.4,along)*pow(max(1.0-age,0.0),1.8)*smoothstep(0.5,5.0,v.radius);
         let distance=across-offset;
-        let tail=ink*strength*(0.70*exp(-distance*distance/(taper*taper))+0.19*exp(-distance*distance/(taper*taper*4.0)));
+        let tail=mix(ink,warm,0.16*(1.0-age))*strength*(0.52*exp(-distance*distance/(taper*taper))+0.13*exp(-distance*distance/(taper*taper*4.0)));
         return vec4<f32>(halo+core+tail,1.0);
     }
     if v.kind==4u{
@@ -236,7 +243,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let d=dot(v.uv,v.uv);
         let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.85),0.46);
         let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
-        let light=exp(-d*4.2)*v.freshness*1.12*near_visibility;
+        let light=(0.62*exp(-d*5.2)+0.15*exp(-d*2.7))*v.freshness*near_visibility;
         return vec4<f32>(ink*light,1.0);
     }
     let age=1.0-v.freshness;

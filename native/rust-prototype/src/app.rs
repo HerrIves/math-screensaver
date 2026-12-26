@@ -34,6 +34,7 @@ struct Diagnostics {
     last_sample: f64,
     intervals: u32,
     interval_sum: f64,
+    interval_samples: Vec<f64>,
     latest: String,
     lines: VecDeque<String>,
     render_error: &'static str,
@@ -48,39 +49,50 @@ fn safe_adapter(text: &str) -> String {
         .take(80)
         .collect()
 }
+const TRACK_RING: f32 = 9.65;
+const PALETTE_RING: f32 = 12.5;
 #[derive(Clone, Copy)]
 struct BottomLayout {
-    track_y: f32,
-    palette_y: f32,
+    track: Rect,
+    fade: Rect,
+    palette: Rect,
+    diagnostics: Rect,
+    palette_options: Pos2,
     menu_bottom: f32,
     collection_bottom: f32,
-    diagnostics_height: f32,
 }
 fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
     let h = screen.height();
-    if !enabled {
-        return BottomLayout {
-            track_y: screen.top() + h * 0.81,
-            palette_y: screen.top() + h * 0.89,
-            menu_bottom: screen.bottom(),
-            collection_bottom: screen.bottom(),
-            diagnostics_height: 0.,
-        };
-    }
-    let diagnostics_height = (h * 0.23).clamp(34., 112.).min(h * 0.45);
-    let diagnostics_top = screen.bottom() - 8. - diagnostics_height;
-    let palette_y = (screen.top() + h * 0.89)
-        .min(diagnostics_top - 36.)
-        .max(screen.top());
-    let track_y = (screen.top() + h * 0.81)
-        .min(palette_y - 36.)
-        .max(screen.top());
+    let w = screen.width();
+    let x = screen.left() + w * 0.04 + 15.;
+    let palette_y = (screen.top() + h * 0.89 + 13.).min(screen.bottom() - 15.);
+    let track_y = (screen.top() + h * 0.81 + 15.)
+        .min(palette_y - 60.)
+        .max(screen.top() + 15.);
+    let track = Rect::from_center_size(Pos2::new(x, track_y), Vec2::splat(30.));
+    let palette = Rect::from_center_size(Pos2::new(x, palette_y), Vec2::splat(26.));
+    let fade = Rect::from_center_size(track.center().lerp(palette.center(), 0.5), Vec2::splat(26.));
+    let left = x + PALETTE_RING + 10.;
+    let right = (left + 365.)
+        .min(screen.left() + w * 0.78)
+        .min(screen.right() - 8.)
+        .max(left + 1.);
+    let diagnostics = Rect::from_min_max(
+        Pos2::new(left, track.center().y - TRACK_RING),
+        Pos2::new(right, palette.center().y + PALETTE_RING),
+    );
     BottomLayout {
-        track_y,
-        palette_y,
-        menu_bottom: (track_y - 8.).max(screen.top() + 48.),
-        collection_bottom: (diagnostics_top - 8.).max(screen.top() + 48.),
-        diagnostics_height,
+        track,
+        fade,
+        palette,
+        diagnostics,
+        palette_options: Pos2::new(left, (diagnostics.top() - 34.).max(screen.top())),
+        menu_bottom: (track.top() - 8.).max(screen.top() + 48.),
+        collection_bottom: if enabled {
+            (diagnostics.top() - 8.).max(screen.top() + 48.)
+        } else {
+            screen.bottom()
+        },
     }
 }
 pub struct App {
@@ -355,7 +367,12 @@ impl App {
         }
     }
     pub fn reset_present_clock(&mut self) {
-        self.diagnostics.last_present = None;
+        let d = &mut self.diagnostics;
+        d.last_present = None;
+        d.last_sample = 0.;
+        d.intervals = 0;
+        d.interval_sum = 0.;
+        d.interval_samples.clear();
     }
     pub fn record_present(&mut self, elapsed: f64) {
         let d = &mut self.diagnostics;
@@ -367,6 +384,9 @@ impl App {
             if interval > 0. && interval.is_finite() {
                 d.intervals += 1;
                 d.interval_sum += interval;
+                if d.interval_samples.len() < 512 {
+                    d.interval_samples.push(interval);
+                }
             }
         }
         d.last_present = Some(elapsed);
@@ -377,10 +397,21 @@ impl App {
             return;
         }
         let mean = d.interval_sum / f64::from(d.intervals);
+        d.interval_samples.sort_by(f64::total_cmp);
+        let n = d.interval_samples.len();
+        let p95 = d.interval_samples[(n - 1) * 95 / 100] * 1000.;
+        let max = d.interval_samples[n - 1] * 1000.;
+        let median = d.interval_samples[n / 2];
+        let gaps = d
+            .interval_samples
+            .iter()
+            .filter(|&&dt| dt > median * 1.5)
+            .count();
         d.latest = format!(
-            "{:.1} FPS / {:.1} ms | {:?} | zoom {:.2}x | speed {:.2}x",
+            "{:.1} FPS / {:.1} ms · p95 {:.1} · max {:.1} ({} gaps) | {:?} | zoom {:.2}x | speed {:.2}x",
             1. / mean,
             mean * 1000.,
+            p95,max,gaps,
             self.camera.follow,
             self.camera.zoom,
             self.camera.speed()
@@ -414,6 +445,7 @@ impl App {
         d.disk_error = self.store.write_diagnostics(&log).err().unwrap_or_default();
         d.intervals = 0;
         d.interval_sum = 0.;
+        d.interval_samples.clear();
         d.last_sample = elapsed;
     }
     pub(crate) fn toggle_diagnostics(&mut self, enabled: bool) {
@@ -423,6 +455,7 @@ impl App {
         d.last_sample = 0.;
         d.intervals = 0;
         d.interval_sum = 0.;
+        d.interval_samples.clear();
         d.latest.clear();
         d.lines.clear();
         d.render_error = "";
@@ -564,13 +597,15 @@ impl App {
     }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.typing = false;
-        if self.focus {
-            return;
-        }
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
         let bottom = bottom_layout(screen, self.diagnostics.enabled);
+        if self.focus {
+            // The one dimmed, clickable Fade control always remains available.
+            self.fade_control(ctx, bottom.fade);
+            return;
+        }
         if self.editor {
             self.collection_ui(ctx, screen, bottom.collection_bottom);
         } else {
@@ -663,7 +698,7 @@ impl App {
                 );
             }
             egui::Area::new(egui::Id::new("follow"))
-                .fixed_pos(Pos2::new(width * 0.04, bottom.track_y))
+                .fixed_pos(bottom.track.min)
                 .show(ctx, |ui| {
                     let title = match self.camera.follow {
                         Follow::Orbit => "Track point (G)",
@@ -687,21 +722,34 @@ impl App {
                     }
                 });
             egui::Area::new(egui::Id::new("palette"))
-                .fixed_pos(Pos2::new(width * 0.04, bottom.palette_y))
+                .fixed_pos(bottom.palette.min)
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if swatch(ui, self.palette, "Palette", true) {
-                            self.palette_open = !self.palette_open
-                        }
+                    if swatch(ui, self.palette, "Palette", true) {
+                        self.palette_open = !self.palette_open;
                         if self.palette_open {
+                            self.settings = false;
+                        }
+                    }
+                });
+            if self.palette_open {
+                // Place swatches above, not over, the diagnostic rectangle.
+                egui::Area::new(egui::Id::new("palette-options"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(bottom.palette_options)
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
                             for color in Palette::ALL {
                                 if swatch(ui, color, color.label(), false) {
                                     self.choose_palette(color);
                                 }
                             }
-                        }
+                        });
                     });
-                });
+            }
+            self.fade_control(ctx, bottom.fade);
+            if self.focus {
+                return;
+            }
         }
         egui::Area::new(egui::Id::new("projections"))
             .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
@@ -717,42 +765,98 @@ impl App {
             });
         if self.diagnostics.enabled {
             let d = &self.diagnostics;
-            let w = (screen.width() - 30.).max(1.).min(320.);
+            let rect = bottom.diagnostics;
             egui::Area::new(egui::Id::new("diagnostics-overlay"))
-                .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(8., -8.))
+                .fixed_pos(rect.min)
                 .show(ctx, |ui| {
-                    egui::Frame::none()
-                        .fill(PANEL)
-                        .rounding(7.)
-                        .inner_margin(7.)
-                        .show(ui, |ui| {
-                            ui.set_width(w);
-                            egui::ScrollArea::vertical()
-                                .id_source("diagnostics-scroll")
-                                .max_height((bottom.diagnostics_height - 14.).max(12.))
-                                .show(ui, |ui| {
-                                    ui.set_max_width(w);
-                                    ui.small(if d.latest.is_empty() {
+                    let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
+                    ui.painter().rect_filled(r, 6., PANEL);
+                    let inner = r.shrink(5.);
+                    ui.allocate_ui_at_rect(inner, |ui| {
+                        ui.set_clip_rect(inner);
+                        ui.set_width(inner.width().max(1.));
+                        egui::ScrollArea::vertical()
+                            .id_source("diagnostics-scroll")
+                            .max_height(inner.height().max(1.))
+                            .show(ui, |ui| {
+                                ui.set_max_width(inner.width().max(1.));
+                                let label = |ui: &mut egui::Ui, text: &str| {
+                                    ui.label(RichText::new(text).size(12.5));
+                                };
+                                label(
+                                    ui,
+                                    if d.latest.is_empty() {
                                         "Measuring frame intervals…"
                                     } else {
                                         &d.latest
-                                    });
-                                    ui.small(format!("GPU: {}", d.adapter));
-                                    if !d.render_error.is_empty() {
-                                        ui.small(format!("Surface: {}", d.render_error));
-                                    }
-                                    if !self.save_error.is_empty() {
-                                        ui.small(&self.save_error);
-                                    }
-                                    if self.recovery_notice {
-                                        ui.small("New profile saved; original kept.");
-                                    }
-                                    if !d.disk_error.is_empty() {
-                                        ui.small(&d.disk_error);
-                                    }
-                                });
-                        });
+                                    },
+                                );
+                                label(ui, &format!("GPU: {}", d.adapter));
+                                if !d.render_error.is_empty() {
+                                    label(ui, &format!("Surface: {}", d.render_error));
+                                }
+                                if !self.save_error.is_empty() {
+                                    label(ui, &self.save_error);
+                                }
+                                if self.recovery_notice {
+                                    label(ui, "New profile saved; original kept.");
+                                }
+                                if !d.disk_error.is_empty() {
+                                    label(ui, &d.disk_error);
+                                }
+                            });
+                    });
                 });
+        }
+    }
+    fn fade_control(&mut self, ctx: &egui::Context, rect: Rect) {
+        let hidden = self.focus;
+        let mut clicked = false;
+        egui::Area::new(egui::Id::new("fade-control"))
+            .fixed_pos(rect.min)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let (r, response) = ui.allocate_exact_size(rect.size(), Sense::click());
+                let title = if hidden {
+                    "Restore interface (F)"
+                } else {
+                    "Fade interface (F)"
+                };
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
+                let color = if hidden {
+                    TEXT.gamma_multiply(if response.hovered() { 0.50 } else { 0.35 })
+                } else if response.hovered() || response.has_focus() {
+                    TEXT
+                } else {
+                    TEXT.gamma_multiply(0.78)
+                };
+                let c = r.center();
+                let stroke = Stroke::new(1.1_f32, color);
+                let paint = ui.painter();
+                paint.circle_stroke(c, 9., stroke);
+                paint.add(egui::Shape::line(
+                    vec![
+                        c + Vec2::new(-6., 0.),
+                        c + Vec2::new(-3., -3.),
+                        c + Vec2::new(0., -4.),
+                        c + Vec2::new(3., -3.),
+                        c + Vec2::new(6., 0.),
+                        c + Vec2::new(3., 3.),
+                        c + Vec2::new(0., 4.),
+                        c + Vec2::new(-3., 3.),
+                        c + Vec2::new(-6., 0.),
+                    ],
+                    stroke,
+                ));
+                paint.circle_filled(c, 1.8, color);
+                clicked = if hidden {
+                    response.clicked()
+                } else {
+                    response.on_hover_text(title).clicked()
+                };
+            });
+        if clicked {
+            self.native_shortcut(ctx, egui::Key::F);
         }
     }
     fn settings_ui(
@@ -1299,6 +1403,67 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("Missing UI label {label}"))
     }
+    fn assert_only_fade(output: &egui::FullOutput) {
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            true,
+        );
+        let mut visible = 0;
+        for shape in &output.shapes {
+            if matches!(shape.shape, egui::Shape::Noop) {
+                continue;
+            }
+            let bounds = shape.shape.visual_bounding_rect();
+            assert!(
+                b.fade.expand(2.).contains_rect(bounds),
+                "unexpected visible shape {bounds:?}"
+            );
+            visible += 1;
+        }
+        assert!(visible > 0, "Fade must always remain available");
+    }
+    #[test]
+    fn fade_control_click_and_f_restore_only_dimmed_control() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            true,
+        );
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let zoom = a.camera.zoom;
+        let palette = a.palette;
+        click(&mut a, &ctx, &mut time, b.fade.center());
+        assert!(a.focus);
+        let hidden = frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        assert_only_fade(&hidden);
+        assert!(hidden.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && c.stroke.color==TEXT.gamma_multiply(0.35))));
+        click(&mut a, &ctx, &mut time, b.fade.center());
+        assert!(!a.focus);
+        assert_eq!(a.camera.zoom, zoom);
+        assert_eq!(a.palette, palette);
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(a.focus);
+        let hidden = frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        assert_only_fade(&hidden);
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(!a.focus);
+    }
     #[test]
     fn actual_egui_pointer_and_text_workflow() {
         let mut a = app();
@@ -1351,10 +1516,7 @@ mod tests {
             .is_some_and(|s| s.contains("Test native save")));
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
-        assert!(hidden
-            .shapes
-            .iter()
-            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        assert_only_fade(&hidden);
         a.shortcut(egui::Key::F);
         assert!(a.editor && a.export_json.is_some());
     }
@@ -1463,15 +1625,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
-    fn diagnostic_layout_reserves_bottom_band_and_controls_at_small_sizes() {
+    fn diagnostic_layout_aligns_with_control_rings_at_small_sizes() {
         for (w, h) in [(1280., 720.), (640., 360.), (320., 240.)] {
             let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
             let b = bottom_layout(screen, true);
-            let diag_top = h - 8. - b.diagnostics_height;
-            assert!(b.track_y + 30. <= b.palette_y);
-            assert!(b.palette_y + 30. <= diag_top);
-            assert!(b.menu_bottom < b.track_y);
-            assert!(b.collection_bottom < diag_top);
+            assert_eq!(
+                b.fade.center(),
+                b.track.center().lerp(b.palette.center(), 0.5)
+            );
+            assert!(!b.track.intersects(b.fade) && !b.fade.intersects(b.palette));
+            assert!((b.diagnostics.top() - (b.track.center().y - TRACK_RING)).abs() < 0.001);
+            assert!((b.diagnostics.bottom() - (b.palette.center().y + PALETTE_RING)).abs() < 0.001);
+            assert!(b.diagnostics.left() > b.track.center().x + PALETTE_RING);
+            assert!(screen.contains_rect(b.diagnostics));
+            assert!(b.palette_options.y + 26. <= b.diagnostics.top());
+            assert!(b.menu_bottom < b.track.top());
         }
         let mut a = app();
         a.toggle_diagnostics(true);
@@ -1488,14 +1656,47 @@ mod tests {
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
             true,
         );
-        assert!(label.x < 360. && label.y > b.palette_y + 30. && label.y < 720.);
+        assert!(b.diagnostics.contains(label));
         assert!(label_position(&out, "Settings").y < label.y);
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
-        assert!(hidden
-            .shapes
-            .iter()
-            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        assert_only_fade(&hidden);
+    }
+    #[test]
+    fn expanded_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        a.palette_open = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
+            let b = bottom_layout(screen, true);
+            let mut out = egui::FullOutput::default();
+            for i in 0..4 {
+                out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(i as f64 * 0.2),
+                        ..Default::default()
+                    },
+                    |ctx| a.ui(ctx),
+                );
+            }
+            let circles: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 10. => Some(c.center),
+                    _ => None,
+                })
+                .collect();
+            assert!(circles.len() >= 7);
+            assert!(circles.iter().all(|c| screen.contains(*c)
+                && !b
+                    .diagnostics
+                    .intersects(Rect::from_center_size(*c, Vec2::splat(22.)))));
+        }
     }
     #[test]
     fn explicit_recovery_button_preserves_original_and_pending_settings() {
@@ -1530,6 +1731,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn diagnostic_interval_percentile_and_gap_are_observed_not_display_fps() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        let mut now = 1.;
+        a.record_present(now);
+        for i in 0..65 {
+            now += if i == 20 { 0.060 } else { 1. / 60. };
+            a.record_present(now);
+        }
+        assert!(a.diagnostics.latest.contains("p95"));
+        assert!(a.diagnostics.latest.contains("max 60.0"));
+        assert!(a.diagnostics.latest.contains("1 gaps"));
+        a.reset_present_clock();
+        assert!(a.diagnostics.interval_samples.is_empty());
+    }
+    #[test]
     fn speed_settings_and_diagnostics_are_local_and_bounded() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-diagnostic-test-{}", std::process::id()));
@@ -1559,11 +1776,10 @@ mod tests {
         );
         a.shortcut(egui::Key::F);
         let ctx = egui::Context::default();
-        let hidden = frame(&mut a, &ctx, &mut 0., vec![]);
-        assert!(hidden
-            .shapes
-            .iter()
-            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        let mut time = 0.;
+        frame(&mut a, &ctx, &mut time, vec![]);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
         a.toggle_diagnostics(false);
         for i in 0..200 {
             a.record_present(f64::from(i + 3000) / 30.);
@@ -1598,10 +1814,7 @@ mod tests {
         assert_eq!(a.point_effect, PointEffect::Star);
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
-        assert!(hidden
-            .shapes
-            .iter()
-            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        assert_only_fade(&hidden);
         a.shortcut(egui::Key::F);
         assert!(a.settings);
         a.open_collection();

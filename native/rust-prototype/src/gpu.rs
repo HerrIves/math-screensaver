@@ -175,13 +175,22 @@ struct Spark {
     born: f64,
     origin: glam::Vec3,
     velocity: glam::Vec3,
+    lifetime: f64,
+    energy: f32,
 }
 impl Spark {
     fn sample(self, time: f64) -> [f32; 4] {
         let age = (time - self.born) as f32;
-        let t = (age / SPARK_LIFETIME as f32).clamp(0., 1.);
+        let t = (age / self.lifetime as f32).clamp(0., 1.);
+        let rise = (age / 0.018).clamp(0., 1.);
+        let onset = rise * rise * (3. - 2. * rise);
         let position = self.origin + self.velocity * age;
-        [position.x, position.y, position.z, (1. - t).powf(1.45)]
+        [
+            position.x,
+            position.y,
+            position.z,
+            self.energy * onset * (1. - t).powf(1.6),
+        ]
     }
 }
 #[derive(Default)]
@@ -207,11 +216,15 @@ impl Comet {
         let scatter = right * angle.cos() + up * angle.sin();
         let speed = 0.19 + (self.serial % 4) as f32 * 0.055;
         let velocity = (scatter * speed - tangent * 0.06) / zoom.max(1.).sqrt();
+        let lifetime = SPARK_LIFETIME * (0.67 + 0.33 * (self.serial % 5) as f64 / 4.);
+        let energy = 0.56 + 0.44 * (self.serial % 7) as f32 / 6.;
         self.serial = self.serial.wrapping_add(1);
         self.sparks.push(Spark {
             born: time,
             origin,
             velocity,
+            lifetime,
+            energy,
         });
         if self.sparks.len() > SPARKS {
             self.sparks.remove(0);
@@ -263,7 +276,7 @@ impl Comet {
             }
         }
         self.sparks
-            .retain(|spark| time - spark.born < SPARK_LIFETIME);
+            .retain(|spark| time - spark.born < spark.lifetime);
         self.previous = Some((time, phase, revision));
         let mut data = [[0.; 4]; SPARKS];
         for (out, spark) in data.iter_mut().zip(&self.sparks) {
@@ -668,6 +681,8 @@ pub fn encode_frame(
 }
 pub struct Renderer {
     pub adapter_name: String,
+    pub(crate) instance: wgpu::Instance,
+    pub(crate) adapter: wgpu::Adapter,
     surface: wgpu::Surface<'static>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -722,6 +737,8 @@ impl Renderer {
         let ui = egui_wgpu::Renderer::new(&device, display_format, None, 1);
         Ok(Self {
             adapter_name,
+            instance,
+            adapter,
             surface,
             device,
             queue,
