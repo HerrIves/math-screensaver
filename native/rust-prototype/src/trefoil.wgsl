@@ -18,7 +18,8 @@ fn mod_positive(x:f32,y:f32)->f32{return x-floor(x/y)*y;}
 const NEAR:f32=0.15;
 const CLEAR_NEAR:f32=0.20;
 const FADE_NEAR:f32=0.85;
-fn step_size()->f32{return HISTORY/p.eye.w;}
+fn history_span()->f32{return select(HISTORY,720.0,p.focus.w>1.5);}
+fn step_size()->f32{return history_span()/p.eye.w;}
 fn anchor_phase()->f32{return p.scene.x-p.forward.w;}
 fn sample_at(index:i32)->vec3<f32>{
     return curve[u32(i32(p.head.w)+index)].xyz;
@@ -121,7 +122,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     let seg=(i%mesh)/6u;
     let step=step_size();
     let anchor=anchor_phase();
-    var q0=anchor-HISTORY+f32(seg)*step;
+    var q0=anchor-history_span()+f32(seg)*step;
     var q1=q0+step;
     var a=sample_at(i32(seg));
     var b=sample_at(i32(seg)+1);
@@ -129,7 +130,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     // positions remain identical from frame to frame.
     if seg==0u {
         a=mix(a,b,clamp(p.forward.w/step,0.0,1.0));
-        q0=p.scene.x-HISTORY;
+        q0=p.scene.x-history_span();
     }
     if seg==segments {
         q0=anchor;q1=p.scene.x;b=p.head.xyz;
@@ -156,7 +157,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     let q=mix(q0,q1,endpoint);
     let point=mix(a,b,endpoint);
     let v=mix(va,vb,endpoint);
-    let freshness=clamp(1.0-(p.scene.x-q)/HISTORY,0.0,1.0);
+    let freshness=clamp(1.0-(p.scene.x-q)/history_span(),0.0,1.0);
     let before=camera(track(q-step*0.5));
     let after=camera(track(q+step*0.5));
     var tangent=(after-before).xy;
