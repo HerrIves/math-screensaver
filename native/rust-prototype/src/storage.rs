@@ -62,7 +62,7 @@ fn read_speed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::
 }
 fn save_error(stage: &str, e: &std::io::Error) -> String {
     format!(
-        "{stage} (profile/curves.json): {:?}, OS error {}. Original profile kept.",
+        "{stage} (profile/curves.json): {:?}, OS error {}. No existing file was changed.",
         e.kind(),
         e.raw_os_error()
             .map(|n| n.to_string())
@@ -329,11 +329,11 @@ impl Store {
                         return Ok(());
                     }
                     Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists || (windows && matches!(e.raw_os_error(),Some(80|183))) => continue,
-                    Err(e) => return Err(SaveFailure::plain(format!("Publish new profile (profile/curves-v1-*.json): {:?}, OS error {:?}. Original profile kept.",e.kind(),e.raw_os_error()))),
+                    Err(e) => return Err(SaveFailure::plain(format!("Publish new profile (profile/curves-v1-*.json): {:?}, OS error {:?}. No existing file was changed.",e.kind(),e.raw_os_error()))),
                 }
             }
             Err(SaveFailure::plain(
-                "Could not reserve unique recovery profile. Original profile kept.",
+                "Could not reserve unique recovery profile. No existing file was changed.",
             ))
         })();
         // Windows move consumed temp; Unix publication links it; failed temp is ignored by load.

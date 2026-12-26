@@ -10,6 +10,8 @@ use std::{collections::VecDeque, path::PathBuf};
 const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
 const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
 const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
+const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
+const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Selection {
@@ -123,6 +125,8 @@ pub struct App {
     diagnostics: Diagnostics,
     save_error: String,
     pending_profile: Option<LocalData>,
+    can_save_new: bool,
+    retry_failed: bool,
     recovery_notice: bool,
     store: Store,
     persistence_ok: bool,
@@ -218,6 +222,8 @@ impl App {
             diagnostics: Diagnostics::default(),
             save_error: String::new(),
             pending_profile: None,
+            can_save_new: false,
+            retry_failed: false,
             recovery_notice: false,
             store,
             persistence_ok,
@@ -276,7 +282,7 @@ impl App {
         if self.persistence_ok {
             let data = self.data();
             if let Some(pending) = &mut self.pending_profile {
-                if pending.curves != data.curves {
+                if self.can_save_new && pending.curves != data.curves {
                     // A previously failed editor save may contain a new formula;
                     // retain it while the user changes appearance settings.
                     pending.palette = data.palette;
@@ -294,11 +300,13 @@ impl App {
                 Ok(()) => {
                     self.save_error.clear();
                     self.pending_profile = None;
+                    self.retry_failed = false;
                     self.recovery_notice = false;
                     String::new()
                 }
                 Err(e) => {
-                    self.pending_profile = e.can_recover().then_some(data);
+                    self.can_save_new = e.can_recover();
+                    self.pending_profile = Some(data);
                     self.save_error = e.to_string();
                     format!("Could not remember {label}: {e}")
                 }
@@ -310,7 +318,9 @@ impl App {
                 "Local collection could not be read; original file was not changed.".into();
         }
     }
-    fn recover_profile(&mut self) {
+    /// Repeats a failed save: to the same file, or to a new one only when the
+    /// user explicitly asks for it.
+    fn retry_save(&mut self, new_file: bool) {
         let Some(data) = self.pending_profile.clone() else {
             return;
         };
@@ -325,7 +335,8 @@ impl App {
         {
             Ok(local) => local,
             Err(_) => {
-                self.message = "New profile validation failed; original kept.".into();
+                self.message = "Could not validate the settings; nothing was written.".into();
+                self.retry_failed = true;
                 return;
             }
         };
@@ -345,7 +356,12 @@ impl App {
                     })
             })
             .unwrap_or(Selection::Builtin(0));
-        match self.store.save_to_new_profile(&data) {
+        let result = if new_file {
+            self.store.save_to_new_profile(&data)
+        } else {
+            self.store.save(&data)
+        };
+        match result {
             Ok(()) => {
                 self.local = local;
                 self.selected = selection;
@@ -366,12 +382,20 @@ impl App {
                 self.display = data.display;
                 self.pending_profile = None;
                 self.save_error.clear();
-                self.recovery_notice = true;
-                self.message = "Saved to new profile; original kept.".into();
+                self.retry_failed = false;
+                self.recovery_notice = new_file;
+                self.message = if new_file {
+                    "Settings saved to a new file."
+                } else {
+                    "Settings saved."
+                }
+                .into();
             }
             Err(e) => {
+                self.can_save_new = e.can_recover() || new_file;
+                self.retry_failed = true;
                 self.save_error = e.to_string();
-                self.message = format!("Could not save new profile: {e}");
+                self.message = format!("Still could not save: {e}");
             }
         }
     }
@@ -552,7 +576,8 @@ impl App {
         };
         data.selected = Some(f.clone());
         if let Err(e) = self.store.save(&data) {
-            self.pending_profile = e.can_recover().then_some(data);
+            self.can_save_new = e.can_recover();
+            self.pending_profile = Some(data);
             self.save_error = e.to_string();
             self.message = e.to_string();
             return;
@@ -653,21 +678,24 @@ impl App {
         if self.editor {
             self.collection_ui(ctx, screen, bottom.collection_bottom);
         } else {
-            let formula_area = egui::Area::new(egui::Id::new("formula"))
-                .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
-                .show(ctx, |ui| {
-                    let max = Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
-                    if crate::math_layout::formula_widget(
-                        ui,
-                        &self.current_formula,
-                        max,
-                        TEXT.gamma_multiply(0.82),
-                    )
-                    .clicked()
-                    {
-                        self.open_collection();
-                    }
-                });
+            if !self.settings {
+                egui::Area::new(egui::Id::new("formula"))
+                    .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
+                    .show(ctx, |ui| {
+                        let max =
+                            Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
+                        if crate::math_layout::formula_widget(
+                            ui,
+                            &self.current_formula,
+                            max,
+                            TEXT.gamma_multiply(0.82),
+                        )
+                        .clicked()
+                        {
+                            self.open_collection();
+                        }
+                    });
+            }
             egui::Area::new(egui::Id::new("collection-toggle"))
                 .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
                 .show(ctx, |ui| {
@@ -714,7 +742,9 @@ impl App {
                     let c = r.center();
                     let stroke = Stroke::new(
                         1.3_f32,
-                        if self.settings || response.hovered() || response.has_focus() {
+                        if self.settings {
+                            ACCENT
+                        } else if response.hovered() || response.has_focus() {
                             TEXT
                         } else {
                             Color32::from_rgb(170, 154, 127)
@@ -734,12 +764,7 @@ impl App {
                     }
                 });
             if self.settings && !self.editor {
-                self.settings_ui(
-                    ctx,
-                    screen,
-                    formula_area.response.rect.bottom(),
-                    bottom.menu_bottom,
-                );
+                self.settings_ui(ctx, screen, bottom.menu_bottom);
             }
             egui::Area::new(egui::Id::new("follow"))
                 .fixed_pos(bottom.track.min)
@@ -903,15 +928,10 @@ impl App {
             self.native_shortcut(ctx, egui::Key::F);
         }
     }
-    fn settings_ui(
-        &mut self,
-        ctx: &egui::Context,
-        screen: Rect,
-        formula_bottom: f32,
-        menu_bottom: f32,
-    ) {
+    fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
         let w = 248.0_f32.min((screen.width() - 24.).max(60.));
-        let y = (formula_bottom + 12.).min((menu_bottom - 280.).max(screen.top()));
+        // Directly below the 30-point gear button that opens it.
+        let y = (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom);
         let mut close = false;
         let mut chosen = None;
         let mut speed = self.camera.speed();
@@ -920,12 +940,12 @@ impl App {
         let mut display = self.display.clone();
         let mut donate = false;
         let mut project = false;
-        let mut recover = false;
+        let mut retry = None;
         let frame = egui::Frame::none()
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
             .rounding(12.)
-            .inner_margin(10.);
+            .inner_margin(12.);
         egui::Area::new(egui::Id::new("point-settings-panel"))
             .fixed_pos(Pos2::new(screen.width() * 0.02, y))
             .show(ctx, |ui| {
@@ -941,135 +961,121 @@ impl App {
                     });
                     egui::ScrollArea::vertical()
                         .id_source("settings-scroll")
-                        .max_height((menu_bottom - y - 48.).max(12.))
+                        .max_height((menu_bottom - y - 56.).max(12.))
                         .show(ui, |ui| {
-                            ui.label("Point effect");
-                            for effect in PointEffect::ALL {
-                                let checked = self.point_effect == effect;
-                                let (r, response) =
-                                    ui.allocate_exact_size(Vec2::new(w, 36.), Sense::click());
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::WidgetType::RadioButton,
-                                        checked,
-                                        effect.label(),
-                                    )
-                                });
-                                let accent = Color32::from_rgb(255, 194, 88);
-                                let painter = ui.painter();
-                                let fill = if checked || response.hovered() {
-                                    Color32::from_rgba_unmultiplied(38, 29, 19, 190)
-                                } else {
-                                    PANEL
-                                };
-                                painter.rect_filled(r, 6., fill);
-                                painter.rect_stroke(
-                                    r,
-                                    6.,
-                                    Stroke::new(1.0_f32, if checked { accent } else { BORDER }),
-                                );
-                                let c = Pos2::new(r.left() + 22., r.center().y);
-                                painter.circle_filled(
-                                    c,
-                                    6.,
-                                    Color32::from_rgba_unmultiplied(255, 189, 70, 65),
-                                );
-                                painter.circle_filled(c, 2.8, TEXT);
-                                match effect {
-                                    PointEffect::Comet => {
-                                        for i in 1..=3 {
-                                            painter.circle_filled(
-                                                c - Vec2::new(i as f32 * 4.5, 0.),
-                                                (4 - i) as f32 * 0.45,
-                                                accent,
-                                            );
-                                        }
-                                    }
-                                    PointEffect::Star => {
-                                        painter.line_segment(
-                                            [c - Vec2::new(10., 0.), c + Vec2::new(10., 0.)],
-                                            Stroke::new(1.0_f32, accent),
-                                        );
-                                        painter.line_segment(
-                                            [c - Vec2::new(0., 10.), c + Vec2::new(0., 10.)],
-                                            Stroke::new(1.0_f32, accent),
-                                        );
-                                    }
-                                }
-                                painter.text(
-                                    Pos2::new(r.left() + 46., r.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    effect.label(),
-                                    egui::FontId::proportional(14.),
-                                    TEXT,
-                                );
-                                let radio = Pos2::new(r.right() - 14., r.center().y);
-                                painter.circle_stroke(
-                                    radio,
-                                    6.5,
-                                    Stroke::new(1.1_f32, if checked { accent } else { TEXT }),
-                                );
-                                if checked {
-                                    painter.circle_filled(radio, 4., accent);
-                                }
-                                if response.clicked() {
-                                    chosen = Some(effect);
-                                }
+                            ui.set_width(w);
+                            if !self.persistence_ok || !self.save_error.is_empty() {
+                                retry = self.save_problem_ui(ui);
+                                ui.add_space(4.);
+                            } else if !self.message.is_empty() {
+                                ui.label(RichText::new(&self.message).color(ACCENT));
                             }
-                            ui.separator();
-                            ui.label("Movement speed");
-                            let slider = ui.add(
-                                egui::Slider::new(&mut speed, 0.25..=2.0)
-                                    .step_by(0.05)
-                                    .suffix("×"),
-                            );
-                            speed_commit =
-                                slider.drag_stopped() || (slider.changed() && !slider.dragged());
-                            ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
-                            ui.separator();
-                            ui.label("Fullscreen screen");
+                            ui.add_space(4.);
+                            ui.label("Point effect");
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.;
+                                let size = Vec2::new((w - 6.) / 2., 36.);
+                                for effect in PointEffect::ALL {
+                                    let checked = self.point_effect == effect;
+                                    if effect_segment(ui, effect, checked, size) {
+                                        chosen = Some(effect);
+                                    }
+                                }
+                            });
+                            ui.add_space(6.);
+                            ui.horizontal(|ui| {
+                                ui.label("Movement speed");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(format!("{speed:.2}×")),
+                                );
+                            });
+                            ui.scope(|ui| {
+                                ui.spacing_mut().slider_width = w;
+                                ui.spacing_mut().item_spacing.y = 0.;
+                                ui.visuals_mut().selection.bg_fill = ACCENT;
+                                let slider = ui.add(
+                                    egui::Slider::new(&mut speed, 0.25..=2.0)
+                                        .step_by(0.05)
+                                        .show_value(false)
+                                        .trailing_fill(true),
+                                );
+                                // The visible label is a separate widget, so name the slider.
+                                slider.widget_info(|| {
+                                    egui::WidgetInfo::slider(f64::from(speed), "Movement speed")
+                                });
+                                speed_commit = slider.drag_stopped()
+                                    || (slider.changed() && !slider.dragged());
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Slower").size(11.5).color(MUTED));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
+                                );
+                            });
+                            ui.add_space(6.);
+                            ui.label("Show on");
                             let selected = match display.as_deref() {
-                                None => "Auto (largest)".to_owned(),
-                                Some(key) => self.display_choices.iter().find(|d| d.key == key).map(|d| d.label.clone()).unwrap_or_else(|| "Unavailable (Auto fallback)".into()),
+                                None => "Largest screen (automatic)".to_owned(),
+                                Some(key) => self
+                                    .display_choices
+                                    .iter()
+                                    .find(|d| d.key == key)
+                                    .map(|d| d.label.clone())
+                                    .unwrap_or_else(|| "Not connected – using largest".into()),
                             };
+                            ui.spacing_mut().interact_size.y = 28.;
                             egui::ComboBox::from_id_source("fullscreen-screen")
-                                .width(w-8.)
+                                .width(w)
+                                .wrap(true)
                                 .selected_text(selected)
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut display, None, "Auto (largest)");
+                                    ui.selectable_value(
+                                        &mut display,
+                                        None,
+                                        "Largest screen (automatic)",
+                                    );
                                     for option in &self.display_choices {
-                                        ui.selectable_value(&mut display, Some(option.key.clone()), &option.label);
+                                        ui.selectable_value(
+                                            &mut display,
+                                            Some(option.key.clone()),
+                                            &option.label,
+                                        );
                                     }
                                 });
-                            ui.small("Applies on next fullscreen launch. Screen numbering: primary first, then desktop position.");
-                            if self.message.is_empty() {
-                                ui.small("Effect, speed and diagnostics apply immediately.");
-                            } else {
-                                ui.small(&self.message);
-                            }
-                            if !self.save_error.is_empty() || self.recovery_notice {
-                                ui.small(format!(
-                                    "Profile: {}",
-                                    self.store.profile_path().display()
-                                ));
-                            }
-                            if self.pending_profile.is_some() {
-                                ui.small("Keep the original file and save a validated new profile in the same folder.");
-                                if ui.button("Save settings to new profile").clicked() { recover=true; }
-                            }
+                            ui.label(
+                                RichText::new("Changes the next time the screensaver starts.")
+                                    .size(11.5)
+                                    .color(MUTED),
+                            );
                             ui.separator();
-                            if ui
-                                .add_sized([w, 26.], egui::Button::new("GitHub"))
-                                .clicked()
-                            {
-                                project = true;
-                            }
-                            if ui
-                                .add_sized([w, 26.], egui::Button::new("Donate via PayPal"))
-                                .clicked()
-                            {
-                                donate = true;
-                            }
+                            egui::CollapsingHeader::new("Advanced")
+                                .id_source("settings-advanced")
+                                .default_open(diagnostic_enabled)
+                                .show(ui, |ui| {
+                                    // An unticked box needs a visible outline on the dark panel.
+                                    ui.visuals_mut().widgets.inactive.bg_stroke =
+                                        Stroke::new(1.0_f32, MUTED);
+                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                                });
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 14.;
+                                let link = |text: &str| {
+                                    egui::Button::new(RichText::new(text).color(ACCENT))
+                                        .frame(false)
+                                        .min_size(Vec2::new(0., 26.))
+                                };
+                                project = ui
+                                    .add(link("GitHub"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
+                                donate = ui
+                                    .add(link("Donate via PayPal"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
+                            });
                         });
                 });
             });
@@ -1088,8 +1094,8 @@ impl App {
         if diagnostic_enabled != self.diagnostics.enabled {
             self.toggle_diagnostics(diagnostic_enabled);
         }
-        if recover {
-            self.recover_profile();
+        if let Some(new_file) = retry {
+            self.retry_save(new_file);
         }
         if donate {
             if let Err(e) = open_donation(APPROVED_DONATION) {
@@ -1104,6 +1110,66 @@ impl App {
         if close {
             self.settings = false;
         }
+    }
+    /// What failed, what it means and what to do. Returns Some(false) to repeat
+    /// the same save and Some(true) to write a new file.
+    fn save_problem_ui(&self, ui: &mut egui::Ui) -> Option<bool> {
+        let mut action = None;
+        egui::Frame::none()
+            .fill(Color32::from_rgb(42, 26, 15))
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(141, 90, 44)))
+            .rounding(8.)
+            .inner_margin(10.)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let (title, text) = if !self.persistence_ok {
+                    (
+                        "Saved settings could not be read",
+                        "The file was not changed. New changes will be lost when you close the screensaver.",
+                    )
+                } else if self.retry_failed {
+                    (
+                        "Settings are still not saved",
+                        "Your changes work now but will be lost when you close the screensaver.",
+                    )
+                } else {
+                    (
+                        "Settings are not being saved",
+                        "Your changes work now but will be lost when you close the screensaver.",
+                    )
+                };
+                ui.label(RichText::new(title).strong().color(ACCENT));
+                ui.label(text);
+                if self.persistence_ok && self.pending_profile.is_some() {
+                    let button = egui::Button::new(
+                        RichText::new("Try again").color(Color32::from_rgb(33, 22, 6)),
+                    )
+                    .fill(ACCENT);
+                    if ui.add_sized([84., 28.], button).clicked() {
+                        action = Some(false);
+                    }
+                }
+                egui::CollapsingHeader::new("Details")
+                    .id_source("save-problem-details")
+                    .show(ui, |ui| {
+                        let reason = if self.save_error.is_empty() {
+                            &self.message
+                        } else {
+                            &self.save_error
+                        };
+                        ui.label(RichText::new(reason).size(11.5));
+                        ui.label(
+                            RichText::new(self.store.profile_path().display().to_string()).size(11.5),
+                        );
+                        if self.pending_profile.is_some()
+                            && self.can_save_new
+                            && ui.button("Save to a new file").clicked()
+                        {
+                            action = Some(true);
+                        }
+                    });
+            });
+        action
     }
     fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect, collection_bottom: f32) {
         let width = (screen.width() * 0.24)
@@ -1163,7 +1229,7 @@ impl App {
                         }
                     });
                     if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
-                    if self.pending_profile.is_some() {ui.small("Keep the original file and save a validated new profile."); if ui.button("Save settings to new profile").clicked(){recover=true;}}
+                    if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
                     if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
                     if let Some(json)=&self.export_json{
@@ -1202,12 +1268,61 @@ impl App {
             }
         }
         if recover {
-            self.recover_profile();
+            self.retry_save(true);
         }
         if close {
             self.close_collection()
         }
     }
+}
+fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: Vec2) -> bool {
+    let (r, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, checked, effect.label())
+    });
+    let active = checked || response.hovered() || response.has_focus();
+    let painter = ui.painter();
+    let fill = if active {
+        Color32::from_rgba_unmultiplied(38, 29, 19, 190)
+    } else {
+        PANEL
+    };
+    painter.rect_filled(r, 6., fill);
+    let border = if checked {
+        ACCENT
+    } else if response.has_focus() {
+        TEXT
+    } else {
+        BORDER
+    };
+    painter.rect_stroke(r, 6., Stroke::new(1.0_f32, border));
+    let c = Pos2::new(r.left() + 28., r.center().y);
+    painter.circle_filled(c, 6., Color32::from_rgba_unmultiplied(255, 189, 70, 65));
+    painter.circle_filled(c, 2.8, TEXT);
+    match effect {
+        PointEffect::Comet => {
+            for i in 1..=3 {
+                painter.circle_filled(
+                    c - Vec2::new(i as f32 * 4.5, 0.),
+                    (4 - i) as f32 * 0.45,
+                    ACCENT,
+                );
+            }
+        }
+        PointEffect::Star => {
+            for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
+                painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
+            }
+        }
+    }
+    painter.text(
+        Pos2::new(r.left() + 48., r.center().y),
+        egui::Align2::LEFT_CENTER,
+        effect.label(),
+        egui::FontId::proportional(14.),
+        if checked { ACCENT } else { TEXT },
+    );
+    response.clicked()
 }
 fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(26.), Sense::click());
@@ -1467,6 +1582,12 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("Missing UI label {label}"))
     }
+    fn has_label(output: &egui::FullOutput, label: &str) -> bool {
+        output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label))
+    }
     fn assert_only_fade(output: &egui::FullOutput) {
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
@@ -1685,7 +1806,13 @@ mod tests {
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        assert!(label_position(&out, "Donate via PayPal").y > label_position(&out, "GitHub").y);
+        // The owner wants Donate last; both links share the bottom row.
+        let (donate, project) = (
+            label_position(&out, "Donate via PayPal"),
+            label_position(&out, "GitHub"),
+        );
+        assert!(donate.x > project.x && (donate.y - project.y).abs() < 1.);
+        assert!(project.y > label_position(&out, "Advanced").y);
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
@@ -1774,6 +1901,7 @@ mod tests {
         a.point_effect = PointEffect::Star;
         a.camera.set_speed(0.9);
         a.pending_profile = Some(a.data());
+        a.can_save_new = true;
         a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
         a.settings = true;
         let ctx = egui::Context::default();
@@ -1783,7 +1911,14 @@ mod tests {
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut t, vec![]);
         }
-        let button = label_position(&out, "Save settings to new profile");
+        label_position(&out, "Settings are not being saved");
+        assert!(!has_label(&out, "Save to a new file"));
+        let details = label_position(&out, "Details");
+        click(&mut a, &ctx, &mut t, details);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        let button = label_position(&out, "Save to a new file");
         assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
         click(&mut a, &ctx, &mut t, button);
         assert!(a.pending_profile.is_none() && a.recovery_notice);
@@ -1903,6 +2038,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn settings_try_again_repeats_the_failed_save_and_reports_both_outcomes() {
+        let path = std::env::temp_dir().join(format!("mathsaver-retry-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_file(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        // A real failure: a plain file stands where the profile folder must be.
+        std::fs::write(&path, b"blocked").unwrap();
+        a.choose_point_effect(PointEffect::Star);
+        assert!(!a.save_error.is_empty() && a.pending_profile.is_some());
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        label_position(&out, "Settings are not being saved");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        label_position(&out, "Settings are still not saved");
+        std::fs::remove_file(&path).unwrap();
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(a.save_error.is_empty() && a.pending_profile.is_none());
+        label_position(&out, "Settings saved.");
+        assert!(!has_label(&out, "Try again"));
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().point_effect,
+            PointEffect::Star
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn settings_opens_below_its_button_and_keeps_diagnostics_under_advanced() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        a.settings = true;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        let title = label_position(&out, "Settings");
+        assert!((44. ..90.).contains(&title.y), "menu at {title:?}");
+        assert!(!has_label(&out, "Show diagnostics"));
+        let last = label_position(&out, "GitHub");
+        assert!(last.y < 620., "links visible without scrolling: {last:?}");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Advanced"));
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Show diagnostics"),
+        );
+        assert!(a.diagnostics.enabled);
+    }
+    #[test]
     fn screen_choice_persists_and_auto_resets() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-display-test-{}", std::process::id()));
@@ -1940,7 +2137,7 @@ mod tests {
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let auto = label_position(&out, "Auto (largest)");
+        let auto = label_position(&out, "Largest screen (automatic)");
         click(&mut a, &ctx, &mut time, auto);
         out = frame(&mut a, &ctx, &mut time, vec![]);
         let second = label_position(&out, "Screen 2");
