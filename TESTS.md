@@ -11,3 +11,9 @@ Chromium 131.0.6778.0, Linux x86_64 headless, software SwiftShader. The browser 
 The software preset trades frame rate, sampling density and the outer glow pass for lower CPU use. This remains expensive on software rendering. No hardware GPU or power measurements. Short samples are diagnostic, not release thresholds.
 
 Compared visually with the supplied reference, the three loops and black background are present, the strands are still narrower and less diffuse and the analytical side plots differ from the sketch. No native OS installation, idle or secure lock tests yet.
+
+## 0.9 native checkpoint
+- Windows x64 cross-publish succeeded with .NET SDK 8.0.428, WebView2 SDK 1.0.3405.78, PE32+ GUI. No Windows host available.
+- Debian amd64 compiled, package extracted, linked dependencies resolved. Xvfb could not create a local socket in the executor. The GTK window and XScreenSaver embedding did not run.
+- macOS build script passed shell syntax checking only. No Apple SDK or desktop available.
+- Browser regression passed with native exit messaging added. No automatic idle, authentication or uninstallation result can be inferred from this.

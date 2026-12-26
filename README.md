@@ -13,3 +13,5 @@ Esc останавливает макет и оставляет кнопку п�
 
 ## WebGL preview
 Open preview.html offline. Click the formula for the collection. Run python build.py after editing scene.html, curves.js, editor.js, engine.js or collections. See [measurements](TESTS.md).
+
+[Experimental native package instructions](INSTALL.md)
