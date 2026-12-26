@@ -214,6 +214,21 @@ mod tests {
     use super::*;
     use crate::curve::{builtin_formulas, compile};
     #[test]
+    fn christmas_xy_is_rotated_consistently_without_affecting_other_views() {
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let tree = crate::curve::compile(formulas.iter().find(|f| f.name == "Christmas tree").unwrap()).unwrap();
+        let ordinary = crate::curve::compile(&formulas[0]).unwrap();
+        let p = Vec3::new(1., -2., 3.);
+        assert_eq!(View::Xy.project_for_curve(p, &tree), Vec3::new(1., 2., -3.));
+        assert_eq!(View::Xy.shader_index(&tree), 4);
+        assert_eq!(View::Xy.project_for_curve(p, &ordinary), p);
+        assert_eq!(View::Xy.shader_index(&ordinary), View::Xy as u32);
+        for view in [View::Iso, View::Xz, View::Yz] {
+            assert_eq!(view.project_for_curve(p, &tree), view.project(p));
+            assert_eq!(view.shader_index(&tree), view as u32);
+        }
+    }
+    #[test]
     fn camera_cycle_and_projection() {
         let mut c = Camera::default();
         c.zoom = 2.;
