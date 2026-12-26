@@ -1409,6 +1409,7 @@ mod tests {
     }
     #[test]
     fn block_culling_only_removes_complete_outside_geometry() {
+        use super::*;
         let f = Frustum {
             origin: Vec3::ZERO,
             right: Vec3::X,
