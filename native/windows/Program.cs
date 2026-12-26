@@ -1,5 +1,8 @@
 using Microsoft.Web.WebView2.WinForms;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 
 internal sealed class Saver : Form {
@@ -45,11 +48,30 @@ internal sealed class Saver : Form {
                 if(!e.DownloadOperation.Uri.StartsWith("data:application/json;charset=utf-8,",StringComparison.OrdinalIgnoreCase))e.Cancel=true;
             };
             browser.NavigationStarting+=(_,e)=>{if(!e.Uri.Split('#')[0].Equals(uri.AbsoluteUri,StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
-            browser.WebMessageReceived+=(_,e)=>{if(e.WebMessageAsJson=="\"exit\"") BeginInvoke(new Action(Close));};
+            browser.WebMessageReceived+=(_,e)=>{
+                if(!e.Source.Split('#')[0].Equals(uri.AbsoluteUri,StringComparison.OrdinalIgnoreCase))return;
+                if(e.WebMessageAsJson=="\"exit\"") BeginInvoke(new Action(Close));
+                else OpenDonation(e.WebMessageAsJson);
+            };
             browser.Navigate(uri.AbsoluteUri+(settings?"#collection":""));
         } catch(Exception error) {
             if(settings)MessageBox.Show(error.Message,Text);
             if(!IsDisposed)Close();
+        }
+    }
+    static void OpenDonation(string message) {
+        var path=Path.Combine(AppContext.BaseDirectory,"donation-url.txt");
+        if(!File.Exists(path))return;
+        try {
+            using var request=JsonDocument.Parse(message);
+            if(request.RootElement.ValueKind!=JsonValueKind.Object || !request.RootElement.TryGetProperty("action",out var action) || action.ValueKind!=JsonValueKind.String || action.GetString()!="donate" || !request.RootElement.TryGetProperty("url",out var requestedUrl) || requestedUrl.ValueKind!=JsonValueKind.String)return;
+            var url=File.ReadAllText(path).Trim();
+            if(!url.Equals(requestedUrl.GetString(),StringComparison.Ordinal))return;
+            if(!Regex.IsMatch(url,@"\Ahttps://(?:paypal\.me/[A-Za-z0-9_-]+/?|www\.paypal\.com/(?:paypalme/[A-Za-z0-9_-]+/?|qrcodes/p2pqrc/[A-Za-z0-9]+|donate/?\?hosted_button_id=[A-Za-z0-9]+))\z"))return;
+            Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
+        } catch(JsonException) { return; }
+        catch(Exception error) {
+            MessageBox.Show("Could not open PayPal: "+error.Message,"Math Screensaver");
         }
     }
     [STAThread] static void Main(string[] args) {
