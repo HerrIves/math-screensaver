@@ -100,6 +100,7 @@ with sync_playwright() as pw:
   start('#saver')
   page.evaluate('cancelAnimationFrame(pending);pending=1')
   assert page.evaluate('color')=='garland','color was not restored'
+  assert page.evaluate('''()=>{const g=center.getContext('webgl2'),p=g.getParameter(g.CURRENT_PROGRAM),t=Array.from(g.getUniform(p,g.getUniformLocation(p,'tint')));return t.every(Number.isFinite)&&t[1]>t[0]&&t[1]>t[2]}'''),'garland head must have finite green tint'
   seen=lights()
   assert min(seen['channels'])>50 and seen['switched']>200,seen
  page.evaluate('localStorage.setItem("color","red;")')
@@ -147,4 +148,24 @@ with sync_playwright() as pw:
   page.keyboard.press('Escape')
   page.wait_for_selector('text=Restart')
  assert not errors,errors
+ # Independently force the Canvas 2D fallback without requiring a GPU.
+ flat=b.new_page(viewport={'width':720,'height':450})
+ flat_errors=[]
+ flat.on('pageerror',lambda e:flat_errors.append(str(e)))
+ flat.add_init_script("""const orig=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){return type==='webgl2'?null:orig.call(this,type,...args)}""")
+ flat.goto(url+'#collection')
+ flat.fill('#search','christmas');flat.click('#cards button');flat.click('#close')
+ flat.click('[aria-label=Palette]');flat.click('[aria-label=Garland]')
+ flat.evaluate('cancelAnimationFrame(pending);pending=1')
+ assert flat.evaluate('paint3D===null && color==="garland"')
+ canvas_seen=flat.evaluate('''()=>{
+  const bright=()=>{render();const a=center.getContext('2d').getImageData(0,0,center.width,center.height).data,r=[]
+   for(let i=0;i<a.length;i+=4){const p=[a[i],a[i+1],a[i+2]],m=Math.max(...p);r.push(m>80&&m-Math.min(...p)>45?p.indexOf(m):-1)}
+   return r}
+  const a=bright();phase+=180;const c=bright()
+  return {channels:[0,1,2].map(k=>a.filter(v=>v===k).length),switched:a.filter((v,i)=>v>=0&&c[i]>=0&&v!==c[i]).length}
+ }''')
+ assert min(canvas_seen['channels'])>10 and canvas_seen['switched']>10,canvas_seen
+ assert not flat_errors,flat_errors
+ flat.close()
  print('PASS')
