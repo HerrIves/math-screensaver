@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset=utf-8><title>Трилистник</title>
+<!doctype html><html lang="en"><meta charset=utf-8><title>Trefoil</title>
 <style>
 body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
 article{position:absolute;top:6%;left:4%}main{position:absolute;inset:5% 21% 5% 19%}
@@ -15,15 +15,59 @@ main{cursor:grab;user-select:none}
 aside button{min-height:0}
 </style>
 <article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
-<main><canvas></canvas></main><aside></aside><button id="follow" title="Следить за точкой (F)" aria-pressed="false">◎</button><footer></footer>
+<main><canvas></canvas></main><aside></aside><button id="follow" title="Track point (F)" aria-pressed="false">◎</button><footer></footer>
 <script>
-const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Изометрия'
+const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
 let active=iso,color='#ffb535'
-const points=Array.from({length:721},(_,i)=>{
- const t=i*Math.PI/360,{sin,cos}=Math
- return [sin(t)+2*sin(2*t),cos(t)-2*cos(2*t),-sin(3*t)]
-})
+function expression(s,variable=true){
+ if(typeof s!=='string'||s.length>120)throw Error('Use up to 120 characters.')
+ const tokens=s.toLowerCase().replaceAll('π','pi').replaceAll('−','-').match(/\d+(?:\.\d+)?|[a-z]+|[^\s]/g)||[]
+ let i=0
+ function read(min=0){
+  const k=tokens[i++]
+  let f
+  if(k==='t'&&variable)f=t=>t
+  else if(k==='pi')f=()=>Math.PI
+  else if(/^[0-9]/.test(k))f=()=>Number(k)
+  else if(k==='-'){const a=read(3);f=t=>-a(t)}
+  else if(k==='('||['sin','cos','abs','sqrt'].includes(k)){
+   if(k!=='('&&tokens[i++]!=='(')throw Error('Expected (')
+   const a=read()
+   if(tokens[i++]!==')')throw Error('Expected )')
+   f=k==='('?a:t=>Math[k](a(t))
+  }else throw Error('Use t, pi, sin, cos, abs, sqrt and arithmetic.')
+  while(i<tokens.length){
+   const op=tokens[i],p=['+','-'].includes(op)?1:['*','/'].includes(op)?2:op==='^'?3:-1
+   if(p<min)break
+   i++
+   const a=f,b=read(p+(p===3?0:1))
+   f=t=>op==='+'?a(t)+b(t):op==='-'?a(t)-b(t):op==='*'?a(t)*b(t):op==='/'?a(t)/b(t):a(t)**b(t)
+  }
+  return f
+ }
+ const result=read()
+ if(i!==tokens.length)throw Error('Check operators. Use * for multiplication.')
+ return result
+}
+function compile(d){
+ if(typeof d.name!=='string'||!d.name.trim()||d.name.length>42)throw Error('Enter a name (1–42 characters).')
+ const a=expression(d.from,false)(),b=expression(d.to,false)()
+ if(!(b>a&&a>=-10000&&b<=10000))throw Error('Check the parameter range.')
+ const fn=[d.x,d.y,d.z].map(s=>expression(s))
+ const pts=Array.from({length:721},(_,i)=>fn.map(f=>f(a+(b-a)*i/720)))
+ const mid=[0,1,2].map(k=>{
+  const v=pts.map(p=>p[k])
+  if(!v.every(x=>Number.isFinite(x)&&Math.abs(x)<1e6))throw Error('Invalid value on this interval.')
+  return (Math.min(...v)+Math.max(...v))/2
+ })
+ const size=Math.max(...pts.map(p=>Math.hypot(...p.map((v,k)=>v-mid[k]))))
+ if(size<1e-8)throw Error('The curve must move.')
+ return pts.map(p=>p.map((v,k)=>(v-mid[k])*2.86/size))
+}
+if(typeof module!=='undefined')module.exports=compile
 
+const library=[{"name": "Trefoil", "x": "sin(t)+2*sin(2*t)", "y": "cos(t)-2*cos(2*t)", "z": "-sin(3*t)", "from": "0", "to": "2*pi"}, {"name": "Lissajous", "x": "sin(2*t)", "y": "sin(3*t)", "z": "cos(5*t)", "from": "0", "to": "2*pi"}, {"name": "Orbit", "x": "(2+cos(7*t))*cos(t)", "y": "(2+cos(7*t))*sin(t)", "z": "sin(7*t)", "from": "0", "to": "2*pi"}, {"name": "Rose", "x": "cos(5*t)*cos(t)", "y": "cos(5*t)*sin(t)", "z": "sin(3*t)/3", "from": "0", "to": "2*pi"}, {"name": "Star knot", "x": "sin(2*t)+2*sin(3*t)", "y": "cos(2*t)-2*cos(3*t)", "z": "sin(5*t)", "from": "0", "to": "2*pi"}, {"name": "Wave", "x": "cos(t)", "y": "sin(t)", "z": "sin(6*t)", "from": "0", "to": "2*pi"}]
+let points=compile(library[0])
 let zoom=1,yaw=0,pitch=0,drag=null,follow=false,phase=0
 const center=$('main canvas'), toggle=$('#follow')
 function rotate([x,y,z]){
@@ -55,14 +99,14 @@ toggle.onclick=()=>{follow=!follow;toggle.setAttribute('aria-pressed',String(fol
 let stopped=false
 window.onkeydown=e=>{
  if(stopped||e.repeat)return
- if(e.code==='KeyF')toggle.click()
+ if(e.target.tagName!=='INPUT'&&e.code==='KeyF')toggle.click()
  if(e.key!=='Escape')return
  stopped=true
  drag=null
  window.onresize=null
  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
  const restart=document.createElement('button')
- restart.textContent='Запустить снова'
+ restart.textContent='Restart'
  restart.style.cssText='position:fixed;inset:0;margin:auto;width:max-content;height:3em'
  restart.onclick=()=>location.reload()
  document.body.replaceChildren(restart)
@@ -72,7 +116,11 @@ window.onkeydown=e=>{
 function track(q){
  const t=q*Math.PI/360,{sin,cos}=Math,a=t*Math.sqrt(2)/5,b=t*Math.sqrt(3)/7
  const r=1+.065*cos(a)
- return [r*(sin(t)+2*sin(2*t))+.105*sin(b),r*(cos(t)-2*cos(2*t))+.105*cos(b),-sin(3*t)+.21*sin(a)]
+ const u=((q%1440)+1440)%1440
+ const open=Math.hypot(...points[0].map((v,i)=>v-points[720][i]))>.001
+ const m=open?Math.min(u,1440-u):u%720,j=Math.min(719,Math.floor(m))
+ const [x,y,z]=points[j].map((v,k)=>v+(points[j+1][k]-v)*(m-j))
+ return [r*x+.105*sin(b),r*y+.105*cos(b),z+.21*sin(a)]
 }
 function project([x,y,z],v){
  return v==='XY'?[x,y,z]:v==='XZ'?[x,z,-y]:v==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)]
@@ -92,7 +140,7 @@ function draw(canvas,view,big){
  const c=canvas.getContext('2d')
  c.resetTransform();c.clearRect(0,0,w,h);c.globalAlpha=1;c.globalCompositeOperation='source-over'
  const s=(big?zoom:1)*Math.min(w,h)/7.6
- const pos=p=>big?rotate(project(p,view)):project(p,view)
+ const pos=p=>big?rotate(view===iso?[p[0],-p[1],-p[2]]:project(p,view)):project(p,view)
  const [x,y]=pos(track(phase))
  c.translate(w/2,h/2);c.scale(s,-s)
  if(big&&follow)c.translate(-x,-y)
@@ -138,11 +186,111 @@ function render(){
  })
 }
 for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries()){
- const b=document.createElement('button');b.style.background=v;b.ariaLabel=['Палитра','Золото','Бирюза','Голубой','Фиолетовый','Розовый'][i]
+ const b=document.createElement('button');b.style.background=v;b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink'][i]
  b.onclick=()=>{if(i){color=v;$('footer button').style.background=v;render()}$('footer').classList.toggle('open')}
  $('footer').append(b)
 }
 function schedule(){if(!pending&&!stopped&&!document.hidden)pending=requestAnimationFrame(frame)}
+const panel=document.createElement('section')
+panel.id='panel'
+panel.hidden=true
+panel.innerHTML=`<style>
+article{cursor:pointer;white-space:pre-line;overflow-wrap:anywhere;max-width:18vw}
+#panel{position:fixed;inset:3vh auto auto 2vw;width:clamp(280px,24vw,390px);max-width:94vw;background:linear-gradient(130deg,#171612,#090a0d 55%);border:1px solid #433c31;border-radius:16px;padding:18px;box-sizing:border-box;font:14px system-ui;color:#f7f1e7;max-height:94vh;overflow:auto;scrollbar-color:#77603e transparent;color-scheme:dark}
+#panel header{font-size:23px;font-weight:500;display:flex;justify-content:space-between;margin-bottom:12px}
+#panel input,#panel select,#panel button{box-sizing:border-box;min-width:0;border:1px solid #393835;border-radius:7px;background:#0d0e10;color:inherit;padding:8px 10px;width:100%;font:inherit}
+#panel button:hover,#panel input:focus{border-color:#eabc68}
+#panel #close{width:auto;padding:0 6px;border:0;background:none;color:#cabda8}
+#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;height:clamp(102px,24vh,240px);overflow-y:scroll;scrollbar-width:thin;padding-right:6px;margin:10px 0}
+#cards button{height:94px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+#cards canvas{height:55px;margin-bottom:4px}
+#cards button.selected{border-color:#edb353;background:#1a160f}
+#panel label{display:grid;grid-template-columns:52px 1fr;align-items:center;margin:5px 0;color:#d4cbbd}
+#panel h3{margin:12px 0;font-weight:500;border-top:1px solid #383328;padding-top:12px}
+#panel #save{background:linear-gradient(#ffda87,#dfa039);color:#251700;font-weight:600;margin:8px 0}
+#panel #share{color:#ebc27b;border-color:#866632}
+#panel output{display:block;color:#ffce85;font-size:12px;overflow-wrap:anywhere}
+#panel pre{white-space:pre-wrap;overflow-wrap:anywhere}
+body.edit main{left:max(30vw,315px);right:17%}
+body.edit footer,body.edit #follow,body.edit article{visibility:hidden}
+@media(max-height:760px){#panel{padding:10px}#panel input,#panel button{padding:5px 8px}#cards{height:103px}#panel h3{margin:5px 0;padding-top:6px}}
+</style>
+<header>Collection<button id="close" aria-label="Close">×</button></header>
+<input type="search" id="search" placeholder="Search curves" aria-label="Search curves">
+<div id="cards"></div><h3>My formula</h3><div id="fields"></div>
+<output id="message"></output><button id="save">Save locally</button>
+<button id="share">Propose to collection</button><div id="export" hidden><pre></pre><a download="curve.json">Download JSON</a><p>Add the file under collections/ in a pull request. Nothing is sent automatically.</p></div>`
+document.body.append(panel)
+const fields=['name','x','y','z','from','to']
+let local=[],selected=library[0],editing=-1
+try{const data=JSON.parse(localStorage.getItem('curves')||'[]');if(Array.isArray(data))local=data.filter(d=>{try{compile(d);return true}catch{return false}})}catch{}
+const inputs=fields.map((key,i)=>{
+ const label=document.createElement('label')
+ label.textContent=['Name','x(t)','y(t)','z(t)','From','To'][i]
+ const input=document.createElement('input')
+ input.maxLength=i?120:42;input.name=key;input.spellcheck=false
+ label.append(input);$('#fields').append(label)
+ input.oninput=()=>{try{apply(draft())}catch(e){$('#message').textContent=e.message}}
+ return input
+})
+function draft(){return Object.fromEntries(fields.map((k,i)=>[k,inputs[i].value.trim()]))}
+function apply(d){
+ $('#export').hidden=true
+ points=compile(d);samples.fill(null)
+ $('article').textContent=['x','y','z'].map(k=>k+'(t) = '+d[k]).join('\n')+'\n'+d.from+' ≤ t ≤ '+d.to
+ $('#message').textContent='';render()
+}
+function choose(d){
+ selected=d;editing=local.indexOf(d)
+ inputs.forEach((v,i)=>v.value=d[fields[i]])
+ apply(d);cards()
+}
+function cards(){
+ const area=$('#cards'),scroll=area.scrollTop
+ area.replaceChildren()
+ for(const d of [...library,...local]){
+ if(!d.name.toLowerCase().includes($('#search').value.toLowerCase()))continue
+ const b=document.createElement('button'),cv=document.createElement('canvas')
+ b.append(cv,document.createTextNode(d.name));b.title=d.name
+ if(selected===d)b.className='selected'
+ b.onclick=()=>choose(d)
+ area.append(b)
+ cv.width=240;cv.height=110
+ const c=cv.getContext('2d')
+ c.translate(120,55);c.scale(18,-18);c.strokeStyle=['#ffc66c','#57d8dd','#a78afb','#f08bad'][area.childElementCount%4===0?3:(area.childElementCount-1)%4]
+ c.lineWidth=.09;c.shadowColor=c.strokeStyle;c.shadowBlur=5;c.beginPath()
+ for(const [x,y,z] of compile(d))c.lineTo(x,-y+.13*z)
+ c.stroke()
+ }
+ area.scrollTop=scroll
+ if(!area.childElementCount)area.textContent='No matches'
+}
+$('#search').oninput=cards
+$('#save').onclick=()=>{
+ try{
+ const d=draft();apply(d)
+ const copy=local.slice();copy[editing<0?copy.length:editing]=d
+ localStorage.setItem('curves',JSON.stringify(copy));local=copy;choose(d)
+ $('#message').textContent='Saved on this device.'
+ }catch(e){$('#message').textContent=e.message}
+}
+$('#share').onclick=()=>{
+ try{
+ const d=draft();compile(d)
+ const text=JSON.stringify(d,null,2)
+ $('#export pre').textContent=text
+ $('#export a').href='data:application/json;charset=utf-8,'+encodeURIComponent(text)
+ $('#export').hidden=false;$('#export').scrollIntoView({block:'nearest'})
+ }catch(e){$('#message').textContent=e.message}
+}
+const title=$('article')
+title.title='Open collection';title.tabIndex=0;title.role='button'
+title.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')title.click()}
+title.onclick=()=>{panel.hidden=false;document.body.classList.add('edit');choose(selected)}
+$('#close').onclick=()=>{panel.hidden=true;document.body.classList.remove('edit');apply(selected)}
+choose(selected)
+title.click()
+
 onresize=render;render()
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){cancelAnimationFrame(pending);pending=0;last=-1}else schedule()
@@ -152,7 +300,7 @@ function frame(ms){
  if(stopped)return
  if(document.hidden){last=-1;return}
  if(last>=0&&ms-last<32){schedule();return}
- if(last>=0)phase+=Math.min(100,ms-last)*.036
+ if(last>=0){const dt=Math.min(100,ms-last);phase+=dt*.036;if(active===iso&&!drag&&panel.hidden)yaw+=dt*.00012}
  last=ms
  draw(center,active,true)
  schedule()

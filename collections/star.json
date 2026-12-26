@@ -1,0 +1,8 @@
+{
+  "name": "Star knot",
+  "x": "sin(2*t)+2*sin(3*t)",
+  "y": "cos(2*t)-2*cos(3*t)",
+  "z": "sin(5*t)",
+  "from": "0",
+  "to": "2*pi"
+}

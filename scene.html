@@ -1,0 +1,164 @@
+<!doctype html><html lang="en"><meta charset=utf-8><title>Trefoil</title>
+<style>
+body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
+article{position:absolute;top:6%;left:4%}main{position:absolute;inset:5% 21% 5% 19%}
+aside{position:absolute;inset:4% 5% 9% 80%;display:grid;grid-template-rows:repeat(3,1fr)}
+button{background:none;color:inherit;font:inherit;border:none;cursor:pointer}
+aside button:hover{filter:brightness(1.6)}canvas{display:block;width:100%;height:100%}aside canvas{height:78%}
+footer{position:absolute;bottom:9%;left:4%;display:flex;gap:14px}
+footer button{border-radius:50%;width:24px;height:24px;box-shadow:inset 0 -6px 9px #0006;transition:.3s}
+footer button:first-child{outline:1px solid white;outline-offset:3px}
+footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility:hidden}
+#follow{position:absolute;bottom:15%;left:4%;font:24px Georgia;opacity:.65;padding:0}
+#follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
+main{cursor:grab;user-select:none}
+aside button{min-height:0}
+</style>
+<article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
+<main><canvas></canvas></main><aside></aside><button id="follow" title="Track point (F)" aria-pressed="false">◎</button><footer></footer>
+<script>
+const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
+let active=iso,color='#ffb535'
+/*PARSER*/
+const library=/*LIBRARY*/
+let points=compile(library[0])
+let zoom=1,yaw=0,pitch=0,drag=null,follow=false,phase=0
+const center=$('main canvas'), toggle=$('#follow')
+function rotate([x,y,z]){
+ const a=x*Math.cos(yaw)+z*Math.sin(yaw),b=z*Math.cos(yaw)-x*Math.sin(yaw)
+ return [a,y*Math.cos(pitch)-b*Math.sin(pitch)]
+}
+center.addEventListener('wheel',e=>{
+ e.preventDefault()
+ zoom=Math.min(8,Math.max(.25,zoom*Math.exp(-e.deltaY*(e.deltaMode?0.035:.0015))))
+},{passive:false})
+center.oncontextmenu=e=>e.preventDefault()
+center.onpointerdown=e=>{
+ if(e.button!==2)return
+ center.setPointerCapture(e.pointerId)
+ drag=e
+ center.style.cursor='grabbing'
+}
+center.onpointermove=e=>{
+ if(!drag||drag.pointerId!==e.pointerId||!(e.buttons&2))return
+ yaw+=(e.clientX-drag.clientX)*.008
+ pitch+=(e.clientY-drag.clientY)*.008
+ drag=e
+}
+center.onpointerup=center.onpointercancel=center.onlostpointercapture=()=>{
+ drag=null;center.style.cursor=''
+}
+center.ondblclick=()=>{zoom=1;yaw=pitch=0}
+toggle.onclick=()=>{follow=!follow;toggle.setAttribute('aria-pressed',String(follow))}
+let stopped=false
+window.onkeydown=e=>{
+ if(stopped||e.repeat)return
+ if(e.target.tagName!=='INPUT'&&e.code==='KeyF')toggle.click()
+ if(e.key!=='Escape')return
+ stopped=true
+ drag=null
+ window.onresize=null
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
+ const restart=document.createElement('button')
+ restart.textContent='Restart'
+ restart.style.cssText='position:fixed;inset:0;margin:auto;width:max-content;height:3em'
+ restart.onclick=()=>location.reload()
+ document.body.replaceChildren(restart)
+ restart.focus()
+}
+// A slow, incommensurate drift wraps fresh strands around the base knot.
+function track(q){
+ const t=q*Math.PI/360,{sin,cos}=Math,a=t*Math.sqrt(2)/5,b=t*Math.sqrt(3)/7
+ const r=1+.065*cos(a)
+ const u=((q%1440)+1440)%1440
+ const open=Math.hypot(...points[0].map((v,i)=>v-points[720][i]))>.001
+ const m=open?Math.min(u,1440-u):u%720,j=Math.min(719,Math.floor(m))
+ const [x,y,z]=points[j].map((v,k)=>v+(points[j+1][k]-v)*(m-j))
+ return [r*x+.105*sin(b),r*y+.105*cos(b),z+.21*sin(a)]
+}
+function project([x,y,z],v){
+ return v==='XY'?[x,y,z]:v==='XZ'?[x,z,-y]:v==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)]
+}
+const historySize=720*14, samples=new Array(historySize+2)
+let last=-1, pending=0
+function sample(i){
+ const slot=((i%samples.length)+samples.length)%samples.length
+ if(samples[slot]?.id!==i)samples[slot]={id:i,p:track(i)}
+ return samples[slot].p
+}
+function draw(canvas,view,big){
+ const ratio=Math.min(devicePixelRatio||1,1.5)
+ const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
+ if(canvas.width!==w)canvas.width=w
+ if(canvas.height!==h)canvas.height=h
+ const c=canvas.getContext('2d')
+ c.resetTransform();c.clearRect(0,0,w,h);c.globalAlpha=1;c.globalCompositeOperation='source-over'
+ const s=(big?zoom:1)*Math.min(w,h)/7.6
+ const pos=p=>big?rotate(view===iso?[p[0],-p[1],-p[2]]:project(p,view)):project(p,view)
+ const [x,y]=pos(track(phase))
+ c.translate(w/2,h/2);c.scale(s,-s)
+ if(big&&follow)c.translate(-x,-y)
+ if(view!==iso){
+ c.strokeStyle='#454545';c.lineWidth=ratio*.7/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
+ }
+ c.strokeStyle=color;c.lineCap='round';c.lineJoin='round'
+ if(!big){
+ c.beginPath();for(const p of points){const [a,b]=pos(p);c.lineTo(a,b)}
+ c.lineWidth=ratio/s;c.stroke();return
+ }
+ c.globalCompositeOperation='lighter'
+ const end=Math.floor(phase)
+ for(let n=0;n<112;n++){
+ c.beginPath()
+ if(n===0)c.moveTo(x,y)
+ for(let i=0;i<=90;i++){
+ const [a,b]=pos(sample(end-90*n-i));c.lineTo(a,b)
+ }
+ const intensity=.74*(1-n/112)**1.6
+ for(const [width,gain] of [[7,.045],[2.7,.16],[.88,1]]){
+ c.globalAlpha=intensity*gain;c.lineWidth=width*ratio/s;c.stroke()
+ }
+ }
+ const radius=ratio/s
+ c.globalCompositeOperation='source-over'
+ for(const [size,alpha] of [[16,.04],[10,.09],[6,.22],[3.6,.78],[1.8,.60]]){
+ c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':color
+ c.beginPath();c.arc(x,y,size*radius,0,7);c.fill()
+ }
+}
+for(const name of names){
+ const b=document.createElement('button');b.innerHTML='<span></span><canvas></canvas>'
+ b.onclick=()=>{yaw=pitch=0;active=active===name?iso:name;render()}
+ $('aside').append(b)
+}
+function render(){
+ $('main').ariaLabel=active
+ draw($('main canvas'),active,true)
+ document.querySelectorAll('aside button').forEach((b,i)=>{
+ const v=active===names[i]?iso:names[i]
+ b.firstChild.textContent=v;draw(b.lastChild,v,false)
+ })
+}
+for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries()){
+ const b=document.createElement('button');b.style.background=v;b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink'][i]
+ b.onclick=()=>{if(i){color=v;$('footer button').style.background=v;render()}$('footer').classList.toggle('open')}
+ $('footer').append(b)
+}
+function schedule(){if(!pending&&!stopped&&!document.hidden)pending=requestAnimationFrame(frame)}
+/*EDITOR*/
+onresize=render;render()
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){cancelAnimationFrame(pending);pending=0;last=-1}else schedule()
+})
+function frame(ms){
+ pending=0
+ if(stopped)return
+ if(document.hidden){last=-1;return}
+ if(last>=0&&ms-last<32){schedule();return}
+ if(last>=0){const dt=Math.min(100,ms-last);phase+=dt*.036;if(active===iso&&!drag&&panel.hidden)yaw+=dt*.00012}
+ last=ms
+ draw(center,active,true)
+ schedule()
+}
+schedule()
+</script></html>

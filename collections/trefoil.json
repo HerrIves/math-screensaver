@@ -1,1 +1,8 @@
-{"name":"Трилистник","x":"sin(t)+2*sin(2*t)","y":"cos(t)-2*cos(2*t)","z":"-sin(3*t)","from":"0","to":"2*pi"}
+{
+  "name": "Trefoil",
+  "x": "sin(t)+2*sin(2*t)",
+  "y": "cos(t)-2*cos(2*t)",
+  "z": "-sin(3*t)",
+  "from": "0",
+  "to": "2*pi"
+}
