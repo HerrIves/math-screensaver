@@ -57,7 +57,7 @@ pub struct Camera {
     phase_rate: f32,
     chase: Option<(f64, Basis)>,
 }
-pub const MAX_ZOOM: f32 = 8.;
+pub const MAX_ZOOM: f32 = 16.;
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if v.length_squared() > 1e-12 {
         v.normalize()
@@ -210,7 +210,7 @@ mod tests {
         c.yaw = 0.4;
         c.cycle();
         assert_eq!(c.follow, Follow::Center);
-        assert_eq!(c.zoom, 8.);
+        assert_eq!(c.zoom, MAX_ZOOM);
         let y = c.yaw;
         c.advance(0.08, true);
         assert_eq!(c.yaw, y);
@@ -227,6 +227,20 @@ mod tests {
         assert_eq!(c.side_view(View::Yz), View::Iso);
         c.choose_projection(View::Yz);
         assert_eq!(c.view, View::Iso);
+    }
+    #[test]
+    fn zoom_limits_and_follow_restore_orbit_zoom() {
+        let mut c = Camera::default();
+        c.change_zoom(100.);
+        assert_eq!(c.zoom, MAX_ZOOM);
+        c.change_zoom(0.0001);
+        assert_eq!(c.zoom, 0.25);
+        c.change_zoom(8.);
+        assert_eq!(c.zoom, 2.);
+        c.set_follow(Follow::Center);
+        assert_eq!(c.zoom, MAX_ZOOM);
+        c.set_follow(Follow::Orbit);
+        assert_eq!(c.zoom, 2.);
     }
     #[test]
     fn tracking_frames_keep_a_smooth_center_and_phase_through_open_and_closed_seams() {
@@ -260,7 +274,7 @@ mod tests {
         let mut p = c.phase;
         for _ in 0..120 {
             c.advance(1. / 60., true);
-            assert!(c.phase - p > 0.2 && c.phase - p < 0.22);
+            assert!(c.phase - p > 0.149 && c.phase - p < 0.151);
             p = c.phase;
         }
     }

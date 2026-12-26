@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
 const BASE_SEGMENTS: u32 = 4096;
-const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 8;
+const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 32;
 const CACHE_EXTRA: u32 = 1024;
 const HISTORY: f64 = 10080.;
 const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
@@ -56,7 +56,11 @@ impl PathCache {
 fn segments_for_zoom(zoom: f32) -> u32 {
     // At 8x, the previous 2.46 phase-unit chord is visibly angular.
     // Leave the normal-view vertex budget unchanged.
-    if zoom >= 6. {
+    if zoom >= 20. {
+        BASE_SEGMENTS * 32
+    } else if zoom >= 12. {
+        BASE_SEGMENTS * 16
+    } else if zoom >= 6. {
         BASE_SEGMENTS * 8
     } else if zoom >= 3. {
         BASE_SEGMENTS * 4
@@ -145,26 +149,117 @@ pub struct Viewport {
     pub h: f32,
 }
 impl Viewport {
-    pub fn for_scene(width: u32, height: u32, editor: bool, focus: bool, scale: f32) -> Self {
-        let w = width as f32;
-        let h = height as f32;
-        if editor && !focus {
-            let left = (w * 0.30).max(315. * scale).min(w * 0.48);
-            let right = w * 0.17;
-            Self {
-                x: left,
-                y: 0.,
-                w: (w - left - right).max(1.),
-                h: h.max(1.),
+    pub fn for_scene(width: u32, height: u32, _editor: bool, _focus: bool, _scale: f32) -> Self {
+        Self {
+            x: 0.,
+            y: 0.,
+            w: (width as f32).max(1.),
+            h: (height as f32).max(1.),
+        }
+    }
+}
+const SPARKS: usize = 12;
+const SPARK_INTERVAL: f64 = 0.065;
+const SPARK_LIFETIME: f64 = 0.72;
+#[derive(Clone, Copy)]
+struct Spark {
+    born: f64,
+    origin: glam::Vec3,
+    velocity: glam::Vec3,
+}
+impl Spark {
+    fn sample(self, time: f64) -> [f32; 4] {
+        let age = (time - self.born) as f32;
+        let t = (age / SPARK_LIFETIME as f32).clamp(0., 1.);
+        let position = self.origin + self.velocity * age;
+        [position.x, position.y, position.z, (1. - t) * (1. - t)]
+    }
+}
+#[derive(Default)]
+struct Comet {
+    sparks: Vec<Spark>,
+    previous: Option<(f64, f64, u64)>,
+    next: f64,
+    serial: u32,
+}
+impl Comet {
+    fn emit(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32) {
+        use glam::Vec3;
+        let origin = curve.track(phase);
+        let tangent = (curve.track(phase + 0.15) - curve.track(phase - 0.15)).normalize_or_zero();
+        let fallback = if tangent.y.abs() < 0.9 {
+            Vec3::Y
+        } else {
+            Vec3::X
+        };
+        let right = tangent.cross(fallback).normalize_or_zero();
+        let up = tangent.cross(right).normalize_or_zero();
+        let angle = self.serial as f32 * 2.399963;
+        let scatter = right * angle.cos() + up * angle.sin();
+        let speed = 0.30 + (self.serial % 3) as f32 * 0.08;
+        let velocity = (scatter * speed - tangent * 0.06) / zoom.max(1.).sqrt();
+        self.serial = self.serial.wrapping_add(1);
+        self.sparks.push(Spark {
+            born: time,
+            origin,
+            velocity,
+        });
+        if self.sparks.len() > SPARKS {
+            self.sparks.remove(0);
+        }
+    }
+    fn update(
+        &mut self,
+        curve: &Curve,
+        revision: u64,
+        phase: f64,
+        elapsed: f32,
+        zoom: f32,
+        effect: PointEffect,
+    ) -> [[f32; 4]; SPARKS] {
+        let time = f64::from(elapsed);
+        if effect != PointEffect::Comet {
+            self.sparks.clear();
+            self.previous = None;
+            return [[0.; 4]; SPARKS];
+        }
+        let previous = self
+            .previous
+            .filter(|(t, p, rev)| *rev == revision && time >= *t && time - *t < 1.0 && phase >= *p);
+        if let Some((last, last_phase, _)) = previous {
+            while self.next <= time {
+                let t = ((self.next - last) / (time - last).max(0.000001)).clamp(0., 1.);
+                self.emit(
+                    curve,
+                    last_phase + (phase - last_phase) * t,
+                    self.next,
+                    zoom,
+                );
+                self.next += SPARK_INTERVAL;
             }
         } else {
-            Self {
-                x: 0.,
-                y: 0.,
-                w: w.max(1.),
-                h: h.max(1.),
+            // Initial history only; once emitted particles have their own fixed world trajectory.
+            self.sparks.clear();
+            self.next = time - SPARK_LIFETIME;
+            while self.next <= time {
+                let delta = time - self.next;
+                self.emit(
+                    curve,
+                    phase - delta * 36. / f64::from(zoom.max(1.).sqrt()),
+                    self.next,
+                    zoom,
+                );
+                self.next += SPARK_INTERVAL;
             }
         }
+        self.sparks
+            .retain(|spark| time - spark.born < SPARK_LIFETIME);
+        self.previous = Some((time, phase, revision));
+        let mut data = [[0.; 4]; SPARKS];
+        for (out, spark) in data.iter_mut().zip(&self.sparks) {
+            *out = spark.sample(time);
+        }
+        data
     }
 }
 #[repr(C)]
@@ -179,6 +274,7 @@ struct Params {
     forward: [f32; 4],
     eye: [f32; 4],
     head: [f32; 4],
+    sparks: [[f32; 4]; SPARKS],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -189,6 +285,7 @@ pub struct SceneGpu {
     bind: wgpu::BindGroup,
     cache: PathCache,
     mesh: u32,
+    comet: Comet,
 }
 impl SceneGpu {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
@@ -204,6 +301,7 @@ impl SceneGpu {
                 forward: [0.; 4],
                 eye: [0.; 4],
                 head: [0.; 4],
+                sparks: [[0.; 4]; SPARKS],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -301,15 +399,15 @@ impl SceneGpu {
             })
         };
         let core = make(
-            "Depth-tested ribbon",
-            true,
-            wgpu::CompareFunction::LessEqual,
-            None,
+            "Continuously composited luminous core",
+            false,
+            wgpu::CompareFunction::Always,
+            Some(additive),
         );
         let glow = make(
             "Tapered glow",
             false,
-            wgpu::CompareFunction::LessEqual,
+            wgpu::CompareFunction::Always,
             Some(additive),
         );
         let head = make(
@@ -327,6 +425,7 @@ impl SceneGpu {
             bind,
             cache: PathCache::default(),
             mesh: (BASE_SEGMENTS + 1) * 6,
+            comet: Comet::default(),
         }
     }
     pub fn prepare(
@@ -341,7 +440,19 @@ impl SceneGpu {
         elapsed: f32,
     ) {
         let head = curve.track(camera.phase);
-        let segments = segments_for_zoom(camera.zoom);
+        // Screen-space chord size also grows with physical resolution and perspective.
+        let screen_scale = if camera.zoom >= 1.5 || camera.follow == Follow::Chase {
+            (viewport.w.min(viewport.h) / 720.).max(1.)
+        } else {
+            1.
+        };
+        let perspective_scale = if camera.follow == Follow::Chase {
+            2.0
+        } else {
+            1.0
+        };
+        let detail = camera.zoom * screen_scale * perspective_scale;
+        let segments = segments_for_zoom(detail);
         let (grid, step) = phase_grid(camera.phase, segments);
         let offset = self
             .cache
@@ -373,6 +484,14 @@ impl SceneGpu {
                 glam::Vec3::Z,
                 glam::Vec3::ZERO,
             ));
+        let sparks = self.comet.update(
+            curve,
+            revision,
+            camera.phase,
+            elapsed,
+            camera.zoom,
+            point_effect,
+        );
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -402,6 +521,7 @@ impl SceneGpu {
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
             head: [head.x, head.y, head.z, offset as f32],
+            sparks,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -413,7 +533,10 @@ impl SceneGpu {
         pass.set_pipeline(&self.glow);
         pass.draw(0..2 * self.mesh, 0..1);
         pass.set_pipeline(&self.head);
-        pass.draw(3 * self.mesh..3 * self.mesh + 42, 0..1);
+        pass.draw(
+            3 * self.mesh..3 * self.mesh + ((SPARKS as u32 + 1) * 6),
+            0..1,
+        );
     }
 }
 pub fn depth_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
@@ -639,6 +762,8 @@ mod tests {
         assert_eq!(segments_for_zoom(2.), 8192);
         assert_eq!(segments_for_zoom(4.), 16384);
         assert_eq!(segments_for_zoom(8.), 32768);
+        assert_eq!(segments_for_zoom(16.), 65536);
+        assert_eq!(segments_for_zoom(32.), 131072);
     }
     #[test]
     fn anchored_cache_reuses_world_points_without_per_frame_resampling() {
@@ -658,6 +783,32 @@ mod tests {
         assert_eq!(cache.offset(g, n / 2, 42), None);
     }
     #[test]
+    fn comet_particles_move_independently_and_expire() {
+        use super::{Comet, PointEffect, SPARK_LIFETIME};
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let mut comet = Comet::default();
+        comet.update(&curve, 1, 200., 0., 1., PointEffect::Comet);
+        let spark = *comet.sparks.last().unwrap();
+        let a = spark.sample(0.);
+        let b = spark.sample(0.2);
+        assert!(a[3] > b[3]);
+        assert_ne!(&a[..3], &b[..3]);
+        comet.update(&curve, 1, 250., 0.2, 1., PointEffect::Comet);
+        let old = comet.sparks.iter().find(|p| p.born == spark.born).unwrap();
+        assert_eq!(old.sample(0.2), b);
+        comet.update(
+            &curve,
+            1,
+            275.,
+            SPARK_LIFETIME as f32 + 0.1,
+            1.,
+            PointEffect::Comet,
+        );
+        assert!(comet.sparks.iter().all(|p| p.born > spark.born));
+        let data = comet.update(&curve, 1, 275., 1., 1., PointEffect::Star);
+        assert!(data.iter().all(|p| p[3] == 0.));
+    }
+    #[test]
     fn shader_is_valid_wgsl() {
         let module = naga::front::wgsl::parse_str(include_str!("trefoil.wgsl")).unwrap();
         naga::valid::Validator::new(
@@ -668,8 +819,12 @@ mod tests {
         .unwrap();
     }
     #[test]
-    fn focus_viewport_fills_entire_surface() {
-        let vp = super::Viewport::for_scene(1920, 1080, true, true, 1.);
-        assert_eq!((vp.x, vp.y, vp.w, vp.h), (0., 0., 1920., 1080.));
+    fn menus_and_focus_leave_full_scene_viewport_unchanged() {
+        for editor in [false, true] {
+            for focus in [false, true] {
+                let vp = super::Viewport::for_scene(1920, 1080, editor, focus, 1.5);
+                assert_eq!((vp.x, vp.y, vp.w, vp.h), (0., 0., 1920., 1080.));
+            }
+        }
     }
 }

@@ -77,7 +77,7 @@ fn capture(app: &mut App, path: &Path, frames: u32) -> Result<(), Box<dyn std::e
             app.palette,
             app.point_effect,
             vp,
-            i as f32 * 0.2,
+            0.,
         );
         gpu::encode_frame(
             &device,
@@ -115,7 +115,7 @@ fn capture(app: &mut App, path: &Path, frames: u32) -> Result<(), Box<dyn std::e
                 app.palette,
                 app.point_effect,
                 vp,
-                0.6 + frame_index as f32 / 60.,
+                frame_index as f32 / 60.,
             );
             gpu::encode_frame(
                 &device,
