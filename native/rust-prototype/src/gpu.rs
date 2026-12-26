@@ -1150,6 +1150,106 @@ mod tests {
             }
         }
     }
+    // Explicit, serialized offscreen render benchmark. No disk/frame readback.
+    // Use identical harness on baseline with its original depth attachment.
+    #[test]
+    #[ignore = "explicit render performance measurement"]
+    fn paired_render_work_benchmark() {
+        use super::*;
+        let instance=wgpu::Instance::default();
+        let adapter=pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface:None,power_preference:wgpu::PowerPreference::LowPower,force_fallback_adapter:false
+        })).expect("benchmark needs a GPU adapter");
+        let timestamp=adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (device,queue)=pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label:Some("paired render benchmark"),
+            required_features:if timestamp {wgpu::Features::TIMESTAMP_QUERY} else {wgpu::Features::empty()},
+            required_limits:wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+        },None)).unwrap();
+        let queries=timestamp.then(||device.create_query_set(&wgpu::QuerySetDescriptor {
+            label:None,ty:wgpu::QueryType::Timestamp,count:2,
+        }));
+        let query_buffer=timestamp.then(||device.create_buffer(&wgpu::BufferDescriptor {
+            label:None,size:16,usage:wgpu::BufferUsages::QUERY_RESOLVE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false,
+        }));
+        let query_read=timestamp.then(||device.create_buffer(&wgpu::BufferDescriptor {
+            label:None,size:16,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false,
+        }));
+        let frames=std::env::var("MATHSAVER_BENCH_FRAMES").ok().and_then(|v|v.parse::<u32>().ok()).unwrap_or(60).clamp(10,300);
+        let curve=crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let format=wgpu::TextureFormat::Rgba8Unorm;
+        let percentile=|samples:&mut Vec<f64>,q:f64|->f64{
+            samples.sort_by(f64::total_cmp);
+            samples[((samples.len()-1) as f64*q).ceil() as usize]
+        };
+        eprintln!("benchmark adapter={:?}, timestamp_query={timestamp}, frames={frames}",adapter.get_info());
+        for [w,h] in [[640,360],[1920,1080]] {
+            let vp=Viewport::for_scene(w,h,false,true,1.);
+            let texture=device.create_texture(&wgpu::TextureDescriptor {
+                label:Some("benchmark color"),size:wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1},
+                mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,
+                usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+            });
+            let view=texture.create_view(&Default::default());
+            for follow in [Follow::Orbit,Follow::Chase] {
+                let mut cam=Camera::default();
+                cam.set_follow(follow);
+                if follow==Follow::Chase {cam.zoom=crate::camera::MAX_ZOOM;}
+                let mut scene=SceneGpu::new(&device,format);
+                let mut prepare=Vec::new();let mut wall=Vec::new();let mut gpu=Vec::new();
+                let mut submitted=0u64;let mut total=0u64;
+                let mut cold_ms=0.;
+                for i in 0..frames+8 {
+                    if i>0 {cam.advance(1./60.,true);}
+                    let begin=std::time::Instant::now();
+                    scene.prepare(&queue,&curve,1,&mut cam,Palette::Garland,PointEffect::Comet,vp,i as f32/60.);
+                    let prep_ms=begin.elapsed().as_secs_f64()*1000.;
+                    if i==0 {cold_ms=prep_ms;}
+                    let mut enc=device.create_command_encoder(&Default::default());
+                    {
+                        let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label:Some("benchmark scene"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
+                                view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store},
+                            })],depth_stencil_attachment:None,
+                            timestamp_writes:queries.as_ref().map(|query_set|wgpu::RenderPassTimestampWrites{
+                                query_set,beginning_of_pass_write_index:Some(0),end_of_pass_write_index:Some(1),
+                            }),occlusion_query_set:None,
+                        });
+                        scene.paint(&mut pass,vp);
+                    }
+                    if let (Some(q),Some(b),Some(r))=(&queries,&query_buffer,&query_read) {
+                        enc.resolve_query_set(q,0..2,b,0);
+                        enc.copy_buffer_to_buffer(b,0,r,0,16);
+                    }
+                    queue.submit(Some(enc.finish()));
+                    device.poll(wgpu::Maintain::Wait);
+                    let wall_ms=begin.elapsed().as_secs_f64()*1000.;
+                    let mut gpu_ms=None;
+                    if let Some(r)=&query_read {
+                        let (tx,rx)=std::sync::mpsc::channel();
+                        r.slice(..).map_async(wgpu::MapMode::Read,move |r|{let _=tx.send(r);});
+                        device.poll(wgpu::Maintain::Wait);
+                        rx.recv().unwrap().unwrap();
+                        let mapped=r.slice(..).get_mapped_range();
+                        let a=u64::from_ne_bytes(mapped[0..8].try_into().unwrap());
+                        let b=u64::from_ne_bytes(mapped[8..16].try_into().unwrap());
+                        drop(mapped);r.unmap();
+                        gpu_ms=Some(b.saturating_sub(a) as f64*f64::from(queue.get_timestamp_period())/1e6);
+                    }
+                    if i>=8 {
+                        prepare.push(prep_ms);wall.push(wall_ms);
+                        if let Some(ms)=gpu_ms {gpu.push(ms);}
+                        submitted+=scene.ranges.iter().map(|r|u64::from(r.end-r.start)).sum::<u64>();
+                        total+=u64::from(scene.cache.segments)+1;
+                    }
+                }
+                let gpu_report=if gpu.is_empty() {"unavailable".into()} else {format!("{:.3}/{:.3}",percentile(&mut gpu,0.5),percentile(&mut gpu,0.95))};
+                eprintln!("BENCH {w}x{h} {follow:?} cold_prepare_ms={cold_ms:.3} prepare_p50/p95={:.3}/{:.3} serialized_p50/p95={:.3}/{:.3} gpu_ms_p50/p95={} submitted_segments_pct={:.2}",
+                    percentile(&mut prepare,0.5),percentile(&mut prepare,0.95),
+                    percentile(&mut wall,0.5),percentile(&mut wall,0.95),gpu_report,100.*submitted as f64/total as f64);
+            }
+        }
+    }
     #[test]
     fn block_culling_only_removes_complete_outside_geometry() {
         let f=Frustum {origin:Vec3::ZERO,right:Vec3::X,up:Vec3::Y,forward:Vec3::Z,scale:[2.,2.],margin:[1.03,1.03],perspective:false};
