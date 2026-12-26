@@ -19,11 +19,14 @@ function makeEngine(canvas){
  layout(location=1) in vec3 tangent;
  layout(location=2) in float stamp;
  uniform vec3 target,head;
+ uniform vec3 chaseRight,chaseUp,chaseForward,chaseEye;
+ uniform bool chase;
  uniform vec2 angle,scale,pixel;
  uniform float time,span;
  uniform int mode,pass;
  out float side,age,depth;
  vec3 camera(vec3 p){
+  if(chase)return vec3(dot(p,chaseRight),dot(p,chaseUp),dot(p,chaseForward));
   if(mode==0)p=vec3(p.x,-p.y,-p.z);
   if(mode==2)p=vec3(p.x,p.z,-p.y);
   if(mode==3)p=p.yzx;
@@ -34,13 +37,15 @@ function makeEngine(canvas){
  }
  void main(){
   age=(time-stamp)/span;
-  vec3 p=camera((pass==2?head:location3)-target);
+  vec3 p=camera((pass==2?head:location3)-(chase?chaseEye:target));
   vec2 d=camera(tangent).xy;
   vec2 n=vec2(-d.y,d.x)/max(.000001,length(d));
   side=float(gl_VertexID%2)*2.-1.;
   depth=camera(location3).z;
-  float width=pass==0?1.2:(pass==1?7.:17.);
-  gl_Position=vec4(p.xy*scale+(pass==2?vec2(0.):n*side*pixel*width),-p.z*.12,1.);
+  float width=(pass==0?1.2:(pass==1?7.:17.))*pow(clamp(1.-age,0.,1.),1.5);
+  vec2 offset=pass==2?vec2(0.):n*side*pixel*width;
+  if(chase){float z=p.z;gl_Position=vec4(p.xy*scale+offset*z,z-0.3,z);}
+  else gl_Position=vec4(p.xy*scale+offset,-p.z*.12,1.);
   gl_PointSize=38.;
  }`)
  shader(g.FRAGMENT_SHADER,`#version 300 es
@@ -58,7 +63,7 @@ function makeEngine(canvas){
    return;
   }
   if(age<0.||age>=1.)discard;
-  float fade=pow(1.-age,1.05);
+  float fade=pow(1.-age,1.5);
   float nearLight=clamp(.65+.26*depth,.14,1.1);
   float v=fade*nearLight*(1.15+.28*cos(age*264.))+.55*exp(-age*420.);
   float strength=pass==0?1.7*exp(-side*side*2.7):(pass==1?.25:.065)*exp(-side*side*4.);
@@ -67,7 +72,7 @@ function makeEngine(canvas){
  g.linkProgram(program)
  if(!g.getProgramParameter(program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(program))
  g.useProgram(program)
- const u=Object.fromEntries(['target','head','angle','scale','pixel','time','span','mode','pass','tint'].map(k=>[k,g.getUniformLocation(program,k)]))
+ const u=Object.fromEntries(['target','head','chaseRight','chaseUp','chaseForward','chaseEye','chase','angle','scale','pixel','time','span','mode','pass','tint'].map(k=>[k,g.getUniformLocation(program,k)]))
  const buffer=g.createBuffer(),extra=360,data=new Float32Array(((historySize+extra)/stride+1)*14)
  g.bindBuffer(g.ARRAY_BUFFER,buffer)
  g.bufferData(g.ARRAY_BUFFER,data.byteLength,g.DYNAMIC_DRAW)
@@ -95,7 +100,9 @@ function makeEngine(canvas){
   if(points!==source||phase-origin>=extra||phase<origin)upload()
   const t=phase-origin,head=track(phase),scale=zoom*Math.min(w,h)/3.65
   g.viewport(0,0,w,h);g.depthMask(true);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT)
-  g.uniform3fv(u.head,head);g.uniform3fv(u.target,follow?head:[0,0,0])
+  g.uniform3fv(u.head,head);g.uniform3fv(u.target,follow===1?head:[0,0,0])
+  g.uniform1i(u.chase,follow===2?1:0)
+  if(follow===2){const b=chaseBasis();g.uniform3fv(u.chaseRight,b.right);g.uniform3fv(u.chaseUp,b.vertical);g.uniform3fv(u.chaseForward,b.forward);g.uniform3fv(u.chaseEye,b.eye)}
   g.uniform2f(u.angle,yaw,pitch);g.uniform2f(u.scale,scale/w,scale/h)
   g.uniform2f(u.pixel,2*ratio/w,2*ratio/h)
   g.uniform1f(u.time,t);g.uniform1f(u.span,historySize)
