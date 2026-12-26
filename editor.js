@@ -15,18 +15,20 @@ article{cursor:pointer;white-space:pre-line;overflow-wrap:anywhere;max-width:18v
 #panel label{display:grid;grid-template-columns:52px 1fr;align-items:center;margin:5px 0;color:#d4cbbd}
 #panel h3{margin:12px 0;font-weight:500;border-top:1px solid #383328;padding-top:12px}
 #panel #save{background:linear-gradient(#ffda87,#dfa039);color:#251700;font-weight:600;margin:8px 0}
+#panel #donate{color:#ebc27b;border-color:#866632;margin-bottom:8px}
+#panel #donate:disabled{opacity:.55;cursor:not-allowed;border-color:#393835}
 #panel #share{color:#ebc27b;border-color:#866632}
 #panel output{display:block;color:#ffce85;font-size:12px;overflow-wrap:anywhere}
 #panel pre{white-space:pre-wrap;overflow-wrap:anywhere}
 body.edit main{left:max(30vw,315px);right:17%}
-body.edit footer,body.edit #follow,body.edit article{display:none}
+body.edit footer,body.edit #follow,body.edit #collection-toggle,body.edit article{display:none}
 @media(max-height:760px){#panel{padding:10px}#panel input,#panel button{padding:5px 8px}#cards{height:103px}#panel h3{margin:5px 0;padding-top:6px}}
 </style>
 <header>Collection<button id="close" aria-label="Close">×</button></header>
 <input type="search" id="search" placeholder="Search curves" aria-label="Search curves">
 <div id="cards"></div><h3>My formula</h3><div id="fields"></div>
 <output id="message"></output><button id="save">Save locally</button>
-<button id="share">Propose to collection</button><div id="export" hidden><pre></pre><a download="curve.json">Download JSON</a><p>Add the file under collections/ in a pull request. Nothing is sent automatically.</p></div>`
+<button id="donate" type="button" disabled>Donate via PayPal</button><button id="share">Propose to collection</button><div id="export" hidden><pre></pre><a download="curve.json">Download JSON</a><p>Add the file under collections/ in a pull request. Nothing is sent automatically.</p></div>`
 document.body.append(panel)
 const fields=['name','x','y','z','from','to']
 let local=[],selected=library[0],editing=-1
@@ -93,10 +95,26 @@ $('#share').onclick=()=>{
  $('#export').hidden=false;$('#export').scrollIntoView({block:'nearest'})
  }catch(e){$('#message').textContent=e.message}
 }
-const title=$('article')
+const donate=$('#donate')
+donate.disabled=!donationUrl
+if(!donationUrl)donate.title='Donation link not configured'
+else donate.onclick=()=>{
+ if(window.chrome?.webview)window.chrome.webview.postMessage({action:'donate',url:donationUrl})
+ else window.open(donationUrl,'_blank','noopener,noreferrer')
+}
+const title=$('article'),collectionToggle=$('#collection-toggle')
+let collectionOpener=null
 title.title='Open collection';title.tabIndex=0;title.role='button'
-title.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')title.click()}
-title.onclick=()=>{panel.hidden=false;document.body.classList.add('edit');choose(selected)}
-$('#close').onclick=()=>{panel.hidden=true;document.body.classList.remove('edit');apply(selected)}
+function openCollection(opener){
+ collectionOpener=opener;panel.hidden=false;collectionToggle.setAttribute('aria-expanded','true')
+ document.body.classList.add('edit');choose(selected);$('#close').focus()
+}
+title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCollection(title)}}
+title.onclick=()=>openCollection(title)
+collectionToggle.onclick=()=>openCollection(collectionToggle)
+$('#close').onclick=()=>{
+ panel.hidden=true;collectionToggle.setAttribute('aria-expanded','false')
+ document.body.classList.remove('edit');apply(selected);collectionOpener?.focus()
+}
 choose(selected)
 if(location.hash==='#collection')title.click()
