@@ -200,7 +200,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-frames N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-zoom N] [--capture-frames N]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -215,6 +215,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.focus = options.focus;
     if let Some(path) = &options.capture {
+        if let Some(zoom) = options.capture_zoom {
+            app.camera.zoom = zoom;
+        }
         if options.capture_xy {
             app.camera.choose_projection(camera::View::Xy);
         }

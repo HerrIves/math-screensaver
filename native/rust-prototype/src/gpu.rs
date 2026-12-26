@@ -158,8 +158,8 @@ impl Viewport {
         }
     }
 }
-const SPARKS: usize = 12;
-const SPARK_INTERVAL: f64 = 0.065;
+const SPARKS: usize = 16;
+const SPARK_INTERVAL: f64 = 0.050;
 const SPARK_LIFETIME: f64 = 0.72;
 #[derive(Clone, Copy)]
 struct Spark {
@@ -172,7 +172,7 @@ impl Spark {
         let age = (time - self.born) as f32;
         let t = (age / SPARK_LIFETIME as f32).clamp(0., 1.);
         let position = self.origin + self.velocity * age;
-        [position.x, position.y, position.z, (1. - t) * (1. - t)]
+        [position.x, position.y, position.z, (1. - t).powf(1.45)]
     }
 }
 #[derive(Default)]
@@ -196,7 +196,7 @@ impl Comet {
         let up = tangent.cross(right).normalize_or_zero();
         let angle = self.serial as f32 * 2.399963;
         let scatter = right * angle.cos() + up * angle.sin();
-        let speed = 0.30 + (self.serial % 3) as f32 * 0.08;
+        let speed = 0.19 + (self.serial % 4) as f32 * 0.055;
         let velocity = (scatter * speed - tangent * 0.06) / zoom.max(1.).sqrt();
         self.serial = self.serial.wrapping_add(1);
         self.sparks.push(Spark {
@@ -216,6 +216,7 @@ impl Comet {
         elapsed: f32,
         zoom: f32,
         effect: PointEffect,
+        speed: f32,
     ) -> [[f32; 4]; SPARKS] {
         let time = f64::from(elapsed);
         if effect != PointEffect::Comet {
@@ -245,7 +246,7 @@ impl Comet {
                 let delta = time - self.next;
                 self.emit(
                     curve,
-                    phase - delta * 36. / f64::from(zoom.max(1.).sqrt()),
+                    phase - delta * f64::from(36. * speed / zoom.max(1.).sqrt()),
                     self.next,
                     zoom,
                 );
@@ -491,6 +492,7 @@ impl SceneGpu {
             elapsed,
             camera.zoom,
             point_effect,
+            camera.speed(),
         );
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
@@ -791,13 +793,13 @@ mod tests {
         use super::{Comet, PointEffect, SPARK_LIFETIME};
         let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
         let mut comet = Comet::default();
-        comet.update(&curve, 1, 200., 0., 1., PointEffect::Comet);
+        comet.update(&curve, 1, 200., 0., 1., PointEffect::Comet, 0.6);
         let spark = *comet.sparks.last().unwrap();
         let a = spark.sample(0.);
         let b = spark.sample(0.2);
         assert!(a[3] > b[3]);
         assert_ne!(&a[..3], &b[..3]);
-        comet.update(&curve, 1, 250., 0.2, 1., PointEffect::Comet);
+        comet.update(&curve, 1, 250., 0.2, 1., PointEffect::Comet, 0.6);
         let old = comet.sparks.iter().find(|p| p.born == spark.born).unwrap();
         assert_eq!(old.sample(0.2), b);
         comet.update(
@@ -807,9 +809,10 @@ mod tests {
             SPARK_LIFETIME as f32 + 0.1,
             1.,
             PointEffect::Comet,
+            0.6,
         );
         assert!(comet.sparks.iter().all(|p| p.born > spark.born));
-        let data = comet.update(&curve, 1, 275., 1., 1., PointEffect::Star);
+        let data = comet.update(&curve, 1, 275., 1., 1., PointEffect::Star, 0.6);
         assert!(data.iter().all(|p| p[3] == 0.));
     }
     #[test]

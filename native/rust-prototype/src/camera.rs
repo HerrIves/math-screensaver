@@ -221,7 +221,10 @@ impl Camera {
                 eye: Vec3::ZERO,
             }
         };
-        b.eye = curve.track(self.phase) - b.forward * 1.3 + b.vertical * 0.32;
+        // Follow behind the point with the already smoothed orientation.
+        // A world-space vertical offset was magnified by the perspective zoom,
+        // driving the head outside the viewport at 16x.
+        b.eye = curve.track(self.phase) - b.forward * 1.3;
         self.chase = Some((self.phase, b));
         b
     }
@@ -371,8 +374,56 @@ mod tests {
                     let b = c.basis(&curve);
                     let v = curve.track(c.phase) - b.eye;
                     assert!(v.dot(b.right).abs() < 2e-5);
-                    assert!((v.dot(b.vertical) + 0.32).abs() < 2e-5);
+                    assert!(v.dot(b.vertical).abs() < 2e-5);
                     assert!((v.dot(b.forward) - 1.3).abs() < 2e-5);
+                }
+            }
+        }
+    }
+    #[test]
+    fn tracking_head_stays_at_screen_center_for_all_curves_zooms_and_views() {
+        for formula in builtin_formulas().unwrap() {
+            let curve = compile(&formula).unwrap();
+            let mut c = Camera::default();
+            for mode in [Follow::Center, Follow::Chase] {
+                c.set_follow(mode);
+                for start in [0., 719., 1439., 10_000_000.] {
+                    c.phase = start;
+                    c.curve_changed();
+                    for i in 0..96 {
+                        c.change_zoom(if i % 2 == 0 { 1.15 } else { 1. / 1.15 });
+                        if i % 16 == 0 {
+                            c.zoom = [0.25, 1., 3., 8., 12., MAX_ZOOM][i / 16];
+                        }
+                        c.advance(1. / 60., false);
+                        let head = curve.track(c.phase);
+                        let (x, y, z) = if mode == Follow::Chase {
+                            let b = c.basis(&curve);
+                            let delta = head - b.eye;
+                            (
+                                delta.dot(b.right),
+                                delta.dot(b.vertical),
+                                delta.dot(b.forward),
+                            )
+                        } else {
+                            let view = View::SIDES[i % 3];
+                            let delta = view.project_for_curve(head - head, &curve);
+                            (delta.x, delta.y, 1.)
+                        };
+                        for (w, h) in [(1280., 720.), (3440., 1440.), (720., 1280.)] {
+                            let span = f32::min(w, h);
+                            let px = w * 0.5 + x / z * span * c.zoom / 7.3;
+                            let py = h * 0.5 - y / z * span * c.zoom / 7.3;
+                            assert!(
+                                (px - w / 2.).abs() < 0.05 && (py - h / 2.).abs() < 0.05,
+                                "{} {:?} x{} at phase {}",
+                                formula.name,
+                                mode,
+                                c.zoom,
+                                c.phase
+                            );
+                        }
+                    }
                 }
             }
         }

@@ -27,6 +27,7 @@ pub struct Options {
     pub capture_phase: Option<f32>,
     pub capture_settings: bool,
     pub capture_xy: bool,
+    pub capture_zoom: Option<f32>,
     pub capture_frames: u32,
     pub garland: bool,
     pub curve: Option<String>,
@@ -44,6 +45,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_phase: None,
         capture_settings: false,
         capture_xy: false,
+        capture_zoom: None,
         capture_frames: 1,
         garland: false,
         curve: None,
@@ -83,6 +85,18 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             "--capture-settings" => opt.capture_settings = true,
             "--capture-xy" => opt.capture_xy = true,
+            "--capture-zoom" => {
+                i += 1;
+                let zoom = args
+                    .get(i)
+                    .ok_or("Missing capture zoom")?
+                    .parse::<f32>()
+                    .map_err(|_| "Invalid capture zoom")?;
+                if !zoom.is_finite() || !(0.25..=crate::camera::MAX_ZOOM).contains(&zoom) {
+                    return Err("Invalid capture zoom".into());
+                }
+                opt.capture_zoom = Some(zoom);
+            }
             "--capture-phase" => {
                 i += 1;
                 let phase = args
@@ -130,6 +144,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         if let Ok(h) = std::env::var("XSCREENSAVER_WINDOW") {
             opt.mode = Mode::Preview(parse_handle(&h)?);
         }
+    }
+    if opt.capture_zoom.is_some() && opt.capture.is_none() {
+        return Err("Capture zoom requires --capture".into());
     }
     if opt.capture_xy && opt.capture.is_none() {
         return Err("Capture XY requires --capture".into());
