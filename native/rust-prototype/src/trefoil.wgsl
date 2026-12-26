@@ -41,7 +41,7 @@ fn direction(v:vec3<f32>)->vec3<f32>{
     }
     let view=u32(p.camera.w);
     var point=v;
-    if view==0u {point=vec3<f32>(v.x,-v.y,-v.z);}
+    if view==0u || view==4u {point=vec3<f32>(v.x,-v.y,-v.z);}
     if view==2u {point=vec3<f32>(v.x,v.z,-v.y);}
     if view==3u {point=v.yzx;}
     let a=p.camera.x;let b=p.camera.y;
