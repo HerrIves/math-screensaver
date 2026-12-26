@@ -67,8 +67,9 @@ impl PathCache {
         let slot = self.slot(first);
         let points = (0..count)
             .map(|i| {
-                let p = curve.track((first + i) as f64 * step);
-                [p.x, p.y, p.z, 0.]
+                let phase = curve.mesh_phase((first + i) as f64 * step);
+                let p = curve.track(phase);
+                [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
             })
             .collect();
         (self.slot(grid - i64::from(segments)), slot, points, full)
@@ -95,6 +96,15 @@ fn continuous_segments(target: u32) -> u32 {
     // One analytic ribbon means two times the geometric resolution with
     // fewer submitted vertices than three former layer passes.
     (target * 2).min(MAX_SEGMENTS)
+}
+fn warped_segments(target: u32, detail: f32, warp: bool) -> u32 {
+    // Curvature allocation improves the worst chord by a wide margin. At
+    // high detail reclaim 1/8 of uniform vertices to preserve cold and steady workload.
+    if warp && detail >= 12. {
+        target * 7 / 8
+    } else {
+        target
+    }
 }
 fn recurrence_segments(target: u32, iterations: usize) -> u32 {
     // All discrete iterates lie on anchored mesh boundaries; no chord skips
@@ -445,6 +455,7 @@ struct Params {
     dust_vectors: [[f32; 4]; DUST_COUNT],
     appearance: [f32; 4],
     spark_ages: [[f32; 4]; 4],
+    geometry: [f32; 4],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -476,6 +487,7 @@ impl SceneGpu {
                 dust_vectors: [[0.; 4]; DUST_COUNT],
                 appearance: [1.; 4],
                 spark_ages: [[0.; 4]; 4],
+                geometry: [0.; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -621,13 +633,14 @@ impl SceneGpu {
         };
         let detail = camera.zoom * screen_scale * perspective_scale;
         let baseline = segments_for_zoom(detail);
-        let continuous_detail = continuous_segments(baseline);
+        let continuous_detail =
+            warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
             let segments = recurrence_segments(baseline, iterations);
             let (grid, step) = phase_grid_with_history(camera.phase, segments, 720.);
             (segments, grid, step)
         } else {
-            let (grid, step) = phase_grid(camera.phase, continuous_detail);
+            let (grid, step) = phase_grid(curve.mesh_coordinate(camera.phase), continuous_detail);
             (continuous_detail, grid, step)
         };
         let cache_start = std::time::Instant::now();
@@ -654,7 +667,7 @@ impl SceneGpu {
         // Extra segment joins the last anchored grid sample to the precise head.
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
-        let fraction = (camera.phase - grid as f64 * step) as f32;
+        let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
         let target = if camera.follow == Follow::Center {
             head
         } else {
@@ -759,6 +772,7 @@ impl SceneGpu {
             dust_vectors,
             appearance,
             spark_ages: self.comet.spark_ages(elapsed),
+            geometry: [if curve.has_mesh_warp() { 1. } else { 0. }, 0., 0., 0.],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -1090,10 +1104,11 @@ mod tests {
                 n as i64 + 1,
                 n as i64 + 2,
             ] {
-                let p = curve.track((grid - i64::from(n) + k) as f64 * step);
+                let phase = curve.mesh_phase((grid - i64::from(n) + k) as f64 * step);
+                let p = curve.track(phase);
                 assert_eq!(
                     ring[(i64::from(offset) + k).rem_euclid(cap as i64) as usize],
-                    [p.x, p.y, p.z, 0.]
+                    [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
                 );
             }
         }
@@ -1368,6 +1383,129 @@ mod tests {
             "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
             a.len() / 4
         );
+    }
+    #[test]
+    fn projected_smooth_chord_receipt() {
+        use crate::camera::{Camera, Follow};
+        use crate::curve::{builtin_formulas, compile_resolution, STEPS};
+        use glam::{Vec2, Vec3};
+        for f in builtin_formulas().unwrap() {
+            if f.recurrence.is_some() {
+                continue;
+            }
+            let old = compile_resolution(&f, STEPS * 8).unwrap();
+            let new = crate::curve::compile(&f).unwrap();
+            let reference = compile_resolution(&f, STEPS * 128).unwrap();
+            let phases = if f.name == "Christmas tree" {
+                vec![
+                    120., 299.62, 319.5, 338.4, 348.421, 360., 371.6, 400., 492.04, 620.,
+                ]
+            } else {
+                vec![220., 570.]
+            };
+            for (zoom, follow) in [
+                (1., Follow::Orbit),
+                (3., Follow::Chase),
+                (8., Follow::Chase),
+                (16., Follow::Chase),
+                (3., Follow::Center),
+                (8., Follow::Center),
+                (16., Follow::Center),
+            ] {
+                let detail = zoom * if follow == Follow::Chase { 2. } else { 1. };
+                let segments = super::continuous_segments(super::segments_for_zoom(detail));
+                let mut worst = [(0.0f32, 0.0f64, 0.0f64); 2];
+                let mut far = [(0.0f32, 0.0f64, 0.0f64); 2];
+                for phase in &phases {
+                    let mut cam = Camera::default();
+                    cam.set_follow(follow);
+                    cam.zoom = zoom;
+                    cam.phase = *phase;
+                    let basis = if follow == Follow::Chase {
+                        Some(cam.basis(&new))
+                    } else {
+                        None
+                    };
+                    let target = if follow == Follow::Center {
+                        new.track(*phase)
+                    } else {
+                        Vec3::ZERO
+                    };
+                    let project = |p: Vec3| -> Option<Vec2> {
+                        let (v, z) = if let Some(b) = basis {
+                            let d = p - b.eye;
+                            let v = Vec3::new(d.dot(b.right), d.dot(b.vertical), d.dot(b.forward));
+                            if v.z < 0.205 {
+                                return None;
+                            }
+                            (v, v.z)
+                        } else {
+                            let d = p - target;
+                            (Vec3::new(d.x, -d.y, -d.z), 1.)
+                        };
+                        Some(Vec2::new(v.x, -v.y) * 720. * zoom / (2. * 3.65 * z))
+                    };
+                    for (j, curve) in [&old, &new].into_iter().enumerate() {
+                        let segments = if j == 0 {
+                            segments
+                        } else {
+                            super::warped_segments(segments, detail, curve.has_mesh_warp())
+                        };
+                        let coordinate = if j == 0 {
+                            *phase
+                        } else {
+                            curve.mesh_coordinate(*phase)
+                        };
+                        let (grid, step) = super::phase_grid(coordinate, segments);
+                        let start = (grid - i64::from(segments)) as f64 * step;
+                        for i in 0..segments {
+                            let x = start + i as f64 * step;
+                            let q = if j == 0 { x } else { curve.mesh_phase(x) };
+                            let q1 = if j == 0 {
+                                x + step
+                            } else {
+                                curve.mesh_phase(x + step)
+                            };
+                            let Some(mid) = project(reference.track((q + q1) * 0.5)) else {
+                                continue;
+                            };
+                            if mid.x.abs() > 645. || mid.y.abs() > 365. {
+                                continue;
+                            }
+                            let (Some(a), Some(b)) =
+                                (project(curve.track(q)), project(curve.track(q1)))
+                            else {
+                                continue;
+                            };
+                            let d = b - a;
+                            let u = (mid - a).dot(d) / d.length_squared().max(1e-12);
+                            let e = mid.distance(a + d * u.clamp(0., 1.));
+                            if e > worst[j].0 {
+                                worst[j] = (e, *phase, q);
+                            }
+                            let wrapped = q.rem_euclid(720.);
+                            if !(330. ..=390.).contains(&wrapped) && e > far[j].0 {
+                                far[j] = (e, *phase, q);
+                            }
+                        }
+                    }
+                }
+                eprintln!(
+                    "Projected {} zoom {} {:?} N {} max old/new {:?}, outside central star {:?}",
+                    f.name, zoom, follow, segments, worst, far
+                );
+                assert!(
+                    worst[1].0 <= worst[0].0 + 0.025,
+                    "{} {zoom} {:?}: {:?}",
+                    f.name,
+                    follow,
+                    worst
+                );
+                if f.name == "Christmas tree" && worst[0].0 > 1.0 {
+                    assert!(worst[1].0 < worst[0].0 * 0.8, "tree {:?}", worst);
+                }
+            }
+        }
     }
     #[test]
     fn comet_sparks_keep_independent_longer_narrow_emissions() {

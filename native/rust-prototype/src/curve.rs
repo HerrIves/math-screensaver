@@ -4,7 +4,8 @@ use std::f64::consts::PI;
 
 pub const STEPS: usize = 720;
 // The phase remains 720 units; render and tracking share a denser arc lookup.
-pub const ARC_STEPS: usize = STEPS * 8;
+pub const ARC_STEPS: usize = STEPS * 32;
+const BASE_ARC_STEPS: usize = STEPS * 8;
 pub const RADIUS: f64 = 2.86;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -131,6 +132,9 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
         open: true,
         xy_upright: false,
         recurrence_steps: Some(p.iterations),
+        mesh_forward: Vec::new(),
+        mesh_inverse: Vec::new(),
+        source_error: 0.,
     })
 }
 #[derive(Clone, Debug)]
@@ -140,8 +144,101 @@ pub struct Curve {
     pub open: bool,
     pub xy_upright: bool,
     pub recurrence_steps: Option<usize>,
+    mesh_forward: Vec<f32>,
+    mesh_inverse: Vec<f32>,
+    source_error: f32,
 }
 impl Curve {
+    // A curvature-weighted grid redistributes the existing GPU vertex budget
+    // along the genuine world curve. Mapping remains strictly monotone and
+    // periodic; animation phase, world geometry, colours and history are not warped.
+    fn build_mesh_warp(&mut self) {
+        const N: usize = STEPS * 4;
+        let mut cumulative = Vec::with_capacity(N + 1);
+        cumulative.push(0.0f64);
+        for i in 0..N {
+            let q = (i as f32 + 0.5) / 4.;
+            let a = self.base_point(q - 0.60);
+            let b = self.base_point(q + 0.60);
+            let m = self.base_point(q);
+            let d = b - a;
+            let u = (m - a).dot(d) / d.length_squared().max(1e-12);
+            let error = m.distance(a + d * u.clamp(0., 1.));
+            // Chord error is quadratic in step length; directly allocate the
+            // square root of the local deviation, with a conservative bound.
+            let weight = (error / 0.00055).sqrt().clamp(1., 10.);
+            cumulative.push(cumulative.last().unwrap() + f64::from(weight));
+        }
+        let total = *cumulative.last().unwrap();
+        if total <= N as f64 * 1.00001 {
+            return;
+        }
+        self.mesh_forward = cumulative
+            .iter()
+            .map(|x| (x * 720. / total) as f32)
+            .collect();
+        self.mesh_inverse = Vec::with_capacity(N + 1);
+        let mut j = 0;
+        for i in 0..=N {
+            let u = i as f64 * total / N as f64;
+            while j + 1 < N && cumulative[j + 1] < u {
+                j += 1;
+            }
+            let f = (u - cumulative[j]) / (cumulative[j + 1] - cumulative[j]);
+            self.mesh_inverse
+                .push(((j as f64 + f) * 720. / N as f64) as f32);
+        }
+        self.mesh_forward[N] = 720.;
+        self.mesh_inverse[N] = 720.;
+    }
+    pub fn has_mesh_warp(&self) -> bool {
+        !self.mesh_inverse.is_empty()
+    }
+    fn map_mesh(&self, q: f64, table: &[f32]) -> f64 {
+        if table.is_empty() {
+            return q;
+        }
+        let period = if self.open { 1440. } else { 720. };
+        let turns = (q / period).floor();
+        let r = q - turns * period;
+        let flip = self.open && r > 720.;
+        let m = if flip { 1440. - r } else { r };
+        let i = (m * (table.len() - 1) as f64 / 720.).min((table.len() - 1) as f64);
+        let k = (i.floor() as usize).min(table.len() - 2);
+        let t = i - k as f64;
+        let mapped = f64::from(table[k]) * (1. - t) + f64::from(table[k + 1]) * t;
+        turns * period + if flip { 1440. - mapped } else { mapped }
+    }
+    pub fn mesh_phase(&self, coordinate: f64) -> f64 {
+        self.map_mesh(coordinate, &self.mesh_inverse)
+    }
+    pub fn mesh_coordinate(&self, phase: f64) -> f64 {
+        if self.mesh_inverse.is_empty() {
+            return phase;
+        }
+        let period = if self.open { 1440. } else { 720. };
+        let turns = (phase / period).floor();
+        let r = phase - turns * period;
+        let flip = self.open && r > 720.;
+        let m = if flip { 1440. - r } else { r };
+        let n = self.mesh_inverse.len() - 1;
+        let x = m * n as f64 / 720.;
+        let i = (x.floor() as usize).min(n - 1);
+        let t = x - i as f64;
+        let approx =
+            f64::from(self.mesh_forward[i]) * (1. - t) + f64::from(self.mesh_forward[i + 1]) * t;
+        let mut j = ((approx * n as f64 / 720.).floor() as usize).min(n - 1);
+        while j + 1 < n && f64::from(self.mesh_inverse[j + 1]) < m {
+            j += 1;
+        }
+        while j > 0 && f64::from(self.mesh_inverse[j]) > m {
+            j -= 1;
+        }
+        let a = f64::from(self.mesh_inverse[j]);
+        let b = f64::from(self.mesh_inverse[j + 1]);
+        let u = (j as f64 + (m - a) / (b - a)) * 720. / n as f64;
+        turns * period + if flip { 1440. - u } else { u }
+    }
     pub fn base_point(&self, phase: f32) -> Vec3 {
         if self.recurrence_steps.is_some() {
             return self.map_display_point(f64::from(phase));
@@ -160,14 +257,15 @@ impl Curve {
                 m = 720. - ease(720. - m)
             }
         }
-        let sample = m * ARC_STEPS as f32 / STEPS as f32;
-        let i = (sample.floor() as usize).min(ARC_STEPS - 1);
+        let arc_steps = self.arc.len() - 1;
+        let sample = m * arc_steps as f32 / STEPS as f32;
+        let i = (sample.floor() as usize).min(arc_steps - 1);
         let t = sample - i as f32;
         let lookup = |j: isize| {
             let k = if self.open {
-                j.clamp(0, ARC_STEPS as isize)
+                j.clamp(0, arc_steps as isize)
             } else {
-                j.rem_euclid(ARC_STEPS as isize)
+                j.rem_euclid(arc_steps as isize)
             };
             self.arc[k as usize]
         };
@@ -363,6 +461,17 @@ pub(crate) fn expression(s: &str, variable: bool) -> Result<Expr, String> {
     Ok(expr)
 }
 pub fn compile(formula: &Formula) -> Result<Curve, String> {
+    let coarse = compile_resolution(formula, BASE_ARC_STEPS)?;
+    // Dense source evaluation only where measured parameter-space chord
+    // deviation warrants it; regular curves already meet the source error
+    // threshold. The adaptive render mesh is independent of this decision.
+    if coarse.recurrence_steps.is_none() && coarse.source_error > 0.000035 {
+        compile_resolution(formula, ARC_STEPS)
+    } else {
+        Ok(coarse)
+    }
+}
+pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<Curve, String> {
     if formula.name.trim().is_empty() || formula.name.chars().count() > 42 {
         return Err("Enter a name (1–42 characters).".into());
     }
@@ -391,11 +500,11 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
         expression(&formula.y, true)?,
         expression(&formula.z, true)?,
     ];
-    let mut pts = Vec::with_capacity(ARC_STEPS + 1);
+    let mut pts = Vec::with_capacity(arc_steps + 1);
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
-    for i in 0..=ARC_STEPS {
-        let t = from + (to - from) * i as f64 / ARC_STEPS as f64;
+    for i in 0..=arc_steps {
+        let t = from + (to - from) * i as f64 / arc_steps as f64;
         let p = expr.each_ref().map(|e| e.eval(t));
         for k in 0..3 {
             if !p[k].is_finite() || p[k].abs() >= 1e6 {
@@ -422,21 +531,29 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
             }))
         })
         .collect();
-    let open = dense[0].distance(dense[ARC_STEPS]) > 0.001;
-    let mut lengths = Vec::with_capacity(ARC_STEPS + 1);
+    let source_error = dense
+        .windows(3)
+        .map(|p| {
+            let v = p[2] - p[0];
+            let t = (p[1] - p[0]).dot(v) / v.length_squared().max(1e-12);
+            p[1].distance(p[0] + v * t.clamp(0., 1.))
+        })
+        .fold(0., f32::max);
+    let open = dense[0].distance(dense[arc_steps]) > 0.001;
+    let mut lengths = Vec::with_capacity(arc_steps + 1);
     lengths.push(0.);
     for pair in dense.windows(2) {
-        lengths.push(lengths.last().unwrap() + pair[0].distance(pair[1]));
+        lengths.push(lengths.last().unwrap() + f64::from(pair[0].distance(pair[1])));
     }
     let length = *lengths.last().unwrap();
     if length <= 1e-6 {
         return Err("The curve must move.".into());
     }
     let mut index = 0;
-    let mut arc = Vec::with_capacity(ARC_STEPS + 1);
-    for i in 0..=ARC_STEPS {
-        let d = length * i as f32 / ARC_STEPS as f32;
-        while index + 1 < ARC_STEPS && lengths[index + 1] < d {
+    let mut arc = Vec::with_capacity(arc_steps + 1);
+    for i in 0..=arc_steps {
+        let d = length * i as f64 / arc_steps as f64;
+        while index + 1 < arc_steps && lengths[index + 1] < d {
             index += 1
         }
         let span = lengths[index + 1] - lengths[index];
@@ -445,23 +562,28 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
         } else {
             0.
         };
-        arc.push(dense[index].lerp(dense[index + 1], f));
+        arc.push(dense[index].lerp(dense[index + 1], f as f32));
     }
     arc[0] = dense[0];
-    arc[ARC_STEPS] = if open { dense[ARC_STEPS] } else { dense[0] };
-    let points = dense.into_iter().step_by(ARC_STEPS / STEPS).collect();
+    arc[arc_steps] = if open { dense[arc_steps] } else { dense[0] };
+    let points = dense.into_iter().step_by(arc_steps / STEPS).collect();
     // Match the canonical tree, not an arbitrary custom curve named Christmas tree.
     let xy_upright = formula.name == "Christmas tree"
         && BUILTIN_JSON.iter().any(|json| {
             serde_json::from_str::<Formula>(json).is_ok_and(|builtin| &builtin == formula)
         });
-    Ok(Curve {
+    let mut curve = Curve {
         points,
         arc,
         open,
         xy_upright,
         recurrence_steps: None,
-    })
+        mesh_forward: Vec::new(),
+        mesh_inverse: Vec::new(),
+        source_error,
+    };
+    curve.build_mesh_warp();
+    Ok(curve)
 }
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
 pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
@@ -590,7 +712,10 @@ mod tests {
             if c.recurrence_steps.is_some() {
                 continue;
             }
-            assert_eq!(c.arc.len(), ARC_STEPS + 1);
+            assert!(c.arc.len() == ARC_STEPS + 1 || c.arc.len() == super::BASE_ARC_STEPS + 1);
+            if formula.name == "Christmas tree" {
+                assert_eq!(c.arc.len(), ARC_STEPS + 1);
+            }
             let eps = 0.001;
             // Relative angular change at exact dense atlas knots and wrap/reflection seams.
             for q in (0..=1440 * 8).step_by(17).map(|i| i as f32 / 8.) {
@@ -615,6 +740,61 @@ mod tests {
                 assert!(error(10080. / 32768.) < error(10080. / 4096.) * 0.25);
             }
         }
+    }
+    #[test]
+    fn curvature_grid_is_monotone_periodic_and_preserves_phase() {
+        for f in builtin_formulas().unwrap() {
+            let c = compile(&f).unwrap();
+            let mut last = c.mesh_coordinate(-1440.);
+            for i in 1..=1440 * 8 {
+                let q = -1440. + i as f64 / 4.;
+                let u = c.mesh_coordinate(q);
+                assert!(u > last, "{} {q}", f.name);
+                last = u;
+                assert!((c.mesh_phase(u) - q).abs() < 1e-7, "{} {q} {u}", f.name);
+                assert!((c.mesh_coordinate(q + 10080.) - u - 10080.).abs() < 1e-7);
+            }
+        }
+    }
+    #[test]
+    fn denser_atlas_against_independently_sampled_formula_reference() {
+        let mut worst_improvement = 0.;
+        for f in builtin_formulas().unwrap() {
+            if f.recurrence.is_some() {
+                continue;
+            }
+            let old = super::compile_resolution(&f, STEPS * 8).unwrap();
+            let candidate = compile(&f).unwrap();
+            eprintln!(
+                "Adaptive source {}: {} samples, coarse chord {:.8}, warp {}",
+                f.name,
+                candidate.arc.len() - 1,
+                old.source_error,
+                candidate.has_mesh_warp()
+            );
+            let reference = super::compile_resolution(&f, STEPS * 128).unwrap();
+            let mut errors = [0.0f32; 2];
+            for i in 0..=STEPS * 32 {
+                let q = i as f32 / 32.;
+                let p = reference.base_point(q);
+                errors[0] = errors[0].max(p.distance(old.base_point(q)));
+                errors[1] = errors[1].max(p.distance(candidate.base_point(q)));
+            }
+            eprintln!(
+                "Dense expression reference {}: max world error old {:.8} candidate {:.8}",
+                f.name, errors[0], errors[1]
+            );
+            assert!(
+                errors[1] < errors[0] * 1.05 + 0.000002,
+                "{} {:?}",
+                f.name,
+                errors
+            );
+            if f.name == "Christmas tree" {
+                worst_improvement = errors[1] / errors[0];
+            }
+        }
+        assert!(worst_improvement < 0.55, "tree ratio {worst_improvement}");
     }
     #[test]
     fn arc_length_and_end_easing() {
