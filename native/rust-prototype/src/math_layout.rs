@@ -102,9 +102,9 @@ impl Layout<'_> {
         out
     }
     fn frac(&self, a: MathBox, b: MathBox, size: f32) -> MathBox {
-        let pad = size * 0.16;
+        let pad = size * 0.21;
         let axis = -size * 0.24;
-        let gap = size * 0.1;
+        let gap = size * 0.17;
         let w = a.width.max(b.width) + 2. * pad;
         let na = axis - gap - a.below;
         let db = axis + gap + b.above;
@@ -121,8 +121,8 @@ impl Layout<'_> {
         out
     }
     fn power(&self, base: MathBox, exp: MathBox, size: f32) -> MathBox {
-        let ex_y = -base.above * 0.8 - exp.below;
-        let x = base.width + size * 0.05;
+        let ex_y = -base.above * 0.84 - exp.below - size * 0.035;
+        let x = base.width + size * 0.07;
         let mut out = MathBox::new(
             x + exp.width,
             base.above.max(exp.above - ex_y),
@@ -135,7 +135,7 @@ impl Layout<'_> {
     fn radical(&self, arg: MathBox, size: f32) -> MathBox {
         let sign = self.text("√", size.max(arg.height() * 0.74));
         let x = sign.width;
-        let roof = -arg.above - size * 0.06;
+        let roof = -arg.above - size * 0.13;
         let mut out = MathBox::new(
             x + arg.width,
             sign.above.max(-roof),
@@ -197,7 +197,7 @@ impl Layout<'_> {
                             self.text(label, size),
                             self.expr(b, size, p + 1),
                         ],
-                        size * 0.11,
+                        size * 0.15,
                     ),
                     p,
                 )
@@ -210,61 +210,104 @@ impl Layout<'_> {
         }
     }
 
-    fn coordinate(&self, label: &str, source: &str, size: f32, limit: f32) -> Vec<MathBox> {
-        let Ok(expr) = expression(source, true) else {
-            return vec![self.text(format!("{label} = {source}"), size)];
-        };
-        let prefix = || self.text(format!("{label} ="), size);
-        let whole = self.horizontal(vec![prefix(), self.expr(&expr, size, 0)], size * 0.25);
-        if whole.width <= limit {
-            return vec![whole];
-        }
-        // Split only top-level left-associated plus/minus terms to preserve exact grouping.
-        fn terms<'a>(e: &'a Expr, out: &mut Vec<(Option<char>, &'a Expr)>) {
-            if let Expr::Binary(op @ ('+' | '-'), a, b) = e {
-                terms(a, out);
-                out.push((Some(*op), b))
-            } else {
-                out.push((None, e))
-            }
-        }
-        let mut nodes = Vec::new();
-        terms(&expr, &mut nodes);
+    /// One mathematical equation as a visual group. Labels and equals signs use
+    /// fixed columns; every continuation starts underneath the right-hand side.
+    fn coordinate(
+        &self,
+        label: &str,
+        source: &str,
+        size: f32,
+        limit: f32,
+        label_width: f32,
+    ) -> MathBox {
+        let label_box = self.text(label, size);
+        let equals = self.text("=", size);
+        let equals_x = label_width + size * 0.30;
+        let rhs_x = equals_x + equals.width + size * 0.38;
+        let rhs_limit = (limit - rhs_x).max(size);
         let mut lines = Vec::new();
-        let mut current = vec![prefix()];
-        let mut used = current[0].width;
-        let gap = size * 0.25;
-        for (sign, node) in nodes {
-            let term = self.expr(node, size, if sign.is_some() { 2 } else { 0 });
-            let term = if let Some(sign) = sign {
-                self.horizontal(
-                    vec![self.text(if sign == '-' { "−" } else { "+" }, size), term],
-                    size * 0.11,
-                )
+        if let Ok(expr) = expression(source, true) {
+            let full = self.expr(&expr, size, 0);
+            if full.width <= rhs_limit {
+                lines.push(full);
             } else {
-                term
-            };
-            if used + gap + term.width > limit && current.len() > 1 {
-                lines.push(self.horizontal(current, gap));
-                current = Vec::new();
-                used = 0.;
+                // Break only top-level left-associated plus/minus terms.
+                fn terms<'a>(e: &'a Expr, out: &mut Vec<(Option<char>, &'a Expr)>) {
+                    if let Expr::Binary(op @ ('+' | '-'), a, b) = e {
+                        terms(a, out);
+                        out.push((Some(*op), b));
+                    } else {
+                        out.push((None, e));
+                    }
+                }
+                let mut nodes = Vec::new();
+                terms(&expr, &mut nodes);
+                let mut current = Vec::new();
+                let mut used = 0.;
+                let gap = size * 0.24;
+                for (sign, node) in nodes {
+                    let term = self.expr(node, size, if sign.is_some() { 2 } else { 0 });
+                    let term = if let Some(sign) = sign {
+                        self.horizontal(
+                            vec![self.text(if sign == '-' { "−" } else { "+" }, size), term],
+                            size * 0.17,
+                        )
+                    } else {
+                        term
+                    };
+                    if !current.is_empty() && used + gap + term.width > rhs_limit {
+                        lines.push(self.horizontal(current, gap));
+                        current = Vec::new();
+                        used = 0.;
+                    }
+                    used += if current.is_empty() {
+                        term.width
+                    } else {
+                        gap + term.width
+                    };
+                    current.push(term);
+                }
+                if !current.is_empty() {
+                    lines.push(self.horizontal(current, gap));
+                }
             }
-            used += if current.is_empty() {
-                term.width
-            } else {
-                gap + term.width
-            };
-            current.push(term);
+        } else {
+            lines.push(self.text(source, size));
         }
-        if !current.is_empty() {
-            lines.push(self.horizontal(current, gap))
+        let first = &lines[0];
+        let first_above = first.above.max(label_box.above).max(equals.above);
+        let first_below = first.below.max(label_box.below).max(equals.below);
+        let width = rhs_x + lines.iter().map(|b| b.width).fold(0., f32::max);
+        let continuation_gap = size * 0.32;
+        let below = first_below
+            + lines
+                .iter()
+                .skip(1)
+                .map(|row| row.height() + continuation_gap)
+                .sum::<f32>();
+        let mut out = MathBox::new(width, first_above, below);
+        let label_x = label_width - label_box.width;
+        out.place(label_box, label_x, 0.);
+        out.place(equals, equals_x, 0.);
+        let mut y = 0.;
+        let mut previous_below = first_below;
+        for (i, line) in lines.into_iter().enumerate() {
+            if i > 0 {
+                y += previous_below + continuation_gap + line.above;
+            }
+            previous_below = if i == 0 { first_below } else { line.below };
+            out.place(line, rhs_x, y);
         }
-        lines
+        out
     }
     fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
         let mut out = Vec::new();
+        let label_width = ["x(t)", "y(t)", "z(t)"]
+            .iter()
+            .map(|name| self.text(*name, size).width)
+            .fold(0., f32::max);
         for (name, expr) in [("x(t)", &f.x), ("y(t)", &f.y), ("z(t)", &f.z)] {
-            out.extend(self.coordinate(name, expr, size, max_width));
+            out.push(self.coordinate(name, expr, size, max_width, label_width));
         }
         let range = match (expression(&f.from, false), expression(&f.to, false)) {
             (Ok(a), Ok(b)) => self.horizontal(
@@ -291,7 +334,7 @@ fn fit(layout: &Layout<'_>, formula: &Formula, size: f32, max: Vec2) -> (Vec<Mat
     let mut font = size;
     for _ in 0..18 {
         let rows = layout.rows(formula, font, max.x);
-        let gap = font * 0.21;
+        let gap = font * 0.68;
         let dim = dimensions(&rows, gap);
         if dim.x <= max.x && dim.y <= max.y {
             return (rows, gap, dim);
@@ -299,7 +342,7 @@ fn fit(layout: &Layout<'_>, formula: &Formula, size: f32, max: Vec2) -> (Vec<Mat
         font *= 0.91;
     }
     let rows = layout.rows(formula, font, max.x);
-    let gap = font * 0.21;
+    let gap = font * 0.68;
     let dim = dimensions(&rows, gap);
     (rows, gap, dim)
 }
@@ -337,6 +380,69 @@ pub(crate) fn formula_widget(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn equation_columns_and_continuations_are_aligned() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let l = Layout {
+                    painter: ui.painter(),
+                    color: Color32::WHITE,
+                };
+                let size = 13.;
+                let label_width = ["x(t)", "y(t)", "z(t)"]
+                    .iter()
+                    .map(|n| l.text(*n, size).width)
+                    .fold(0., f32::max);
+                let a = l.coordinate(
+                    "x(t)",
+                    "sin(t)+cos(t)+sin(t)+cos(t)",
+                    size,
+                    110.,
+                    label_width,
+                );
+                let b = l.coordinate("y(t)", "t", size, 110., label_width);
+                let position = |row: &MathBox, label: &str| {
+                    row.marks
+                        .iter()
+                        .find_map(|m| match m {
+                            Mark::Glyph(p, g) if g.job.text == label => Some(*p),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let eq_a = position(&a, "=");
+                let eq_b = position(&b, "=");
+                assert!((eq_a.x - eq_b.x).abs() < 0.01);
+                let rhs_x = eq_a.x + l.text("=", size).width + size * 0.38;
+                let pluses: Vec<_> = a
+                    .marks
+                    .iter()
+                    .filter_map(|m| match m {
+                        Mark::Glyph(p, g) if g.job.text == "+" => Some(*p),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!pluses.is_empty());
+                assert!(pluses
+                    .iter()
+                    .any(|p| (p.x - rhs_x).abs() < 0.01 && p.y > eq_a.y));
+                assert!(pluses.iter().all(|p| p.x >= rhs_x - 0.01));
+                assert!(a.below > b.below);
+                let tree = crate::curve::builtin_formulas()
+                    .unwrap()
+                    .into_iter()
+                    .find(|f| f.name == "Christmas tree")
+                    .unwrap();
+                let (groups, gap, dim) = fit(&l, &tree, size, Vec2::new(248., 194.));
+                assert_eq!(groups.len(), 4); // x, y, z, and domain, never crowded into a shared line
+                assert!(gap >= 4. && dim.x <= 248.1 && dim.y <= 194.1);
+                assert!(groups
+                    .iter()
+                    .all(|group| group.width.is_finite() && group.height() > 0.));
+            });
+        });
+    }
     #[test]
     fn actual_math_box_contains_fraction_line_and_pi_and_fits_builtins() {
         let ctx = egui::Context::default();

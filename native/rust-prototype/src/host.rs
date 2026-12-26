@@ -27,6 +27,9 @@ pub struct Options {
     pub capture_phase: Option<f32>,
     pub capture_settings: bool,
     pub capture_xy: bool,
+    pub capture_zoom: Option<f32>,
+    pub capture_diagnostics: bool,
+    pub capture_size: Option<[u32; 2]>,
     pub capture_frames: u32,
     pub garland: bool,
     pub curve: Option<String>,
@@ -44,6 +47,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_phase: None,
         capture_settings: false,
         capture_xy: false,
+        capture_zoom: None,
+        capture_diagnostics: false,
+        capture_size: None,
         capture_frames: 1,
         garland: false,
         curve: None,
@@ -83,6 +89,33 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             "--capture-settings" => opt.capture_settings = true,
             "--capture-xy" => opt.capture_xy = true,
+            "--capture-diagnostics" => opt.capture_diagnostics = true,
+            "--capture-size" => {
+                i += 1;
+                let value = args.get(i).ok_or("Missing capture dimensions")?;
+                let (w, h) = value.split_once('x').ok_or("Use WIDTHxHEIGHT")?;
+                let w = w.parse::<u32>().map_err(|_| "Invalid capture width")?;
+                let h = h.parse::<u32>().map_err(|_| "Invalid capture height")?;
+                if !(320..=4096).contains(&w) || !(240..=2160).contains(&h) || w % 64 != 0 {
+                    return Err(
+                        "Capture width must be divisible by 64, dimensions 320x240 to 4096x2160"
+                            .into(),
+                    );
+                }
+                opt.capture_size = Some([w, h]);
+            }
+            "--capture-zoom" => {
+                i += 1;
+                let zoom = args
+                    .get(i)
+                    .ok_or("Missing capture zoom")?
+                    .parse::<f32>()
+                    .map_err(|_| "Invalid capture zoom")?;
+                if !zoom.is_finite() || !(0.25..=crate::camera::MAX_ZOOM).contains(&zoom) {
+                    return Err("Invalid capture zoom".into());
+                }
+                opt.capture_zoom = Some(zoom);
+            }
             "--capture-phase" => {
                 i += 1;
                 let phase = args
@@ -130,6 +163,12 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         if let Ok(h) = std::env::var("XSCREENSAVER_WINDOW") {
             opt.mode = Mode::Preview(parse_handle(&h)?);
         }
+    }
+    if (opt.capture_diagnostics || opt.capture_size.is_some()) && opt.capture.is_none() {
+        return Err("Capture diagnostics/size requires --capture".into());
+    }
+    if opt.capture_zoom.is_some() && opt.capture.is_none() {
+        return Err("Capture zoom requires --capture".into());
     }
     if opt.capture_xy && opt.capture.is_none() {
         return Err("Capture XY requires --capture".into());

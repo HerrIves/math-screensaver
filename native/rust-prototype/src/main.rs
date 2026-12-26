@@ -23,9 +23,12 @@ use winit::{
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
 };
 
-fn capture(app: &mut App, path: &Path, frames: u32) -> Result<(), Box<dyn std::error::Error>> {
-    let w = 1280u32;
-    let h = 720u32;
+fn capture(
+    app: &mut App,
+    path: &Path,
+    frames: u32,
+    [w, h]: [u32; 2],
+) -> Result<(), Box<dyn std::error::Error>> {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -35,6 +38,7 @@ fn capture(app: &mut App, path: &Path, frames: u32) -> Result<(), Box<dyn std::e
     }))
     .ok_or("No offscreen graphics adapter")?;
     eprintln!("Offscreen adapter: {:?}", adapter.get_info());
+    app.set_adapter(&format!("{:?}", adapter.get_info()));
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
@@ -200,7 +204,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-frames N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-zoom N] [--capture-diagnostics] [--capture-size WIDTHxHEIGHT] [--capture-frames N]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -215,6 +219,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.focus = options.focus;
     if let Some(path) = &options.capture {
+        if let Some(zoom) = options.capture_zoom {
+            app.camera.zoom = zoom;
+        }
         if options.capture_xy {
             app.camera.choose_projection(camera::View::Xy);
         }
@@ -229,7 +236,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if options.garland {
             app.palette = gpu::Palette::Garland;
         }
-        return capture(&mut app, path, options.capture_frames);
+        if options.capture_diagnostics {
+            app.toggle_diagnostics(true);
+        }
+        return capture(
+            &mut app,
+            path,
+            options.capture_frames,
+            options.capture_size.unwrap_or([1280, 720]),
+        );
     }
     if options.garland {
         app.palette = gpu::Palette::Garland;

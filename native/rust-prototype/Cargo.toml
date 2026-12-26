@@ -16,8 +16,10 @@ glam = "=0.27.0"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.145"
 directories = "=5.0.1"
-open = "=5.3.2"
 raw-window-handle = "=0.6.2"
+
+[target.'cfg(not(windows))'.dependencies]
+open = "=5.3.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11-dl = "=2.21.0"

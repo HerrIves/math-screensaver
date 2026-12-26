@@ -8,7 +8,7 @@ struct Params {
     forward: vec4<f32>, // xyz chase forward, w phase remainder in grid cell
     eye: vec4<f32>, // xyz chase eye, w segment count
     head: vec4<f32>, // CPU path center, w offset into cached world samples
-    sparks: array<vec4<f32>,12>, // independent world positions and remaining light
+    sparks: array<vec4<f32>,16>, // independent world positions and remaining light
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
@@ -65,6 +65,13 @@ fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
     }
     return vec4<f32>(v.xy*scale()+offset,clamp(0.5-v.z*0.06,0.001,0.999),1.0);
 }
+fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
+    if p.camera.z>1.5 {
+        if v.z<CLEAR_NEAR {return vec2<f32>(0.0);}
+        return (v.xy/v.z-head.xy/head.z)*scale()/pixel();
+    }
+    return (v.xy-head.xy)*scale()/pixel();
+}
 struct VertexOut {
     @builtin(position) pos:vec4<f32>,
     @location(0) @interpolate(linear) uv:vec2<f32>,
@@ -88,13 +95,20 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         let spark=(i-3u*mesh)/6u;
         let head=camera(p.head.xyz);
         if spark == 0u {
-            out.pos=clip(head,uv*19.0*pixel());
-            out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
+            let star=p.vertical.w>0.5;
+            out.pos=clip(head,uv*select(38.0,19.0,star)*pixel());
+            let recent=screen_delta(camera(track(p.scene.x-0.8)),head);
+            let earlier=screen_delta(camera(track(p.scene.x-4.0)),head);
+            let direction=recent/max(length(recent),0.0001);
+            let normal=vec2<f32>(-direction.y,direction.x);
+            let tail_len=clamp(length(earlier)*2.5,12.0,29.0)*smoothstep(0.10,1.0,length(recent));
+            let bend=clamp(dot(earlier,normal)/max(length(earlier),0.001),-0.36,0.36);
+            out.uv=uv;out.freshness=bend;out.depth=direction.x;out.spot=direction.y;out.kind=3u;out.radius=tail_len;out.camera_z=head.z;
             return out;
         }
         let particle=p.sparks[spark-1u];
         let v=camera(particle.xyz); 
-        let size=2.2+1.6*sqrt(particle.w);
+        let size=2.8+2.1*sqrt(particle.w);
         if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
             out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
         } else {
@@ -198,14 +212,30 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let rays=exp(-xy.x*3.4-xy.y*xy.y*230.0)+exp(-xy.y*3.4-xy.x*xy.x*230.0);
             return vec4<f32>(glow+p.tint.xyz*rays*0.86,1.0);
         }
-        return vec4<f32>(glow,1.0);
+        // Comet uses a pixel-sized white/hot center and a thin directed,
+        // gently curved tail; its independent particles are drawn separately.
+        let px=v.uv*38.0;
+        let r2=dot(px,px);
+        let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.95,0.8),0.13);
+        let halo=ink*(0.16*exp(-r2/60.0)+0.48*exp(-r2/16.0));
+        let core=vec3<f32>(1.0,0.96,0.85)*1.3*exp(-r2/4.0);
+        let dir=vec2<f32>(v.depth,v.spot);
+        let along=dot(px,dir);
+        let across=dot(px,vec2<f32>(-dir.y,dir.x));
+        let age=clamp(along/max(v.radius,0.001),0.0,1.0);
+        let offset=v.freshness*along*age;
+        let taper=mix(3.2,0.55,age);
+        let strength=smoothstep(0.0,3.8,along)*pow(max(1.0-age,0.0),1.6)*smoothstep(0.5,5.0,v.radius);
+        let distance=across-offset;
+        let tail=ink*strength*(0.70*exp(-distance*distance/(taper*taper))+0.19*exp(-distance*distance/(taper*taper*4.0)));
+        return vec4<f32>(halo+core+tail,1.0);
     }
     if v.kind==4u{
         if p.vertical.w>0.5{discard;}
         let d=dot(v.uv,v.uv);
-        let ink=mix(p.tint.xyz,vec3<f32>(1.0),0.20);
+        let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.85),0.46);
         let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
-        let light=exp(-d*3.8)*v.freshness*0.88*near_visibility;
+        let light=exp(-d*4.2)*v.freshness*1.12*near_visibility;
         return vec4<f32>(ink*light,1.0);
     }
     let age=1.0-v.freshness;
