@@ -18,6 +18,16 @@ impl View {
             Self::Yz => "YZ",
         }
     }
+    pub fn project_for_curve(self, p: Vec3, curve: &Curve) -> Vec3 {
+        if self == Self::Xy && curve.xy_upright {
+            Vec3::new(p.x, -p.y, -p.z)
+        } else {
+            self.project(p)
+        }
+    }
+    pub fn shader_index(self, curve: &Curve) -> u32 {
+        if self == Self::Xy && curve.xy_upright { 4 } else { self as u32 }
+    }
     pub fn project(self, p: Vec3) -> Vec3 {
         let Vec3 { x, y, z } = p;
         match self {
