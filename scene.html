@@ -25,7 +25,13 @@ body.figure-only main{inset:0!important}
 <main aria-keyshortcuts="F"><canvas></canvas></main><aside></aside><button id="follow" title="Track point (G)" aria-label="Track point (G)" aria-keyshortcuts="G" aria-pressed="false">◎</button><footer></footer>
 <script>
 const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
-let active=iso,color='#ffb535'
+const palette=['#ffb535','#42e4da','#8acaff','#be84ff','#ff779d','garland']
+let active=iso,color=palette[0]
+// Remember the chosen color; use it at start only while it is still in the palette.
+try{const v=localStorage.getItem('color');if(palette.includes(v))color=v}catch{}
+// The animated garland needs WebGL; flat drawings use its green wire.
+const ink=()=>color==='garland'?'#3fd07a':color
+const swatch=v=>v==='garland'?'conic-gradient(#ff4b4b,#ffd23f,#3fd07a,#4aa8ff,#d46bff,#ff4b4b)':v
 /*PARSER*/
 const library=/*LIBRARY*/
 const donationUrl=/*DONATION*/
@@ -205,7 +211,7 @@ function draw(canvas,view,big){
  if(view!==iso){
  c.strokeStyle='#454545';c.lineWidth=ratio*.7/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
  }
- c.strokeStyle=color;c.lineCap='round';c.lineJoin='round'
+ c.strokeStyle=ink();c.lineCap='round';c.lineJoin='round'
  if(!big){
  c.beginPath();for(const p of points){const [a,b]=pos(p);c.lineTo(a,b)}
  c.lineWidth=ratio/s;c.stroke();return
@@ -232,7 +238,7 @@ function draw(canvas,view,big){
  const radius=ratio/s
  c.globalCompositeOperation='source-over'
  for(const [size,alpha] of [[16,.04],[10,.09],[6,.22],[3.6,.78],[1.8,.60]]){
- c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':color
+ c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':ink()
  c.beginPath();c.arc(x,y,size*radius,0,7);c.fill()
  }
 }
@@ -250,9 +256,9 @@ function render(){
  b.firstChild.textContent=v;draw(b.lastChild,v,false)
  })
 }
-for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries()){
- const b=document.createElement('button');b.style.background=v;b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink'][i]
- b.onclick=()=>{if(i){color=v;$('footer button').style.background=v;render()}$('footer').classList.toggle('open')}
+for(const [i,v] of [color,...palette].entries()){
+ const b=document.createElement('button');b.style.background=swatch(v);b.title=b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink','Garland'][i]
+ b.onclick=()=>{if(i){color=v;try{localStorage.setItem('color',v)}catch{};$('footer button').style.background=swatch(v);render()}$('footer').classList.toggle('open')}
  $('footer').append(b)
 }
 function schedule(){if(!pending&&!stopped&&!document.hidden)pending=requestAnimationFrame(frame)}

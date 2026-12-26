@@ -80,6 +80,32 @@ with sync_playwright() as pw:
  page.evaluate('localStorage.removeItem("selected")')
  assert start()=='Trefoil'
  # The native fullscreen and settings-preview entry point is the ordinary scene.
+ # Garland: animated colors on the main view, remembered like the curve.
+ # Main colour channel per bright pixel now and 5 s later: a fixed colour never switches channel.
+ def lights():
+  return page.evaluate('''()=>{
+   const dominant=()=>{render();const g=center.getContext('webgl2'),w=center.width,h=center.height,a=new Uint8Array(w*h*4),r=[]
+    g.readPixels(0,0,w,h,g.RGBA,g.UNSIGNED_BYTE,a)
+    for(let i=0;i<a.length;i+=4){const p=[a[i],a[i+1],a[i+2]],m=Math.max(...p);r.push(m>90&&m-Math.min(...p)>50?p.indexOf(m):-1)}
+    return r}
+   const a=dominant();phase+=180;const b=dominant()
+   return {channels:[0,1,2].map(k=>a.filter(v=>v===k).length),switched:a.filter((v,i)=>v>=0&&b[i]>=0&&v!==b[i]).length}}''')
+ start('#saver')
+ page.evaluate('cancelAnimationFrame(pending);pending=1')
+ assert lights()['switched']==0
+ for curve in ['christmas','trefoil']:
+  start('#collection')
+  page.fill('#search',curve);page.click('#cards button');page.click('#close')
+  page.click('[aria-label=Palette]');page.click('[aria-label=Garland]')
+  start('#saver')
+  page.evaluate('cancelAnimationFrame(pending);pending=1')
+  assert page.evaluate('color')=='garland','color was not restored'
+  seen=lights()
+  assert min(seen['channels'])>50 and seen['switched']>200,seen
+ page.evaluate('localStorage.setItem("color","red;")')
+ start()
+ assert page.evaluate('color')=='#ffb535'
+ page.evaluate('localStorage.removeItem("selected")')
  # Also allow older #saver links: a hash must not restrict specified functionality.
  for suffix in ['', '#saver']:
   start(suffix)
