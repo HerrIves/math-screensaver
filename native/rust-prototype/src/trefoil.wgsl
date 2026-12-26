@@ -8,6 +8,7 @@ struct Params {
     forward: vec4<f32>, // xyz chase forward, w phase remainder in grid cell
     eye: vec4<f32>, // xyz chase eye, w segment count
     head: vec4<f32>, // CPU path center, w offset into cached world samples
+    sparks: array<vec4<f32>,12>, // independent world positions and remaining light
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
@@ -41,7 +42,7 @@ fn direction(v:vec3<f32>)->vec3<f32>{
     }
     let view=u32(p.camera.w);
     var point=v;
-    if view==0u {point=vec3<f32>(v.x,-v.y,-v.z);}
+    if view==0u || view==4u {point=vec3<f32>(v.x,-v.y,-v.z);}
     if view==2u {point=vec3<f32>(v.x,v.z,-v.y);}
     if view==3u {point=v.yzx;}
     let a=p.camera.x;let b=p.camera.y;
@@ -66,12 +67,12 @@ fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
 }
 struct VertexOut {
     @builtin(position) pos:vec4<f32>,
-    @location(0) uv:vec2<f32>,
+    @location(0) @interpolate(linear) uv:vec2<f32>,
     @location(1) freshness:f32,
     @location(2) depth:f32,
     @location(3) spot:f32,
     @location(4) @interpolate(flat) kind:u32,
-    @location(5) radius:f32,
+    @location(5) @interpolate(linear) radius:f32,
     @location(6) camera_z:f32,
 }
 @vertex
@@ -91,25 +92,15 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
             out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
             return out;
         }
-        // Six lightweight sprites anchored to recent samples of the same path.
-        // Tight follow views shorten their trail to retain a compact effect.
-        let age=f32(spark)/6.0;
-        let delay=f32(spark)*3.1/sqrt(max(1.0,p.scene.w));
-        let q=p.scene.x-delay;
-        let v=camera(track(q));
-        let past=camera(track(q-0.125));
-        let next=camera(track(q+0.125));
-        var t=(next-past).xy;
-        if p.camera.z>1.5 && next.z>=CLEAR_NEAR && past.z>=CLEAR_NEAR{
-            t=next.xy/next.z-past.xy/past.z;
+        let particle=p.sparks[spark-1u];
+        let v=camera(particle.xyz); 
+        let size=2.2+1.6*sqrt(particle.w);
+        if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
+            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+        } else {
+            out.pos=clip(v,uv*size*pixel());
         }
-        let n=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
-        let sideway=select(-1.0,1.0,spark%2u==0u);
-        let scatter=n*sideway*(2.0+4.0*age)*pixel();
-        let size=3.0-1.6*age;
-        if p.camera.z>1.5 && v.z<CLEAR_NEAR {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-        else{out.pos=clip(v,scatter+uv*size*pixel());}
-        out.uv=uv;out.freshness=1.0-age*0.85;out.depth=v.z;out.spot=q;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
+        out.uv=uv;out.freshness=particle.w;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
         return out;
     }
     let kind=i/mesh;
@@ -164,6 +155,12 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
             tangent=vb.xy/vb.z-va.xy/va.z;
         }
     }
+    var chord=(vb-va).xy;
+    if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
+    // A projected fold can reverse its average tangent. Keep each ribbon
+    // oriented with its own visible chord instead of twisting its triangles.
+    if dot(tangent,chord)<0.0 {tangent=-tangent;}
+    if length(tangent)<0.00001 {tangent=chord;}
     let normal=vec2<f32>(-tangent.y,tangent.x)/max(length(tangent),0.00001);
     var width=12.0;
     if kind==1u{width=7.0;}
@@ -172,7 +169,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     let radius=width;
     // Keep at least a one-pixel footprint for subpixel core ribbons;
     // fragment coverage scales their energy instead of leaving dotted holes.
-    if kind==2u{width+=0.7;}
+    if kind==2u{width+=1.2;}
     out.pos=clip(v,normal*side*width*pixel());
     out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
@@ -198,8 +195,8 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         if p.vertical.w>0.5 {
             // Fixed screen-aligned fine rays, no time modulation or rotation.
             let xy=abs(v.uv);
-            let rays=exp(-xy.x*5.5-xy.y*xy.y*420.0)+exp(-xy.y*5.5-xy.x*xy.x*420.0);
-            return vec4<f32>(glow+p.tint.xyz*rays*0.64,1.0);
+            let rays=exp(-xy.x*3.4-xy.y*xy.y*230.0)+exp(-xy.y*3.4-xy.x*xy.x*230.0);
+            return vec4<f32>(glow+p.tint.xyz*rays*0.86,1.0);
         }
         return vec4<f32>(glow,1.0);
     }
@@ -208,7 +205,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let d=dot(v.uv,v.uv);
         let ink=mix(p.tint.xyz,vec3<f32>(1.0),0.20);
         let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
-        let light=exp(-d*6.0)*v.freshness*0.65*near_visibility;
+        let light=exp(-d*3.8)*v.freshness*0.88*near_visibility;
         return vec4<f32>(ink*light,1.0);
     }
     let age=1.0-v.freshness;
@@ -221,12 +218,12 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if near_visibility<0.002{discard;}
     let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0))*near_visibility;
     var strength=0.035*exp(-v.uv.x*v.uv.x*4.0);
-    if v.kind==1u{strength=0.25*exp(-v.uv.x*v.uv.x*4.0);}
+    if v.kind==1u{strength=0.18*exp(-v.uv.x*v.uv.x*4.0);}
     if v.kind==2u{
         let r=max(v.radius,0.00001);
-        let distance=v.uv.x*(r+0.7);
-        let footprint=r+0.28;
-        strength=1.7*exp(-distance*distance/(footprint*footprint)*2.7)*(r/footprint);
+        let distance=v.uv.x*(r+1.2);
+        let footprint=sqrt(r*r+0.52*0.52);
+        strength=1.15*exp(-distance*distance/(footprint*footprint)*2.7)*(r/footprint);
         if strength*value<0.002{discard;}
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);

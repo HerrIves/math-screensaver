@@ -18,6 +18,20 @@ impl View {
             Self::Yz => "YZ",
         }
     }
+    pub fn project_for_curve(self, p: Vec3, curve: &Curve) -> Vec3 {
+        if self == Self::Xy && curve.xy_upright {
+            Vec3::new(p.x, -p.y, -p.z)
+        } else {
+            self.project(p)
+        }
+    }
+    pub fn shader_index(self, curve: &Curve) -> u32 {
+        if self == Self::Xy && curve.xy_upright {
+            4
+        } else {
+            self as u32
+        }
+    }
     pub fn project(self, p: Vec3) -> Vec3 {
         let Vec3 { x, y, z } = p;
         match self {
@@ -55,9 +69,11 @@ pub struct Camera {
     pub phase: f64,
     orbit_zoom: f32,
     phase_rate: f32,
+    speed: f32,
     chase: Option<(f64, Basis)>,
 }
-pub const MAX_ZOOM: f32 = 8.;
+pub const MAX_ZOOM: f32 = 16.;
+pub const DEFAULT_SPEED: f32 = 0.6;
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if v.length_squared() > 1e-12 {
         v.normalize()
@@ -75,7 +91,8 @@ impl Default for Camera {
             pitch: 0.,
             phase: 165.,
             orbit_zoom: 1.,
-            phase_rate: 36.,
+            phase_rate: 36. * DEFAULT_SPEED,
+            speed: DEFAULT_SPEED,
             chase: None,
         }
     }
@@ -94,7 +111,7 @@ impl Camera {
         // Mode switches already reframe the scene; start the tighter view at
         // its slower tracking speed rather than spending the first few frames
         // flying at the old orbit speed.
-        self.phase_rate = 36. / self.zoom.max(1.).sqrt();
+        self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
         self.chase = None;
         if mode == Follow::Chase {
             self.view = View::Iso;
@@ -138,6 +155,16 @@ impl Camera {
     pub fn curve_changed(&mut self) {
         self.chase = None;
     }
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = if speed.is_finite() {
+            speed.clamp(0.25, 2.)
+        } else {
+            DEFAULT_SPEED
+        };
+    }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
         let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
             0.035
@@ -147,7 +174,7 @@ impl Camera {
         let dt = dt.clamp(0., limit);
         // At high magnification use a slower screen-space follow speed;
         // approach it continuously rather than jumping at a mode change.
-        let rate = 36. / self.zoom.max(1.).sqrt();
+        let rate = 36. * self.speed / self.zoom.max(1.).sqrt();
         let k = 1. - (-dt / 0.12).exp();
         let previous = self.phase_rate;
         self.phase_rate += (rate - self.phase_rate) * k;
@@ -204,13 +231,60 @@ mod tests {
     use super::*;
     use crate::curve::{builtin_formulas, compile};
     #[test]
+    fn christmas_xy_is_rotated_consistently_without_affecting_other_views() {
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let tree = crate::curve::compile(
+            formulas
+                .iter()
+                .find(|f| f.name == "Christmas tree")
+                .unwrap(),
+        )
+        .unwrap();
+        let ordinary = crate::curve::compile(&formulas[0]).unwrap();
+        let p = Vec3::new(1., -2., 3.);
+        assert_eq!(View::Xy.project_for_curve(p, &tree), Vec3::new(1., 2., -3.));
+        assert_eq!(View::Xy.shader_index(&tree), 4);
+        assert_eq!(View::Xy.project_for_curve(p, &ordinary), p);
+        assert_eq!(View::Xy.shader_index(&ordinary), View::Xy as u32);
+        for view in [View::Iso, View::Xz, View::Yz] {
+            assert_eq!(view.project_for_curve(p, &tree), view.project(p));
+            assert_eq!(view.shader_index(&tree), view as u32);
+        }
+    }
+    #[test]
+    fn speed_is_clamped_and_wall_clock_based() {
+        let mut a = Camera::default();
+        let mut b = Camera::default();
+        let start = a.phase;
+        assert_eq!(a.speed(), DEFAULT_SPEED);
+        for _ in 0..60 {
+            a.advance(1. / 60., true);
+        }
+        for _ in 0..30 {
+            b.advance(1. / 30., true);
+        }
+        assert!((a.phase - b.phase).abs() < 0.001);
+        assert!((a.phase - start - 21.6).abs() < 0.001);
+        a.set_speed(2.5);
+        assert_eq!(a.speed(), 2.);
+        let prev = a.phase;
+        a.advance(1. / 60., true);
+        assert!(a.phase - prev < 0.6); // smooth acceleration, no instantaneous jump
+        a.set_speed(f32::NAN);
+        assert_eq!(a.speed(), DEFAULT_SPEED);
+        a.set_speed(0.1);
+        assert_eq!(a.speed(), 0.25);
+        a.set_follow(Follow::Center);
+        assert!((a.phase_rate - 36. * 0.25 / MAX_ZOOM.sqrt()).abs() < 0.001);
+    }
+    #[test]
     fn camera_cycle_and_projection() {
         let mut c = Camera::default();
         c.zoom = 2.;
         c.yaw = 0.4;
         c.cycle();
         assert_eq!(c.follow, Follow::Center);
-        assert_eq!(c.zoom, 8.);
+        assert_eq!(c.zoom, MAX_ZOOM);
         let y = c.yaw;
         c.advance(0.08, true);
         assert_eq!(c.yaw, y);
@@ -227,6 +301,20 @@ mod tests {
         assert_eq!(c.side_view(View::Yz), View::Iso);
         c.choose_projection(View::Yz);
         assert_eq!(c.view, View::Iso);
+    }
+    #[test]
+    fn zoom_limits_and_follow_restore_orbit_zoom() {
+        let mut c = Camera::default();
+        c.change_zoom(100.);
+        assert_eq!(c.zoom, MAX_ZOOM);
+        c.change_zoom(0.0001);
+        assert_eq!(c.zoom, 0.25);
+        c.change_zoom(8.);
+        assert_eq!(c.zoom, 2.);
+        c.set_follow(Follow::Center);
+        assert_eq!(c.zoom, MAX_ZOOM);
+        c.set_follow(Follow::Orbit);
+        assert_eq!(c.zoom, 2.);
     }
     #[test]
     fn tracking_frames_keep_a_smooth_center_and_phase_through_open_and_closed_seams() {
@@ -260,7 +348,10 @@ mod tests {
         let mut p = c.phase;
         for _ in 0..120 {
             c.advance(1. / 60., true);
-            assert!(c.phase - p > 0.2 && c.phase - p < 0.22);
+            assert!(
+                (c.phase - p - f64::from(36. * DEFAULT_SPEED / MAX_ZOOM.sqrt() / 60.)).abs()
+                    < 0.001
+            );
             p = c.phase;
         }
     }

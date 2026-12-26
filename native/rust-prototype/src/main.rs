@@ -4,6 +4,7 @@ mod camera;
 mod curve;
 mod gpu;
 mod host;
+mod math_layout;
 mod storage;
 
 use app::App;
@@ -77,7 +78,7 @@ fn capture(app: &mut App, path: &Path, frames: u32) -> Result<(), Box<dyn std::e
             app.palette,
             app.point_effect,
             vp,
-            i as f32 * 0.2,
+            0.,
         );
         gpu::encode_frame(
             &device,
@@ -115,7 +116,7 @@ fn capture(app: &mut App, path: &Path, frames: u32) -> Result<(), Box<dyn std::e
                 app.palette,
                 app.point_effect,
                 vp,
-                0.6 + frame_index as f32 / 60.,
+                frame_index as f32 / 60.,
             );
             gpu::encode_frame(
                 &device,
@@ -199,7 +200,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-frames N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-frames N]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -214,6 +215,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.focus = options.focus;
     if let Some(path) = &options.capture {
+        if options.capture_xy {
+            app.camera.choose_projection(camera::View::Xy);
+        }
         if options.capture_settings {
             app.editor = false;
             app.settings = true;
@@ -239,6 +243,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = builder.build()?;
     let window = Arc::new(host::create_window(&event_loop, options.mode)?);
     let mut renderer = pollster::block_on(Renderer::new(window.clone()))?;
+    app.set_adapter(&renderer.adapter_name);
     let context = egui::Context::default();
     App::apply_style(&context);
     let mut state = egui_winit::State::new(
@@ -274,6 +279,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         drawable = size.width > 0 && size.height > 0;
                         renderer.resize(size);
                         last = Instant::now();
+                        app.reset_present_clock();
                     }
                     WindowEvent::Occluded(value) => {
                         occluded = value;
@@ -385,12 +391,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             start.elapsed().as_secs_f32(),
                         );
                         match renderer.render(vp, &context, output) {
-                            Ok(()) => frames += 1,
+                            Ok(()) => {
+                                frames += 1;
+                                app.record_present(start.elapsed().as_secs_f64());
+                            }
                             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                                app.surface_error("Lost/outdated surface");
                                 renderer.resize(window.inner_size())
                             }
-                            Err(wgpu::SurfaceError::OutOfMemory) => target.exit(),
-                            Err(wgpu::SurfaceError::Timeout) => {}
+                            Err(wgpu::SurfaceError::OutOfMemory) => {
+                                app.surface_error("GPU out of memory");
+                                target.exit();
+                            }
+                            Err(wgpu::SurfaceError::Timeout) => {
+                                app.surface_error("Surface timeout");
+                            }
                         }
                     }
                     _ => {}

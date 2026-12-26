@@ -22,6 +22,7 @@ pub struct Curve {
     pub points: Vec<Vec3>,
     pub arc: Vec<Vec3>,
     pub open: bool,
+    pub xy_upright: bool,
 }
 impl Curve {
     pub fn base_point(&self, phase: f32) -> Vec3 {
@@ -82,8 +83,9 @@ enum Token {
     Char(char),
 }
 #[derive(Clone, Debug)]
-enum Expr {
+pub(crate) enum Expr {
     Number(f64),
+    Pi,
     T,
     Neg(Box<Expr>),
     Function(String, Box<Expr>),
@@ -93,6 +95,7 @@ impl Expr {
     fn eval(&self, t: f64) -> f64 {
         match self {
             Self::Number(n) => *n,
+            Self::Pi => PI,
             Self::T => t,
             Self::Neg(a) => -a.eval(t),
             Self::Function(f, a) => {
@@ -142,7 +145,7 @@ impl Parser {
         let mut a = match self.take() {
             Some(Token::Num(n)) => Expr::Number(n),
             Some(Token::Word(w)) if w == "t" && self.variable => Expr::T,
-            Some(Token::Word(w)) if w == "pi" => Expr::Number(PI),
+            Some(Token::Word(w)) if w == "pi" => Expr::Pi,
             Some(Token::Char('-')) => Expr::Neg(Box::new(self.read(3)?)),
             Some(Token::Char('(')) => {
                 let v = self.read(0)?;
@@ -174,7 +177,7 @@ impl Parser {
         Ok(a)
     }
 }
-fn expression(s: &str, variable: bool) -> Result<Expr, String> {
+pub(crate) fn expression(s: &str, variable: bool) -> Result<Expr, String> {
     if s.chars().count() > 120 {
         return Err("Use up to 120 characters.".into());
     }
@@ -302,7 +305,17 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
     arc[0] = dense[0];
     arc[ARC_STEPS] = if open { dense[ARC_STEPS] } else { dense[0] };
     let points = dense.into_iter().step_by(ARC_STEPS / STEPS).collect();
-    Ok(Curve { points, arc, open })
+    // Match the canonical tree, not an arbitrary custom curve named Christmas tree.
+    let xy_upright = formula.name == "Christmas tree"
+        && BUILTIN_JSON.iter().any(|json| {
+            serde_json::from_str::<Formula>(json).is_ok_and(|builtin| &builtin == formula)
+        });
+    Ok(Curve {
+        points,
+        arc,
+        open,
+        xy_upright,
+    })
 }
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
 pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
@@ -323,6 +336,15 @@ mod tests {
         for f in all {
             assert_eq!(compile(&f).unwrap().points.len(), 721)
         }
+    }
+    #[test]
+    fn only_canonical_tree_requests_upright_xy() {
+        for f in builtin_formulas().unwrap() {
+            assert_eq!(compile(&f).unwrap().xy_upright, f.name == "Christmas tree");
+        }
+        let mut f = builtin_formulas().unwrap().remove(0);
+        f.name = "Christmas tree".into();
+        assert!(!compile(&f).unwrap().xy_upright);
     }
     #[test]
     fn grammar_precedence_and_safety() {
