@@ -31,15 +31,40 @@ with sync_playwright() as pw:
  page.keyboard.press('f')
  assert page.get_attribute('#follow','aria-pressed')=='true'
  assert page.evaluate('follow===1 && zoom===maxZoom')
+ # Drive frame clock deterministically: follow must not rotate automatically, orbit must.
+ page.evaluate('cancelAnimationFrame(pending);last=0;yaw=.35;pitch=.21;frame(100);cancelAnimationFrame(pending)')
+ assert page.evaluate('yaw===.35 && pitch===.21 && phase>165')
  assert page.eval_on_selector('main','e=>{let r=e.getBoundingClientRect();return r.x===0&&r.y===0&&r.width===innerWidth&&r.height===innerHeight}')
  page.keyboard.press('f')
  assert page.evaluate('follow===2 && active===iso && zoom===3 && chasePos(track(phase),chaseBasis())[2]>1')
  assert page.evaluate('center.getContext("webgl2").getError()===0')
  page.keyboard.press('f')
  assert page.evaluate('follow===0 && zoom===orbitZoom')
+ page.evaluate('active=iso;last=0;frame(100);cancelAnimationFrame(pending)')
+ assert page.evaluate('yaw>.35 && pitch===.21')
  assert page.evaluate('trailProfile(0)===0 && trailProfile(1)===1 && trailProfile(.5)<.5')
  page.keyboard.press('Escape')
  page.wait_for_selector('text=Restart')
+ # Test the pure camera across all built-in curves without the render loop.
+ page.evaluate("""() => {
+  const saved={points,phase,follow,chaseState};follow=2;
+  for(const d of library){
+   points=compile(d);chaseState=null;let prev=null;
+   for(let q=695;q<=1470;q+=2){
+    phase=q;const b=chaseBasis();
+    if(![...b.right,...b.vertical,...b.forward,...b.eye].every(Number.isFinite))throw Error(d.name+' nonfinite');
+    for(const v of [b.right,b.vertical,b.forward])if(Math.abs(Math.hypot(...v)-1)>1e-7)throw Error(d.name+' norm');
+    if(Math.max(Math.abs(dot3(b.right,b.forward)),Math.abs(dot3(b.vertical,b.forward)),Math.abs(dot3(b.right,b.vertical)))>1e-7)throw Error(d.name+' axes');
+    if(prev&&[b.right,b.vertical,b.forward].some((v,i)=>dot3(v,prev[i])<Math.cos(.071)))throw Error(d.name+' camera jump at '+q);
+    if(Math.abs(chasePos(track(phase),b)[2]-1.3)>1e-7)throw Error(d.name+' lost point');
+    prev=[b.right,b.vertical,b.forward];
+   }
+  }
+  points=compile(library[0]);const steps=[];
+  for(let q=0;q<720;q++){const a=basePoint(q),b=basePoint(q+1);steps.push(Math.hypot(...a.map((v,i)=>v-b[i])))}
+  if(Math.min(...steps)<Math.max(...steps)*.98)throw Error('uneven arc-length sampling');
+  ({points,phase,follow,chaseState}=saved);
+ }""")
  # The chosen curve survives a restart; an unusable stored value falls back to the first curve.
  url=Path('preview.html').resolve().as_uri()
  def start(suffix=''):
