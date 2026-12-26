@@ -173,6 +173,7 @@ impl App {
             Selection::Builtin(i) => &builtins[i],
             Selection::Local(i) => &local[i],
         };
+        if entry.formula.recurrence.is_some(){camera.view=View::Xy;}
         Ok(Self {
             current_formula: entry.formula.clone(),
             draft: entry.formula.clone(),
@@ -208,6 +209,10 @@ impl App {
         }
     }
     fn update_curve(&mut self, formula: Formula, curve: Curve) {
+        if formula.recurrence.is_some() && self.current_formula.recurrence.is_none() && self.camera.follow != Follow::Chase {
+            self.camera.view=View::Xy;
+            self.camera.yaw=0.;self.camera.pitch=0.;
+        }
         self.curve = curve;
         self.current_formula = formula;
         self.revision = self.revision.wrapping_add(1);
@@ -964,9 +969,18 @@ impl App {
                         if visible==0{ui.label("No matches");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
-                    let fields:[(&str,&mut String,usize);6]=[
-                        ("Name",&mut self.draft.name,42),("x(t)",&mut self.draft.x,120),("y(t)",&mut self.draft.y,120),
-                        ("z(t)",&mut self.draft.z,120),("From",&mut self.draft.from,120),("To",&mut self.draft.to,120)];
+                    if self.draft.recurrence.is_some(){
+                        ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
+                        ui.small("y[n+1] = cos(2·x[n]·y[n] + b), z = 0");
+                        ui.small("Both updates use the previous pair. Edit the parameters:");
+                    }
+                    let fields: [(&str,&mut String,usize);6] = if let Some(map)=self.draft.recurrence.as_mut(){
+                        [("Name",&mut self.draft.name,42),("a",&mut map.a,24),("b",&mut map.b,24),
+                         ("x₀",&mut map.x0,24),("y₀",&mut map.y0,24),("Iterations",&mut map.iterations,8)]
+                    }else{
+                        [("Name",&mut self.draft.name,42),("x(t)",&mut self.draft.x,120),("y(t)",&mut self.draft.y,120),
+                        ("z(t)",&mut self.draft.z,120),("From",&mut self.draft.from,120),("To",&mut self.draft.to,120)]
+                    };
                     egui::Grid::new("formula-fields").num_columns(2).show(ui,|ui|{
                         for(label,field,limit) in fields{
                             ui.label(label);
@@ -982,7 +996,7 @@ impl App {
                         ui.separator();ui.label("Review the JSON before exporting:");
                         ui.label(RichText::new(json).monospace().small());
                         if ui.button("Export JSON").clicked(){export=true}
-                        ui.small("Add the exported file under collections/ in a pull request. Nothing is sent automatically.");
+                        ui.small(if self.draft.recurrence.is_some() {"Add the exported file under native/rust-prototype/collections/ in a pull request. Nothing is sent automatically."} else {"Add the exported file under collections/ in a pull request. Nothing is sent automatically."});
                     }
                 });
             });
@@ -1073,7 +1087,7 @@ fn draw_curve(
     let pts = curve
         .points
         .iter()
-        .step_by(step)
+        .step_by(if curve.recurrence_steps.is_some() {1} else {step})
         .map(|p| {
             let v = view.project_for_curve(*p, curve);
             c + Vec2::new(v.x, -v.y) * scale
@@ -1168,6 +1182,29 @@ mod tests {
             .replace(['(', ')'], ""),
         );
         App::new(Some(path), false).unwrap()
+    }
+    #[test]
+    fn recurrence_selection_edit_and_save_reload_preserves_type() {
+        let path=std::env::temp_dir().join(format!("mathsaver-recurrence-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&path);
+        let mut a=App::new(Some(path.clone()),false).unwrap();
+        a.choose_named("Sin-Cos Map").unwrap();
+        assert_eq!(a.camera.view,View::Xy);
+        assert!(a.curve.recurrence_steps.is_some());
+        a.open_collection();
+        let before=a.current_formula.clone();
+        a.draft.recurrence.as_mut().unwrap().a="NaN".into();
+        a.preview();
+        assert_eq!(a.current_formula,before);
+        a.draft.recurrence.as_mut().unwrap().a="0.5".into();
+        a.draft.name="My Sin-Cos".into();
+        a.preview();
+        a.save();
+        let actual=a.current_formula.clone();
+        let reopened=App::new(Some(path.clone()),false).unwrap();
+        assert_eq!(reopened.current_formula,actual);
+        assert_eq!(reopened.current_formula.recurrence.unwrap().a,"0.5");
+        let _=std::fs::remove_dir_all(path);
     }
     #[test]
     fn focus_keeps_editor_draft_camera_and_palette() {
