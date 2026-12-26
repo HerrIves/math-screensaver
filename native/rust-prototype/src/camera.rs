@@ -55,9 +55,11 @@ pub struct Camera {
     pub phase: f64,
     orbit_zoom: f32,
     phase_rate: f32,
+    speed: f32,
     chase: Option<(f64, Basis)>,
 }
 pub const MAX_ZOOM: f32 = 8.;
+pub const DEFAULT_SPEED: f32 = 0.6;
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if v.length_squared() > 1e-12 {
         v.normalize()
@@ -75,7 +77,8 @@ impl Default for Camera {
             pitch: 0.,
             phase: 165.,
             orbit_zoom: 1.,
-            phase_rate: 36.,
+            phase_rate: 36. * DEFAULT_SPEED,
+            speed: DEFAULT_SPEED,
             chase: None,
         }
     }
@@ -94,7 +97,7 @@ impl Camera {
         // Mode switches already reframe the scene; start the tighter view at
         // its slower tracking speed rather than spending the first few frames
         // flying at the old orbit speed.
-        self.phase_rate = 36. / self.zoom.max(1.).sqrt();
+        self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
         self.chase = None;
         if mode == Follow::Chase {
             self.view = View::Iso;
@@ -138,6 +141,16 @@ impl Camera {
     pub fn curve_changed(&mut self) {
         self.chase = None;
     }
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = if speed.is_finite() {
+            speed.clamp(0.25, 2.)
+        } else {
+            DEFAULT_SPEED
+        };
+    }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
         let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
             0.035
@@ -147,7 +160,7 @@ impl Camera {
         let dt = dt.clamp(0., limit);
         // At high magnification use a slower screen-space follow speed;
         // approach it continuously rather than jumping at a mode change.
-        let rate = 36. / self.zoom.max(1.).sqrt();
+        let rate = 36. * self.speed / self.zoom.max(1.).sqrt();
         let k = 1. - (-dt / 0.12).exp();
         let previous = self.phase_rate;
         self.phase_rate += (rate - self.phase_rate) * k;
@@ -203,6 +216,32 @@ impl Camera {
 mod tests {
     use super::*;
     use crate::curve::{builtin_formulas, compile};
+    #[test]
+    fn speed_is_clamped_and_wall_clock_based() {
+        let mut a = Camera::default();
+        let mut b = Camera::default();
+        let start = a.phase;
+        assert_eq!(a.speed(), DEFAULT_SPEED);
+        for _ in 0..60 {
+            a.advance(1. / 60., true);
+        }
+        for _ in 0..30 {
+            b.advance(1. / 30., true);
+        }
+        assert!((a.phase - b.phase).abs() < 0.001);
+        assert!((a.phase - start - 21.6).abs() < 0.001);
+        a.set_speed(2.5);
+        assert_eq!(a.speed(), 2.);
+        let prev = a.phase;
+        a.advance(1. / 60., true);
+        assert!(a.phase - prev < 0.6); // smooth acceleration, no instantaneous jump
+        a.set_speed(f32::NAN);
+        assert_eq!(a.speed(), DEFAULT_SPEED);
+        a.set_speed(0.1);
+        assert_eq!(a.speed(), 0.25);
+        a.set_follow(Follow::Center);
+        assert!((a.phase_rate - 36. * 0.25 / MAX_ZOOM.sqrt()).abs() < 0.001);
+    }
     #[test]
     fn camera_cycle_and_projection() {
         let mut c = Camera::default();
@@ -260,7 +299,10 @@ mod tests {
         let mut p = c.phase;
         for _ in 0..120 {
             c.advance(1. / 60., true);
-            assert!(c.phase - p > 0.2 && c.phase - p < 0.22);
+            assert!(
+                (c.phase - p - f64::from(36. * DEFAULT_SPEED / MAX_ZOOM.sqrt() / 60.)).abs()
+                    < 0.001
+            );
             p = c.phase;
         }
     }

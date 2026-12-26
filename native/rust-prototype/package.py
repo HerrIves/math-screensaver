@@ -7,7 +7,6 @@ import subprocess
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent
 
 
 def sha(data):
@@ -51,9 +50,6 @@ def main():
             add(archive, name, binary, executable=True)
         for file in ("README.md", "Cargo.lock"):
             add(archive, file, (HERE / file).read_bytes())
-        donation = ROOT / "donation-url.txt"
-        if donation.is_file():
-            add(archive, "donation-url.txt", donation.read_bytes())
         add(archive, "BUILD-INFO.json", (json.dumps(manifest, indent=2) + "\n").encode())
         notices = []
         for crate in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):

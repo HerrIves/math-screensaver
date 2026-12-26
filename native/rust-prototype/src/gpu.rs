@@ -520,6 +520,7 @@ pub fn encode_frame(
     }
 }
 pub struct Renderer {
+    pub adapter_name: String,
     surface: wgpu::Surface<'static>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -542,7 +543,9 @@ impl Renderer {
             })
             .await
             .ok_or("No compatible graphics adapter")?;
-        eprintln!("Graphics adapter: {:?}", adapter.get_info());
+        let info = adapter.get_info();
+        let adapter_name = format!("{} ({:?})", info.name, info.backend);
+        eprintln!("Graphics adapter: {:?}", info);
         let (device, queue) = request_device(&adapter).await?;
         let caps = surface.get_capabilities(&adapter);
         let format = caps
@@ -571,6 +574,7 @@ impl Renderer {
         let scene = SceneGpu::new(&device, display_format);
         let ui = egui_wgpu::Renderer::new(&device, display_format, None, 1);
         Ok(Self {
+            adapter_name,
             surface,
             device,
             queue,

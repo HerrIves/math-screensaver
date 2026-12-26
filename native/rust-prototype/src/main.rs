@@ -239,6 +239,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = builder.build()?;
     let window = Arc::new(host::create_window(&event_loop, options.mode)?);
     let mut renderer = pollster::block_on(Renderer::new(window.clone()))?;
+    app.set_adapter(&renderer.adapter_name);
     let context = egui::Context::default();
     App::apply_style(&context);
     let mut state = egui_winit::State::new(
@@ -274,6 +275,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         drawable = size.width > 0 && size.height > 0;
                         renderer.resize(size);
                         last = Instant::now();
+                        app.reset_present_clock();
                     }
                     WindowEvent::Occluded(value) => {
                         occluded = value;
@@ -385,12 +387,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             start.elapsed().as_secs_f32(),
                         );
                         match renderer.render(vp, &context, output) {
-                            Ok(()) => frames += 1,
+                            Ok(()) => {
+                                frames += 1;
+                                app.record_present(start.elapsed().as_secs_f64());
+                            }
                             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                                app.surface_error("Lost/outdated surface");
                                 renderer.resize(window.inner_size())
                             }
-                            Err(wgpu::SurfaceError::OutOfMemory) => target.exit(),
-                            Err(wgpu::SurfaceError::Timeout) => {}
+                            Err(wgpu::SurfaceError::OutOfMemory) => {
+                                app.surface_error("GPU out of memory");
+                                target.exit();
+                            }
+                            Err(wgpu::SurfaceError::Timeout) => {
+                                app.surface_error("Surface timeout");
+                            }
                         }
                     }
                     _ => {}

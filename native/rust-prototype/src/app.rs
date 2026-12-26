@@ -1,13 +1,13 @@
 use crate::{
-    camera::{Camera, Follow, View},
+    camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
-    storage::{configured_donation, open_donation, LocalData, Store},
+    storage::{open_donation, open_project, LocalData, Store, APPROVED_DONATION},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
-use std::path::PathBuf;
-const TEXT: Color32 = Color32::from_rgb(255, 235, 198);
-const PANEL: Color32 = Color32::from_rgb(20, 19, 17);
+use std::{collections::VecDeque, path::PathBuf};
+const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
+const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
 const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,28 @@ impl Entry {
         let curve = compile(&formula)?;
         Ok(Self { formula, curve })
     }
+}
+#[derive(Default)]
+struct Diagnostics {
+    enabled: bool,
+    adapter: String,
+    last_present: Option<f64>,
+    last_sample: f64,
+    intervals: u32,
+    interval_sum: f64,
+    latest: String,
+    lines: VecDeque<String>,
+    render_error: &'static str,
+    disk_error: String,
+}
+fn safe_adapter(text: &str) -> String {
+    text.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " ._()-".contains(*c))
+        .take(80)
+        .collect()
 }
 pub struct App {
     builtins: Vec<Entry>,
@@ -45,7 +67,8 @@ pub struct App {
     search: String,
     message: String,
     export_json: Option<String>,
-    donation: Option<String>,
+    diagnostics: Diagnostics,
+    save_error: String,
     store: Store,
     persistence_ok: bool,
     overlay_focus: Option<egui::Id>,
@@ -62,6 +85,8 @@ impl App {
             && data.curves.is_empty()
             && persistence_ok;
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
+        let mut camera = Camera::default();
+        camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
         let palette = Palette::ALL
             .into_iter()
             .find(|color| Some(color.label()) == data.palette.as_deref())
@@ -119,7 +144,7 @@ impl App {
             local,
             selected,
             revision: 1,
-            camera: Camera::default(),
+            camera,
             palette,
             point_effect,
             settings: false,
@@ -130,7 +155,8 @@ impl App {
             search: String::new(),
             message,
             export_json: None,
-            donation: configured_donation(),
+            diagnostics: Diagnostics::default(),
+            save_error: String::new(),
             store,
             persistence_ok,
             overlay_focus: None,
@@ -154,6 +180,7 @@ impl App {
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
             point_effect: Some(self.point_effect.label().into()),
+            speed: Some(self.camera.speed()),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -163,46 +190,118 @@ impl App {
         self.update_curve(e.formula, e.curve);
         self.export_json = None;
         if persist {
-            if self.persistence_ok {
-                self.message = match self.store.save(&self.data()) {
-                    Ok(()) => String::new(),
-                    Err(e) => format!("Could not remember choice: {e}"),
-                };
-            } else {
-                self.message =
-                    "Local collection could not be read; original file was not changed.".into();
-            }
+            self.remember_settings("choice");
         } else if self.persistence_ok {
             self.message.clear();
         }
     }
-    fn choose_palette(&mut self, color: Palette) {
-        self.palette = color;
-        self.palette_open = false;
+    fn remember_settings(&mut self, label: &str) {
         if self.persistence_ok {
             self.message = match self.store.save(&self.data()) {
-                Ok(()) => String::new(),
-                Err(e) => format!("Could not remember palette: {e}"),
+                Ok(()) => {
+                    self.save_error.clear();
+                    String::new()
+                }
+                Err(e) => {
+                    self.save_error = e.clone();
+                    format!("Could not remember {label}: {e}")
+                }
             };
         } else {
+            self.save_error = "Profile could not be read; original file kept".into();
             self.message =
                 "Local collection could not be read; original file was not changed.".into();
         }
+    }
+    pub fn set_adapter(&mut self, name: &str) {
+        self.diagnostics.adapter = safe_adapter(name);
+    }
+    pub fn surface_error(&mut self, label: &'static str) {
+        if self.diagnostics.enabled {
+            self.diagnostics.render_error = label;
+        }
+    }
+    pub fn reset_present_clock(&mut self) {
+        self.diagnostics.last_present = None;
+    }
+    pub fn record_present(&mut self, elapsed: f64) {
+        let d = &mut self.diagnostics;
+        if !d.enabled {
+            return;
+        }
+        if let Some(previous) = d.last_present {
+            let interval = elapsed - previous;
+            if interval > 0. && interval.is_finite() {
+                d.intervals += 1;
+                d.interval_sum += interval;
+            }
+        }
+        d.last_present = Some(elapsed);
+        if d.last_sample == 0. {
+            d.last_sample = elapsed;
+        }
+        if elapsed - d.last_sample < 1. || d.intervals == 0 {
+            return;
+        }
+        let mean = d.interval_sum / f64::from(d.intervals);
+        d.latest = format!(
+            "{:.1} FPS / {:.1} ms | {:?} | zoom {:.2}x | speed {:.2}x",
+            1. / mean,
+            mean * 1000.,
+            self.camera.follow,
+            self.camera.zoom,
+            self.camera.speed()
+        );
+        // Log only a fixed metric schema, allowlisted adapter characters and safe save stages.
+        let line = format!(
+            "t={:.1}s {} | GPU {} | surface {} | save {}",
+            elapsed,
+            d.latest,
+            d.adapter,
+            d.render_error,
+            if self.save_error.is_empty() {
+                "OK"
+            } else {
+                self.save_error.as_str()
+            }
+        );
+        d.lines.push_back(line);
+        while d.lines.len() > 20 {
+            d.lines.pop_front();
+        }
+        let mut log = d.lines.iter().cloned().collect::<Vec<_>>().join("\n");
+        while log.len() > 8192 {
+            d.lines.pop_front();
+            log = d.lines.iter().cloned().collect::<Vec<_>>().join("\n");
+        }
+        d.disk_error = self.store.write_diagnostics(&log).err().unwrap_or_default();
+        d.intervals = 0;
+        d.interval_sum = 0.;
+        d.last_sample = elapsed;
+    }
+    fn toggle_diagnostics(&mut self, enabled: bool) {
+        let d = &mut self.diagnostics;
+        d.enabled = enabled;
+        d.last_present = None;
+        d.last_sample = 0.;
+        d.intervals = 0;
+        d.interval_sum = 0.;
+        d.latest.clear();
+        d.lines.clear();
+        d.render_error = "";
+        d.disk_error.clear();
+    }
+    fn choose_palette(&mut self, color: Palette) {
+        self.palette = color;
+        self.palette_open = false;
+        self.remember_settings("palette");
     }
     fn choose_point_effect(&mut self, effect: PointEffect) {
         if self.point_effect == effect {
             return;
         }
         self.point_effect = effect;
-        if self.persistence_ok {
-            self.message = match self.store.save(&self.data()) {
-                Ok(()) => String::new(),
-                Err(e) => format!("Could not remember point effect: {e}"),
-            };
-        } else {
-            self.message =
-                "Local collection could not be read; original file was not changed.".into();
-        }
+        self.remember_settings("point effect");
     }
     fn preview(&mut self) {
         self.export_json = None;
@@ -216,6 +315,7 @@ impl App {
     }
     fn save(&mut self) {
         if !self.persistence_ok {
+            self.save_error = "Profile could not be read; original file kept".into();
             self.message =
                 "Local collection could not be read; original file was not changed.".into();
             return;
@@ -238,6 +338,7 @@ impl App {
         };
         data.selected = Some(f.clone());
         if let Err(e) = self.store.save(&data) {
+            self.save_error = e.clone();
             self.message = e;
             return;
         }
@@ -246,6 +347,7 @@ impl App {
         } else {
             self.local[i] = entry.clone()
         }
+        self.save_error.clear();
         self.selected = Selection::Local(i);
         self.update_curve(entry.formula, entry.curve);
         self.message = "Saved on this device.".into();
@@ -310,12 +412,13 @@ impl App {
         visual.override_text_color = Some(TEXT);
         visual.window_fill = PANEL;
         visual.panel_fill = PANEL;
-        visual.widgets.inactive.bg_fill = Color32::from_rgb(25, 24, 21);
+        visual.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(28, 26, 22, 185);
         visual.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.widgets.hovered.bg_fill = Color32::from_rgb(45, 34, 22);
+        visual.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(45, 34, 22, 205);
         visual.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.widgets.active.bg_fill = Color32::from_rgb(61, 44, 21);
+        visual.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(61, 44, 21, 220);
         visual.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        visual.extreme_bg_color = Color32::from_rgba_unmultiplied(11, 11, 10, 170);
         visual.window_stroke = Stroke::new(1.0_f32, BORDER);
         ctx.set_visuals(visual);
     }
@@ -472,14 +575,48 @@ impl App {
                     }
                 }
             });
+        if self.diagnostics.enabled {
+            let d = &self.diagnostics;
+            let position = Pos2::new(screen.width() * 0.32, screen.height() * 0.02);
+            egui::Area::new(egui::Id::new("diagnostics-overlay"))
+                .fixed_pos(position)
+                .show(ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(PANEL)
+                        .rounding(7.)
+                        .inner_margin(7.)
+                        .show(ui, |ui| {
+                            ui.small(if d.latest.is_empty() {
+                                "Measuring frame intervals…"
+                            } else {
+                                &d.latest
+                            });
+                            ui.small(format!("GPU: {}", d.adapter));
+                            if !d.render_error.is_empty() {
+                                ui.small(format!("Surface: {}", d.render_error));
+                            }
+                            if !self.save_error.is_empty() {
+                                ui.small(&self.save_error);
+                            }
+                            if !d.disk_error.is_empty() {
+                                ui.small(&d.disk_error);
+                            }
+                        });
+                });
+        }
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, formula_bottom: f32) {
         let w = 248.0_f32.min((screen.width() - 24.).max(60.));
-        let y = (formula_bottom + 12.).min((screen.bottom() - 170.).max(0.));
+        let y = (formula_bottom + 12.).min((screen.bottom() - 300.).max(0.));
         let mut close = false;
         let mut chosen = None;
+        let mut speed = self.camera.speed();
+        let mut speed_commit = false;
+        let mut diagnostic_enabled = self.diagnostics.enabled;
+        let mut donate = false;
+        let mut project = false;
         let frame = egui::Frame::none()
-            .fill(Color32::from_rgba_unmultiplied(20, 19, 17, 235))
+            .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
             .rounding(12.)
             .inner_margin(10.);
@@ -496,88 +633,141 @@ impl App {
                             }
                         });
                     });
-                    ui.label("Point effect");
-                    for effect in PointEffect::ALL {
-                        let checked = self.point_effect == effect;
-                        let (r, response) =
-                            ui.allocate_exact_size(Vec2::new(w, 36.), Sense::click());
-                        response.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::WidgetType::RadioButton,
-                                checked,
-                                effect.label(),
-                            )
-                        });
-                        let accent = Color32::from_rgb(255, 194, 88);
-                        let painter = ui.painter();
-                        let fill = if checked || response.hovered() {
-                            Color32::from_rgb(38, 29, 19)
-                        } else {
-                            PANEL
-                        };
-                        painter.rect_filled(r, 6., fill);
-                        painter.rect_stroke(
-                            r,
-                            6.,
-                            Stroke::new(1.0_f32, if checked { accent } else { BORDER }),
-                        );
-                        let c = Pos2::new(r.left() + 22., r.center().y);
-                        painter.circle_filled(
-                            c,
-                            6.,
-                            Color32::from_rgba_unmultiplied(255, 189, 70, 65),
-                        );
-                        painter.circle_filled(c, 2.8, TEXT);
-                        match effect {
-                            PointEffect::Comet => {
-                                for i in 1..=3 {
-                                    painter.circle_filled(
-                                        c - Vec2::new(i as f32 * 4.5, 0.),
-                                        (4 - i) as f32 * 0.45,
-                                        accent,
-                                    );
+                    egui::ScrollArea::vertical()
+                        .id_source("settings-scroll")
+                        .max_height((screen.bottom() - y - 48.).max(65.))
+                        .show(ui, |ui| {
+                            ui.label("Point effect");
+                            for effect in PointEffect::ALL {
+                                let checked = self.point_effect == effect;
+                                let (r, response) =
+                                    ui.allocate_exact_size(Vec2::new(w, 36.), Sense::click());
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::RadioButton,
+                                        checked,
+                                        effect.label(),
+                                    )
+                                });
+                                let accent = Color32::from_rgb(255, 194, 88);
+                                let painter = ui.painter();
+                                let fill = if checked || response.hovered() {
+                                    Color32::from_rgba_unmultiplied(38, 29, 19, 190)
+                                } else {
+                                    PANEL
+                                };
+                                painter.rect_filled(r, 6., fill);
+                                painter.rect_stroke(
+                                    r,
+                                    6.,
+                                    Stroke::new(1.0_f32, if checked { accent } else { BORDER }),
+                                );
+                                let c = Pos2::new(r.left() + 22., r.center().y);
+                                painter.circle_filled(
+                                    c,
+                                    6.,
+                                    Color32::from_rgba_unmultiplied(255, 189, 70, 65),
+                                );
+                                painter.circle_filled(c, 2.8, TEXT);
+                                match effect {
+                                    PointEffect::Comet => {
+                                        for i in 1..=3 {
+                                            painter.circle_filled(
+                                                c - Vec2::new(i as f32 * 4.5, 0.),
+                                                (4 - i) as f32 * 0.45,
+                                                accent,
+                                            );
+                                        }
+                                    }
+                                    PointEffect::Star => {
+                                        painter.line_segment(
+                                            [c - Vec2::new(10., 0.), c + Vec2::new(10., 0.)],
+                                            Stroke::new(1.0_f32, accent),
+                                        );
+                                        painter.line_segment(
+                                            [c - Vec2::new(0., 10.), c + Vec2::new(0., 10.)],
+                                            Stroke::new(1.0_f32, accent),
+                                        );
+                                    }
+                                }
+                                painter.text(
+                                    Pos2::new(r.left() + 46., r.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    effect.label(),
+                                    egui::FontId::proportional(14.),
+                                    TEXT,
+                                );
+                                let radio = Pos2::new(r.right() - 14., r.center().y);
+                                painter.circle_stroke(
+                                    radio,
+                                    6.5,
+                                    Stroke::new(1.1_f32, if checked { accent } else { TEXT }),
+                                );
+                                if checked {
+                                    painter.circle_filled(radio, 4., accent);
+                                }
+                                if response.clicked() {
+                                    chosen = Some(effect);
                                 }
                             }
-                            PointEffect::Star => {
-                                painter.line_segment(
-                                    [c - Vec2::new(10., 0.), c + Vec2::new(10., 0.)],
-                                    Stroke::new(1.0_f32, accent),
-                                );
-                                painter.line_segment(
-                                    [c - Vec2::new(0., 10.), c + Vec2::new(0., 10.)],
-                                    Stroke::new(1.0_f32, accent),
-                                );
+                            ui.separator();
+                            ui.label("Movement speed");
+                            let slider = ui.add(
+                                egui::Slider::new(&mut speed, 0.25..=2.0)
+                                    .step_by(0.05)
+                                    .suffix("×"),
+                            );
+                            speed_commit =
+                                slider.drag_stopped() || (slider.changed() && !slider.dragged());
+                            ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                            if self.message.is_empty() {
+                                ui.small("Applies immediately");
+                            } else {
+                                ui.small(&self.message);
                             }
-                        }
-                        painter.text(
-                            Pos2::new(r.left() + 46., r.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            effect.label(),
-                            egui::FontId::proportional(14.),
-                            TEXT,
-                        );
-                        let radio = Pos2::new(r.right() - 14., r.center().y);
-                        painter.circle_stroke(
-                            radio,
-                            6.5,
-                            Stroke::new(1.1_f32, if checked { accent } else { TEXT }),
-                        );
-                        if checked {
-                            painter.circle_filled(radio, 4., accent);
-                        }
-                        if response.clicked() {
-                            chosen = Some(effect);
-                        }
-                    }
-                    if self.message.is_empty() {
-                        ui.small("Applies immediately");
-                    } else {
-                        ui.small(&self.message);
-                    }
+                            if !self.save_error.is_empty() {
+                                ui.small(format!(
+                                    "Profile: {}",
+                                    self.store.profile_path().display()
+                                ));
+                            }
+                            ui.separator();
+                            if ui
+                                .add_sized([w, 26.], egui::Button::new("Donate via PayPal"))
+                                .clicked()
+                            {
+                                donate = true;
+                            }
+                            if ui
+                                .add_sized([w, 26.], egui::Button::new("GitHub"))
+                                .clicked()
+                            {
+                                project = true;
+                            }
+                        });
                 });
             });
         if let Some(effect) = chosen {
             self.choose_point_effect(effect);
+        }
+        if self.camera.speed() != speed {
+            self.camera.set_speed(speed);
+        }
+        if speed_commit {
+            self.remember_settings("speed");
+        }
+        if diagnostic_enabled != self.diagnostics.enabled {
+            self.toggle_diagnostics(diagnostic_enabled);
+        }
+        if donate {
+            if let Err(e) = open_donation(APPROVED_DONATION) {
+                self.message = e;
+            }
+        }
+        if project {
+            if let Err(e) = open_project() {
+                self.message = e;
+            }
         }
         if close {
             self.settings = false;
@@ -594,7 +784,6 @@ impl App {
         let mut save = false;
         let mut prepare = false;
         let mut export = false;
-        let mut donate = false;
         let frame = egui::Frame::none()
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
@@ -632,7 +821,7 @@ impl App {
                         }
                     });
                     if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
-                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgb(255,194,88))).clicked(){save=true}
+                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
                     if let Some(json)=&self.export_json{
                         ui.separator();ui.label("Review the JSON before exporting:");
@@ -640,7 +829,6 @@ impl App {
                         if ui.button("Export JSON").clicked(){export=true}
                         ui.small("Add the exported file under collections/ in a pull request. Nothing is sent automatically.");
                     }
-                    if ui.add_enabled(self.donation.is_some(),egui::Button::new("Donate via PayPal").min_size(Vec2::new(ui.available_width(),28.))).on_disabled_hover_text("Owner-approved link is not configured.").clicked(){donate=true}
                 });
             });
         });
@@ -668,13 +856,6 @@ impl App {
             match self.store.export(&self.draft) {
                 Ok(path) => self.message = format!("Exported: {}", path.display()),
                 Err(e) => self.message = e,
-            }
-        }
-        if donate {
-            if let Some(url) = &self.donation {
-                if let Err(e) = open_donation(url) {
-                    self.message = format!("Could not open PayPal: {e}")
-                }
             }
         }
         if close {
@@ -784,7 +965,7 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, entry.formula.name.clone())
     });
     let paint = ui.painter().with_clip_rect(r);
-    paint.rect_filled(r, 6., Color32::from_rgb(15, 16, 16));
+    paint.rect_filled(r, 6., Color32::from_rgba_unmultiplied(15, 16, 16, 150));
     paint.rect_stroke(
         r,
         6.,
@@ -803,7 +984,7 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         plot,
         &entry.curve,
         View::Iso,
-        Color32::from_rgb(255, 198, 108),
+        Color32::from_rgb(215, 169, 99),
         false,
         4,
     );
@@ -1064,9 +1245,59 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
+        assert!(!out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Donate via PayPal")
+        ));
+        a.close_collection();
+        a.settings = true;
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(label_position(&out, "GitHub").y > label_position(&out, "Donate via PayPal").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn speed_settings_and_diagnostics_are_local_and_bounded() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-diagnostic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.camera.speed(), DEFAULT_SPEED);
+        a.camera.set_speed(1.25);
+        a.remember_settings("speed");
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().camera.speed(),
+            1.25
+        );
+        a.set_adapter("Intel(R) Graphics\n/private/path");
+        a.record_present(2.);
+        assert!(!path.join("diagnostics.log").exists());
+        a.toggle_diagnostics(true);
+        for i in 0..2000 {
+            a.record_present(f64::from(i + 1) / 30.);
+        }
+        let log = std::fs::read_to_string(path.join("diagnostics.log")).unwrap();
+        assert!(log.contains("30.0 FPS") && log.contains("speed 1.25x"));
+        assert!(log.len() <= 8192 && log.lines().count() <= 20);
         assert!(
-            label_position(&out, "Donate via PayPal").y
-                > label_position(&out, "Propose to collection").y
+            !log.contains("Christmas tree")
+                && !log.contains("https://")
+                && !log.contains("private")
+        );
+        a.shortcut(egui::Key::F);
+        let ctx = egui::Context::default();
+        let hidden = frame(&mut a, &ctx, &mut 0., vec![]);
+        assert!(hidden
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        a.toggle_diagnostics(false);
+        for i in 0..200 {
+            a.record_present(f64::from(i + 3000) / 30.);
+        }
+        assert_eq!(
+            std::fs::read_to_string(path.join("diagnostics.log")).unwrap(),
+            log
         );
         let _ = std::fs::remove_dir_all(path);
     }
