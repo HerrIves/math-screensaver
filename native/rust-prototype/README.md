@@ -58,8 +58,16 @@ Use the correct target/binary path. Optional `--evidence-dir <actual-captures>` 
 
 ## Validation boundary
 
-- `cargo test --locked --offline`: 16 passed, including actual egui pointer/text interactions; `cargo fmt --check` passed.
+- `cargo test --locked --offline`: 19 passed, including actual egui pointer/text interactions and fresh Christmas default/menu order; `cargo fmt --check` passed.
 - Native Linux build and Windows x64 cross-release build verified in Debian 13; Windows file is a PE32+ GUI binary, checked imports contain OS DLLs only (no .NET/WebView). Linux dynamic libraries are OS/glibc and display/graphics libraries.
 - Five real 1280×720 offscreen captures on Mesa 25.0.7 llvmpipe (Vulkan CPU software adapter), no physical-display/GPU benchmark; Xvfb local socket blocked. Screenshots are evidence of pipeline output and UI layout, not actual Windows runtime.
 - No CI triggered manually, no Legacy code overwritten, no merge. Before production: actual Windows /s /c /p, multi-monitor EDID selection with real devices, idle/locked resume/Esc, Linux XScreenSaver and macOS host, and comparable hardware measurements. Pilot benchmark results do not describe this fuller build.
 
+
+### Visual polish and startup behavior
+
+Fresh profiles start with Christmas tree and Garland. Existing saved formula and palette selections remain authoritative; an older profile with a formula but no valid palette uses Gold. Donate via PayPal is the last action in the collection, below the export area.
+
+The Legacy WebGL canvas blends shader RGB in display space. The native renderer originally applied those same RGB values to an sRGB render target as though they were linear light, lifting the dark gold halos and washing out the fine colored strands. Both the scene and egui use a non-sRGB view of the presentation texture (including surfaces whose base format is sRGB); the far glow is slightly narrowed and dimmed to retain the separate luminous tracks. Garland phase uses the same scene clock as Legacy.
+
+Actual captures compare Legacy WebGL on headless Chromium and native wgpu/Vulkan on Mesa llvmpipe at 1280×720, initial scene phase 165, yaw and pitch zero, Trefoil/Gold and Christmas tree/Garland. The main curve retains its scale and geometry, with restored dark negative space and saturated thread highlights. Browser and native rasterization and UI typography differ; these are real renderer captures, not a physical GPU performance or desktop acceptance test.

@@ -25,7 +25,7 @@ use winit::{
 fn capture(app: &mut App, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let w = 1280u32;
     let h = 720u32;
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,

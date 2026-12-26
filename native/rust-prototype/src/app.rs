@@ -55,10 +55,18 @@ impl App {
             Ok(d) => (d, String::new(), true),
             Err(e) => (LocalData::default(), e, false),
         };
+        let fresh = data.selected.is_none()
+            && data.palette.is_none()
+            && data.curves.is_empty()
+            && persistence_ok;
         let palette = Palette::ALL
             .into_iter()
             .find(|color| Some(color.label()) == data.palette.as_deref())
-            .unwrap_or(Palette::Gold);
+            .unwrap_or(if fresh {
+                Palette::Garland
+            } else {
+                Palette::Gold
+            });
         let builtins = builtin_formulas()?
             .into_iter()
             .map(Entry::new)
@@ -86,7 +94,16 @@ impl App {
                             .map(Selection::Local)
                     })
             })
-            .unwrap_or(Selection::Builtin(0));
+            .unwrap_or_else(|| {
+                Selection::Builtin(if fresh {
+                    builtins
+                        .iter()
+                        .position(|e| e.formula.name == "Christmas tree")
+                        .unwrap_or(0)
+                } else {
+                    0
+                })
+            });
         let entry = match selected {
             Selection::Builtin(i) => &builtins[i],
             Selection::Local(i) => &local[i],
@@ -444,7 +461,6 @@ impl App {
                     });
                     if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
                     if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgb(255,194,88))).clicked(){save=true}
-                    if ui.add_enabled(self.donation.is_some(),egui::Button::new("Donate via PayPal").min_size(Vec2::new(ui.available_width(),28.))).on_disabled_hover_text("Owner-approved link is not configured.").clicked(){donate=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
                     if let Some(json)=&self.export_json{
                         ui.separator();ui.label("Review the JSON before exporting:");
@@ -452,6 +468,7 @@ impl App {
                         if ui.button("Export JSON").clicked(){export=true}
                         ui.small("Add the exported file under collections/ in a pull request. Nothing is sent automatically.");
                     }
+                    if ui.add_enabled(self.donation.is_some(),egui::Button::new("Donate via PayPal").min_size(Vec2::new(ui.available_width(),28.))).on_disabled_hover_text("Owner-approved link is not configured.").clicked(){donate=true}
                 });
             });
         });
@@ -801,10 +818,6 @@ mod tests {
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
-        for _ in 0..3 {
-            out = frame(&mut a, &ctx, &mut time, vec![]);
-        }
         let swatch_pos = |out: &egui::FullOutput, color: Palette| {
             out.shapes
                 .iter()
@@ -816,6 +829,11 @@ mod tests {
                 })
                 .expect("Palette swatch")
         };
+        a.palette = Palette::Gold;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
         click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Gold));
         assert!(a.palette_open);
         out = frame(&mut a, &ctx, &mut time, vec![]);
@@ -856,6 +874,28 @@ mod tests {
             assert_eq!(reopened.local.len(), 1);
             assert!(reopened.persistence_ok);
         }
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn fresh_profile_starts_with_christmas_tree_and_garland() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-fresh-christmas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.current_formula.name, "Christmas tree");
+        assert_eq!(a.palette, Palette::Garland);
+        a.open_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(
+            label_position(&out, "Donate via PayPal").y
+                > label_position(&out, "Propose to collection").y
+        );
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]

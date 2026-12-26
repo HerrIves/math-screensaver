@@ -444,7 +444,7 @@ impl Renderer {
             .formats
             .iter()
             .copied()
-            .find(|f| f.is_srgb())
+            .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -453,13 +453,18 @@ impl Renderer {
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
+            view_formats: if format.is_srgb() {
+                vec![format.remove_srgb_suffix()]
+            } else {
+                vec![]
+            },
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
         let depth = depth_texture(&device, config.width, config.height);
-        let scene = SceneGpu::new(&device, format);
-        let ui = egui_wgpu::Renderer::new(&device, format, None, 1);
+        let display_format = format.remove_srgb_suffix();
+        let scene = SceneGpu::new(&device, display_format);
+        let ui = egui_wgpu::Renderer::new(&device, display_format, None, 1);
         Ok(Self {
             surface,
             device,
@@ -499,9 +504,10 @@ impl Renderer {
         self.pending_textures
             .append(std::mem::take(&mut output.textures_delta));
         output.textures_delta = std::mem::take(&mut self.pending_textures);
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.config.format.remove_srgb_suffix()),
+            ..Default::default()
+        });
         let dim = self.dimensions();
         encode_frame(
             &self.device,

@@ -96,7 +96,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         tangent=after.xy/max(0.15,after.z)-before.xy/max(0.15,before.z);
     }
     let normal=vec2<f32>(-tangent.y,tangent.x)/max(length(tangent),0.00001);
-    var width=17.0;
+    var width=12.0;
     if kind==1u{width=7.0;}
     if kind==2u{width=1.2;}
     width*=pow(clamp(freshness,0.0,1.0),1.5);
@@ -110,10 +110,10 @@ fn lights(q:f32)->vec3<f32>{
     let along=select(mod_positive(u,720.0),min(u,1440.0-u),p.focus.w>0.5)/12.0;
     let i=mod_positive(floor(along),60.0);
     let d=fract(along)-0.5;
-    let hue=fract(i*0.618+p.right.w/20.0);
+    let hue=fract(i*0.618+mod_positive(p.scene.x/36.0,20.0)/20.0);
     let k=vec3<f32>(hue*6.0)+vec3<f32>(0.0,4.0,2.0);
     let bulb=clamp(abs(k-floor(k/vec3<f32>(6.0))*vec3<f32>(6.0)-vec3<f32>(3.0))-vec3<f32>(1.0),vec3<f32>(0.0),vec3<f32>(1.0));
-    let light=0.6+0.4*sin(p.right.w*1.570796327+i*2.4);
+    let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
     return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
 }
 @fragment
@@ -128,7 +128,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let fade=pow(v.freshness,1.5);
     let near_light=clamp(0.65+0.26*v.depth,0.14,1.1);
     let value=fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0);
-    var strength=0.065*exp(-v.uv.x*v.uv.x*4.0);
+    var strength=0.035*exp(-v.uv.x*v.uv.x*4.0);
     if v.kind==1u{strength=0.25*exp(-v.uv.x*v.uv.x*4.0);}
     if v.kind==2u{strength=1.7*exp(-v.uv.x*v.uv.x*2.7);}
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
