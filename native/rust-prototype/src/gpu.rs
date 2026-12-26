@@ -798,12 +798,17 @@ impl SceneGpu {
             ));
         let span=viewport.w.min(viewport.h);
         let scale=[span/viewport.w*camera.zoom/3.65,span/viewport.h*camera.zoom/3.65];
-        self.ranges=self.cache.visible_ranges(grid,Frustum {
-            origin: if camera.follow==Follow::Chase {eye} else {target},
-            right,up:vertical,forward,scale,
-            margin:[1.+32./viewport.w,1.+32./viewport.h],
-            perspective: camera.follow==Follow::Chase,
-        });
+        if segments < 16_384 && camera.follow==Follow::Orbit && camera.zoom<1.5 {
+            self.ranges.clear();
+            self.ranges.push(0..segments+1);
+        } else {
+            self.ranges=self.cache.visible_ranges(grid,Frustum {
+                origin: if camera.follow==Follow::Chase {eye} else {target},
+                right,up:vertical,forward,scale,
+                margin:[1.+32./viewport.w,1.+32./viewport.h],
+                perspective: camera.follow==Follow::Chase,
+            });
+        }
         self.star=point_effect==PointEffect::Star;
         let sparks = self.comet.update(
             curve,

@@ -198,16 +198,18 @@ fn vs_core(@builtin(vertex_index) edge:u32,@builtin(instance_index) seg:u32)->Ve
     // Conservative homogeneous frustum rejection: maximum ribbon offset
     // is 12 screen pixels; keep 16 plus arithmetic safety margin. Both
     // endpoints must be outside the same plane, so crossing chords survive.
-    let ca=clip(va,vec2<f32>(0.0));
-    let cb=clip(vb,vec2<f32>(0.0));
-    let margin=vec2<f32>(1.0)+16.0*pixel();
-    if (ca.x>ca.w*margin.x && cb.x>cb.w*margin.x) ||
-       (ca.x< -ca.w*margin.x && cb.x< -cb.w*margin.x) ||
-       (ca.y>ca.w*margin.y && cb.y>cb.w*margin.y) ||
-       (ca.y< -ca.w*margin.y && cb.y< -cb.w*margin.y) {
-        out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
-        out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=kind;out.radius=0.0;out.camera_z=0.0;
-        return out;
+    if p.scene.w>=1.5 || p.camera.z>1.5 {
+        let ca=clip(va,vec2<f32>(0.0));
+        let cb=clip(vb,vec2<f32>(0.0));
+        let margin=vec2<f32>(1.0)+16.0*pixel();
+        if (ca.x>ca.w*margin.x && cb.x>cb.w*margin.x) ||
+           (ca.x< -ca.w*margin.x && cb.x< -cb.w*margin.x) ||
+           (ca.y>ca.w*margin.y && cb.y>cb.w*margin.y) ||
+           (ca.y< -ca.w*margin.y && cb.y< -cb.w*margin.y) {
+            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+            out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=kind;out.radius=0.0;out.camera_z=0.0;
+            return out;
+        }
     }
     let q=mix(q0,q1,endpoint);
     let point=mix(a,b,endpoint);
