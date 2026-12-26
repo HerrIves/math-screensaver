@@ -4,6 +4,7 @@ mod camera;
 mod curve;
 mod gpu;
 mod host;
+mod math_layout;
 mod storage;
 
 use app::App;
