@@ -52,10 +52,10 @@ pub struct Camera {
     pub zoom: f32,
     pub yaw: f32,
     pub pitch: f32,
-    pub phase: f32,
+    pub phase: f64,
     orbit_zoom: f32,
     phase_rate: f32,
-    chase: Option<(f32, Basis)>,
+    chase: Option<(f64, Basis)>,
 }
 pub const MAX_ZOOM: f32 = 8.;
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
@@ -139,14 +139,19 @@ impl Camera {
         self.chase = None;
     }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
-        let dt = dt.clamp(0., 0.1);
+        let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
+            0.035
+        } else {
+            0.1
+        };
+        let dt = dt.clamp(0., limit);
         // At high magnification use a slower screen-space follow speed;
         // approach it continuously rather than jumping at a mode change.
         let rate = 36. / self.zoom.max(1.).sqrt();
         let k = 1. - (-dt / 0.12).exp();
         let previous = self.phase_rate;
         self.phase_rate += (rate - self.phase_rate) * k;
-        self.phase += dt * (previous + self.phase_rate) * 0.5;
+        self.phase += f64::from(dt) * f64::from(previous + self.phase_rate) * 0.5;
         if self.view == View::Iso && self.follow == Follow::Orbit && can_orbit {
             self.yaw += dt * 0.12;
         }
@@ -157,7 +162,7 @@ impl Camera {
             self.chase.map(|(_, b)| b.forward).unwrap_or(Vec3::Z),
         );
         let mut b = if let Some((old_phase, prev)) = self.chase {
-            let delta = self.phase - old_phase;
+            let delta = (self.phase - old_phase) as f32;
             if delta > 0. {
                 let angle = prev.forward.dot(target).clamp(-1., 1.).acos();
                 let axis = unit(prev.forward.cross(target), prev.vertical);
@@ -244,6 +249,40 @@ mod tests {
                 }
                 previous = current;
                 last_delta = delta;
+            }
+        }
+    }
+    #[test]
+    fn tracking_phase_keeps_subframe_precision_after_long_uptime() {
+        let mut c = Camera::default();
+        c.phase = 10_000_000.;
+        c.set_follow(Follow::Center);
+        let mut p = c.phase;
+        for _ in 0..120 {
+            c.advance(1. / 60., true);
+            assert!(c.phase - p > 0.2 && c.phase - p < 0.22);
+            p = c.phase;
+        }
+    }
+    #[test]
+    fn chase_head_has_constant_camera_coordinates_through_seams_and_stalls() {
+        for formula in builtin_formulas().unwrap() {
+            let curve = compile(&formula).unwrap();
+            let mut c = Camera::default();
+            c.set_follow(Follow::Chase);
+            for start in [719., 1439., 10_000_000.] {
+                c.phase = start;
+                c.curve_changed();
+                for i in 0..180 {
+                    let before = c.phase;
+                    c.advance(if i == 80 { 0.25 } else { 1. / 60. }, true);
+                    assert!(c.phase - before < 0.75);
+                    let b = c.basis(&curve);
+                    let v = curve.track(c.phase) - b.eye;
+                    assert!(v.dot(b.right).abs() < 2e-5);
+                    assert!((v.dot(b.vertical) + 0.32).abs() < 2e-5);
+                    assert!((v.dot(b.forward) - 1.3).abs() < 2e-5);
+                }
             }
         }
     }

@@ -169,7 +169,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.focus = options.focus;
     if let Some(path) = &options.capture {
         if let Some(phase) = options.capture_phase {
-            app.camera.phase = phase;
+            app.camera.phase = f64::from(phase);
         }
         if options.garland {
             app.palette = gpu::Palette::Garland;

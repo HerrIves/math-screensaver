@@ -5,43 +5,35 @@ struct Params {
     tint: vec4<f32>,        // RGB, garland flag
     right: vec4<f32>,       // chase right, elapsed seconds
     vertical: vec4<f32>,
-    forward: vec4<f32>,
+    forward: vec4<f32>, // xyz chase forward, w phase remainder in grid cell
     eye: vec4<f32>, // xyz chase eye, w segment count
-    head: vec4<f32>, // CPU path center, w dense arc sample count
+    head: vec4<f32>, // CPU path center, w offset into cached world samples
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
 const HISTORY:f32=10080.0;
 
 fn mod_positive(x:f32,y:f32)->f32{return x-floor(x/y)*y;}
-fn ease(x:f32)->f32{return x*x*(2.0-x/8.0)/8.0;}
-fn arc_at(j:i32)->vec3<f32>{
-    let n=i32(p.head.w);
-    var k=clamp(j,0,n);
-    if p.focus.w<0.5{k=((j%n)+n)%n;}
-    return curve[u32(k)].xyz;
+const NEAR:f32=0.15;
+const CLEAR_NEAR:f32=0.20;
+const FADE_NEAR:f32=0.85;
+fn step_size()->f32{return HISTORY/p.eye.w;}
+fn anchor_phase()->f32{return p.scene.x-p.forward.w;}
+fn sample_at(index:i32)->vec3<f32>{
+    return curve[u32(i32(p.head.w)+index)].xyz;
 }
-fn base_point(q:f32)->vec3<f32>{
-    let u=mod_positive(q,1440.0);
-    var m=mod_positive(u,720.0);
-    if p.focus.w>0.5 {
-        m=min(u,1440.0-u);
-        if m<8.0{m=ease(m);}else if m>712.0{m=720.0-ease(720.0-m);}
-    }
-    let sample=m*p.head.w/720.0;
-    let i=min(i32(p.head.w)-1,i32(floor(sample)));
-    let t=sample-f32(i);
-    let a=arc_at(i-1);let b=arc_at(i);let c=arc_at(i+1);let d=arc_at(i+2);
-    let v=(c-a)*0.5;let w=(d-b)*0.5;
-    return b+t*(v+t*(3.0*(c-b)-2.0*v-w+t*(2.0*(b-c)+v+w)));
-}
+// Continuous interpolation of the same stable cached grid for moving endpoint
+// and projected tangent; phase stays in a small repeat domain.
 fn track(q:f32)->vec3<f32>{
-    let t=q*3.14159265359/360.0;
-    let a=t*1.41421356237/5.0;
-    let b=t*1.73205080757/7.0;
-    let r=1.0+0.065*cos(a);
-    let v=base_point(q);
-    return vec3<f32>(r*v.x+0.105*sin(b),r*v.y+0.105*cos(b),v.z+0.21*sin(a));
+    let step=step_size();
+    let last=i32(p.eye.w);
+    let anchor=anchor_phase();
+    if q>=anchor && q<=p.scene.x {
+        return mix(sample_at(last),p.head.xyz,clamp((q-anchor)/max(p.forward.w,0.000001),0.0,1.0));
+    }
+    let sample=clamp((q-anchor)/step+p.eye.w,-1.0,p.eye.w+1.0);
+    let i=i32(floor(sample));
+    return mix(sample_at(i),sample_at(i+1),sample-f32(i));
 }
 fn direction(v:vec3<f32>)->vec3<f32>{
     if p.camera.z>1.5 {
@@ -68,7 +60,7 @@ fn scale()->vec2<f32>{
 fn pixel()->vec2<f32>{return vec2<f32>(2.0/p.scene.y,2.0/p.scene.z);}
 fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
     if p.camera.z>1.5{
-        return vec4<f32>(v.xy*scale()+offset*v.z,v.z-0.15,v.z);
+        return vec4<f32>(v.xy*scale()+offset*v.z,v.z-NEAR,v.z);
     }
     return vec4<f32>(v.xy*scale()+offset,clamp(0.5-v.z*0.06,0.001,0.999),1.0);
 }
@@ -80,11 +72,12 @@ struct VertexOut {
     @location(3) spot:f32,
     @location(4) @interpolate(flat) kind:u32,
     @location(5) radius:f32,
+    @location(6) camera_z:f32,
 }
 @vertex
 fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     let segments=u32(p.eye.w);
-    let mesh=segments*6u;
+    let mesh=(segments+1u)*6u;
     let edge=i%6u;
     let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
     let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
@@ -93,20 +86,60 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
         let head=camera(p.head.xyz);
         out.pos=clip(head,uv*19.0*pixel());
-        out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;out.radius=0.0;
+        out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
         return out;
     }
     let kind=i/mesh;
     let seg=(i%mesh)/6u;
-    let freshness=(f32(seg)+endpoint)/f32(segments);
-    let q=p.scene.x-HISTORY*(1.0-freshness);
-    let point=select(track(q),p.head.xyz,freshness>=1.0);
-    let v=camera(point);
-    let before=camera(track(q-0.125));
-    let after=camera(track(q+0.125));
+    let step=step_size();
+    let anchor=anchor_phase();
+    var q0=anchor-HISTORY+f32(seg)*step;
+    var q1=q0+step;
+    var a=sample_at(i32(seg));
+    var b=sample_at(i32(seg)+1);
+    // Exact tail and head cut only the first/last segment; all other
+    // positions remain identical from frame to frame.
+    if seg==0u {
+        a=mix(a,b,clamp(p.forward.w/step,0.0,1.0));
+        q0=p.scene.x-HISTORY;
+    }
+    if seg==segments {
+        q0=anchor;q1=p.scene.x;b=p.head.xyz;
+    }
+    var va=camera(a);var vb=camera(b);
+    var clipped=false;
+    if p.camera.z>1.5 {
+        // Clip the world-space line before any division or ribbon expansion.
+        // A behind-eye point must not generate a huge projected tangent.
+        if va.z<=CLEAR_NEAR && vb.z<=CLEAR_NEAR {
+            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+            out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=kind;out.radius=0.0;out.camera_z=0.0;
+            return out;
+        }
+        if va.z<CLEAR_NEAR {
+            let t=clamp((CLEAR_NEAR-va.z)/(vb.z-va.z),0.0,1.0);
+            a=mix(a,b,t);va=mix(va,vb,t);q0=mix(q0,q1,t);clipped=true;
+        }
+        if vb.z<CLEAR_NEAR {
+            let t=clamp((CLEAR_NEAR-va.z)/(vb.z-va.z),0.0,1.0);
+            b=mix(a,b,t);vb=mix(va,vb,t);q1=mix(q0,q1,t);clipped=true;
+        }
+    }
+    let q=mix(q0,q1,endpoint);
+    let point=mix(a,b,endpoint);
+    let v=mix(va,vb,endpoint);
+    let freshness=clamp(1.0-(p.scene.x-q)/HISTORY,0.0,1.0);
+    let before=camera(track(q-step*0.5));
+    let after=camera(track(q+step*0.5));
     var tangent=(after-before).xy;
     if p.camera.z>1.5 {
-        tangent=after.xy/max(0.15,after.z)-before.xy/max(0.15,before.z);
+        // Use the shared smooth tangent only while both neighbors are safely
+        // in front of camera; otherwise use this clipped visible segment.
+        if !clipped && before.z>=CLEAR_NEAR && after.z>=CLEAR_NEAR {
+            tangent=after.xy/after.z-before.xy/before.z;
+        }else{
+            tangent=vb.xy/vb.z-va.xy/va.z;
+        }
     }
     let normal=vec2<f32>(-tangent.y,tangent.x)/max(length(tangent),0.00001);
     var width=12.0;
@@ -119,7 +152,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     if kind==2u{width+=0.7;}
     out.pos=clip(v,normal*side*width*pixel());
     out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
-    out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;
+    out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
     return out;
 }
 fn lights(q:f32)->vec3<f32>{
@@ -144,7 +177,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if age<0.0||age>=1.0{discard;}
     let fade=pow(v.freshness,1.5);
     let near_light=clamp(0.65+0.26*v.depth,0.14,1.1);
-    let value=fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0);
+    // Hide the cut behind a continuous attenuation band, not by deleting
+    // an entire strand. The head at z=1.3 stays fully visible.
+    let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
+    if near_visibility<0.002{discard;}
+    let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0))*near_visibility;
     var strength=0.035*exp(-v.uv.x*v.uv.x*4.0);
     if v.kind==1u{strength=0.25*exp(-v.uv.x*v.uv.x*4.0);}
     if v.kind==2u{

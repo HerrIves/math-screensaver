@@ -1,12 +1,58 @@
 use crate::{
     camera::{Camera, Follow},
-    curve::{Curve, ARC_STEPS},
+    curve::Curve,
 };
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
 const BASE_SEGMENTS: u32 = 4096;
+const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 8;
+const CACHE_EXTRA: u32 = 1024;
+const HISTORY: f64 = 10080.;
+const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
+
+fn phase_grid(phase: f64, segments: u32) -> (i64, f64) {
+    let step = HISTORY / f64::from(segments);
+    ((phase / step).floor() as i64, step)
+}
+#[derive(Default)]
+struct PathCache {
+    start: i64,
+    segments: u32,
+    revision: Option<u64>,
+}
+impl PathCache {
+    fn offset(&self, grid: i64, segments: u32, revision: u64) -> Option<u32> {
+        if self.segments != segments || self.revision != Some(revision) {
+            return None;
+        }
+        let offset = grid - i64::from(segments) - self.start;
+        if offset < 1 || offset > i64::from(CACHE_EXTRA + 1) {
+            None
+        } else {
+            Some(offset as u32)
+        }
+    }
+    fn rebuild(
+        &mut self,
+        curve: &Curve,
+        grid: i64,
+        segments: u32,
+        revision: u64,
+        step: f64,
+    ) -> Vec<[f32; 4]> {
+        self.start = grid - i64::from(segments) - 1;
+        self.segments = segments;
+        self.revision = Some(revision);
+        (0..segments + CACHE_EXTRA + 4)
+            .map(|i| {
+                let p = curve.track((self.start + i64::from(i)) as f64 * step);
+                [p.x, p.y, p.z, 0.]
+            })
+            .collect()
+    }
+}
 fn segments_for_zoom(zoom: f32) -> u32 {
     // At 8x, the previous 2.46 phase-unit chord is visibly angular.
     // Leave the normal-view vertex budget unchanged.
@@ -120,7 +166,7 @@ pub struct SceneGpu {
     uniforms: wgpu::Buffer,
     curve: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    revision: u64,
+    cache: PathCache,
     mesh: u32,
 }
 impl SceneGpu {
@@ -141,8 +187,8 @@ impl SceneGpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let curve = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Arc length samples"),
-            size: ((ARC_STEPS + 1) * 16) as u64,
+            label: Some("Phase-anchored cached world samples"),
+            size: u64::from(CACHE_POINTS) * 16,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -258,8 +304,8 @@ impl SceneGpu {
             uniforms: uniform,
             curve,
             bind,
-            revision: u64::MAX,
-            mesh: BASE_SEGMENTS * 6,
+            cache: PathCache::default(),
+            mesh: (BASE_SEGMENTS + 1) * 6,
         }
     }
     pub fn prepare(
@@ -272,13 +318,21 @@ impl SceneGpu {
         viewport: Viewport,
         elapsed: f32,
     ) {
-        if revision != self.revision {
-            queue.write_buffer(&self.curve, 0, bytemuck::cast_slice(&curve.gpu_points()));
-            self.revision = revision;
-        }
         let head = curve.track(camera.phase);
         let segments = segments_for_zoom(camera.zoom);
-        self.mesh = segments * 6;
+        let (grid, step) = phase_grid(camera.phase, segments);
+        let offset = self
+            .cache
+            .offset(grid, segments, revision)
+            .unwrap_or_else(|| {
+                let points = self.cache.rebuild(curve, grid, segments, revision, step);
+                queue.write_buffer(&self.curve, 0, bytemuck::cast_slice(&points));
+                1
+            });
+        // Extra segment joins the last anchored grid sample to the precise head.
+        self.mesh = (segments + 1) * 6;
+        let local_phase = camera.phase.rem_euclid(1440.) as f32;
+        let fraction = (camera.phase - grid as f64 * step) as f32;
         let target = if camera.follow == Follow::Center {
             head
         } else {
@@ -298,7 +352,7 @@ impl SceneGpu {
                 glam::Vec3::ZERO,
             ));
         let v = Params {
-            scene: [camera.phase, viewport.w, viewport.h, camera.zoom],
+            scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
                 camera.yaw,
                 camera.pitch,
@@ -314,9 +368,9 @@ impl SceneGpu {
             tint: palette.rgb(),
             right: [right.x, right.y, right.z, elapsed],
             vertical: [vertical.x, vertical.y, vertical.z, 0.],
-            forward: [forward.x, forward.y, forward.z, 0.],
+            forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
-            head: [head.x, head.y, head.z, ARC_STEPS as f32],
+            head: [head.x, head.y, head.z, offset as f32],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -554,6 +608,23 @@ mod tests {
         assert_eq!(segments_for_zoom(2.), 8192);
         assert_eq!(segments_for_zoom(4.), 16384);
         assert_eq!(segments_for_zoom(8.), 32768);
+    }
+    #[test]
+    fn anchored_cache_reuses_world_points_without_per_frame_resampling() {
+        use super::{phase_grid, PathCache};
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let n = 32768;
+        let (g, step) = phase_grid(165., n);
+        let mut cache = PathCache::default();
+        let points = cache.rebuild(&curve, g, n, 42, step);
+        assert_eq!(cache.offset(g, n, 42), Some(1));
+        assert_eq!(cache.offset(g + 1, n, 42), Some(2));
+        let p = curve.track(g as f64 * step);
+        assert_eq!(points[1 + n as usize], [p.x, p.y, p.z, 0.]);
+        assert_eq!(cache.offset(g + 1024, n, 42), Some(1025));
+        assert_eq!(cache.offset(g + 1025, n, 42), None);
+        assert_eq!(cache.offset(g, n, 43), None);
+        assert_eq!(cache.offset(g, n / 2, 42), None);
     }
     #[test]
     fn shader_is_valid_wgsl() {

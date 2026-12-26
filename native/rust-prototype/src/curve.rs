@@ -24,9 +24,6 @@ pub struct Curve {
     pub open: bool,
 }
 impl Curve {
-    pub fn gpu_points(&self) -> Vec<[f32; 4]> {
-        self.arc.iter().map(|p| [p.x, p.y, p.z, 0.]).collect()
-    }
     pub fn base_point(&self, phase: f32) -> Vec3 {
         let u = phase.rem_euclid(1440.);
         let mut m = if self.open {
@@ -62,16 +59,19 @@ impl Curve {
         let w = (d - b) * 0.5;
         b + t * (v + t * (3. * (c - b) - 2. * v - w + t * (2. * (b - c) + v + w)))
     }
-    pub fn track(&self, q: f32) -> Vec3 {
-        let t = q * std::f32::consts::PI / 360.;
-        let a = t * 2_f32.sqrt() / 5.;
-        let b = t * 3_f32.sqrt() / 7.;
-        let r = 1. + 0.065 * a.cos();
-        let p = self.base_point(q);
+    pub fn track(&self, phase: impl Into<f64>) -> Vec3 {
+        let q = phase.into();
+        let t = q * std::f64::consts::PI / 360.;
+        let a = t * 2_f64.sqrt() / 5.;
+        let b = t * 3_f64.sqrt() / 7.;
+        let r = (1. + 0.065 * a.cos()) as f32;
+        // Reduce the repeating phase in f64 before converting lookup
+        // coordinates; do not quantize animation after hours of uptime.
+        let p = self.base_point(q.rem_euclid(1440.) as f32);
         Vec3::new(
-            r * p.x + 0.105 * b.sin(),
-            r * p.y + 0.105 * b.cos(),
-            p.z + 0.21 * a.sin(),
+            r * p.x + (0.105 * b.sin()) as f32,
+            r * p.y + (0.105 * b.cos()) as f32,
+            p.z + (0.21 * a.sin()) as f32,
         )
     }
 }
