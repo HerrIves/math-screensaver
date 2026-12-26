@@ -701,6 +701,9 @@ impl App {
         if self.editor {
             self.collection_ui(ctx, screen, bottom.collection_bottom);
         } else {
+            // Formula and menu icons share the curve color; Garland uses the same
+            // representative green as the projections.
+            let overlay = self.palette.color();
             if !self.settings {
                 egui::Area::new(egui::Id::new("formula"))
                     .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
@@ -711,7 +714,7 @@ impl App {
                             ui,
                             &self.current_formula,
                             max,
-                            TEXT.gamma_multiply(0.82),
+                            overlay,
                         )
                         .clicked()
                         {
@@ -733,7 +736,7 @@ impl App {
                         if response.hovered() || response.has_focus() {
                             TEXT
                         } else {
-                            Color32::from_rgb(170, 154, 127)
+                            overlay
                         },
                     );
                     paint.rect_stroke(
@@ -765,12 +768,10 @@ impl App {
                     let c = r.center();
                     let stroke = Stroke::new(
                         1.3_f32,
-                        if self.settings {
-                            ACCENT
-                        } else if response.hovered() || response.has_focus() {
+                        if self.settings || response.hovered() || response.has_focus() {
                             TEXT
                         } else {
-                            Color32::from_rgb(170, 154, 127)
+                            overlay
                         },
                     );
                     let paint = ui.painter();
@@ -2114,6 +2115,50 @@ mod tests {
             PointEffect::Star
         );
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn formula_and_menu_icons_follow_the_curve_color() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        for palette in Palette::ALL {
+            a.palette = palette;
+            let out = settle(&mut a, &ctx, &mut t);
+            let color = palette.color();
+            let (mut texts, mut icons) = (0, 0);
+            for s in &out.shapes {
+                let r = s.shape.visual_bounding_rect();
+                if !r.is_positive() || r.right() > 330. || r.top() > 300. {
+                    continue;
+                }
+                match &s.shape {
+                    egui::Shape::Text(text) => {
+                        texts += 1;
+                        let own = text.galley.job.sections.iter().map(|s| s.format.color);
+                        for c in own {
+                            let c = text.override_text_color.unwrap_or(c);
+                            let c = if c == Color32::PLACEHOLDER {
+                                text.fallback_color
+                            } else {
+                                c
+                            };
+                            assert_eq!(c, color, "{palette:?}: {}", text.galley.text());
+                        }
+                    }
+                    egui::Shape::Circle(c) => {
+                        icons += 1;
+                        assert_eq!(c.stroke.color, color, "{palette:?}: gear");
+                    }
+                    egui::Shape::Rect(b) if b.stroke.width > 0. => {
+                        icons += 1;
+                        assert_eq!(b.stroke.color, color, "{palette:?}: collection");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(texts > 3 && icons == 4, "{texts} texts, {icons} icon parts");
+        }
     }
     #[test]
     fn settings_opens_below_its_button_and_keeps_diagnostics_under_advanced() {
