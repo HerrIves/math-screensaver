@@ -58,8 +58,21 @@ with sync_playwright() as pw:
  # Also allow older #saver links: a hash must not restrict specified functionality.
  for suffix in ['', '#saver']:
   start(suffix)
-  page.click('article')
+  page.focus('#collection-toggle')
+  page.keyboard.press('Enter')
+  assert page.get_attribute('#collection-toggle','aria-expanded')=='true'
   assert not page.evaluate('panel.hidden'),'collection must open from fullscreen scene'
+  assert page.is_visible('#donate')
+  if not page.evaluate('donationUrl'):
+   assert page.is_disabled('#donate')
+  else:
+   page.evaluate("window.open=(...args)=>{window.donationPopup=args}")
+   page.click('#donate')
+   assert page.evaluate('donationPopup[0]===donationUrl && donationPopup[1]==="_blank"')
+   page.evaluate("window.chrome=window.chrome||{};window.chrome.webview={postMessage:message=>{window.donationMessage=message}}")
+   page.click('#donate')
+   assert page.evaluate('donationMessage.action==="donate" && donationMessage.url===donationUrl')
+   page.evaluate("delete window.chrome.webview")
   page.fill('#search','wave')
   page.click('#cards button')
   page.fill('[name=name]','Fullscreen curve '+suffix)
@@ -74,6 +87,10 @@ with sync_playwright() as pw:
   assert json.loads(Path(download.path()).read_text(encoding='utf8'))['x']=='sin(3*t)'
   page.click('#close')
   assert page.evaluate('panel.hidden')
+  assert page.locator('#collection-toggle').evaluate('e=>e===document.activeElement')
+  page.click('article')
+  assert not page.evaluate('panel.hidden')
+  page.click('#close')
   page.keyboard.press('f')
   assert page.get_attribute('#follow','aria-pressed')=='true'
   page.keyboard.press('Escape')
