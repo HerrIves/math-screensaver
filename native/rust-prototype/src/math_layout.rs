@@ -352,6 +352,39 @@ pub(crate) fn formula_widget(
 mod tests {
     use super::*;
     #[test]
+    fn equation_columns_and_continuations_are_aligned() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let l = Layout { painter: ui.painter(), color: Color32::WHITE };
+                let size=13.;
+                let label_width=["x(t)","y(t)","z(t)"].iter().map(|n|l.text(*n,size).width).fold(0.,f32::max);
+                let a=l.coordinate("x(t)","sin(t)+cos(t)+sin(t)+cos(t)",size,110.,label_width);
+                let b=l.coordinate("y(t)","t",size,110.,label_width);
+                let position=|row:&MathBox,label:&str| row.marks.iter().find_map(|m| match m {
+                    Mark::Glyph(p,g) if g.job.text==label=>Some(*p), _=>None,
+                }).unwrap();
+                let eq_a=position(&a,"=");
+                let eq_b=position(&b,"=");
+                assert!((eq_a.x-eq_b.x).abs()<0.01);
+                let rhs_x=eq_a.x+l.text("=",size).width+size*0.38;
+                let pluses:Vec<_>=a.marks.iter().filter_map(|m|match m{
+                    Mark::Glyph(p,g) if g.job.text=="+" =>Some(*p),_=>None,
+                }).collect();
+                assert!(!pluses.is_empty());
+                assert!(pluses.iter().any(|p|(p.x-rhs_x).abs()<0.01 && p.y>eq_a.y));
+                assert!(pluses.iter().all(|p|p.x>=rhs_x-0.01));
+                assert!(a.below>b.below);
+                let tree=crate::curve::builtin_formulas().unwrap().into_iter()
+                    .find(|f|f.name=="Christmas tree").unwrap();
+                let (groups,gap,dim)=fit(&l,&tree,size,Vec2::new(248.,194.));
+                assert_eq!(groups.len(),4); // x, y, z, and domain, never crowded into a shared line
+                assert!(gap>=4. && dim.x<=248.1 && dim.y<=194.1);
+                assert!(groups.iter().all(|group|group.width.is_finite()&&group.height()>0.));
+            });
+        });
+    }
+    #[test]
     fn actual_math_box_contains_fraction_line_and_pi_and_fits_builtins() {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
