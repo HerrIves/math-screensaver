@@ -285,9 +285,10 @@ impl App {
         if self.persistence_ok {
             let data = self.data();
             if let Some(pending) = &mut self.pending_profile {
-                if pending.curves != data.curves {
-                    // A previously failed editor save may contain a new formula;
-                    // retain it while the user changes appearance settings.
+                let pending_formula = pending.curves != data.curves;
+                if pending_formula || self.retry_new_file {
+                    // Retain a failed editor save and the explicitly chosen
+                    // new-file recovery mode while other settings change.
                     pending.palette = data.palette.clone();
                     pending.point_effect = data.point_effect.clone();
                     pending.speed = data.speed;
@@ -295,7 +296,7 @@ impl App {
                     if label == "choice" {
                         pending.selected = data.selected.clone();
                     }
-                    if !self.can_save_new {
+                    if !self.can_save_new && !self.retry_new_file {
                         // Not a blocked file (for example, the collection is full):
                         // still remember the settings, without the waiting formula.
                         if let Err(e) = self.store.save(&data) {
@@ -303,7 +304,12 @@ impl App {
                             self.save_error = e.to_string();
                         }
                     }
-                    self.message = "Your formula is not saved yet.".into();
+                    self.message = if pending_formula {
+                        "Your formula is not saved yet."
+                    } else {
+                        "Your settings are not saved yet."
+                    }
+                    .into();
                     return;
                 }
             }
@@ -346,6 +352,7 @@ impl App {
         let Some(data) = self.pending_profile.clone() else {
             return;
         };
+        self.retry_new_file = new_file;
         // Build/validate the candidate before writing, without discarding the
         // live collection or the protected original if any later step fails.
         let local = match data
@@ -2196,6 +2203,57 @@ mod tests {
         assert_eq!(local_names(&reopened), ["My curve"]);
         assert_eq!(reopened.palette, Palette::Blue);
         assert_eq!(reopened.point_effect, PointEffect::Star);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn settings_change_after_failed_new_file_keeps_original_and_retry_target() {
+        let path = blocked_test_path("retry-new-file-change");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        a.point_effect = PointEffect::Star;
+        a.pending_profile = Some(a.data());
+        a.can_save_new = true;
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        block(&path);
+        a.retry_save(true);
+        unblock(&path);
+        assert!(a.retry_failed && a.retry_new_file);
+        // Access is back but changing a setting is not permission to replace
+        // the protected original after the explicit new-file recovery choice.
+        a.choose_palette(Palette::Blue);
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        assert!(a.retry_failed && a.retry_new_file);
+        assert_eq!(
+            a.pending_profile.as_ref().unwrap().palette.as_deref(),
+            Some("Blue")
+        );
+        a.retry_save(a.retry_new_file);
+        assert!(a.save_error.is_empty());
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.palette, Palette::Blue);
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn validation_failure_remembers_explicit_new_file_retry_target() {
+        let path = blocked_test_path("retry-new-file-validation");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        let mut data = a.data();
+        let mut invalid = a.draft.clone();
+        invalid.name.clear();
+        data.curves.push(invalid);
+        a.pending_profile = Some(data);
+        a.can_save_new = true;
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.retry_save(true);
+        assert!(a.retry_failed && a.retry_new_file);
+        assert!(a.message.contains("nothing was written"));
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        assert!(a.pending_profile.is_some());
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
