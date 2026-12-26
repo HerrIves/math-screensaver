@@ -11,6 +11,8 @@ Esc останавливает макет и оставляет кнопку п�
 ## Коллекция
 [Общие формулы](collections/) хранятся в этом же репозитории. Для вклада добавьте один JSON по образцу и предложите изменение через pull request.
 
+В палитре (цветной кружок слева внизу) последний пункт — «гирлянда»: зелёная линия с огоньками, которые плавно меняют цвет. Работает с любой формулой в основном виде (WebGL и Canvas), лучше всего с Christmas tree. В миниатюрах остаётся зелёная линия. Выбранный цвет запоминается.
+
 ## WebGL preview
 Open preview.html offline. Click the formula for the collection. Run python build.py after editing scene.html, curves.js, editor.js, engine.js or collections. See [measurements](TESTS.md).
 

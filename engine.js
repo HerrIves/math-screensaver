@@ -24,7 +24,7 @@ function makeEngine(canvas){
  uniform vec2 angle,scale,pixel;
  uniform float time,span;
  uniform int mode,pass;
- out float side,age,depth;
+ out float side,age,depth,spot;
  vec3 camera(vec3 p){
   if(chase)return vec3(dot(p,chaseRight),dot(p,chaseUp),dot(p,chaseForward));
   if(mode==0)p=vec3(p.x,-p.y,-p.z);
@@ -37,6 +37,7 @@ function makeEngine(canvas){
  }
  void main(){
   age=(time-stamp)/span;
+  spot=stamp;
   vec3 p=camera((pass==2?head:location3)-(chase?chaseEye:target));
   vec2 d=camera(tangent).xy;
   vec2 n=vec2(-d.y,d.x)/max(.000001,length(d));
@@ -51,10 +52,23 @@ function makeEngine(canvas){
  shader(g.FRAGMENT_SHADER,`#version 300 es
  precision highp float;
  precision highp int;
- uniform int pass;
+ uniform int pass,garland;
+ uniform bool open;
+ uniform float base,clock;
  uniform vec3 tint;
- in float side,age,depth;
+ in float side,age,depth,spot;
  out vec4 result;
+ // Green wire with a bulb every 12 samples. Bulbs keep their place on the curve
+ // while their hue drifts (20 s) and their light breathes (4 s).
+ vec3 lights(){
+  float u=mod(spot+base,1440.);
+  float s=(open?min(u,1440.-u):mod(u,720.))/12.;
+  float i=mod(floor(s),60.),d=fract(s)-.5;
+  float hue=fract(i*.618+clock/20.);
+  vec3 bulb=clamp(abs(mod(hue*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.);
+  float light=.6+.4*sin(clock*1.5707963+i*2.4);
+  return mix(vec3(.03,.42,.12),bulb*light*2.4,exp(-d*d*26.));
+ }
  void main(){
   if(pass==2){
    float d=length(gl_PointCoord-.5)*2.;
@@ -67,12 +81,12 @@ function makeEngine(canvas){
   float nearLight=clamp(.65+.26*depth,.14,1.1);
   float v=fade*nearLight*(1.15+.28*cos(age*264.))+.55*exp(-age*420.);
   float strength=pass==0?1.7*exp(-side*side*2.7):(pass==1?.25:.065)*exp(-side*side*4.);
-  result=vec4(tint*strength*v,1.);
+  result=vec4((garland==1?lights():tint)*strength*v,1.);
  }`)
  g.linkProgram(program)
  if(!g.getProgramParameter(program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(program))
  g.useProgram(program)
- const u=Object.fromEntries(['target','head','chaseRight','chaseUp','chaseForward','chaseEye','chase','angle','scale','pixel','time','span','mode','pass','tint'].map(k=>[k,g.getUniformLocation(program,k)]))
+ const u=Object.fromEntries(['target','head','chaseRight','chaseUp','chaseForward','chaseEye','chase','angle','scale','pixel','time','span','mode','pass','tint','garland','open','base','clock'].map(k=>[k,g.getUniformLocation(program,k)]))
  const buffer=g.createBuffer(),extra=360,data=new Float32Array(((historySize+extra)/stride+1)*14)
  g.bindBuffer(g.ARRAY_BUFFER,buffer)
  g.bufferData(g.ARRAY_BUFFER,data.byteLength,g.DYNAMIC_DRAW)
@@ -107,7 +121,9 @@ function makeEngine(canvas){
   g.uniform2f(u.pixel,2*ratio/w,2*ratio/h)
   g.uniform1f(u.time,t);g.uniform1f(u.span,historySize)
   g.uniform1i(u.mode,names.indexOf(active)+1)
-  g.uniform3fv(u.tint,color.length===7?color.slice(1).match(/../g).map(s=>parseInt(s,16)/255):[1,.7,.2])
+  g.uniform3fv(u.tint,ink().slice(1).match(/../g).map(s=>parseInt(s,16)/255))
+  g.uniform1i(u.garland,color==='garland'?1:0);g.uniform1i(u.open,pathOpen?1:0)
+  g.uniform1f(u.base,((origin%1440)+1440)%1440);g.uniform1f(u.clock,phase/36%20)
   g.enable(g.DEPTH_TEST);g.depthFunc(g.LEQUAL);g.disable(g.BLEND)
   const start=Math.floor(t/stride)*2,count=(historySize/stride+2)*2
   g.uniform1i(u.pass,0);g.drawArrays(g.TRIANGLE_STRIP,start,count)

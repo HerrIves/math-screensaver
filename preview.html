@@ -25,7 +25,13 @@ body.figure-only main{inset:0!important}
 <main aria-keyshortcuts="F"><canvas></canvas></main><aside></aside><button id="follow" title="Track point (G)" aria-label="Track point (G)" aria-keyshortcuts="G" aria-pressed="false">◎</button><footer></footer>
 <script>
 const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
-let active=iso,color='#ffb535'
+const palette=['#ffb535','#42e4da','#8acaff','#be84ff','#ff779d','garland']
+let active=iso,color=palette[0]
+// Remember the chosen color; use it at start only while it is still in the palette.
+try{const v=localStorage.getItem('color');if(palette.includes(v))color=v}catch{}
+// Both main renderers animate the garland; flat projections use its green wire.
+const ink=()=>color==='garland'?'#3fd07a':color
+const swatch=v=>v==='garland'?'conic-gradient(#ff4b4b,#ffd23f,#3fd07a,#4aa8ff,#d46bff,#ff4b4b)':v
 function expression(s,variable=true){
  if(typeof s!=='string'||s.length>120)throw Error('Use up to 120 characters.')
  const tokens=s.toLowerCase().replaceAll('π','pi').replaceAll('−','-').match(/\d+(?:\.\d+)?|[a-z]+|[^\s]/g)||[]
@@ -73,7 +79,7 @@ function compile(d){
 }
 if(typeof module!=='undefined')module.exports=compile
 
-const library=[{"name": "Trefoil", "x": "sin(t)+2*sin(2*t)", "y": "cos(t)-2*cos(2*t)", "z": "-sin(3*t)", "from": "0", "to": "2*pi"}, {"name": "Lissajous", "x": "sin(2*t)", "y": "sin(3*t)", "z": "cos(5*t)", "from": "0", "to": "2*pi"}, {"name": "Orbit", "x": "(2+cos(7*t))*cos(t)", "y": "(2+cos(7*t))*sin(t)", "z": "sin(7*t)", "from": "0", "to": "2*pi"}, {"name": "Rose", "x": "cos(5*t)*cos(t)", "y": "cos(5*t)*sin(t)", "z": "sin(3*t)/3", "from": "0", "to": "2*pi"}, {"name": "Star knot", "x": "sin(2*t)+2*sin(3*t)", "y": "cos(2*t)-2*cos(3*t)", "z": "sin(5*t)", "from": "0", "to": "2*pi"}, {"name": "Wave", "x": "cos(t)", "y": "sin(t)", "z": "sin(6*t)", "from": "0", "to": "2*pi"}]
+const library=[{"name": "Trefoil", "x": "sin(t)+2*sin(2*t)", "y": "cos(t)-2*cos(2*t)", "z": "-sin(3*t)", "from": "0", "to": "2*pi"}, {"name": "Christmas tree", "x": "(abs(t)+0.35*t*sin(6*t)/(1.3+cos(6*t)))*sin(12*t)+0.16*(3*sin(24*t)-2*sin(36*t))/(1+(3.6*t)^20)", "y": "2*abs(t)-0.16*(5+3*cos(24*t)+2*cos(36*t))/(1+(3.6*t)^20)", "z": "(abs(t)+0.35*t*sin(6*t)/(1.3+cos(6*t)))*cos(12*t)", "from": "-2.9", "to": "2.9"}, {"name": "Lissajous", "x": "sin(2*t)", "y": "sin(3*t)", "z": "cos(5*t)", "from": "0", "to": "2*pi"}, {"name": "Orbit", "x": "(2+cos(7*t))*cos(t)", "y": "(2+cos(7*t))*sin(t)", "z": "sin(7*t)", "from": "0", "to": "2*pi"}, {"name": "Rose", "x": "cos(5*t)*cos(t)", "y": "cos(5*t)*sin(t)", "z": "sin(3*t)/3", "from": "0", "to": "2*pi"}, {"name": "Star knot", "x": "sin(2*t)+2*sin(3*t)", "y": "cos(2*t)-2*cos(3*t)", "z": "sin(5*t)", "from": "0", "to": "2*pi"}, {"name": "Wave", "x": "cos(t)", "y": "sin(t)", "z": "sin(6*t)", "from": "0", "to": "2*pi"}]
 const donationUrl="https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94"
 let points=compile(library[0])
 let zoom=1,yaw=0,pitch=0,drag=null,follow=0,phase=165,orbitZoom=1,chaseState=null
@@ -259,7 +265,7 @@ function makeEngine(canvas){
  uniform vec2 angle,scale,pixel;
  uniform float time,span;
  uniform int mode,pass;
- out float side,age,depth;
+ out float side,age,depth,spot;
  vec3 camera(vec3 p){
   if(chase)return vec3(dot(p,chaseRight),dot(p,chaseUp),dot(p,chaseForward));
   if(mode==0)p=vec3(p.x,-p.y,-p.z);
@@ -272,6 +278,7 @@ function makeEngine(canvas){
  }
  void main(){
   age=(time-stamp)/span;
+  spot=stamp;
   vec3 p=camera((pass==2?head:location3)-(chase?chaseEye:target));
   vec2 d=camera(tangent).xy;
   vec2 n=vec2(-d.y,d.x)/max(.000001,length(d));
@@ -286,10 +293,23 @@ function makeEngine(canvas){
  shader(g.FRAGMENT_SHADER,`#version 300 es
  precision highp float;
  precision highp int;
- uniform int pass;
+ uniform int pass,garland;
+ uniform bool open;
+ uniform float base,clock;
  uniform vec3 tint;
- in float side,age,depth;
+ in float side,age,depth,spot;
  out vec4 result;
+ // Green wire with a bulb every 12 samples. Bulbs keep their place on the curve
+ // while their hue drifts (20 s) and their light breathes (4 s).
+ vec3 lights(){
+  float u=mod(spot+base,1440.);
+  float s=(open?min(u,1440.-u):mod(u,720.))/12.;
+  float i=mod(floor(s),60.),d=fract(s)-.5;
+  float hue=fract(i*.618+clock/20.);
+  vec3 bulb=clamp(abs(mod(hue*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.);
+  float light=.6+.4*sin(clock*1.5707963+i*2.4);
+  return mix(vec3(.03,.42,.12),bulb*light*2.4,exp(-d*d*26.));
+ }
  void main(){
   if(pass==2){
    float d=length(gl_PointCoord-.5)*2.;
@@ -302,12 +322,12 @@ function makeEngine(canvas){
   float nearLight=clamp(.65+.26*depth,.14,1.1);
   float v=fade*nearLight*(1.15+.28*cos(age*264.))+.55*exp(-age*420.);
   float strength=pass==0?1.7*exp(-side*side*2.7):(pass==1?.25:.065)*exp(-side*side*4.);
-  result=vec4(tint*strength*v,1.);
+  result=vec4((garland==1?lights():tint)*strength*v,1.);
  }`)
  g.linkProgram(program)
  if(!g.getProgramParameter(program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(program))
  g.useProgram(program)
- const u=Object.fromEntries(['target','head','chaseRight','chaseUp','chaseForward','chaseEye','chase','angle','scale','pixel','time','span','mode','pass','tint'].map(k=>[k,g.getUniformLocation(program,k)]))
+ const u=Object.fromEntries(['target','head','chaseRight','chaseUp','chaseForward','chaseEye','chase','angle','scale','pixel','time','span','mode','pass','tint','garland','open','base','clock'].map(k=>[k,g.getUniformLocation(program,k)]))
  const buffer=g.createBuffer(),extra=360,data=new Float32Array(((historySize+extra)/stride+1)*14)
  g.bindBuffer(g.ARRAY_BUFFER,buffer)
  g.bufferData(g.ARRAY_BUFFER,data.byteLength,g.DYNAMIC_DRAW)
@@ -342,7 +362,9 @@ function makeEngine(canvas){
   g.uniform2f(u.pixel,2*ratio/w,2*ratio/h)
   g.uniform1f(u.time,t);g.uniform1f(u.span,historySize)
   g.uniform1i(u.mode,names.indexOf(active)+1)
-  g.uniform3fv(u.tint,color.length===7?color.slice(1).match(/../g).map(s=>parseInt(s,16)/255):[1,.7,.2])
+  g.uniform3fv(u.tint,ink().slice(1).match(/../g).map(s=>parseInt(s,16)/255))
+  g.uniform1i(u.garland,color==='garland'?1:0);g.uniform1i(u.open,pathOpen?1:0)
+  g.uniform1f(u.base,((origin%1440)+1440)%1440);g.uniform1f(u.clock,phase/36%20)
   g.enable(g.DEPTH_TEST);g.depthFunc(g.LEQUAL);g.disable(g.BLEND)
   const start=Math.floor(t/stride)*2,count=(historySize/stride+2)*2
   g.uniform1i(u.pass,0);g.drawArrays(g.TRIANGLE_STRIP,start,count)
@@ -356,6 +378,23 @@ let paint3D=makeEngine(center)
 center.addEventListener('webglcontextlost',e=>e.preventDefault())
 center.addEventListener('webglcontextrestored',()=>{paint3D=makeEngine(center);render()})
 
+function drawGarlandBulbs(c,pos,radius,chase){
+ const clock=phase/36%20
+ for(let q=Math.floor((phase-6)/12)*12+6;q>=phase-historySize;q-=12){
+  const taper=trailProfile(1-(phase-q)/historySize)
+  if(taper<.02)break
+  const p=sample(q)
+  if(chase&&chasePos(p,chase)[2]<.15)continue
+  const u=((q%1440)+1440)%1440
+  const i=Math.floor((pathOpen?Math.min(u,1440-u):u%720)/12)%60
+  const hue=(i*.618+clock/20)%1,light=.6+.4*Math.sin(clock*Math.PI/2+i*2.4)
+  const rgb=[0,4,2].map(n=>Math.round(255*Math.max(0,Math.min(1,Math.abs((hue*6+n)%6-3)-1))))
+  const [a,b]=pos(p),size=radius*Math.sqrt(taper)
+  c.fillStyle='rgb('+rgb.join(',')+')'
+  c.globalAlpha=.22*light*taper;c.beginPath();c.arc(a,b,3.8*size,0,Math.PI*2);c.fill()
+  c.globalAlpha=light*taper;c.beginPath();c.arc(a,b,1.8*size,0,Math.PI*2);c.fill()
+ }
+}
 function draw(canvas,view,big){
  const ratio=Math.min(devicePixelRatio||1,1.5)
  const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
@@ -373,7 +412,7 @@ function draw(canvas,view,big){
  if(view!==iso){
  c.strokeStyle='#454545';c.lineWidth=ratio*.7/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
  }
- c.strokeStyle=color;c.lineCap='round';c.lineJoin='round'
+ c.strokeStyle=ink();c.lineCap='round';c.lineJoin='round'
  if(!big){
  c.beginPath();for(const p of points){const [a,b]=pos(p);c.lineTo(a,b)}
  c.lineWidth=ratio/s;c.stroke();return
@@ -398,9 +437,10 @@ function draw(canvas,view,big){
  }
  }
  const radius=ratio/s
+ if(color==='garland')drawGarlandBulbs(c,pos,radius,chase)
  c.globalCompositeOperation='source-over'
  for(const [size,alpha] of [[16,.04],[10,.09],[6,.22],[3.6,.78],[1.8,.60]]){
- c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':color
+ c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':ink()
  c.beginPath();c.arc(x,y,size*radius,0,7);c.fill()
  }
 }
@@ -418,9 +458,9 @@ function render(){
  b.firstChild.textContent=v;draw(b.lastChild,v,false)
  })
 }
-for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries()){
- const b=document.createElement('button');b.style.background=v;b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink'][i]
- b.onclick=()=>{if(i){color=v;$('footer button').style.background=v;render()}$('footer').classList.toggle('open')}
+for(const [i,v] of [color,...palette].entries()){
+ const b=document.createElement('button');b.style.background=swatch(v);b.title=b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink','Garland'][i]
+ b.onclick=()=>{if(i){color=v;try{localStorage.setItem('color',v)}catch{};$('footer button').style.background=swatch(v);render()}$('footer').classList.toggle('open')}
  $('footer').append(b)
 }
 function schedule(){if(!pending&&!stopped&&!document.hidden)pending=requestAnimationFrame(frame)}
