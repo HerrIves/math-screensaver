@@ -2,7 +2,8 @@ use crate::{
     camera::{Camera, Follow},
     curve::Curve,
 };
-use std::sync::Arc;
+use glam::Vec3;
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
@@ -25,6 +26,60 @@ struct PathCache {
     end: i64,
     segments: u32,
     revision: Option<u64>,
+    bounds: BTreeMap<i64, BlockBounds>,
+}
+const BLOCK: i64 = 256;
+
+// Bounds enclose exact cached line endpoints; never approximate the path.
+#[derive(Clone, Copy)]
+struct BlockBounds {
+    min: Vec3,
+    max: Vec3,
+    count: u16,
+}
+impl BlockBounds {
+    fn new(p: Vec3) -> Self {
+        Self { min: p, max: p, count: 1 }
+    }
+    fn include(&mut self, p: Vec3) {
+        self.min = self.min.min(p);
+        self.max = self.max.max(p);
+        self.count += 1;
+    }
+    fn complete(self) -> bool { i64::from(self.count) == BLOCK + 1 }
+}
+#[derive(Clone, Copy)]
+struct Frustum {
+    origin: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    scale: [f32; 2],
+    margin: [f32; 2],
+    perspective: bool,
+}
+impl Frustum {
+    fn outside(self, b: BlockBounds) -> bool {
+        if !b.complete() { return false; }
+        let center = (b.min + b.max) * 0.5 - self.origin;
+        let extent = (b.max - b.min) * 0.5;
+        let min_dot = |axis: Vec3| axis.dot(center) - axis.abs().dot(extent);
+        // Keep a margin beyond the shader's maximum 12px ribbon width and
+        // float error; reject only blocks strictly outside a common plane.
+        let x = self.scale[0];
+        let y = self.scale[1];
+        let mx = self.margin[0];
+        let my = self.margin[1];
+        if self.perspective {
+            if min_dot(-self.forward) > -0.199 { return true; }
+            [self.right*x-self.forward*mx, -self.right*x-self.forward*mx,
+             self.up*y-self.forward*my, -self.up*y-self.forward*my]
+                .iter().any(|&axis| min_dot(axis) > 0.001)
+        } else {
+            min_dot(self.right*x)>mx+0.001 || min_dot(-self.right*x)>mx+0.001 ||
+            min_dot(self.up*y)>my+0.001 || min_dot(-self.up*y)>my+0.001
+        }
+    }
 }
 const CACHE_PREFETCH: i64 = 64;
 impl PathCache {
@@ -52,6 +107,7 @@ impl PathCache {
             || needed_start < self.end - cap + 1
             || needed_end > self.end + cap / 2;
         let (first, count) = if full {
+            self.bounds.clear();
             self.origin = needed_start;
             self.segments = segments;
             self.revision = Some(revision);
@@ -65,14 +121,48 @@ impl PathCache {
             (self.end + 1, 0)
         };
         let slot = self.slot(first);
-        let points = (0..count)
+        let points: Vec<[f32; 4]> = (0..count)
             .map(|i| {
                 let phase = curve.mesh_phase((first + i) as f64 * step);
                 let p = curve.track(phase);
                 [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
             })
             .collect();
+        for (i,p) in points.iter().enumerate() {
+            let at = first + i as i64;
+            let block = at.div_euclid(BLOCK);
+            let world = Vec3::new(p[0],p[1],p[2]);
+            let mut add = |key| { self.bounds.entry(key).and_modify(|b| b.include(world)).or_insert_with(|| BlockBounds::new(world)); };
+            add(block);
+            if at.rem_euclid(BLOCK)==0 { add(block-1); }
+        }
+        if !points.is_empty() {
+            let oldest = self.end - cap + 1;
+            self.bounds.retain(|&key,_| (key+1)*BLOCK >= oldest);
+        }
         (self.slot(grid - i64::from(segments)), slot, points, full)
+    }
+    fn visible_ranges(&self, grid: i64, frustum: Frustum) -> Vec<Range<u32>> {
+        let start=grid-i64::from(self.segments);
+        let mut ranges: Vec<Range<u32>> = Vec::new();
+        let mut pos=start;
+        while pos<grid {
+            let block=pos.div_euclid(BLOCK);
+            let end=((block+1)*BLOCK).min(grid);
+            if !self.bounds.get(&block).is_some_and(|&b|frustum.outside(b)) {
+                let r=(pos-start) as u32..(end-start) as u32;
+                // Coalesce short rejected gaps to avoid excessive draw calls.
+                if let Some(last)=ranges.last_mut().filter(|last|last.end+BLOCK as u32>=r.start) {last.end=r.end;} else {ranges.push(r);}
+            }
+            pos=end;
+        }
+        // Exact moving head is not a cache endpoint. Always draw it.
+        if let Some(last)=ranges.last_mut().filter(|last|last.end+BLOCK as u32>=self.segments) {last.end=self.segments+1;} else {ranges.push(self.segments..self.segments+1);}
+        // Bound CPU draw submission overhead; merging only adds geometry.
+        while ranges.len()>64 {
+            ranges=ranges.chunks(2).map(|p|p[0].start..p.last().unwrap().end).collect();
+        }
+        ranges
     }
 }
 fn segments_for_zoom(zoom: f32) -> u32 {
@@ -112,7 +202,6 @@ fn recurrence_segments(target: u32, iterations: usize) -> u32 {
     let n = iterations as u32;
     (target.div_ceil(n).min(MAX_SEGMENTS / n)) * n
 }
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Palette {
     Gold,
@@ -464,7 +553,8 @@ pub struct SceneGpu {
     curve: wgpu::Buffer,
     bind: wgpu::BindGroup,
     cache: PathCache,
-    mesh: u32,
+    ranges: Vec<Range<u32>>,
+    star: bool,
     comet: Comet,
     cache_event: Option<(u32, f32, bool)>,
 }
@@ -554,13 +644,13 @@ impl SceneGpu {
             color: add,
             alpha: wgpu::BlendComponent::REPLACE,
         };
-        let make = |label, depth_write, compare, blend| {
+        let make = |label, vertex, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: "vs",
+                    entry_point: vertex,
                     buffers: &[],
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -572,28 +662,23 @@ impl SceneGpu {
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: depth_write,
-                    depth_compare: compare,
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
                 multiview: None,
             })
         };
         let core = make(
             "Continuously composited luminous core",
-            false,
-            wgpu::CompareFunction::Always,
+            "vs_core",
             Some(additive),
         );
         let head = make(
             "Glowing head",
-            false,
-            wgpu::CompareFunction::Always,
+            "vs_head",
             Some(additive),
         );
         Self {
@@ -603,7 +688,8 @@ impl SceneGpu {
             curve,
             bind,
             cache: PathCache::default(),
-            mesh: (BASE_SEGMENTS + 1) * 6,
+            ranges: vec![0..BASE_SEGMENTS+1],
+            star: false,
             comet: Comet::default(),
             cache_event: None,
         }
@@ -665,7 +751,6 @@ impl SceneGpu {
             self.cache_event = None;
         }
         // Extra segment joins the last anchored grid sample to the precise head.
-        self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
         let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
         let target = if camera.follow == Follow::Center {
@@ -678,14 +763,32 @@ impl SceneGpu {
         } else {
             None
         };
+        let view = camera.view.shader_index(curve);
+        let (sa,ca) = camera.yaw.sin_cos();
+        let (sb,cb) = camera.pitch.sin_cos();
+        let row = |r: Vec3| match view {
+            0 | 4 => Vec3::new(r.x,-r.y,-r.z),
+            2 => Vec3::new(r.x,-r.z,r.y),
+            3 => Vec3::new(r.z,r.x,r.y),
+            _ => r,
+        };
         let (right, vertical, forward, eye) = basis
             .map(|b| (b.right, b.vertical, b.forward, b.eye))
-            .unwrap_or((
-                glam::Vec3::X,
-                glam::Vec3::Y,
-                glam::Vec3::Z,
-                glam::Vec3::ZERO,
+            .unwrap_or_else(|| (
+                row(Vec3::new(ca,0.,sa)),
+                row(Vec3::new(sb*sa,cb,-sb*ca)),
+                row(Vec3::new(-cb*sa,sb,cb*ca)),
+                Vec3::ZERO,
             ));
+        let span=viewport.w.min(viewport.h);
+        let scale=[span/viewport.w*camera.zoom/3.65,span/viewport.h*camera.zoom/3.65];
+        self.ranges=self.cache.visible_ranges(grid,Frustum {
+            origin: if camera.follow==Follow::Chase {eye} else {target},
+            right,up:vertical,forward,scale,
+            margin:[1.+32./viewport.w,1.+32./viewport.h],
+            perspective: camera.follow==Follow::Chase,
+        });
+        self.star=point_effect==PointEffect::Star;
         let sparks = self.comet.update(
             curve,
             revision,
@@ -783,31 +886,12 @@ impl SceneGpu {
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_pipeline(&self.core);
-        pass.draw(0..self.mesh, 0..1);
+        for range in &self.ranges {
+            pass.draw(0..4, range.clone());
+        }
         pass.set_pipeline(&self.head);
-        pass.draw(
-            3 * self.mesh..3 * self.mesh + (((SPARKS + DUST_COUNT) as u32 + 1) * 6),
-            0..1,
-        );
+        pass.draw(0..4, 0..if self.star {1} else {(SPARKS+DUST_COUNT) as u32+1});
     }
-}
-pub fn depth_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("Scene depth"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-        .create_view(&wgpu::TextureViewDescriptor::default())
 }
 pub async fn request_device(
     adapter: &wgpu::Adapter,
@@ -830,7 +914,6 @@ pub fn encode_frame(
     scene: &SceneGpu,
     ui: &mut egui_wgpu::Renderer,
     color: &wgpu::TextureView,
-    depth: &wgpu::TextureView,
     vp: Viewport,
     ctx: &egui::Context,
     output: egui::FullOutput,
@@ -859,35 +942,15 @@ pub fn encode_frame(
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.),
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        scene.paint(&mut pass, vp);
-    }
-    if !jobs.is_empty() {
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Transparent interface"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        ui.render(&mut pass, &jobs, &screen);
+        scene.paint(&mut pass, vp);
+        if !jobs.is_empty() {
+            pass.set_viewport(0.,0.,dimensions[0] as f32,dimensions[1] as f32,0.,1.);
+            ui.render(&mut pass, &jobs, &screen);
+        }
     }
     queue.submit(commands.into_iter().chain(Some(enc.finish())));
     for id in &output.textures_delta.free {
@@ -902,7 +965,6 @@ pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    depth: wgpu::TextureView,
     pub scene: SceneGpu,
     ui: egui_wgpu::Renderer,
     pending_textures: egui::TexturesDelta,
@@ -946,7 +1008,6 @@ impl Renderer {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
-        let depth = depth_texture(&device, config.width, config.height);
         let display_format = format.remove_srgb_suffix();
         let scene = SceneGpu::new(&device, display_format);
         let ui = egui_wgpu::Renderer::new(&device, display_format, None, 1);
@@ -958,7 +1019,6 @@ impl Renderer {
             device,
             queue,
             config,
-            depth,
             scene,
             ui,
             pending_textures: Default::default(),
@@ -971,7 +1031,6 @@ impl Renderer {
         self.config.width = size.width;
         self.config.height = size.height;
         self.surface.configure(&self.device, &self.config);
-        self.depth = depth_texture(&self.device, size.width, size.height);
     }
     pub fn dimensions(&self) -> [u32; 2] {
         [self.config.width, self.config.height]
@@ -1003,7 +1062,6 @@ impl Renderer {
             &self.scene,
             &mut self.ui,
             &view,
-            &self.depth,
             vp,
             ctx,
             output,
@@ -1075,6 +1133,28 @@ mod tests {
                 assert!(((720. / n as f64) / step - (segments / n as u32) as f64).abs() < 1e-8);
             }
         }
+    }
+    #[test]
+    fn block_culling_only_removes_complete_outside_geometry() {
+        let f=Frustum {origin:Vec3::ZERO,right:Vec3::X,up:Vec3::Y,forward:Vec3::Z,scale:[2.,2.],margin:[1.03,1.03],perspective:false};
+        let bounds=|min,max|BlockBounds{min,max,count:(BLOCK+1) as u16};
+        assert!(f.outside(bounds(Vec3::new(0.7,-0.1,1.),Vec3::new(1.0,0.1,1.1))));
+        assert!(!f.outside(bounds(Vec3::new(-1.,-0.1,1.),Vec3::new(1.,0.1,1.1))));
+        assert!(!f.outside(BlockBounds{count:1,..bounds(Vec3::splat(9.),Vec3::splat(10.))}));
+        let f=Frustum{perspective:true,..f};
+        assert!(f.outside(bounds(Vec3::new(1.,0.,0.5),Vec3::new(1.1,0.1,1.))));
+        assert!(!f.outside(bounds(Vec3::new(1.,0.,0.5),Vec3::new(1.1,0.1,4.))));
+        assert!(f.outside(bounds(Vec3::splat(-2.),Vec3::splat(-1.))));
+        assert!(!f.outside(bounds(Vec3::splat(-1.),Vec3::splat(1.))));
+        let mut cache=PathCache{segments:1024,..Default::default()};
+        for k in -4..0 { cache.bounds.insert(k,bounds(Vec3::splat(20.),Vec3::splat(21.))); }
+        // Use extreme horizontal bounds rather than far perspective depth.
+        let ortho=Frustum{perspective:false,..f};
+        assert_eq!(cache.visible_ranges(0,ortho),vec![1024..1025]);
+        cache.bounds.remove(&-2);
+        let ranges=cache.visible_ranges(0,ortho);
+        assert!(ranges.iter().any(|r| r.contains(&512)));
+        assert!(ranges.iter().any(|r| r.contains(&1024)));
     }
     #[test]
     fn ring_cache_updates_small_batches_without_periodic_rebuilds() {
@@ -1292,6 +1372,8 @@ mod tests {
             vp,
             1.5,
         );
+        // Reference draw submits every ribbon (no CPU block culling).
+        fresh.ranges=vec![0..fresh.cache.segments+1];
         let render = |scene: &SceneGpu| -> Vec<u8> {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("ring equality target"),
@@ -1308,7 +1390,6 @@ mod tests {
                 view_formats: &[],
             });
             let view = tex.create_view(&Default::default());
-            let depth = depth_texture(&device, size[0], size[1]);
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
                 size: u64::from(size[0] * size[1] * 4),
@@ -1327,14 +1408,7 @@ mod tests {
                             store: wgpu::StoreOp::Store,
                         },
                     })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.),
-                            store: wgpu::StoreOp::Discard,
-                        }),
-                        stencil_ops: None,
-                    }),
+                    depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
                 });
