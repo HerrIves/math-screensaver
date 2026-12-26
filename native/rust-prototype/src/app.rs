@@ -1014,46 +1014,50 @@ impl App {
                                     |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
                                 );
                             });
-                            ui.add_space(6.);
-                            ui.label("Show on");
-                            let selected = match display.as_deref() {
-                                None => "Largest screen (automatic)".to_owned(),
-                                Some(key) => self
-                                    .display_choices
-                                    .iter()
-                                    .find(|d| d.key == key)
-                                    .map(|d| d.label.clone())
-                                    .unwrap_or_else(|| "Not connected – using largest".into()),
-                            };
-                            ui.spacing_mut().interact_size.y = 28.;
-                            egui::ComboBox::from_id_source("fullscreen-screen")
-                                .width(w)
-                                .wrap(true)
-                                .selected_text(selected)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut display,
-                                        None,
-                                        "Largest screen (automatic)",
-                                    );
-                                    for option in &self.display_choices {
-                                        ui.selectable_value(
-                                            &mut display,
-                                            Some(option.key.clone()),
-                                            &option.label,
-                                        );
-                                    }
-                                });
-                            ui.label(
-                                RichText::new("Changes the next time the screensaver starts.")
-                                    .size(11.5)
-                                    .color(MUTED),
-                            );
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
                                 .default_open(diagnostic_enabled)
                                 .show(ui, |ui| {
+                                    ui.label("Show on");
+                                    let selected = match display.as_deref() {
+                                        None => "Largest screen (automatic)".to_owned(),
+                                        Some(key) => self
+                                            .display_choices
+                                            .iter()
+                                            .find(|d| d.key == key)
+                                            .map(|d| d.label.clone())
+                                            .unwrap_or_else(|| {
+                                                "Not connected – using largest".into()
+                                            }),
+                                    };
+                                    ui.spacing_mut().interact_size.y = 28.;
+                                    egui::ComboBox::from_id_source("fullscreen-screen")
+                                        .width(ui.available_width())
+                                        .wrap(true)
+                                        .selected_text(selected)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut display,
+                                                None,
+                                                "Largest screen (automatic)",
+                                            );
+                                            for option in &self.display_choices {
+                                                ui.selectable_value(
+                                                    &mut display,
+                                                    Some(option.key.clone()),
+                                                    &option.label,
+                                                );
+                                            }
+                                        });
+                                    ui.label(
+                                        RichText::new(
+                                            "Changes the next time the screensaver starts.",
+                                        )
+                                        .size(11.5)
+                                        .color(MUTED),
+                                    );
+                                    ui.add_space(6.);
                                     // An unticked box needs a visible outline on the dark panel.
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
@@ -2134,6 +2138,11 @@ mod tests {
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!has_label(&out, "Show on"));
+        click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
