@@ -1,13 +1,25 @@
 use crate::{
     camera::{Camera, Follow},
-    curve::Curve,
+    curve::{Curve, ARC_STEPS},
 };
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
-const SEGMENTS: u32 = 4096;
-const MESH: u32 = SEGMENTS * 6;
+const BASE_SEGMENTS: u32 = 4096;
+fn segments_for_zoom(zoom: f32) -> u32 {
+    // At 8x, the previous 2.46 phase-unit chord is visibly angular.
+    // Leave the normal-view vertex budget unchanged.
+    if zoom >= 6. {
+        BASE_SEGMENTS * 8
+    } else if zoom >= 3. {
+        BASE_SEGMENTS * 4
+    } else if zoom >= 1.5 {
+        BASE_SEGMENTS * 2
+    } else {
+        BASE_SEGMENTS
+    }
+}
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Palette {
@@ -99,6 +111,7 @@ struct Params {
     vertical: [f32; 4],
     forward: [f32; 4],
     eye: [f32; 4],
+    head: [f32; 4],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -108,6 +121,7 @@ pub struct SceneGpu {
     curve: wgpu::Buffer,
     bind: wgpu::BindGroup,
     revision: u64,
+    mesh: u32,
 }
 impl SceneGpu {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
@@ -122,12 +136,13 @@ impl SceneGpu {
                 vertical: [0.; 4],
                 forward: [0.; 4],
                 eye: [0.; 4],
+                head: [0.; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let curve = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Arc length samples"),
-            size: 721 * 16,
+            size: ((ARC_STEPS + 1) * 16) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -244,6 +259,7 @@ impl SceneGpu {
             curve,
             bind,
             revision: u64::MAX,
+            mesh: BASE_SEGMENTS * 6,
         }
     }
     pub fn prepare(
@@ -260,8 +276,11 @@ impl SceneGpu {
             queue.write_buffer(&self.curve, 0, bytemuck::cast_slice(&curve.gpu_points()));
             self.revision = revision;
         }
+        let head = curve.track(camera.phase);
+        let segments = segments_for_zoom(camera.zoom);
+        self.mesh = segments * 6;
         let target = if camera.follow == Follow::Center {
-            curve.track(camera.phase)
+            head
         } else {
             glam::Vec3::ZERO
         };
@@ -296,7 +315,8 @@ impl SceneGpu {
             right: [right.x, right.y, right.z, elapsed],
             vertical: [vertical.x, vertical.y, vertical.z, 0.],
             forward: [forward.x, forward.y, forward.z, 0.],
-            eye: [eye.x, eye.y, eye.z, 0.],
+            eye: [eye.x, eye.y, eye.z, segments as f32],
+            head: [head.x, head.y, head.z, ARC_STEPS as f32],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -304,11 +324,11 @@ impl SceneGpu {
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_pipeline(&self.core);
-        pass.draw(2 * MESH..3 * MESH, 0..1);
+        pass.draw(2 * self.mesh..3 * self.mesh, 0..1);
         pass.set_pipeline(&self.glow);
-        pass.draw(0..2 * MESH, 0..1);
+        pass.draw(0..2 * self.mesh, 0..1);
         pass.set_pipeline(&self.head);
-        pass.draw(3 * MESH..3 * MESH + 6, 0..1);
+        pass.draw(3 * self.mesh..3 * self.mesh + 6, 0..1);
     }
 }
 pub fn depth_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
@@ -527,6 +547,14 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_zoom_raises_mesh_density_only_as_needed() {
+        use super::segments_for_zoom;
+        assert_eq!(segments_for_zoom(1.), 4096);
+        assert_eq!(segments_for_zoom(2.), 8192);
+        assert_eq!(segments_for_zoom(4.), 16384);
+        assert_eq!(segments_for_zoom(8.), 32768);
+    }
     #[test]
     fn shader_is_valid_wgsl() {
         let module = naga::front::wgsl::parse_str(include_str!("trefoil.wgsl")).unwrap();

@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 pub const STEPS: usize = 720;
+// The phase remains 720 units; render and tracking share a denser arc lookup.
+pub const ARC_STEPS: usize = STEPS * 8;
 pub const RADIUS: f64 = 2.86;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -40,8 +42,25 @@ impl Curve {
                 m = 720. - ease(720. - m)
             }
         }
-        let i = (m.floor() as usize).min(STEPS - 1);
-        self.arc[i].lerp(self.arc[i + 1], m - i as f32)
+        let sample = m * ARC_STEPS as f32 / STEPS as f32;
+        let i = (sample.floor() as usize).min(ARC_STEPS - 1);
+        let t = sample - i as f32;
+        let lookup = |j: isize| {
+            let k = if self.open {
+                j.clamp(0, ARC_STEPS as isize)
+            } else {
+                j.rem_euclid(ARC_STEPS as isize)
+            };
+            self.arc[k as usize]
+        };
+        let a = lookup(i as isize - 1);
+        let b = lookup(i as isize);
+        let c = lookup(i as isize + 1);
+        let d = lookup(i as isize + 2);
+        // Catmull-Rom: shared C1 interpolation, including the closed seam.
+        let v = (c - a) * 0.5;
+        let w = (d - b) * 0.5;
+        b + t * (v + t * (3. * (c - b) - 2. * v - w + t * (2. * (b - c) + v + w)))
     }
     pub fn track(&self, q: f32) -> Vec3 {
         let t = q * std::f32::consts::PI / 360.;
@@ -224,11 +243,11 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
         expression(&formula.y, true)?,
         expression(&formula.z, true)?,
     ];
-    let mut pts = Vec::with_capacity(STEPS + 1);
+    let mut pts = Vec::with_capacity(ARC_STEPS + 1);
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
-    for i in 0..=STEPS {
-        let t = from + (to - from) * i as f64 / STEPS as f64;
+    for i in 0..=ARC_STEPS {
+        let t = from + (to - from) * i as f64 / ARC_STEPS as f64;
         let p = expr.each_ref().map(|e| e.eval(t));
         for k in 0..3 {
             if !p[k].is_finite() || p[k].abs() >= 1e6 {
@@ -247,7 +266,7 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
     if radius < 1e-8 {
         return Err("The curve must move.".into());
     }
-    let points: Vec<Vec3> = pts
+    let dense: Vec<Vec3> = pts
         .into_iter()
         .map(|p| {
             Vec3::from_array(std::array::from_fn(|k| {
@@ -255,10 +274,10 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
             }))
         })
         .collect();
-    let open = points[0].distance(points[STEPS]) > 0.001;
-    let mut lengths = Vec::with_capacity(STEPS + 1);
+    let open = dense[0].distance(dense[ARC_STEPS]) > 0.001;
+    let mut lengths = Vec::with_capacity(ARC_STEPS + 1);
     lengths.push(0.);
-    for pair in points.windows(2) {
+    for pair in dense.windows(2) {
         lengths.push(lengths.last().unwrap() + pair[0].distance(pair[1]));
     }
     let length = *lengths.last().unwrap();
@@ -266,10 +285,10 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
         return Err("The curve must move.".into());
     }
     let mut index = 0;
-    let mut arc = Vec::with_capacity(STEPS + 1);
-    for i in 0..=STEPS {
-        let d = length * i as f32 / STEPS as f32;
-        while index + 1 < STEPS && lengths[index + 1] < d {
+    let mut arc = Vec::with_capacity(ARC_STEPS + 1);
+    for i in 0..=ARC_STEPS {
+        let d = length * i as f32 / ARC_STEPS as f32;
+        while index + 1 < ARC_STEPS && lengths[index + 1] < d {
             index += 1
         }
         let span = lengths[index + 1] - lengths[index];
@@ -278,10 +297,11 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
         } else {
             0.
         };
-        arc.push(points[index].lerp(points[index + 1], f));
+        arc.push(dense[index].lerp(dense[index + 1], f));
     }
-    arc[0] = points[0];
-    arc[STEPS] = points[STEPS];
+    arc[0] = dense[0];
+    arc[ARC_STEPS] = if open { dense[ARC_STEPS] } else { dense[0] };
+    let points = dense.into_iter().step_by(ARC_STEPS / STEPS).collect();
     Ok(Curve { points, arc, open })
 }
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
@@ -331,6 +351,36 @@ mod tests {
         f.y = "0".into();
         f.z = "0".into();
         assert!(compile(&f).is_err());
+    }
+    #[test]
+    fn dense_curve_has_continuous_tangent_across_knots_and_seams() {
+        for formula in builtin_formulas().unwrap() {
+            let c = compile(&formula).unwrap();
+            assert_eq!(c.arc.len(), ARC_STEPS + 1);
+            let eps = 0.001;
+            // Relative angular change at exact dense atlas knots and wrap/reflection seams.
+            for q in (0..=1440 * 8).step_by(17).map(|i| i as f32 / 8.) {
+                let left = c.base_point(q) - c.base_point(q - eps);
+                let right = c.base_point(q + eps) - c.base_point(q);
+                assert!(left.is_finite() && right.is_finite());
+                if !c.open || (q.rem_euclid(720.) > 0.05 && q.rem_euclid(720.) < 719.95) {
+                    assert!((left - right).length() < 0.002, "{} at {q}", formula.name);
+                }
+            }
+            // Fine tessellation must greatly reduce maximum chord error around the Christmas star.
+            if formula.name == "Christmas tree" {
+                let error = |step: f32| {
+                    (0..(1440. / step) as u32)
+                        .map(|i| {
+                            let a = i as f32 * step;
+                            c.track(a + step * 0.5)
+                                .distance((c.track(a) + c.track(a + step)) * 0.5)
+                        })
+                        .fold(0.0, f32::max)
+                };
+                assert!(error(10080. / 32768.) < error(10080. / 4096.) * 0.25);
+            }
+        }
     }
     #[test]
     fn arc_length_and_end_easing() {

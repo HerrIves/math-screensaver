@@ -6,16 +6,21 @@ struct Params {
     right: vec4<f32>,       // chase right, elapsed seconds
     vertical: vec4<f32>,
     forward: vec4<f32>,
-    eye: vec4<f32>,
+    eye: vec4<f32>, // xyz chase eye, w segment count
+    head: vec4<f32>, // CPU path center, w dense arc sample count
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
-const SEGMENTS:u32=4096u;
-const MESH:u32=SEGMENTS*6u;
 const HISTORY:f32=10080.0;
 
 fn mod_positive(x:f32,y:f32)->f32{return x-floor(x/y)*y;}
 fn ease(x:f32)->f32{return x*x*(2.0-x/8.0)/8.0;}
+fn arc_at(j:i32)->vec3<f32>{
+    let n=i32(p.head.w);
+    var k=clamp(j,0,n);
+    if p.focus.w<0.5{k=((j%n)+n)%n;}
+    return curve[u32(k)].xyz;
+}
 fn base_point(q:f32)->vec3<f32>{
     let u=mod_positive(q,1440.0);
     var m=mod_positive(u,720.0);
@@ -23,8 +28,12 @@ fn base_point(q:f32)->vec3<f32>{
         m=min(u,1440.0-u);
         if m<8.0{m=ease(m);}else if m>712.0{m=720.0-ease(720.0-m);}
     }
-    let i=min(719u,u32(floor(m)));
-    return mix(curve[i].xyz,curve[i+1u].xyz,m-f32(i));
+    let sample=m*p.head.w/720.0;
+    let i=min(i32(p.head.w)-1,i32(floor(sample)));
+    let t=sample-f32(i);
+    let a=arc_at(i-1);let b=arc_at(i);let c=arc_at(i+1);let d=arc_at(i+2);
+    let v=(c-a)*0.5;let w=(d-b)*0.5;
+    return b+t*(v+t*(3.0*(c-b)-2.0*v-w+t*(2.0*(b-c)+v+w)));
 }
 fn track(q:f32)->vec3<f32>{
     let t=q*3.14159265359/360.0;
@@ -70,27 +79,31 @@ struct VertexOut {
     @location(2) depth:f32,
     @location(3) spot:f32,
     @location(4) @interpolate(flat) kind:u32,
+    @location(5) radius:f32,
 }
 @vertex
 fn vs(@builtin(vertex_index) i:u32)->VertexOut{
+    let segments=u32(p.eye.w);
+    let mesh=segments*6u;
     let edge=i%6u;
     let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
     let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
     var out:VertexOut;
-    if i>=3u*MESH{
+    if i>=3u*mesh{
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
-        let head=camera(track(p.scene.x));
+        let head=camera(p.head.xyz);
         out.pos=clip(head,uv*19.0*pixel());
-        out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;
+        out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;out.radius=0.0;
         return out;
     }
-    let kind=i/MESH;
-    let seg=(i%MESH)/6u;
-    let freshness=(f32(seg)+endpoint)/f32(SEGMENTS);
+    let kind=i/mesh;
+    let seg=(i%mesh)/6u;
+    let freshness=(f32(seg)+endpoint)/f32(segments);
     let q=p.scene.x-HISTORY*(1.0-freshness);
-    let v=camera(track(q));
-    let before=camera(track(q-1.0));
-    let after=camera(track(q+1.0));
+    let point=select(track(q),p.head.xyz,freshness>=1.0);
+    let v=camera(point);
+    let before=camera(track(q-0.125));
+    let after=camera(track(q+0.125));
     var tangent=(after-before).xy;
     if p.camera.z>1.5 {
         tangent=after.xy/max(0.15,after.z)-before.xy/max(0.15,before.z);
@@ -100,9 +113,13 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     if kind==1u{width=7.0;}
     if kind==2u{width=1.2;}
     width*=pow(clamp(freshness,0.0,1.0),1.5);
+    let radius=width;
+    // Keep at least a one-pixel footprint for subpixel core ribbons;
+    // fragment coverage scales their energy instead of leaving dotted holes.
+    if kind==2u{width+=0.7;}
     out.pos=clip(v,normal*side*width*pixel());
     out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
-    out.depth=direction(track(q)).z;out.spot=q;out.kind=kind;
+    out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;
     return out;
 }
 fn lights(q:f32)->vec3<f32>{
@@ -130,7 +147,13 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let value=fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0);
     var strength=0.035*exp(-v.uv.x*v.uv.x*4.0);
     if v.kind==1u{strength=0.25*exp(-v.uv.x*v.uv.x*4.0);}
-    if v.kind==2u{strength=1.7*exp(-v.uv.x*v.uv.x*2.7);}
+    if v.kind==2u{
+        let r=max(v.radius,0.00001);
+        let distance=v.uv.x*(r+0.7);
+        let footprint=r+0.28;
+        strength=1.7*exp(-distance*distance/(footprint*footprint)*2.7)*(r/footprint);
+        if strength*value<0.002{discard;}
+    }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
 }

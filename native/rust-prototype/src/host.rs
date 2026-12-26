@@ -24,6 +24,7 @@ pub struct Options {
     pub focus: bool,
     pub help: bool,
     pub capture: Option<std::path::PathBuf>,
+    pub capture_phase: Option<f32>,
     pub garland: bool,
     pub curve: Option<String>,
     pub chase: bool,
@@ -37,6 +38,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         focus: false,
         help: false,
         capture: None,
+        capture_phase: None,
         garland: false,
         curve: None,
         chase: false,
@@ -60,6 +62,18 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             "--capture" => {
                 i += 1;
                 opt.capture = Some(args.get(i).ok_or("Missing capture path")?.into());
+            }
+            "--capture-phase" => {
+                i += 1;
+                let phase = args
+                    .get(i)
+                    .ok_or("Missing capture phase")?
+                    .parse::<f32>()
+                    .map_err(|_| "Invalid capture phase")?;
+                if !phase.is_finite() || !(0. ..=100000.).contains(&phase) {
+                    return Err("Invalid capture phase".into());
+                }
+                opt.capture_phase = Some(phase);
             }
             "--help" | "-h" => opt.help = true,
             "--seconds" => {
@@ -96,6 +110,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         if let Ok(h) = std::env::var("XSCREENSAVER_WINDOW") {
             opt.mode = Mode::Preview(parse_handle(&h)?);
         }
+    }
+    if opt.capture_phase.is_some() && opt.capture.is_none() {
+        return Err("Capture phase requires --capture".into());
     }
     Ok(opt)
 }

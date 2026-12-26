@@ -153,7 +153,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -168,6 +168,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.focus = options.focus;
     if let Some(path) = &options.capture {
+        if let Some(phase) = options.capture_phase {
+            app.camera.phase = phase;
+        }
         if options.garland {
             app.palette = gpu::Palette::Garland;
         }
@@ -198,7 +201,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut last = start;
     let mut next = start;
     let mut last_parent_check = start;
-    let interval = Duration::from_secs_f64(1. / 30.);
     let mut frames = 0u64;
     let mut occluded = false;
     let mut drawable = true;
@@ -368,7 +370,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if !occluded && drawable && now >= next {
                     window.request_redraw();
-                    next = now + interval;
+                    // Tight views benefit from the display's normal 60 Hz cadence;
+                    // retain the previous 30 Hz budget for ordinary orbit.
+                    let interval = Duration::from_secs_f64(
+                        if app.camera.zoom >= 1.5 || app.camera.follow != Follow::Orbit {
+                            1. / 60.
+                        } else {
+                            1. / 30.
+                        },
+                    );
+                    // Preserve the deadline grid on ordinary wakes, but never burst
+                    // missed frames after the renderer/OS stalls.
+                    next += interval;
+                    if next <= now {
+                        next = now + interval;
+                    }
                 }
                 let wake = if occluded || !drawable {
                     now + Duration::from_millis(500)

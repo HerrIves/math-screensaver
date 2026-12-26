@@ -54,6 +54,7 @@ pub struct Camera {
     pub pitch: f32,
     pub phase: f32,
     orbit_zoom: f32,
+    phase_rate: f32,
     chase: Option<(f32, Basis)>,
 }
 pub const MAX_ZOOM: f32 = 8.;
@@ -74,6 +75,7 @@ impl Default for Camera {
             pitch: 0.,
             phase: 165.,
             orbit_zoom: 1.,
+            phase_rate: 36.,
             chase: None,
         }
     }
@@ -89,6 +91,10 @@ impl Camera {
             Follow::Center => MAX_ZOOM,
             Follow::Chase => 3.,
         };
+        // Mode switches already reframe the scene; start the tighter view at
+        // its slower tracking speed rather than spending the first few frames
+        // flying at the old orbit speed.
+        self.phase_rate = 36. / self.zoom.max(1.).sqrt();
         self.chase = None;
         if mode == Follow::Chase {
             self.view = View::Iso;
@@ -134,7 +140,13 @@ impl Camera {
     }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
         let dt = dt.clamp(0., 0.1);
-        self.phase += dt * 36.;
+        // At high magnification use a slower screen-space follow speed;
+        // approach it continuously rather than jumping at a mode change.
+        let rate = 36. / self.zoom.max(1.).sqrt();
+        let k = 1. - (-dt / 0.12).exp();
+        let previous = self.phase_rate;
+        self.phase_rate += (rate - self.phase_rate) * k;
+        self.phase += dt * (previous + self.phase_rate) * 0.5;
         if self.view == View::Iso && self.follow == Follow::Orbit && can_orbit {
             self.yaw += dt * 0.12;
         }
@@ -210,6 +222,30 @@ mod tests {
         assert_eq!(c.side_view(View::Yz), View::Iso);
         c.choose_projection(View::Yz);
         assert_eq!(c.view, View::Iso);
+    }
+    #[test]
+    fn tracking_frames_keep_a_smooth_center_and_phase_through_open_and_closed_seams() {
+        for formula in builtin_formulas().unwrap() {
+            let curve = compile(&formula).unwrap();
+            let mut c = Camera::default();
+            c.set_follow(Follow::Center);
+            c.phase = 719.;
+            let mut previous = curve.track(c.phase);
+            let mut last_delta = Vec3::ZERO;
+            for i in 0..3000 {
+                let phase = c.phase;
+                c.advance(1. / 60., true);
+                let current = curve.track(c.phase);
+                let delta = current - previous;
+                assert!(current.is_finite() && delta.is_finite());
+                assert!(c.phase >= phase && c.phase - phase <= 0.61);
+                if i > 0 {
+                    assert!((delta - last_delta).length() < 0.12, "{}", formula.name);
+                }
+                previous = current;
+                last_delta = delta;
+            }
+        }
     }
     #[test]
     fn chase_is_finite_and_smooth() {
