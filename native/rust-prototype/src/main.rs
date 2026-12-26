@@ -1,5 +1,6 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 mod app;
+mod blackout;
 mod camera;
 mod curve;
 mod gpu;
@@ -256,8 +257,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         builder.with_x11();
     }
     let event_loop = builder.build()?;
-    let window = Arc::new(host::create_window(&event_loop, options.mode)?);
+    let fullscreen = host::fullscreen_plan(&event_loop, options.mode);
+    let window = Arc::new(host::create_window(
+        &event_loop,
+        options.mode,
+        fullscreen.as_ref(),
+    )?);
     let mut renderer = pollster::block_on(Renderer::new(window.clone()))?;
+    let mut blackouts = Vec::new();
+    if let Some(plan) = &fullscreen {
+        for monitor in &plan.black {
+            let secondary = Arc::new(host::create_black_window(&event_loop, monitor)?);
+            blackouts.push(pollster::block_on(blackout::BlackWindow::new(
+                secondary,
+                &renderer,
+                monitor.size(),
+            ))?);
+        }
+        // Only show initialized black surfaces once all have succeeded.
+        for black in &blackouts {
+            black.show();
+        }
+        // Fullscreen was explicitly requested. Return keyboard interaction
+        // to the scene once (some desktop compositors ignore inactive hints).
+        if !blackouts.is_empty() {
+            window.focus_window();
+        }
+    }
     app.set_adapter(&renderer.adapter_name);
     let context = egui::Context::default();
     App::apply_style(&context);
@@ -282,10 +308,44 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut shortcuts = Vec::new();
     event_loop.run(move |event, target| {
         match event {
+            Event::WindowEvent { window_id, event } if window_id != window.id() => {
+                if let Some(black) = blackouts.iter_mut().find(|b| b.window.id() == window_id) {
+                    match event {
+                        WindowEvent::CloseRequested | WindowEvent::Destroyed => target.exit(),
+                        WindowEvent::KeyboardInput { event, .. }
+                            if event.state == ElementState::Pressed
+                                && event.logical_key == Key::Named(NamedKey::Escape) =>
+                        {
+                            target.exit()
+                        }
+                        WindowEvent::Resized(size) => {
+                            if let Err(e) = black.resize(&renderer, size) {
+                                eprintln!("Secondary display resize failed: {e}");
+                                target.exit();
+                            }
+                        }
+                        WindowEvent::ScaleFactorChanged { .. } => {
+                            let size = black.window.inner_size();
+                            if let Err(e) = black.resize(&renderer, size) {
+                                eprintln!("Secondary display resize failed: {e}");
+                                target.exit();
+                            }
+                        }
+                        WindowEvent::Occluded(false) => black.window.request_redraw(),
+                        WindowEvent::RedrawRequested => {
+                            if let Err(e) = black.paint(&renderer) {
+                                eprintln!("Secondary display clear failed: {e}");
+                                target.exit();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Event::WindowEvent { window_id, event } if window_id == window.id() => {
                 let response = state.on_window_event(window.as_ref(), &event);
                 match event {
-                    WindowEvent::CloseRequested => target.exit(),
+                    WindowEvent::CloseRequested | WindowEvent::Destroyed => target.exit(),
                     WindowEvent::Focused(false) => {
                         drag = false;
                         shortcuts.clear();
@@ -437,6 +497,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if now.duration_since(last_parent_check) >= Duration::from_millis(500) {
                     last_parent_check = now;
+                    // If any monitor is added, removed, moved, or changes DPI,
+                    // close this session instead of leaving a stale black window
+                    // on the wrong screen. The next launch selects the new topology.
+                    if fullscreen.as_ref().is_some_and(|p| !p.unchanged(&window)) {
+                        target.exit();
+                        return;
+                    }
                     if let Mode::Preview(id) = options.mode {
                         if let Some(size) = host::parent_size(id) {
                             if window.inner_size() != size {
@@ -476,6 +543,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 target.set_control_flow(ControlFlow::WaitUntil(wake));
             }
             Event::LoopExiting => {
+                for black in &blackouts {
+                    black.window.set_visible(false);
+                }
+                blackouts.clear();
                 let elapsed = start.elapsed().as_secs_f64();
                 eprintln!(
                     "Presented {frames} frames in {elapsed:.3}s ({:.1} fps)",

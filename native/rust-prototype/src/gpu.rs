@@ -668,6 +668,8 @@ pub fn encode_frame(
 }
 pub struct Renderer {
     pub adapter_name: String,
+    pub(crate) instance: wgpu::Instance,
+    pub(crate) adapter: wgpu::Adapter,
     surface: wgpu::Surface<'static>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -722,6 +724,8 @@ impl Renderer {
         let ui = egui_wgpu::Renderer::new(&device, display_format, None, 1);
         Ok(Self {
             adapter_name,
+            instance,
+            adapter,
             surface,
             device,
             queue,
