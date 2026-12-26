@@ -29,7 +29,7 @@ const palette=['#ffb535','#42e4da','#8acaff','#be84ff','#ff779d','garland']
 let active=iso,color=palette[0]
 // Remember the chosen color; use it at start only while it is still in the palette.
 try{const v=localStorage.getItem('color');if(palette.includes(v))color=v}catch{}
-// The animated garland needs WebGL; flat drawings use its green wire.
+// Both main renderers animate the garland; flat projections use its green wire.
 const ink=()=>color==='garland'?'#3fd07a':color
 const swatch=v=>v==='garland'?'conic-gradient(#ff4b4b,#ffd23f,#3fd07a,#4aa8ff,#d46bff,#ff4b4b)':v
 /*PARSER*/
@@ -194,6 +194,23 @@ function sample(i){
  return samples[slot].p
 }
 /*ENGINE*/
+function drawGarlandBulbs(c,pos,radius,chase){
+ const clock=phase/36%20
+ for(let q=Math.floor((phase-6)/12)*12+6;q>=phase-historySize;q-=12){
+  const taper=trailProfile(1-(phase-q)/historySize)
+  if(taper<.02)break
+  const p=sample(q)
+  if(chase&&chasePos(p,chase)[2]<.15)continue
+  const u=((q%1440)+1440)%1440
+  const i=Math.floor((pathOpen?Math.min(u,1440-u):u%720)/12)%60
+  const hue=(i*.618+clock/20)%1,light=.6+.4*Math.sin(clock*Math.PI/2+i*2.4)
+  const rgb=[0,4,2].map(n=>Math.round(255*Math.max(0,Math.min(1,Math.abs((hue*6+n)%6-3)-1))))
+  const [a,b]=pos(p),size=radius*Math.sqrt(taper)
+  c.fillStyle='rgb('+rgb.join(',')+')'
+  c.globalAlpha=.22*light*taper;c.beginPath();c.arc(a,b,3.8*size,0,Math.PI*2);c.fill()
+  c.globalAlpha=light*taper;c.beginPath();c.arc(a,b,1.8*size,0,Math.PI*2);c.fill()
+ }
+}
 function draw(canvas,view,big){
  const ratio=Math.min(devicePixelRatio||1,1.5)
  const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
@@ -236,6 +253,7 @@ function draw(canvas,view,big){
  }
  }
  const radius=ratio/s
+ if(color==='garland')drawGarlandBulbs(c,pos,radius,chase)
  c.globalCompositeOperation='source-over'
  for(const [size,alpha] of [[16,.04],[10,.09],[6,.22],[3.6,.78],[1.8,.60]]){
  c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':ink()
