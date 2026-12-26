@@ -11,14 +11,22 @@ internal sealed class Saver : Form {
     [DllImport("user32.dll",EntryPoint="SetWindowLongW")] static extern int SetStyle(IntPtr window, int index, int style);
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black };
     readonly bool settings;
+    readonly Rectangle? fullscreenBounds;
     Saver(bool configure, IntPtr parent) {
         settings = configure;
         Text = "Math Screensaver";
         BackColor = Color.Black;
         if(!configure) FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        Bounds = Screen.PrimaryScreen!.Bounds;
-        if(configure) { StartPosition = FormStartPosition.CenterScreen; Size = new Size(1100,720); }
+        if(configure) {
+            Bounds=Screen.PrimaryScreen!.Bounds;
+            StartPosition=FormStartPosition.CenterScreen;
+            Size=new Size(1100,720);
+        } else if(parent==IntPtr.Zero) {
+            AutoScaleMode=AutoScaleMode.None;
+            fullscreenBounds=WindowsDisplays.Largest().Bounds;
+            Bounds=fullscreenBounds.Value;
+        }
         if(parent != IntPtr.Zero) {
             if(!GetClientRect(parent, out var rect)) throw new ArgumentException("Invalid host");
             SetStyle(Handle,-16,0x40000000 | 0x02000000 | 0x04000000);
@@ -26,6 +34,7 @@ internal sealed class Saver : Form {
             Bounds=rect;
         }
         Controls.Add(web);
+        Shown += (_,_)=>{ if(fullscreenBounds is { } bounds)Bounds=bounds; };
         Shown += Start;
         KeyPreview = true;
         KeyDown += (_,e)=>{if(e.KeyCode==Keys.Escape) Close();};
@@ -75,14 +84,21 @@ internal sealed class Saver : Form {
         }
     }
     [STAThread] static void Main(string[] args) {
-        ApplicationConfiguration.Initialize();
         var mode=string.Join(" ",args).ToLowerInvariant().Replace(':',' ').Trim().Split(' ',StringSplitOptions.RemoveEmptyEntries);
         IntPtr parent=IntPtr.Zero;
         if(mode.Length>0 && mode[0]=="/p"){
             if(mode.Length<2||!long.TryParse(mode[1],out var hwnd)||hwnd==0)return;
             parent=(IntPtr)hwnd;
         }
-        try { Application.Run(new Saver(mode.Length>0 && mode[0]=="/c",parent)); }
+        bool configure=mode.Length>0&&mode[0]=="/c";
+        if(configure||parent!=IntPtr.Zero)ApplicationConfiguration.Initialize();
+        else {
+            // Fullscreen bounds are physical desktop coordinates, including negative origins.
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+        }
+        try { Application.Run(new Saver(configure,parent)); }
         catch(ArgumentException){return;}
     }
 }
