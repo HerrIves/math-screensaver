@@ -75,6 +75,7 @@ fn capture(app: &mut App, path: &Path) -> Result<(), Box<dyn std::error::Error>>
             app.revision,
             &mut app.camera,
             app.palette,
+            app.point_effect,
             vp,
             i as f32 * 0.2,
         );
@@ -153,7 +154,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -168,6 +169,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.focus = options.focus;
     if let Some(path) = &options.capture {
+        if options.capture_settings {
+            app.editor = false;
+            app.settings = true;
+            app.focus = false;
+        }
         if let Some(phase) = options.capture_phase {
             app.camera.phase = phase;
         }
@@ -329,6 +335,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.revision,
                             &mut app.camera,
                             app.palette,
+            app.point_effect,
                             vp,
                             start.elapsed().as_secs_f32(),
                         );

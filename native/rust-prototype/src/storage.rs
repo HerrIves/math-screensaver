@@ -23,6 +23,8 @@ pub struct LocalData {
         skip_serializing_if = "Option::is_none"
     )]
     pub palette: Option<String>,
+    #[serde(default, deserialize_with = "read_palette", skip_serializing_if = "Option::is_none")]
+    pub point_effect: Option<String>,
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -203,6 +205,7 @@ mod tests {
             curves: vec![f.clone()],
             selected: Some(f.clone()),
             palette: Some("Garland".into()),
+            point_effect: Some("Star".into()),
         };
         store.save(&local).unwrap();
         assert_eq!(store.load().unwrap().curves, vec![f.clone()]);
@@ -211,6 +214,7 @@ mod tests {
         assert!(store.load().unwrap().curves.is_empty());
         assert_eq!(store.load().unwrap().selected, Some(f.clone()));
         assert_eq!(store.load().unwrap().palette.as_deref(), Some("Garland"));
+        assert_eq!(store.load().unwrap().point_effect.as_deref(), Some("Star"));
         let bytes = serde_json::to_vec_pretty(&f).unwrap();
         let a = export_to(&dir, &f, &bytes).unwrap();
         let b = export_to(&dir, &f, &bytes).unwrap();

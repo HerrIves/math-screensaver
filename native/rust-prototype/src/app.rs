@@ -1,7 +1,7 @@
 use crate::{
     camera::{Camera, Follow, View},
     curve::{builtin_formulas, compile, Curve, Formula},
-    gpu::Palette,
+    gpu::{Palette, PointEffect},
     storage::{configured_donation, open_donation, LocalData, Store},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -36,6 +36,8 @@ pub struct App {
     pub revision: u64,
     pub camera: Camera,
     pub palette: Palette,
+    pub point_effect: PointEffect,
+    pub settings: bool,
     pub palette_open: bool,
     pub focus: bool,
     pub editor: bool,
@@ -59,6 +61,7 @@ impl App {
             && data.palette.is_none()
             && data.curves.is_empty()
             && persistence_ok;
+        let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let palette = Palette::ALL
             .into_iter()
             .find(|color| Some(color.label()) == data.palette.as_deref())
@@ -118,6 +121,8 @@ impl App {
             revision: 1,
             camera: Camera::default(),
             palette,
+            point_effect,
+            settings: false,
             palette_open: false,
             focus: false,
             editor: configure,
@@ -148,6 +153,7 @@ impl App {
             curves: self.local.iter().map(|e| e.formula.clone()).collect(),
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
+            point_effect: Some(self.point_effect.label().into()),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -177,6 +183,21 @@ impl App {
             self.message = match self.store.save(&self.data()) {
                 Ok(()) => String::new(),
                 Err(e) => format!("Could not remember palette: {e}"),
+            };
+        } else {
+            self.message =
+                "Local collection could not be read; original file was not changed.".into();
+        }
+    }
+    fn choose_point_effect(&mut self, effect: PointEffect) {
+        if self.point_effect == effect {
+            return;
+        }
+        self.point_effect = effect;
+        if self.persistence_ok {
+            self.message = match self.store.save(&self.data()) {
+                Ok(()) => String::new(),
+                Err(e) => format!("Could not remember point effect: {e}"),
             };
         } else {
             self.message =
@@ -248,6 +269,7 @@ impl App {
     }
     fn open_collection(&mut self) {
         self.editor = true;
+        self.settings = false;
         self.choose(self.selected, false);
     }
     fn close_collection(&mut self) {
@@ -308,7 +330,7 @@ impl App {
         if self.editor {
             self.collection_ui(ctx, screen);
         } else {
-            egui::Area::new(egui::Id::new("formula"))
+            let formula_area = egui::Area::new(egui::Id::new("formula"))
                 .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
                 .show(ctx, |ui| {
                     ui.set_max_width((width * 0.20).max(110.));
@@ -346,17 +368,36 @@ impl App {
                             Color32::from_rgb(170, 154, 127)
                         },
                     );
-                    paint.circle_stroke(c, 8., stroke);
-                    paint.circle_stroke(c, 3., stroke);
-                    for i in 0..8 {
-                        let a = i as f32 * std::f32::consts::TAU / 8.;
-                        let d = Vec2::new(a.cos(), a.sin());
-                        paint.line_segment([c + d * 8., c + d * 12.], stroke);
-                    }
+                    paint.rect_stroke(Rect::from_center_size(c + Vec2::new(3., -3.), Vec2::new(16., 12.)), 2., stroke);
+                    paint.rect_filled(Rect::from_center_size(c + Vec2::new(-2., 2.), Vec2::new(16., 12.)), 2., Color32::BLACK);
+                    paint.rect_stroke(Rect::from_center_size(c + Vec2::new(-2., 2.), Vec2::new(16., 12.)), 2., stroke);
                     if response.on_hover_text("Open collection").clicked() {
                         self.open_collection()
                     }
                 });
+            egui::Area::new(egui::Id::new("settings-toggle"))
+                .fixed_pos(Pos2::new(width * 0.04 + 34., height * 0.02))
+                .show(ctx, |ui| {
+                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open settings"));
+                    let c = r.center();
+                    let stroke = Stroke::new(1.3, if self.settings || response.hovered() || response.has_focus() { TEXT } else { Color32::from_rgb(170, 154, 127) });
+                    let paint = ui.painter();
+                    paint.circle_stroke(c, 8., stroke);
+                    paint.circle_stroke(c, 3., stroke);
+                    for i in 0..8 {
+                        let angle = i as f32 * std::f32::consts::TAU / 8.;
+                        let d = Vec2::new(angle.cos(), angle.sin());
+                        paint.line_segment([c+d*8.,c+d*12.], stroke);
+                    }
+                    if response.on_hover_text("Open settings").clicked() {
+                        self.settings = !self.settings;
+                        self.palette_open = false;
+                    }
+                });
+            if self.settings && !self.editor {
+                self.settings_ui(ctx, screen, formula_area.response.rect.bottom());
+            }
             egui::Area::new(egui::Id::new("follow"))
                 .fixed_pos(Pos2::new(width * 0.04, height * 0.81))
                 .show(ctx, |ui| {
@@ -410,6 +451,66 @@ impl App {
                     }
                 }
             });
+    }
+    fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, formula_bottom: f32) {
+        let w = 248.0_f32.min((screen.width() - 24.).max(60.));
+        let y = (formula_bottom + 12.).min((screen.bottom() - 170.).max(0.));
+        let mut close = false;
+        let mut chosen = None;
+        let frame = egui::Frame::none()
+            .fill(Color32::from_rgba_unmultiplied(20, 19, 17, 235))
+            .stroke(Stroke::new(1., BORDER))
+            .rounding(12.)
+            .inner_margin(10.);
+        egui::Area::new(egui::Id::new("point-settings-panel"))
+            .fixed_pos(Pos2::new(screen.width() * 0.02, y))
+            .show(ctx, |ui| {
+                frame.show(ui, |ui| {
+                    ui.set_width(w);
+                    ui.horizontal(|ui| {
+                        ui.heading("Settings");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("×").on_hover_text("Close settings").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.label("Point effect");
+                    for effect in PointEffect::ALL {
+                        let checked = self.point_effect == effect;
+                        let (r, response) = ui.allocate_exact_size(Vec2::new(w, 36.), Sense::click());
+                        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, checked, effect.label()));
+                        let accent = Color32::from_rgb(255, 194, 88);
+                        let painter = ui.painter();
+                        let fill = if checked || response.hovered() { Color32::from_rgb(38, 29, 19) } else { PANEL };
+                        painter.rect_filled(r, 6., fill);
+                        painter.rect_stroke(r, 6., Stroke::new(1., if checked { accent } else { BORDER }));
+                        let c = Pos2::new(r.left()+22., r.center().y);
+                        painter.circle_filled(c, 6., Color32::from_rgba_unmultiplied(255, 189, 70, 65));
+                        painter.circle_filled(c, 2.8, TEXT);
+                        match effect {
+                            PointEffect::Comet => {
+                                for i in 1..=3 {
+                                    painter.circle_filled(c - Vec2::new(i as f32 * 4.5, 0.), (4-i) as f32 * 0.45, accent);
+                                }
+                            }
+                            PointEffect::Star => {
+                                painter.line_segment([c-Vec2::new(10.,0.),c+Vec2::new(10.,0.)], Stroke::new(1., accent));
+                                painter.line_segment([c-Vec2::new(0.,10.),c+Vec2::new(0.,10.)], Stroke::new(1., accent));
+                            }
+                        }
+                        painter.text(Pos2::new(r.left()+46.,r.center().y), egui::Align2::LEFT_CENTER, effect.label(), egui::FontId::proportional(14.), TEXT);
+                        let radio = Pos2::new(r.right()-14.,r.center().y);
+                        painter.circle_stroke(radio,6.5,Stroke::new(1.1,if checked {accent} else {TEXT}));
+                        if checked { painter.circle_filled(radio,4.,accent); }
+                        if response.clicked() { chosen = Some(effect); }
+                    }
+                    if self.message.is_empty() { ui.small("Applies immediately"); }
+                    else { ui.small(&self.message); }
+                });
+            });
+        if let Some(effect) = chosen { self.choose_point_effect(effect); }
+        if close { self.settings = false; }
     }
     fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect) {
         let width = (screen.width() * 0.24)
@@ -896,6 +997,37 @@ mod tests {
             label_position(&out, "Donate via PayPal").y
                 > label_position(&out, "Propose to collection").y
         );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn settings_effect_choice_is_immediate_persistent_and_hidden_in_focus() {
+        let path = std::env::temp_dir().join(format!("mathsaver-effect-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.point_effect, PointEffect::Comet);
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        for _ in 0..4 { frame(&mut a, &ctx, &mut time, vec![]); }
+        click(&mut a, &ctx, &mut time, Pos2::new(100.,29.));
+        assert!(a.settings && !a.editor);
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 { out = frame(&mut a, &ctx, &mut time, vec![]); }
+        let star = label_position(&out,"Star");
+        click(&mut a,&ctx,&mut time,star);
+        assert_eq!(a.point_effect, PointEffect::Star);
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a,&ctx,&mut time,vec![]);
+        assert!(hidden.shapes.iter().all(|s| matches!(s.shape,egui::Shape::Noop)));
+        a.shortcut(egui::Key::F);
+        assert!(a.settings);
+        a.open_collection();
+        assert!(a.editor && !a.settings);
+        assert_eq!(App::new(Some(path.clone()),true).unwrap().point_effect,PointEffect::Star);
+        let mut data = a.data();
+        data.point_effect = Some("unknown".into());
+        a.store.save(&data).unwrap();
+        assert_eq!(App::new(Some(path.clone()),false).unwrap().point_effect,PointEffect::Comet);
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]

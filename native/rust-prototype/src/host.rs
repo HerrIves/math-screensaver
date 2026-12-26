@@ -25,6 +25,7 @@ pub struct Options {
     pub help: bool,
     pub capture: Option<std::path::PathBuf>,
     pub capture_phase: Option<f32>,
+    pub capture_settings: bool,
     pub garland: bool,
     pub curve: Option<String>,
     pub chase: bool,
@@ -39,6 +40,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         help: false,
         capture: None,
         capture_phase: None,
+        capture_settings: false,
         garland: false,
         curve: None,
         chase: false,
@@ -63,6 +65,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 i += 1;
                 opt.capture = Some(args.get(i).ok_or("Missing capture path")?.into());
             }
+            "--capture-settings" => opt.capture_settings = true,
             "--capture-phase" => {
                 i += 1;
                 let phase = args
@@ -110,6 +113,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         if let Ok(h) = std::env::var("XSCREENSAVER_WINDOW") {
             opt.mode = Mode::Preview(parse_handle(&h)?);
         }
+    }
+    if opt.capture_settings && opt.capture.is_none() {
+        return Err("Capture settings requires --capture".into());
     }
     if opt.capture_phase.is_some() && opt.capture.is_none() {
         return Err("Capture phase requires --capture".into());

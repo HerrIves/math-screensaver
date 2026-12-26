@@ -4,7 +4,7 @@ struct Params {
     focus: vec4<f32>,       // centered target, open flag
     tint: vec4<f32>,        // RGB, garland flag
     right: vec4<f32>,       // chase right, elapsed seconds
-    vertical: vec4<f32>,
+    vertical: vec4<f32>, // chase vertical xyz; w point effect (0 comet, 1 star)
     forward: vec4<f32>,
     eye: vec4<f32>, // xyz chase eye, w segment count
     head: vec4<f32>, // CPU path center, w dense arc sample count
@@ -91,9 +91,31 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     var out:VertexOut;
     if i>=3u*mesh{
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
+        let spark=(i-3u*mesh)/6u;
         let head=camera(p.head.xyz);
-        out.pos=clip(head,uv*19.0*pixel());
-        out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;out.radius=0.0;
+        if spark == 0u {
+            out.pos=clip(head,uv*19.0*pixel());
+            out.uv=uv;out.freshness=1.0;out.depth=head.z;out.spot=p.scene.x;out.kind=3u;out.radius=0.0;
+            return out;
+        }
+        // Six lightweight sprites anchored to recent samples of the same path.
+        // Tight follow views shorten their trail to retain a compact effect.
+        let age=f32(spark)/6.0;
+        let delay=f32(spark)*3.1/sqrt(max(1.0,p.scene.w));
+        let q=p.scene.x-delay;
+        let v=camera(track(q));
+        let past=camera(track(q-0.125));
+        let next=camera(track(q+0.125));
+        var t=(next-past).xy;
+        if p.camera.z>1.5{
+            t=next.xy/max(0.15,next.z)-past.xy/max(0.15,past.z);
+        }
+        let n=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
+        let sideway=select(-1.0,1.0,spark%2u==0u);
+        let scatter=n*sideway*(2.0+4.0*age)*pixel();
+        let size=3.0-1.6*age;
+        out.pos=clip(v,scatter+uv*size*pixel());
+        out.uv=uv;out.freshness=1.0-age*0.85;out.depth=v.z;out.spot=q;out.kind=4u;out.radius=0.0;
         return out;
     }
     let kind=i/mesh;
@@ -137,8 +159,22 @@ fn lights(q:f32)->vec3<f32>{
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if v.kind==3u{
         let d=dot(v.uv,v.uv);
-        let light=0.25*exp(-5.0*d)+0.72*exp(-64.0*d);
-        return vec4<f32>(p.tint.xyz*light+vec3<f32>(0.18)*exp(-160.0*d),1.0);
+        let light=0.19*exp(-6.0*d)+0.78*exp(-75.0*d);
+        let glow=p.tint.xyz*light+vec3<f32>(0.62)*exp(-160.0*d);
+        if p.vertical.w>0.5 {
+            // Fixed screen-aligned fine rays, no time modulation or rotation.
+            let xy=abs(v.uv);
+            let rays=exp(-xy.x*8.0-xy.y*170.0)+exp(-xy.y*8.0-xy.x*170.0);
+            return vec4<f32>(glow+p.tint.xyz*rays*0.64,1.0);
+        }
+        return vec4<f32>(glow,1.0);
+    }
+    if v.kind==4u{
+        if p.vertical.w>0.5{discard;}
+        let d=dot(v.uv,v.uv);
+        let ink=mix(p.tint.xyz,vec3<f32>(1.0),0.20);
+        let light=exp(-d*6.0)*v.freshness*0.65;
+        return vec4<f32>(ink*light,1.0);
     }
     let age=1.0-v.freshness;
     if age<0.0||age>=1.0{discard;}
