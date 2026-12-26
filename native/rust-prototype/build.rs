@@ -7,6 +7,13 @@ fn main() {
         .map(|r| r.unwrap().path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
         .collect();
+    // Rust-only recurrence entries do not change the Legacy parametric JSON schema.
+    let rust_root=PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("collections");
+    println!("cargo:rerun-if-changed={}",rust_root.display());
+    files.extend(fs::read_dir(&rust_root)
+        .expect("Rust collections directory must exist")
+        .map(|r|r.unwrap().path())
+        .filter(|p|p.extension().and_then(|s|s.to_str())==Some("json")));
     files.sort_by_key(|p| {
         (
             p.file_stem().and_then(|s| s.to_str()) != Some("trefoil"),
