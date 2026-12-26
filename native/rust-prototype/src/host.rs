@@ -250,14 +250,15 @@ fn screen_options(displays: &[Display]) -> Vec<(usize, ScreenOption)> {
         } else {
             format!("pos:{}:{}:{}", d.identity, d.position.0, d.position.1)
         };
+        // Windows only offers device paths such as \\.\DISPLAY11, which mean nothing to a person.
+        let name = if d.name.is_empty() || d.name.starts_with(r"\\.\") {
+            String::new()
+        } else {
+            format!(" · {}", d.name)
+        };
         let label = format!(
-            "Screen {} · {} · {}×{}{}",
+            "Screen {}{name} · {}×{}{}",
             result.len() + 1,
-            if d.name.is_empty() {
-                "Display"
-            } else {
-                &d.name
-            },
             d.width,
             d.height,
             if d.primary { " (primary)" } else { "" }
@@ -979,6 +980,12 @@ mod tests {
         assert_eq!(opts[0].0, 1);
         assert!(opts[0].1.label.starts_with("Screen 1 · Laptop"));
         assert!(opts[1].1.label.starts_with("Screen 2 · External"));
+        let mut windows = first.clone();
+        windows.name = r"\\.\DISPLAY11".into();
+        assert_eq!(
+            screen_options(&[windows])[0].1.label,
+            "Screen 1 · 1920×1080 (primary)"
+        );
         let key = &opts[0].1.key;
         assert_eq!(
             fullscreen_indices(Mode::Fullscreen, &d, Some(key)),
