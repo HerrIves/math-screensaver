@@ -191,8 +191,8 @@ impl Viewport {
     }
 }
 const SPARKS: usize = 16;
-const SPARK_INTERVAL: f64 = 0.050;
-const SPARK_LIFETIME: f64 = 0.72;
+const SPARK_INTERVAL: f64 = 0.065;
+const SPARK_LIFETIME: f64 = 0.94;
 const DUST_COUNT: usize = 30;
 const DUST_INTERVAL: f64 = 0.03;
 const DUST_LIFETIME: f64 = 0.84;
@@ -229,14 +229,14 @@ impl Spark {
     fn sample(self, time: f64) -> [f32; 4] {
         let age = (time - self.born) as f32;
         let t = (age / self.lifetime as f32).clamp(0., 1.);
-        let rise = (age / 0.018).clamp(0., 1.);
+        let rise = (age / 0.035).clamp(0., 1.);
         let onset = rise * rise * (3. - 2. * rise);
         let position = self.origin + self.velocity * age;
         [
             position.x,
             position.y,
             position.z,
-            self.energy * onset * (1. - t).powf(1.6),
+            self.energy * onset * (1. - t).powf(1.4),
         ]
     }
 }
@@ -264,8 +264,9 @@ impl Comet {
         let up = tangent.cross(right).normalize_or_zero();
         let angle = self.serial as f32 * 2.399963;
         let scatter = right * angle.cos() + up * angle.sin();
-        let speed = 0.19 + (self.serial % 4) as f32 * 0.055;
-        let velocity = (scatter * speed - tangent * 0.06) / zoom.max(1.).sqrt();
+        let spread = 0.075 + (self.serial % 4) as f32 * 0.012;
+        let backward = 0.72 + (self.serial % 5) as f32 * 0.035;
+        let velocity = (scatter * spread - tangent * backward) / zoom.max(1.);
         let lifetime = SPARK_LIFETIME * (0.67 + 0.33 * (self.serial % 5) as f64 / 4.);
         let energy = 0.56 + 0.44 * (self.serial % 7) as f32 / 6.;
         self.serial = self.serial.wrapping_add(1);
@@ -384,6 +385,14 @@ impl Comet {
         }
         data
     }
+    fn spark_ages(&self, elapsed: f32) -> [[f32; 4]; 4] {
+        let mut ages = [[0.; 4]; 4];
+        for (i, spark) in self.sparks.iter().enumerate() {
+            ages[i / 4][i % 4] =
+                ((f64::from(elapsed) - spark.born) / DUST_LIFETIME).clamp(0., 1.15) as f32;
+        }
+        ages
+    }
     fn dust_data(&self, elapsed: f32) -> ([[f32; 4]; DUST_COUNT], [[f32; 4]; DUST_COUNT]) {
         let mut positions = [[0.; 4]; DUST_COUNT];
         let mut vectors = [[0.; 4]; DUST_COUNT];
@@ -392,6 +401,32 @@ impl Comet {
         }
         (positions, vectors)
     }
+}
+// A screen-space folding measure, evaluated once per frame, rather than a
+// formula-specific or phase-specific exception. Smoothly reduce the apparent
+// coma on small/dense shapes; at high magnification keep detail readable.
+fn comet_appearance(zoom: f32, points: &[glam::Vec2]) -> [f32; 4] {
+    fn smooth(a: f32, b: f32, x: f32) -> f32 {
+        let t = ((x - a) / (b - a)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+    let span: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
+    let chord = points
+        .first()
+        .zip(points.last())
+        .map_or(0., |(a, b)| a.distance(*b));
+    let folded = if span > 0.001 {
+        1. - (chord / span).clamp(0., 1.)
+    } else {
+        1.
+    };
+    let tight = smooth(0.13, 0.70, folded) * (1. - smooth(40., 150., span));
+    let close = smooth(1., 8., zoom);
+    let core = (0.78 + 0.22 * close) * (1. - 0.23 * tight);
+    let width = (0.78 + 0.22 * close) * (1. - 0.40 * tight);
+    let energy = (0.84 + 0.16 * close) * (1. - 0.52 * tight);
+    let extent = 1. - 0.18 * tight;
+    [core, width, energy, extent]
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -408,6 +443,8 @@ struct Params {
     sparks: [[f32; 4]; SPARKS],
     dust_positions: [[f32; 4]; DUST_COUNT],
     dust_vectors: [[f32; 4]; DUST_COUNT],
+    appearance: [f32; 4],
+    spark_ages: [[f32; 4]; 4],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -437,6 +474,8 @@ impl SceneGpu {
                 sparks: [[0.; 4]; SPARKS],
                 dust_positions: [[0.; 4]; DUST_COUNT],
                 dust_vectors: [[0.; 4]; DUST_COUNT],
+                appearance: [1.; 4],
+                spark_ages: [[0.; 4]; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -644,6 +683,42 @@ impl SceneGpu {
             camera.speed(),
         );
         let (dust_positions, dust_vectors) = self.comet.dust_data(elapsed);
+        let appearance = if point_effect == PointEffect::Comet {
+            let scale = viewport.w.min(viewport.h) * camera.zoom / (2. * 3.65);
+            let [a, b] = [camera.yaw, camera.pitch];
+            let (sa, ca) = a.sin_cos();
+            let (sb, cb) = b.sin_cos();
+            let mut projected = [glam::Vec2::ZERO; 13];
+            for (i, p) in projected.iter_mut().enumerate() {
+                let q = camera.phase - i as f64 * 2.2 * f64::from(camera.speed() / 0.6);
+                let world = curve.track(q);
+                let v = if camera.follow == Follow::Chase {
+                    let d = world - eye;
+                    glam::Vec3::new(d.dot(right), d.dot(vertical), d.dot(forward))
+                } else {
+                    let d = world - target;
+                    let d = match camera.view.shader_index(curve) {
+                        0 | 4 => glam::Vec3::new(d.x, -d.y, -d.z),
+                        2 => glam::Vec3::new(d.x, d.z, -d.y),
+                        3 => glam::Vec3::new(d.y, d.z, d.x),
+                        _ => d,
+                    };
+                    let x = ca * d.x + sa * d.z;
+                    let z = -sa * d.x + ca * d.z;
+                    glam::Vec3::new(x, cb * d.y - sb * z, sb * d.y + cb * z)
+                };
+                *p = glam::Vec2::new(v.x, v.y) * scale
+                    / if camera.follow == Follow::Chase {
+                        v.z.max(0.20)
+                    } else {
+                        1.
+                    };
+            }
+            comet_appearance(camera.zoom, &projected)
+        } else {
+            [1.; 4]
+        };
+
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -682,6 +757,8 @@ impl SceneGpu {
             sparks,
             dust_positions,
             dust_vectors,
+            appearance,
+            spark_ages: self.comet.spark_ages(elapsed),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -1291,6 +1368,50 @@ mod tests {
             "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
             a.len() / 4
         );
+    }
+    #[test]
+    fn comet_sparks_keep_independent_longer_narrow_emissions() {
+        use super::{Comet, SPARKS, SPARK_INTERVAL, SPARK_LIFETIME};
+        assert!(SPARK_LIFETIME > 0.72 && SPARK_LIFETIME / SPARK_INTERVAL < SPARKS as f64);
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let curve =
+            crate::curve::compile(formulas.iter().find(|f| f.name == "Trefoil").unwrap()).unwrap();
+        let mut comet = Comet::default();
+        for i in 0..16 {
+            comet.emit(&curve, 220. + i as f64, 0., 1.);
+        }
+        for (i, spark) in comet.sparks.iter().enumerate() {
+            let phase = 220. + i as f64;
+            let tangent = (curve.track(phase + 0.15) - curve.track(phase - 0.15)).normalize();
+            let longitudinal = -spark.velocity.dot(tangent);
+            let transverse = (spark.velocity + tangent * longitudinal).length();
+            assert!(longitudinal >= 0.719 && transverse >= 0.074 && transverse <= 0.112);
+            assert!(transverse / longitudinal < 0.16);
+            assert!(spark.sample(0.5)[3] > 0.);
+        }
+        assert!(comet.sparks.iter().all(|p| p.sample(1.)[3] == 0.));
+    }
+    #[test]
+    fn comet_compacts_smoothly_at_folded_projected_turns() {
+        use glam::Vec2;
+        let straight = [Vec2::ZERO, Vec2::new(10., 0.), Vec2::new(20., 0.)];
+        let folded = [Vec2::ZERO, Vec2::new(10., 0.), Vec2::ZERO];
+        let a = super::comet_appearance(1., &straight);
+        let b = super::comet_appearance(1., &folded);
+        assert!(b[0] < a[0] && b[1] < a[1] && b[2] < a[2]);
+        for p in [&straight, &folded] {
+            let mut previous = super::comet_appearance(1., p);
+            for i in 1..=150 {
+                let next = super::comet_appearance(1. + i as f32 * 0.1, p);
+                assert!(next.iter().all(|v| v.is_finite() && *v >= 0.35 && *v <= 1.));
+                assert!(next
+                    .iter()
+                    .zip(previous)
+                    .all(|(a, b)| (a - b).abs() < 0.008));
+                previous = next;
+            }
+        }
+        assert_eq!(super::comet_appearance(16., &straight), [1.; 4]);
     }
     #[test]
     fn shader_is_valid_wgsl() {
