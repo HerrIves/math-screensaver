@@ -31,6 +31,9 @@ document.body.append(panel)
 const fields=['name','x','y','z','from','to']
 let local=[],selected=library[0],editing=-1
 try{const data=JSON.parse(localStorage.getItem('curves')||'[]');if(Array.isArray(data))local=data.filter(d=>{try{compile(d);return true}catch{return false}})}catch{}
+// Remember the chosen curve; use it at start only while it is still in the collection.
+function remember(d){try{localStorage.setItem('selected',JSON.stringify(d))}catch{}}
+try{const d=JSON.parse(localStorage.getItem('selected'));selected=[...library,...local].find(c=>fields.every(k=>c[k]===d[k]))||selected}catch{}
 const inputs=fields.map((key,i)=>{
  const label=document.createElement('label')
  label.textContent=['Name','x(t)','y(t)','z(t)','From','To'][i]
@@ -60,7 +63,7 @@ function cards(){
  const b=document.createElement('button'),cv=document.createElement('canvas')
  b.append(cv,document.createTextNode(d.name));b.title=d.name
  if(selected===d)b.className='selected'
- b.onclick=()=>choose(d)
+ b.onclick=()=>{choose(d);remember(d)}
  area.append(b)
  cv.width=240;cv.height=110
  const c=cv.getContext('2d')
@@ -77,7 +80,7 @@ $('#save').onclick=()=>{
  try{
  const d=draft();apply(d)
  const copy=local.slice();copy[editing<0?copy.length:editing]=d
- localStorage.setItem('curves',JSON.stringify(copy));local=copy;choose(d)
+ localStorage.setItem('curves',JSON.stringify(copy));local=copy;choose(d);remember(d)
  $('#message').textContent='Saved on this device.'
  }catch(e){$('#message').textContent=e.message}
 }
@@ -91,9 +94,13 @@ $('#share').onclick=()=>{
  }catch(e){$('#message').textContent=e.message}
 }
 const title=$('article')
+// The full-screen saver runs unattended: no editor and no download link there.
+if(location.hash==='#saver')title.style.cursor='default'
+else{
 title.title='Open collection';title.tabIndex=0;title.role='button'
 title.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')title.click()}
 title.onclick=()=>{panel.hidden=false;document.body.classList.add('edit');choose(selected)}
+}
 $('#close').onclick=()=>{panel.hidden=true;document.body.classList.remove('edit');apply(selected)}
 choose(selected)
 if(location.hash==='#collection')title.click()
