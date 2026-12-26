@@ -9,9 +9,13 @@ footer{position:absolute;bottom:9%;left:4%;display:flex;gap:14px}
 footer button{border-radius:50%;width:24px;height:24px;box-shadow:inset 0 -6px 9px #0006;transition:.3s}
 footer button:first-child{outline:1px solid white;outline-offset:3px}
 footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility:hidden}
+#follow{position:absolute;bottom:15%;left:4%;font:24px Georgia;opacity:.65;padding:0}
+#follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
+main{cursor:grab;user-select:none}
+aside button{min-height:0}
 </style>
 <article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
-<main><canvas></canvas></main><aside></aside><footer></footer>
+<main><canvas></canvas></main><aside></aside><button id="follow" title="Следить за точкой (F)" aria-pressed="false">◎</button><footer></footer>
 <script>
 const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Изометрия'
 let active=iso,color='#ffb535'
@@ -19,17 +23,50 @@ const points=Array.from({length:721},(_,i)=>{
  const t=i*Math.PI/360,{sin,cos}=Math
  return [sin(t)+2*sin(2*t),cos(t)-2*cos(2*t),-sin(3*t)]
 })
+
+let zoom=1,yaw=0,pitch=0,drag=null,follow=false,phase=0
+const center=$('main canvas'), toggle=$('#follow')
+function rotate([x,y,z]){
+ const a=x*Math.cos(yaw)+z*Math.sin(yaw),b=z*Math.cos(yaw)-x*Math.sin(yaw)
+ return [a,y*Math.cos(pitch)-b*Math.sin(pitch)]
+}
+center.addEventListener('wheel',e=>{
+ e.preventDefault()
+ zoom=Math.min(8,Math.max(.25,zoom*Math.exp(-e.deltaY*(e.deltaMode?0.035:.0015))))
+},{passive:false})
+center.oncontextmenu=e=>e.preventDefault()
+center.onpointerdown=e=>{
+ if(e.button!==2)return
+ center.setPointerCapture(e.pointerId)
+ drag=e
+ center.style.cursor='grabbing'
+}
+center.onpointermove=e=>{
+ if(!drag||drag.pointerId!==e.pointerId||!(e.buttons&2))return
+ yaw+=(e.clientX-drag.clientX)*.008
+ pitch+=(e.clientY-drag.clientY)*.008
+ drag=e
+}
+center.onpointerup=center.onpointercancel=center.onlostpointercapture=()=>{
+ drag=null;center.style.cursor=''
+}
+center.ondblclick=()=>{zoom=1;yaw=pitch=0}
+toggle.onclick=()=>{follow=!follow;toggle.setAttribute('aria-pressed',String(follow))}
+window.onkeydown=e=>{if(e.code==='KeyF'&&!e.repeat)toggle.click()}
 function draw(canvas,view,big){
  const w=canvas.width=canvas.clientWidth*2,h=canvas.height=canvas.clientHeight*2,c=canvas.getContext('2d')
- const pts=points.map(([x,y,z])=>view==='XY'?[x,y]:view==='XZ'?[x,z]:view==='YZ'?[y,z]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),x+y+z])
- const bounds=[0,1].map(k=>{const a=pts.map(p=>p[k]);return [Math.min(...a),Math.max(...a)]})
- const s=.80*Math.min(...bounds.map(([a,b],k)=>(k?h:w)/(b-a)))
- c.translate(w/2,h/2);c.scale(s,-s);c.translate(...bounds.map(([a,b])=>-(a+b)/2))
+ const base=points.map(([x,y,z])=>view==='XY'?[x,y,z]:view==='XZ'?[x,z,-y]:view==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)])
+ const pts=big?base.map(rotate):base
+ const j=Math.floor(phase),u=phase-j
+ const [x,y]=pts[j].map((v,k)=>v*(1-u)+pts[j+1][k]*u)
+ const bounds=[0,1].map(k=>{const a=base.map(p=>p[k]);return [Math.min(...a),Math.max(...a)]})
+ const s=(big?zoom:1)*.80*Math.min(...bounds.map(([a,b],k)=>(k?h:w)/(b-a)))
+ c.translate(w/2,h/2);c.scale(s,-s);if(big&&follow)c.translate(-x,-y);else c.translate(...bounds.map(([a,b])=>-(a+b)/2))
  if(view!==iso){
  c.strokeStyle='#454545';c.lineWidth=1.5/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
  }
  c.strokeStyle=color;c.globalCompositeOperation='lighter'
- const threads=big?(view===iso?52:9):1
+ const threads=big?(view===iso?24:6):1
  for(let k=0;k<threads;k++){
  c.beginPath()
  pts.forEach(([x,y,z],i)=>{
@@ -37,14 +74,14 @@ function draw(canvas,view,big){
  c.lineTo(x+r*Math.cos(2*t+k*5),y+r*Math.sin(3*t+k*7))
  })
  c.globalAlpha=big?(view===iso?.13+.15*Math.cos(k)**8:.34):.9
- c.lineWidth=(big?1.7:2)/s;c.shadowColor=color;c.shadowBlur=big?10:1;c.stroke()
+ c.lineWidth=(big?1.7:2)/s;c.shadowColor=color;c.shadowBlur=big&&k<3?10:0;c.stroke()
  }
- const [x,y]=pts[107];c.globalAlpha=1;c.fillStyle='white';c.shadowBlur=25
+ c.globalAlpha=1;c.fillStyle='white';c.shadowBlur=25
  c.beginPath();c.arc(x,y,(big?15:3)/s,0,7);c.fill();c.fill()
 }
 for(const name of names){
  const b=document.createElement('button');b.innerHTML='<span></span><canvas></canvas>'
- b.onclick=()=>{active=active===name?iso:name;render()}
+ b.onclick=()=>{yaw=pitch=0;active=active===name?iso:name;render()}
  $('aside').append(b)
 }
 function render(){
@@ -61,4 +98,10 @@ for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries
  $('footer').append(b)
 }
 onresize=render;render()
+function frame(ms){
+ phase=(ms*.036)%720
+ draw(center,active,true)
+ requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
 </script></html>
