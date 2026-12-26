@@ -32,8 +32,8 @@ impl MathBox {
     fn paint(self, painter: &Painter, baseline: Pos2, color: Color32) {
         for mark in self.marks {
             match mark {
-                Mark::Glyph(p, galley) => painter.galley(baseline + p, galley, color),
-                Mark::Line(a,b,w) => painter.line_segment([baseline+a,baseline+b],Stroke::new(w,color)),
+                Mark::Glyph(p, galley) => { painter.galley(baseline + p, galley, color); },
+                Mark::Line(a,b,w) => { painter.line_segment([baseline+a,baseline+b],Stroke::new(w,color)); },
             };
         }
     }
