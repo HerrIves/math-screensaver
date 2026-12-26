@@ -736,7 +736,7 @@ fn draw_curve(
         .iter()
         .step_by(step)
         .map(|p| {
-            let v = view.project(*p);
+            let v = view.project_for_curve(*p, curve);
             c + Vec2::new(v.x, -v.y) * scale
         })
         .collect();
