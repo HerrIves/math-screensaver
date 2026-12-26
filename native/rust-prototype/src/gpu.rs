@@ -719,10 +719,7 @@ impl SceneGpu {
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
+                primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
                 multiview: None,
@@ -960,17 +957,15 @@ impl SceneGpu {
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_pipeline(&self.core);
         for range in &self.ranges {
-            pass.draw(0..4, range.clone());
+            pass.draw(range.start * 6..range.end * 6, 0..1);
         }
         pass.set_pipeline(&self.head);
-        pass.draw(
-            0..4,
-            0..if self.star {
-                1
-            } else {
-                (SPARKS + DUST_COUNT) as u32 + 1
-            },
-        );
+        let head_count = if self.star {
+            1
+        } else {
+            (SPARKS + DUST_COUNT) as u32 + 1
+        };
+        pass.draw(0..head_count * 6, 0..1);
     }
 }
 pub async fn request_device(

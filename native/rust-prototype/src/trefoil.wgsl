@@ -81,9 +81,11 @@ struct VertexOut {
     @location(6) camera_z:f32,
 }
 @vertex
-fn vs_head(@builtin(vertex_index) edge:u32,@builtin(instance_index) spark:u32)->VertexOut{
-    let endpoint=select(0.0,1.0,edge<2u);
-    let side=select(-1.0,1.0,(edge&1u)!=0u);
+fn vs_head(@builtin(vertex_index) i:u32)->VertexOut{
+    let spark=i/6u;
+    let edge=i%6u;
+    let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
+    let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
     var out:VertexOut;
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
         let head=camera(p.head.xyz);
@@ -151,10 +153,12 @@ fn vs_head(@builtin(vertex_index) edge:u32,@builtin(instance_index) spark:u32)->
         return out;
 }
 @vertex
-fn vs_core(@builtin(vertex_index) edge:u32,@builtin(instance_index) seg:u32)->VertexOut{
+fn vs_core(@builtin(vertex_index) i:u32)->VertexOut{
     let segments=u32(p.eye.w);
-    let endpoint=select(0.0,1.0,edge<2u);
-    let side=select(-1.0,1.0,(edge&1u)!=0u);
+    let seg=i/6u;
+    let edge=i%6u;
+    let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
+    let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
     var out:VertexOut;
     let kind=0u;
     let step=step_size();
