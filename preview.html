@@ -68,31 +68,61 @@ window.onkeydown=e=>{
  document.body.replaceChildren(restart)
  restart.focus()
 }
+// A slow, incommensurate drift wraps fresh strands around the base knot.
+function track(q){
+ const t=q*Math.PI/360,{sin,cos}=Math,a=t*Math.sqrt(2)/5,b=t*Math.sqrt(3)/7
+ const r=1+.065*cos(a)
+ return [r*(sin(t)+2*sin(2*t))+.105*sin(b),r*(cos(t)-2*cos(2*t))+.105*cos(b),-sin(3*t)+.21*sin(a)]
+}
+function project([x,y,z],v){
+ return v==='XY'?[x,y,z]:v==='XZ'?[x,z,-y]:v==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)]
+}
+const historySize=720*14, samples=new Array(historySize+2)
+let last=-1, pending=0
+function sample(i){
+ const slot=((i%samples.length)+samples.length)%samples.length
+ if(samples[slot]?.id!==i)samples[slot]={id:i,p:track(i)}
+ return samples[slot].p
+}
 function draw(canvas,view,big){
- const w=canvas.width=canvas.clientWidth*2,h=canvas.height=canvas.clientHeight*2,c=canvas.getContext('2d')
- const base=points.map(([x,y,z])=>view==='XY'?[x,y,z]:view==='XZ'?[x,z,-y]:view==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)])
- const pts=big?base.map(rotate):base
- const j=Math.floor(phase),u=phase-j
- const [x,y]=pts[j].map((v,k)=>v*(1-u)+pts[j+1][k]*u)
- const bounds=[0,1].map(k=>{const a=base.map(p=>p[k]);return [Math.min(...a),Math.max(...a)]})
- const s=(big?zoom:1)*.80*Math.min(...bounds.map(([a,b],k)=>(k?h:w)/(b-a)))
- c.translate(w/2,h/2);c.scale(s,-s);if(big&&follow)c.translate(-x,-y);else c.translate(...bounds.map(([a,b])=>-(a+b)/2))
+ const ratio=Math.min(devicePixelRatio||1,1.5)
+ const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
+ if(canvas.width!==w)canvas.width=w
+ if(canvas.height!==h)canvas.height=h
+ const c=canvas.getContext('2d')
+ c.resetTransform();c.clearRect(0,0,w,h);c.globalAlpha=1;c.globalCompositeOperation='source-over'
+ const s=(big?zoom:1)*Math.min(w,h)/7.6
+ const pos=p=>big?rotate(project(p,view)):project(p,view)
+ const [x,y]=pos(track(phase))
+ c.translate(w/2,h/2);c.scale(s,-s)
+ if(big&&follow)c.translate(-x,-y)
  if(view!==iso){
- c.strokeStyle='#454545';c.lineWidth=1.5/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
+ c.strokeStyle='#454545';c.lineWidth=ratio*.7/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
  }
- c.strokeStyle=color;c.globalCompositeOperation='lighter'
- const threads=big?(view===iso?24:6):1
- for(let k=0;k<threads;k++){
+ c.strokeStyle=color;c.lineCap='round';c.lineJoin='round'
+ if(!big){
+ c.beginPath();for(const p of points){const [a,b]=pos(p);c.lineTo(a,b)}
+ c.lineWidth=ratio/s;c.stroke();return
+ }
+ c.globalCompositeOperation='lighter'
+ const end=Math.floor(phase)
+ for(let n=0;n<112;n++){
  c.beginPath()
- pts.forEach(([x,y,z],i)=>{
- const t=i*Math.PI/360,r=big?(view===iso?.19:.019)*Math.sin(k*17):0
- c.lineTo(x+r*Math.cos(2*t+k*5),y+r*Math.sin(3*t+k*7))
- })
- c.globalAlpha=big?(view===iso?.13+.15*Math.cos(k)**8:.34):.9
- c.lineWidth=(big?1.7:2)/s;c.shadowColor=color;c.shadowBlur=big&&k<3?10:0;c.stroke()
+ if(n===0)c.moveTo(x,y)
+ for(let i=0;i<=90;i++){
+ const [a,b]=pos(sample(end-90*n-i));c.lineTo(a,b)
  }
- c.globalAlpha=1;c.fillStyle='white';c.shadowBlur=25
- c.beginPath();c.arc(x,y,(big?15:3)/s,0,7);c.fill();c.fill()
+ const intensity=.74*(1-n/112)**1.6
+ for(const [width,gain] of [[7,.045],[2.7,.16],[.88,1]]){
+ c.globalAlpha=intensity*gain;c.lineWidth=width*ratio/s;c.stroke()
+ }
+ }
+ const radius=ratio/s
+ c.globalCompositeOperation='source-over'
+ for(const [size,alpha] of [[16,.04],[10,.09],[6,.22],[3.6,.78],[1.8,.60]]){
+ c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':color
+ c.beginPath();c.arc(x,y,size*radius,0,7);c.fill()
+ }
 }
 for(const name of names){
  const b=document.createElement('button');b.innerHTML='<span></span><canvas></canvas>'
@@ -112,12 +142,20 @@ for(const [i,v] of [color,color,'#42e4da','#8acaff','#be84ff','#ff779d'].entries
  b.onclick=()=>{if(i){color=v;$('footer button').style.background=v;render()}$('footer').classList.toggle('open')}
  $('footer').append(b)
 }
+function schedule(){if(!pending&&!stopped&&!document.hidden)pending=requestAnimationFrame(frame)}
 onresize=render;render()
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){cancelAnimationFrame(pending);pending=0;last=-1}else schedule()
+})
 function frame(ms){
+ pending=0
  if(stopped)return
- phase=(ms*.036)%720
+ if(document.hidden){last=-1;return}
+ if(last>=0&&ms-last<32){schedule();return}
+ if(last>=0)phase+=Math.min(100,ms-last)*.036
+ last=ms
  draw(center,active,true)
- requestAnimationFrame(frame)
+ schedule()
 }
-requestAnimationFrame(frame)
+schedule()
 </script></html>
