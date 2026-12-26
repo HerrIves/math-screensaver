@@ -300,7 +300,42 @@ impl Layout<'_> {
         }
         out
     }
+    fn indexed(&self, name:&str,index:&str,size:f32)->MathBox{
+        let base=self.text(name,size);
+        let sub=self.text(index,size*0.68);
+        let x=base.width+size*0.035;
+        let y=base.below+sub.above*0.34;
+        let mut out=MathBox::new(x+sub.width,base.above.max(sub.above-y),base.below.max(y+sub.below));
+        out.place(base,0.,0.);out.place(sub,x,y);out
+    }
+    fn map_equation(&self,label:MathBox,rhs:MathBox,label_width:f32,size:f32)->MathBox{
+        let eq=self.text("=",size);
+        let eq_x=label_width+size*0.3;
+        let rhs_x=eq_x+eq.width+size*0.38;
+        let mut out=MathBox::new(rhs_x+rhs.width,label.above.max(eq.above).max(rhs.above),label.below.max(eq.below).max(rhs.below));
+        let lx=label_width-label.width;
+        out.place(label,lx,0.);out.place(eq,eq_x,0.);out.place(rhs,rhs_x,0.);out
+    }
+    fn map_rows(&self,map:&crate::curve::Recurrence,size:f32)->Vec<MathBox>{
+        let x=self.indexed("x","n+1",size);let y=self.indexed("y","n+1",size);
+        let width=x.width.max(y.width);
+        let x2=self.power(self.indexed("x","n",size),self.text("2",size*0.68),size);
+        let y2=self.power(self.indexed("y","n",size),self.text("2",size*0.68),size);
+        let a=self.horizontal(vec![x2,self.text("−",size),y2,self.text("+",size),self.text("a",size)],size*0.15);
+        let b=self.horizontal(vec![self.text("2",size),self.indexed("x","n",size),self.indexed("y","n",size),self.text("+",size),self.text("b",size)],size*0.15);
+        let sin=self.horizontal(vec![self.text("sin",size),self.surround(a,"(",")",size)],size*0.06);
+        let cos=self.horizontal(vec![self.text("cos",size),self.surround(b,"(",")",size)],size*0.06);
+        let mut rows=vec![self.map_equation(x,sin,width,size),self.map_equation(y,cos,width,size)];
+        if let Ok(p)=map.parameters(){
+            let small=size*0.85;
+            rows.push(self.text(format!("a = {},  b = {}",p.a,p.b),small));
+            rows.push(self.horizontal(vec![self.indexed("x","0",small), self.text(format!("= {},",p.x0),small), self.indexed("y","0",small), self.text(format!("= {}",p.y0),small)],small*0.12));
+            rows.push(self.text(format!("n = 0 … {},  z = 0",p.iterations),small));
+        }
+        rows
+    }
     fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
+        if let Some(map)=&f.recurrence{return self.map_rows(map,size);}
         let mut out = Vec::new();
         let label_width = ["x(t)", "y(t)", "z(t)"]
             .iter()
