@@ -13,8 +13,11 @@ const HISTORY: f64 = 10080.;
 const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
 
 fn phase_grid(phase: f64, segments: u32) -> (i64, f64) {
-    let step = HISTORY / f64::from(segments);
-    ((phase / step).floor() as i64, step)
+    phase_grid_with_history(phase, segments, HISTORY)
+}
+fn phase_grid_with_history(phase: f64, segments:u32, history:f64)->(i64,f64){
+    let step=history/f64::from(segments);
+    ((phase/step).floor() as i64,step)
 }
 #[derive(Default)]
 struct PathCache {
@@ -69,6 +72,12 @@ fn segments_for_zoom(zoom: f32) -> u32 {
     } else {
         BASE_SEGMENTS
     }
+}
+fn recurrence_segments(target:u32,iterations:usize)->u32 {
+    // All discrete iterates lie on anchored mesh boundaries; no chord skips
+    // an iteration. Additional subdivisions only interpolate within an edge.
+    let n=iterations as u32;
+    (target.div_ceil(n).min(MAX_SEGMENTS/n))*n
 }
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -453,8 +462,15 @@ impl SceneGpu {
             1.0
         };
         let detail = camera.zoom * screen_scale * perspective_scale;
-        let segments = segments_for_zoom(detail);
-        let (grid, step) = phase_grid(camera.phase, segments);
+        let baseline = segments_for_zoom(detail);
+        let (segments, grid, step) = if let Some(iterations)=curve.recurrence_steps{
+            let segments=recurrence_segments(baseline,iterations);
+            let (grid,step)=phase_grid_with_history(camera.phase,segments,720.);
+            (segments,grid,step)
+        }else{
+            let (grid,step)=phase_grid(camera.phase,baseline);
+            (baseline,grid,step)
+        };
         let offset = self
             .cache
             .offset(grid, segments, revision)
@@ -506,7 +522,7 @@ impl SceneGpu {
                 target.x,
                 target.y,
                 target.z,
-                if curve.open { 1. } else { 0. },
+                if curve.recurrence_steps.is_some() {2.} else if curve.open { 1. } else { 0. },
             ],
             tint: palette.rgb(),
             right: [right.x, right.y, right.z, elapsed],
@@ -770,6 +786,19 @@ mod tests {
         assert_eq!(segments_for_zoom(8.), 32768);
         assert_eq!(segments_for_zoom(16.), 65536);
         assert_eq!(segments_for_zoom(32.), 131072);
+    }
+    #[test]
+    fn recurrence_grid_keeps_every_iterate_on_a_vertex() {
+        for n in [32,384,1001,2048]{
+            for zoom in [1.,8.,16.]{
+                let target=super::segments_for_zoom(zoom);
+                let segments=super::recurrence_segments(target,n);
+                assert_eq!(segments % n as u32,0);
+                assert!(segments<=super::MAX_SEGMENTS);
+                let (_,step)=super::phase_grid_with_history(0.,segments,720.);
+                assert!(((720./n as f64)/step-(segments/n as u32) as f64).abs()<1e-8);
+            }
+        }
     }
     #[test]
     fn anchored_cache_reuses_world_points_without_per_frame_resampling() {
