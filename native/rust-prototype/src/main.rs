@@ -504,6 +504,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             vp,
                             start.elapsed().as_secs_f32(),
                         );
+                        app.record_cache_update(renderer.scene.take_cache_event());
                         match renderer.render(vp, &context, output) {
                             Ok(()) => {
                                 frames += 1;

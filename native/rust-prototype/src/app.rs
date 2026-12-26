@@ -40,6 +40,9 @@ struct Diagnostics {
     lines: VecDeque<String>,
     render_error: &'static str,
     disk_error: String,
+    cache_samples: u64,
+    cache_full: u32,
+    cache_max_ms: f32,
 }
 fn safe_adapter(text: &str) -> String {
     text.lines()
@@ -74,7 +77,7 @@ fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
     let palette = Rect::from_center_size(Pos2::new(x, palette_y), Vec2::splat(26.));
     let fade = Rect::from_center_size(track.center().lerp(palette.center(), 0.5), Vec2::splat(26.));
     let left = x + PALETTE_RING + 22.;
-    let right = (left + 365.)
+    let right = (left + 365. * 1.5)
         .min(screen.left() + w * 0.78)
         .min(screen.right() - 8.)
         .max(left + 1.);
@@ -388,6 +391,16 @@ impl App {
         d.interval_sum = 0.;
         d.interval_samples.clear();
     }
+    pub fn record_cache_update(&mut self, event: Option<(u32, f32, bool)>) {
+        if self.diagnostics.enabled {
+            if let Some((samples, ms, full)) = event {
+                let d = &mut self.diagnostics;
+                d.cache_samples += u64::from(samples);
+                d.cache_full += u32::from(full);
+                d.cache_max_ms = d.cache_max_ms.max(ms);
+            }
+        }
+    }
     pub fn record_present(&mut self, elapsed: f64) {
         let d = &mut self.diagnostics;
         if !d.enabled {
@@ -430,6 +443,13 @@ impl App {
             self.camera.zoom,
             self.camera.speed()
         );
+        d.latest.push_str(&format!(
+            " | cache {} pts, {:.1} ms max ({} full)",
+            d.cache_samples, d.cache_max_ms, d.cache_full
+        ));
+        d.cache_samples = 0;
+        d.cache_max_ms = 0.;
+        d.cache_full = 0;
         // Log only a fixed metric schema, allowlisted adapter characters and safe save stages.
         let line = format!(
             "t={:.1}s {} | GPU {} | surface {} | save {}",
@@ -481,6 +501,9 @@ impl App {
         d.lines.clear();
         d.render_error = "";
         d.disk_error.clear();
+        d.cache_samples = 0;
+        d.cache_max_ms = 0.;
+        d.cache_full = 0;
     }
     fn choose_palette(&mut self, color: Palette) {
         self.palette = color;
@@ -1799,6 +1822,16 @@ mod tests {
         assert!(path.join("diagnostics.log").is_file());
         assert!(a.diagnostics.disk_error.is_empty());
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn diagnostic_width_is_one_and_half_times_prior_width_when_room_exists() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let b = bottom_layout(bounds, true);
+        assert!((b.diagnostics.width() - 547.5).abs() < 0.01);
+        let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let b = bottom_layout(small, true);
+        assert!(small.contains_rect(b.diagnostics));
+        assert!(b.diagnostics.width() < 547.5);
     }
     #[test]
     fn controls_shift_down_and_right_and_increase_log_gap() {

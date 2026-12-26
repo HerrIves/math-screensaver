@@ -189,3 +189,7 @@ provided for owner qualification and was not executed in the Linux lab.
 If diagnostics.log cannot be written, live metrics continue and the original
 error remains visible. Turning diagnostics off and on retries the same path
 explicitly. Do not modify security permissions or bypass antivirus restrictions.
+
+### Dust wake and line stability (R31–R33)
+
+Comet uses a bounded world-space dust history with independent emission inertia, soft age-dependent falloff and a compact nucleus; Star remains separate. It is an artistic motion trail, not a physical solar-wind simulation. Older line coverage is energy-preserving at subpixel offsets and the history cache advances in a bounded ring. Diagnostics has up to 1.5× its previous width and displays cache update metrics. `PERFORMANCE-R31-R33.json` contains paired raw results and actual native motion-reprojected brightness analysis. The +20% resource budget is enforced in these measured software-rendering workloads; physical Windows display pacing, GPU usage and antivirus acceptance remain unverified.

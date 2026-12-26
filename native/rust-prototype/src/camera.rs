@@ -234,6 +234,122 @@ mod tests {
     use super::*;
     use crate::curve::{builtin_formulas, compile};
     #[test]
+    fn emit_geometry_probe_receipts_when_requested() {
+        let Some(path) = std::env::var_os("MATHSAVER_PROBE_OUT") else {
+            return;
+        };
+        use std::{
+            fs::File,
+            io::{BufWriter, Write},
+        };
+        let mut out = BufWriter::new(File::create(path).unwrap());
+        writeln!(out, "scenario,frame,id,q,x,y,nx,ny,z").unwrap();
+        let formulas = builtin_formulas().unwrap();
+        for (scenario, name, start, follow, zoom) in [
+            ("trefoil_normal", "Trefoil", 220., Follow::Orbit, 1.),
+            ("tree_chase1", "Christmas tree", 220., Follow::Chase, 1.),
+            (
+                "tree_chase16",
+                "Christmas tree",
+                348.421,
+                Follow::Chase,
+                16.,
+            ),
+            ("tree_center16", "Christmas tree", 220., Follow::Center, 16.),
+            ("tree_turn16", "Christmas tree", 719.5, Follow::Center, 16.),
+        ] {
+            let curve = compile(formulas.iter().find(|f| f.name == name).unwrap()).unwrap();
+            let mut camera = Camera::default();
+            if follow != Follow::Orbit {
+                camera.set_follow(follow);
+            }
+            camera.zoom = zoom;
+            camera.phase = start;
+            let mut visible_ids = Vec::new();
+            for frame in 0..120 {
+                if frame > 0 {
+                    camera.advance(1. / 60., false);
+                }
+                let basis = if follow == Follow::Chase {
+                    Some(camera.basis(&curve))
+                } else {
+                    None
+                };
+                let target = if follow == Follow::Center {
+                    curve.track(camera.phase)
+                } else {
+                    Vec3::ZERO
+                };
+                let project = |world: Vec3| -> Option<(f32, f32, f32)> {
+                    let v = if let Some(b) = basis {
+                        let p = world - b.eye;
+                        Vec3::new(p.dot(b.right), p.dot(b.vertical), p.dot(b.forward))
+                    } else {
+                        let p = world - target;
+                        let a = camera.yaw;
+                        let b = camera.pitch;
+                        let x = a.cos() * p.x + a.sin() * p.z;
+                        let z = -a.sin() * p.x + a.cos() * p.z;
+                        Vec3::new(x, b.cos() * p.y - b.sin() * z, b.sin() * p.y + b.cos() * z)
+                    };
+                    if follow == Follow::Chase && v.z < 0.92 {
+                        return None;
+                    }
+                    let scale = 360. * zoom / (2. * 3.65)
+                        * if follow == Follow::Chase {
+                            1. / v.z
+                        } else {
+                            1.
+                        };
+                    Some((320. + v.x * scale, 180. - v.y * scale, v.z))
+                };
+                let ids: Vec<usize> = if frame == 0 {
+                    (0..4800).collect()
+                } else {
+                    visible_ids.clone()
+                };
+                for id in ids {
+                    let q = start - 9900. + id as f64 * 2.;
+                    let Some((x, y, z)) = project(curve.track(q)) else {
+                        continue;
+                    };
+                    if !(8. ..632.).contains(&x) || !(8. ..352.).contains(&y) {
+                        continue;
+                    }
+                    // Exclude the moving nucleus and the fade control's UI region.
+                    if follow != Follow::Orbit && (x - 320.).hypot(y - 180.) < 65. {
+                        continue;
+                    }
+                    if x < 65. && y > 310. {
+                        continue;
+                    }
+                    let Some((ax, ay, _)) = project(curve.track(q - 0.03)) else {
+                        continue;
+                    };
+                    let Some((bx, by, _)) = project(curve.track(q + 0.03)) else {
+                        continue;
+                    };
+                    let dx = bx - ax;
+                    let dy = by - ay;
+                    let length = dx.hypot(dy);
+                    if length < 0.002 {
+                        continue;
+                    }
+                    if frame == 0 {
+                        visible_ids.push(id);
+                    }
+                    writeln!(
+                        out,
+                        "{scenario},{frame},{id},{q:.6},{x:.5},{y:.5},{:.5},{:.5},{z:.5}",
+                        -dy / length,
+                        dx / length
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    #[test]
     fn christmas_xy_is_rotated_consistently_without_affecting_other_views() {
         let formulas = crate::curve::builtin_formulas().unwrap();
         let tree = crate::curve::compile(

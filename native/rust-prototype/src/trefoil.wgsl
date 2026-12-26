@@ -9,6 +9,8 @@ struct Params {
     eye: vec4<f32>, // xyz chase eye, w segment count
     head: vec4<f32>, // CPU path center, w offset into cached world samples
     sparks: array<vec4<f32>,16>, // independent world positions and remaining light
+    dust_positions: array<vec4<f32>,30>, // advected xyz, normalized age
+    dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
@@ -22,7 +24,10 @@ fn history_span()->f32{return select(HISTORY,720.0,p.focus.w>1.5);}
 fn step_size()->f32{return history_span()/p.eye.w;}
 fn anchor_phase()->f32{return p.scene.x-p.forward.w;}
 fn sample_at(index:i32)->vec3<f32>{
-    return curve[u32(i32(p.head.w)+index)].xyz;
+    let capacity=i32(p.eye.w)+1028;
+    let raw=i32(p.head.w)+index;
+    let slot=select(raw,raw-capacity,raw>=capacity);
+    return curve[u32(select(slot,slot+capacity,slot<0))].xyz;
 }
 // Continuous interpolation of the same stable cached grid for moving endpoint
 // and projected tangent; phase stays in a small repeat domain.
@@ -68,7 +73,7 @@ fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
 }
 fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
     if p.camera.z>1.5 {
-        if v.z<CLEAR_NEAR {return vec2<f32>(0.0);}
+        if v.z<CLEAR_NEAR || head.z<CLEAR_NEAR {return vec2<f32>(0.0);}
         return (v.xy/v.z-head.xy/head.z)*scale()/pixel();
     }
     return (v.xy-head.xy)*scale()/pixel();
@@ -97,23 +102,47 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         let head=camera(p.head.xyz);
         if spark == 0u {
             let star=p.vertical.w>0.5;
-            let recent=screen_delta(camera(track(p.scene.x-0.8)),head);
-            let earlier=screen_delta(camera(track(p.scene.x-4.0)),head);
-            let vector=mix(earlier*0.2,recent,smoothstep(0.10,0.55,length(recent)));
-            let direction=select(vec2<f32>(1.0,0.0),vector/max(length(vector),0.0001),length(vector)>0.0001);
+            out.pos=clip(head,uv*select(22.0,19.0,star)*pixel());
+            out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
+            return out;
+        }
+        if spark>16u {
+            let k=spark-17u;
+            let parcel=p.dust_positions[k];
+            let emission=p.dust_vectors[k];
+            let v=camera(parcel.xyz);
+            let behind=p.camera.z>1.5 && v.z<CLEAR_NEAR;
+            let age=parcel.w;
+            let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.6,1.4);
+            // Keep the emitted 3-D wake and its curvature, but use a smooth
+            // optical compression of projected distance to avoid losing the
+            // dusty near-field at extreme magnification. This is not a
+            // fixed-length straight tail or reorientation to today's tangent.
+            let delta=screen_delta(v,head);
+            let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale;
+            let age_extent=max(0.1,max_extent*age*(1.35-0.35*age));
+            let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(age_extent*age_extent));
+            let projected=screen_delta(camera(parcel.xyz+emission.xyz*0.05),v);
+            let direction=select(vec2<f32>(1.0,0.0),projected/max(length(projected),0.0001),length(projected)>0.0001);
             let normal=vec2<f32>(-direction.y,direction.x);
-            let tail_len=clamp(min(p.scene.y,p.scene.z)*0.24,56.0,174.0)*smoothstep(0.03,0.65,length(vector));
-            let bend=clamp(dot(earlier,normal)/max(length(earlier),0.001),-0.18,0.18);
-            if star {
-                out.pos=clip(head,uv*19.0*pixel());
-                out.uv=uv;
-            }else{
-                let local=vec2<f32>(mix(-18.0,max(18.0,tail_len+4.0),endpoint),side*25.0);
-                let world=direction*local.x+normal*local.y;
-                out.pos=clip(head,world*pixel());
-                out.uv=local;
+            let width=mix(6.5,20.0,age)*screen_scale;
+            let stretch=mix(1.0,1.8,smoothstep(0.0,4.0,length(projected)));
+            let offset=direction*uv.x*width*stretch+normal*uv.y*width;
+            // Each parcel stays broad and diffuse, and snowballing overlap
+            // during a turn is bounded by the local density of old particles.
+            let neighbor_k=select(k+1u,k-1u,k==29u);
+            let neighbor=p.dust_positions[neighbor_k];
+            let neighbor_v=camera(neighbor.xyz);
+            let nd=screen_delta(neighbor_v,head);
+            let neighbor_extent=max(0.1,max_extent*neighbor.w*(1.35-0.35*neighbor.w));
+            let nc=nd*inverseSqrt(1.0+dot(nd,nd)/(neighbor_extent*neighbor_extent));
+            let spacing=select(width*0.55,length(nc-compact),p.dust_vectors[neighbor_k].w>0.0);
+            let density=clamp(spacing/(width*stretch*0.40),0.12,1.0);
+            out.pos=clip(head,(compact+offset)*pixel());
+            if emission.w<=0.0 || p.vertical.w>0.5 || behind {
+                out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
             }
-            out.freshness=bend;out.depth=direction.x;out.spot=direction.y;out.kind=3u;out.radius=tail_len;out.camera_z=head.z;
+            out.uv=uv;out.freshness=emission.w*density;out.depth=age;out.spot=0.0;out.kind=5u;out.radius=width;out.camera_z=v.z;
             return out;
         }
         let particle=p.sparks[spark-1u];
@@ -167,34 +196,42 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     let point=mix(a,b,endpoint);
     let v=mix(va,vb,endpoint);
     let freshness=clamp(1.0-(p.scene.x-q)/history_span(),0.0,1.0);
-    let before=camera(track(q-step*0.5));
-    let after=camera(track(q+step*0.5));
-    var tangent=(after-before).xy;
-    if p.camera.z>1.5 {
-        // Use the shared smooth tangent only while both neighbors are safely
-        // in front of camera; otherwise use this clipped visible segment.
-        if !clipped && before.z>=CLEAR_NEAR && after.z>=CLEAR_NEAR {
-            tangent=after.xy/after.z-before.xy/before.z;
-        }else{
-            tangent=vb.xy/vb.z-va.xy/va.z;
-        }
-    }
+    // Exact cache indices make adjacent endpoints share a deterministic
+    // normal. A bounded bevel at a genuine projected reversal reduces the
+    // ribbon footprint rather than flipping one adjacent triangle.
+    let knots=i32(seg)+i32(endpoint);
+    let before=camera(sample_at(knots-1));
+    let after=camera(sample_at(knots+1));
     var chord=(vb-va).xy;
     if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
-    // Shared tangents normally join the ribbons, but at a projected near-cusp
-    // the average may be perpendicular or reversed relative to this chord.
-    // Use this chord in that case, rather than flipping a near-perpendicular
-    // ribbon and expanding a thin triangle out of the mathematical path.
-    let tangent_len=length(tangent);
-    let chord_len=length(chord);
-    if tangent_len<0.00001 || dot(tangent,chord)<0.35*tangent_len*chord_len {
-        tangent=chord;
+    var t=chord;
+    var bevel=1.0;
+    let shared_endpoint=!(seg==0u && endpoint==0.0) && !(seg==segments && endpoint==1.0) && !clipped;
+    if shared_endpoint && (p.camera.z<1.5 || (before.z>=CLEAR_NEAR && after.z>=CLEAR_NEAR)) {
+        var incoming=v.xy-before.xy;
+        var outgoing=after.xy-v.xy;
+        if p.camera.z>1.5 {
+            incoming=v.xy/v.z-before.xy/before.z;
+            outgoing=after.xy/after.z-v.xy/v.z;
+        }
+        let il=length(incoming);
+        let ol=length(outgoing);
+        if il>0.000001 && ol>0.000001 {
+            let a_dir=incoming/il;
+            let b_dir=outgoing/ol;
+            t=a_dir+b_dir;
+            let alignment=clamp(dot(a_dir,b_dir),-1.0,1.0);
+            bevel=max(0.14,sqrt((1.0+alignment)*0.5));
+            if length(t)<0.00001 {t=a_dir;}
+        } else if il>0.000001 {
+            t=incoming;
+        } else if ol>0.000001 {
+            t=outgoing;
+        }
     }
-    let normal=vec2<f32>(-tangent.y,tangent.x)/max(length(tangent),0.00001);
-    // One analytic additive ribbon replaces three overlapping ribbons.
-    // Same physical widths, with enough footprint for the subpixel core.
+    let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
     let f=pow(clamp(freshness,0.0,1.0),1.5);
-    let width=max(12.0*f,1.2*f+1.2);
+    let width=max(12.0*f,1.2*f+2.4)*bevel;
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
     out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
@@ -232,26 +269,23 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let rays=tint*(rayx*0.30+rayy*0.37);
             return vec4<f32>(halo+core+rays,1.0);
         }
-        // A white nucleus plus a long translucent, layered, widening
-        // dust fan, oriented into recent motion. Compact geometry bounds fill.
-        let px=v.uv;
+        // A compact hot nucleus and a soft spherical coma. The tail has its
+        // own world-space parcels, not a head-aligned elongated rectangle.
+        let px=v.uv*22.0;
         let r2=dot(px,px);
         let ink=mix(p.tint.xyz,warm,0.18);
-        let halo=ink*(0.18*exp(-r2/84.0)+0.55*exp(-r2/21.0));
+        let halo=ink*(0.19*exp(-r2/105.0)+0.60*exp(-r2/23.0));
         let core=warm*1.35*exp(-r2/8.2);
-        let along=px.x;
-        let across=px.y;
-        let age=clamp(along/max(v.radius,0.001),0.0,1.0);
-        let offset=v.freshness*along*age*0.65;
-        let spread=mix(4.0,12.5,age);
-        let dust=across-offset;
-        let strength=smoothstep(-1.0,3.0,along)*pow(max(1.0-age,0.0),1.45)*smoothstep(0.5,12.0,v.radius);
-        let inner=exp(-dust*dust/(spread*spread*0.30));
-        let fan=exp(-dust*dust/(spread*spread));
-        let feather=dust-spread*0.36*age;
-        let strand=exp(-feather*feather/(spread*spread*0.12));
-        let tail=mix(ink,warm,0.24*(1.0-age))*strength*(0.75*inner+0.52*fan+0.22*strand);
-        return vec4<f32>(halo+core+tail,1.0);
+        return vec4<f32>(halo+core,1.0);
+    }
+    if v.kind==5u{
+        let d=dot(v.uv,v.uv);
+        let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.88),0.48*(1.0-v.depth));
+        let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
+        // Overlapping low-energy Gaussian parcels form a widening smoke-like
+        // wake. The brighter young part gives way to diffuse, cooler old dust.
+        let light=(0.32*(1.0-v.depth)*exp(-d*4.5)+0.32*exp(-d*2.0))*v.freshness*near_visibility;
+        return vec4<f32>(ink*light,1.0);
     }
     if v.kind==4u{
         if p.vertical.w>0.5{discard;}
@@ -269,16 +303,23 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
-    let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+0.55*exp(-age*420.0))*near_visibility;
+    let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
+    let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
     let distance=v.uv.x*v.radius;
     let d2=distance*distance;
-    let glow_width=max(12.0*fade,0.00001);
-    let mid_width=max(7.0*fade,0.00001);
+    // Convolve each Gaussian with a minimum pixel footprint; scale peak
+    // inversely with increased width to preserve integrated stripe energy.
+    // Avoid discontinuous per-layer cutoff at subpixel radii.
+    let glow0=max(12.0*fade,0.00001);
+    let mid0=max(7.0*fade,0.00001);
     let r=max(1.2*fade,0.00001);
-    let footprint=sqrt(r*r+0.52*0.52);
-    let outer=select(0.0,0.035*exp(-d2/(glow_width*glow_width)*4.0),abs(distance)<=glow_width);
-    let middle=select(0.0,0.18*exp(-d2/(mid_width*mid_width)*4.0),abs(distance)<=mid_width);
-    let core=select(0.0,1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint),abs(distance)<=r+1.2);
+    let glow_width=sqrt(glow0*glow0+1.44);
+    let mid_width=sqrt(mid0*mid0+1.44);
+    let aa=mix(1.2,0.52,smoothstep(0.35,0.8,fade));
+    let footprint=sqrt(r*r+aa*aa);
+    let outer=0.035*exp(-d2/(glow_width*glow_width)*4.0)*(glow0/glow_width);
+    let middle=0.18*exp(-d2/(mid_width*mid_width)*4.0)*(mid0/mid_width);
+    let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
     let strength=outer+middle+core;
     if strength*value<0.002{discard;}
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);

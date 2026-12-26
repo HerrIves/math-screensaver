@@ -21,39 +21,57 @@ fn phase_grid_with_history(phase: f64, segments: u32, history: f64) -> (i64, f64
 }
 #[derive(Default)]
 struct PathCache {
-    start: i64,
+    origin: i64,
+    end: i64,
     segments: u32,
     revision: Option<u64>,
 }
+const CACHE_PREFETCH: i64 = 64;
 impl PathCache {
-    fn offset(&self, grid: i64, segments: u32, revision: u64) -> Option<u32> {
-        if self.segments != segments || self.revision != Some(revision) {
-            return None;
-        }
-        let offset = grid - i64::from(segments) - self.start;
-        if offset < 1 || offset > i64::from(CACHE_EXTRA + 1) {
-            None
-        } else {
-            Some(offset as u32)
-        }
+    fn capacity(segments: u32) -> u32 {
+        segments + CACHE_EXTRA + 4
     }
-    fn rebuild(
+    fn slot(&self, absolute: i64) -> u32 {
+        (absolute - self.origin).rem_euclid(i64::from(Self::capacity(self.segments))) as u32
+    }
+    // Return the lookup offset and at most one short forward update. The
+    // fixed-size ring never recreates its entire history during normal motion.
+    fn update(
         &mut self,
         curve: &Curve,
         grid: i64,
         segments: u32,
         revision: u64,
         step: f64,
-    ) -> Vec<[f32; 4]> {
-        self.start = grid - i64::from(segments) - 1;
-        self.segments = segments;
-        self.revision = Some(revision);
-        (0..segments + CACHE_EXTRA + 4)
+    ) -> (u32, u32, Vec<[f32; 4]>, bool) {
+        let cap = i64::from(Self::capacity(segments));
+        let needed_start = grid - i64::from(segments) - 1;
+        let needed_end = grid + 2;
+        let full = self.segments != segments
+            || self.revision != Some(revision)
+            || needed_start < self.end - cap + 1
+            || needed_end > self.end + cap / 2;
+        let (first, count) = if full {
+            self.origin = needed_start;
+            self.segments = segments;
+            self.revision = Some(revision);
+            self.end = needed_start + cap - 1;
+            (needed_start, cap)
+        } else if needed_end > self.end {
+            let first = self.end + 1;
+            self.end = needed_end + CACHE_PREFETCH;
+            (first, self.end - first + 1)
+        } else {
+            (self.end + 1, 0)
+        };
+        let slot = self.slot(first);
+        let points = (0..count)
             .map(|i| {
-                let p = curve.track((self.start + i64::from(i)) as f64 * step);
+                let p = curve.track((first + i) as f64 * step);
                 [p.x, p.y, p.z, 0.]
             })
-            .collect()
+            .collect();
+        (self.slot(grid - i64::from(segments)), slot, points, full)
     }
 }
 fn segments_for_zoom(zoom: f32) -> u32 {
@@ -175,6 +193,30 @@ impl Viewport {
 const SPARKS: usize = 16;
 const SPARK_INTERVAL: f64 = 0.050;
 const SPARK_LIFETIME: f64 = 0.72;
+const DUST_COUNT: usize = 30;
+const DUST_INTERVAL: f64 = 0.03;
+const DUST_LIFETIME: f64 = 0.84;
+#[derive(Clone, Copy)]
+struct DustPuff {
+    born: f64,
+    origin: glam::Vec3,
+    direction: glam::Vec3,
+    velocity: glam::Vec3,
+}
+impl DustPuff {
+    fn sample(self, time: f64) -> ([f32; 4], [f32; 4]) {
+        let age = (time - self.born).max(0.) as f32;
+        let t = (age / DUST_LIFETIME as f32).clamp(0., 1.);
+        let rise = (age / 0.04).clamp(0., 1.);
+        let light = rise * rise * (3. - 2. * rise) * (1. - t).powf(1.25);
+        let at = self.origin + self.velocity * age;
+        (
+            [at.x, at.y, at.z, t],
+            [self.direction.x, self.direction.y, self.direction.z, light],
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Spark {
     born: f64,
@@ -201,9 +243,12 @@ impl Spark {
 #[derive(Default)]
 struct Comet {
     sparks: Vec<Spark>,
+    dust: Vec<DustPuff>,
     previous: Option<(f64, f64, u64)>,
     next: f64,
+    next_dust: f64,
     serial: u32,
+    dust_serial: u32,
 }
 impl Comet {
     fn emit(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32) {
@@ -235,6 +280,32 @@ impl Comet {
             self.sparks.remove(0);
         }
     }
+    fn emit_dust(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32) {
+        use glam::Vec3;
+        let origin = curve.track(phase);
+        let tangent = (curve.track(phase + 0.15) - curve.track(phase - 0.15)).normalize_or_zero();
+        let reference = if tangent.y.abs() < 0.9 {
+            Vec3::Y
+        } else {
+            Vec3::X
+        };
+        let right = tangent.cross(reference).normalize_or_zero();
+        let up = tangent.cross(right).normalize_or_zero();
+        let angle = self.dust_serial as f32 * 2.399963;
+        self.dust_serial = self.dust_serial.wrapping_add(1);
+        let scatter = right * angle.cos() + up * angle.sin();
+        // Continuous, individually advected emission history: movement
+        // changes future dust directions, not those already emitted.
+        self.dust.push(DustPuff {
+            born: time,
+            origin,
+            direction: -tangent,
+            velocity: (-tangent * 0.78 + scatter * 0.055) / zoom.max(1.),
+        });
+        if self.dust.len() > DUST_COUNT {
+            self.dust.remove(0);
+        }
+    }
     fn update(
         &mut self,
         curve: &Curve,
@@ -248,6 +319,7 @@ impl Comet {
         let time = f64::from(elapsed);
         if effect != PointEffect::Comet {
             self.sparks.clear();
+            self.dust.clear();
             self.previous = None;
             return [[0.; 4]; SPARKS];
         }
@@ -265,9 +337,20 @@ impl Comet {
                 );
                 self.next += SPARK_INTERVAL;
             }
+            while self.next_dust <= time {
+                let t = ((self.next_dust - last) / (time - last).max(0.000001)).clamp(0., 1.);
+                self.emit_dust(
+                    curve,
+                    last_phase + (phase - last_phase) * t,
+                    self.next_dust,
+                    zoom,
+                );
+                self.next_dust += DUST_INTERVAL;
+            }
         } else {
             // Initial history only; once emitted particles have their own fixed world trajectory.
             self.sparks.clear();
+            self.dust.clear();
             self.next = time - SPARK_LIFETIME;
             while self.next <= time {
                 let delta = time - self.next;
@@ -279,15 +362,35 @@ impl Comet {
                 );
                 self.next += SPARK_INTERVAL;
             }
+            self.next_dust = time - DUST_LIFETIME;
+            while self.next_dust <= time {
+                let delta = time - self.next_dust;
+                self.emit_dust(
+                    curve,
+                    phase - delta * f64::from(36. * speed / zoom.max(1.).sqrt()),
+                    self.next_dust,
+                    zoom,
+                );
+                self.next_dust += DUST_INTERVAL;
+            }
         }
         self.sparks
             .retain(|spark| time - spark.born < spark.lifetime);
+        self.dust.retain(|p| time - p.born < DUST_LIFETIME);
         self.previous = Some((time, phase, revision));
         let mut data = [[0.; 4]; SPARKS];
         for (out, spark) in data.iter_mut().zip(&self.sparks) {
             *out = spark.sample(time);
         }
         data
+    }
+    fn dust_data(&self, elapsed: f32) -> ([[f32; 4]; DUST_COUNT], [[f32; 4]; DUST_COUNT]) {
+        let mut positions = [[0.; 4]; DUST_COUNT];
+        let mut vectors = [[0.; 4]; DUST_COUNT];
+        for ((pos, vec), puff) in positions.iter_mut().zip(vectors.iter_mut()).zip(&self.dust) {
+            (*pos, *vec) = puff.sample(f64::from(elapsed));
+        }
+        (positions, vectors)
     }
 }
 #[repr(C)]
@@ -303,6 +406,8 @@ struct Params {
     eye: [f32; 4],
     head: [f32; 4],
     sparks: [[f32; 4]; SPARKS],
+    dust_positions: [[f32; 4]; DUST_COUNT],
+    dust_vectors: [[f32; 4]; DUST_COUNT],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -313,6 +418,7 @@ pub struct SceneGpu {
     cache: PathCache,
     mesh: u32,
     comet: Comet,
+    cache_event: Option<(u32, f32, bool)>,
 }
 impl SceneGpu {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
@@ -329,6 +435,8 @@ impl SceneGpu {
                 eye: [0.; 4],
                 head: [0.; 4],
                 sparks: [[0.; 4]; SPARKS],
+                dust_positions: [[0.; 4]; DUST_COUNT],
+                dust_vectors: [[0.; 4]; DUST_COUNT],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -446,6 +554,7 @@ impl SceneGpu {
             cache: PathCache::default(),
             mesh: (BASE_SEGMENTS + 1) * 6,
             comet: Comet::default(),
+            cache_event: None,
         }
     }
     pub fn prepare(
@@ -482,14 +591,27 @@ impl SceneGpu {
             let (grid, step) = phase_grid(camera.phase, continuous_detail);
             (continuous_detail, grid, step)
         };
-        let offset = self
-            .cache
-            .offset(grid, segments, revision)
-            .unwrap_or_else(|| {
-                let points = self.cache.rebuild(curve, grid, segments, revision, step);
-                queue.write_buffer(&self.curve, 0, bytemuck::cast_slice(&points));
-                1
-            });
+        let cache_start = std::time::Instant::now();
+        let (offset, slot, points, full) = self.cache.update(curve, grid, segments, revision, step);
+        if !points.is_empty() {
+            let capacity = PathCache::capacity(segments) as usize;
+            let first = points.len().min(capacity - slot as usize);
+            queue.write_buffer(
+                &self.curve,
+                u64::from(slot) * 16,
+                bytemuck::cast_slice(&points[..first]),
+            );
+            if first < points.len() {
+                queue.write_buffer(&self.curve, 0, bytemuck::cast_slice(&points[first..]));
+            }
+            self.cache_event = Some((
+                points.len() as u32,
+                cache_start.elapsed().as_secs_f32() * 1000.,
+                full,
+            ));
+        } else {
+            self.cache_event = None;
+        }
         // Extra segment joins the last anchored grid sample to the precise head.
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
@@ -521,6 +643,7 @@ impl SceneGpu {
             point_effect,
             camera.speed(),
         );
+        let (dust_positions, dust_vectors) = self.comet.dust_data(elapsed);
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -557,8 +680,13 @@ impl SceneGpu {
             eye: [eye.x, eye.y, eye.z, segments as f32],
             head: [head.x, head.y, head.z, offset as f32],
             sparks,
+            dust_positions,
+            dust_vectors,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
+    }
+    pub fn take_cache_event(&mut self) -> Option<(u32, f32, bool)> {
+        self.cache_event.take()
     }
     pub fn paint<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, vp: Viewport) {
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
@@ -567,7 +695,7 @@ impl SceneGpu {
         pass.draw(0..self.mesh, 0..1);
         pass.set_pipeline(&self.head);
         pass.draw(
-            3 * self.mesh..3 * self.mesh + ((SPARKS as u32 + 1) * 6),
+            3 * self.mesh..3 * self.mesh + (((SPARKS + DUST_COUNT) as u32 + 1) * 6),
             0..1,
         );
     }
@@ -858,21 +986,66 @@ mod tests {
         }
     }
     #[test]
-    fn anchored_cache_reuses_world_points_without_per_frame_resampling() {
-        use super::{phase_grid, PathCache};
+    fn ring_cache_updates_small_batches_without_periodic_rebuilds() {
+        use super::{phase_grid, PathCache, CACHE_PREFETCH};
         let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
-        let n = 32768;
+        let n = 4096;
         let (g, step) = phase_grid(165., n);
         let mut cache = PathCache::default();
-        let points = cache.rebuild(&curve, g, n, 42, step);
-        assert_eq!(cache.offset(g, n, 42), Some(1));
-        assert_eq!(cache.offset(g + 1, n, 42), Some(2));
-        let p = curve.track(g as f64 * step);
-        assert_eq!(points[1 + n as usize], [p.x, p.y, p.z, 0.]);
-        assert_eq!(cache.offset(g + 1024, n, 42), Some(1025));
-        assert_eq!(cache.offset(g + 1025, n, 42), None);
-        assert_eq!(cache.offset(g, n, 43), None);
-        assert_eq!(cache.offset(g, n / 2, 42), None);
+        let cap = PathCache::capacity(n) as usize;
+        let mut ring = vec![[0.; 4]; cap];
+        for advance in 0..(cap as i64 * 3) {
+            let grid = g + advance;
+            let (offset, slot, points, full) = cache.update(&curve, grid, n, 42, step);
+            assert_eq!(full, advance == 0);
+            if advance > 0 {
+                assert!(points.len() <= CACHE_PREFETCH as usize + 1);
+            }
+            for (i, p) in points.iter().enumerate() {
+                ring[(slot as usize + i) % cap] = *p;
+            }
+            for k in [
+                -1,
+                0,
+                10,
+                n as i64 / 2,
+                n as i64,
+                n as i64 + 1,
+                n as i64 + 2,
+            ] {
+                let p = curve.track((grid - i64::from(n) + k) as f64 * step);
+                assert_eq!(
+                    ring[(i64::from(offset) + k).rem_euclid(cap as i64) as usize],
+                    [p.x, p.y, p.z, 0.]
+                );
+            }
+        }
+        assert!(cache.update(&curve, g, n, 42, step).3);
+        assert!(cache.update(&curve, g, n, 43, step).3);
+    }
+    #[test]
+    fn old_dust_keeps_its_emission_direction_across_turn_and_expires() {
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let curve = crate::curve::compile(
+            formulas
+                .iter()
+                .find(|f| f.name == "Christmas tree")
+                .unwrap(),
+        )
+        .unwrap();
+        let mut c = super::Comet::default();
+        c.update(&curve, 1, 719.4, 0., 1., super::PointEffect::Comet, 0.6);
+        let old = *c.dust.last().unwrap();
+        let before = old.sample(0.10);
+        c.update(&curve, 1, 720.7, 0.10, 1., super::PointEffect::Comet, 0.6);
+        let retained = c.dust.iter().find(|p| p.born == old.born).unwrap();
+        assert_eq!(retained.direction, old.direction);
+        assert_eq!(retained.sample(0.10), before);
+        assert_ne!(old.sample(0.20).0, old.sample(0.10).0);
+        c.update(&curve, 1, 739., 1.0, 1., super::PointEffect::Comet, 0.6);
+        assert!(c.dust.iter().all(|p| p.born > old.born));
+        c.update(&curve, 1, 740., 1.1, 1., super::PointEffect::Star, 0.6);
+        assert!(c.dust.is_empty());
     }
     #[test]
     fn comet_particles_move_independently_and_expire() {
@@ -900,6 +1073,224 @@ mod tests {
         assert!(comet.sparks.iter().all(|p| p.born > spark.born));
         let data = comet.update(&curve, 1, 275., 1., 1., PointEffect::Star, 0.6);
         assert!(data.iter().all(|p| p[3] == 0.));
+    }
+    #[test]
+    fn analytic_stripe_energy_is_stable_across_subpixel_displacement() {
+        fn strength(d: f64, fade: f64, new: bool) -> f64 {
+            let g = 12. * fade;
+            let m = 7. * fade;
+            let r = 1.2 * fade;
+            let sq = d * d;
+            if new {
+                if d.abs() > (12. * fade).max(1.2 * fade + 2.4) {
+                    return 0.;
+                }
+                let u = ((fade - 0.35) / 0.45).clamp(0., 1.);
+                let aa = 1.2 + (0.52 - 1.2) * u * u * (3. - 2. * u);
+                let gw = (g * g + 1.44).sqrt();
+                let mw = (m * m + 1.44).sqrt();
+                let rw = (r * r + aa * aa).sqrt();
+                0.035 * (-4. * sq / (gw * gw)).exp() * g / gw
+                    + 0.18 * (-4. * sq / (mw * mw)).exp() * m / mw
+                    + 1.15 * (-2.7 * sq / (rw * rw)).exp() * r / rw
+            } else {
+                let rw = (r * r + 0.52 * 0.52).sqrt();
+                (if d.abs() <= g {
+                    0.035 * (-4. * sq / (g * g)).exp()
+                } else {
+                    0.
+                }) + (if d.abs() <= m {
+                    0.18 * (-4. * sq / (m * m)).exp()
+                } else {
+                    0.
+                }) + (if d.abs() <= r + 1.2 {
+                    1.15 * (-2.7 * sq / (rw * rw)).exp() * r / rw
+                } else {
+                    0.
+                })
+            }
+        }
+        for fade in [0.05, 0.1, 0.25, 0.5, 0.75, 1.] {
+            for deg in [0_f64, 17., 45., 89.] {
+                let (s, c) = deg.to_radians().sin_cos();
+                let ratio = |new: bool| {
+                    let energies: Vec<f64> = (0..=16)
+                        .map(|phase| {
+                            let shift = f64::from(phase) / 16.;
+                            let mut total = 0.;
+                            for y in -44..=44 {
+                                for x in -44..=44 {
+                                    let x = f64::from(x) + 0.5;
+                                    let y = f64::from(y) + 0.5;
+                                    let d = -x * s + y * c - shift;
+                                    let along = x * c + y * s;
+                                    total += strength(d, fade, new) * (-along * along / 260.).exp();
+                                }
+                            }
+                            total
+                        })
+                        .collect();
+                    energies.iter().copied().fold(0., f64::max)
+                        / energies.iter().copied().fold(f64::INFINITY, f64::min)
+                };
+                let old = ratio(false);
+                let new = ratio(true);
+                assert!(
+                    new <= 1.13 && new <= old.max(1.035),
+                    "{fade} {deg}: {old} -> {new}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn actual_gpu_ring_append_matches_fresh_scene_after_old_rebuild_boundary() {
+        use super::*;
+        let instance = wgpu::Instance::default();
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            }))
+        else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let size = [320, 240];
+        let vp = Viewport::for_scene(size[0], size[1], false, true, 1.);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut rolling = SceneGpu::new(&device, format);
+        let mut fresh = SceneGpu::new(&device, format);
+        let mut cam = Camera::default();
+        cam.set_follow(Follow::Center);
+        let mut full = 0;
+        let mut appended = 0;
+        for i in 0..=90 {
+            cam.phase = 220. + f64::from(i) * 1.5;
+            rolling.prepare(
+                &queue,
+                &curve,
+                1,
+                &mut cam,
+                Palette::Gold,
+                PointEffect::Star,
+                vp,
+                i as f32 / 60.,
+            );
+            if let Some((count, _, all)) = rolling.take_cache_event() {
+                if all {
+                    full += 1;
+                } else {
+                    assert!(count < 100);
+                    appended += 1;
+                }
+            }
+            queue.submit(std::iter::empty());
+        }
+        assert_eq!(full, 1);
+        assert!(appended > 1);
+        fresh.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut cam,
+            Palette::Gold,
+            PointEffect::Star,
+            vp,
+            1.5,
+        );
+        let render = |scene: &SceneGpu| -> Vec<u8> {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ring equality target"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            let depth = depth_texture(&device, size[0], size[1]);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(size[0] * size[1] * 4),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                scene.paint(&mut pass, vp);
+            }
+            enc.copy_texture_to_buffer(
+                wgpu::ImageCopyTexture {
+                    texture: &tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyBuffer {
+                    buffer: &buffer,
+                    layout: wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: Some(size[1]),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                tx.send(r).unwrap();
+            });
+            device.poll(wgpu::Maintain::Wait);
+            rx.recv().unwrap().unwrap();
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            bytes
+        };
+        let a = render(&rolling);
+        let b = render(&fresh);
+        assert!(a.chunks_exact(4).any(|p| p[0] > 8));
+        assert_eq!(
+            a, b,
+            "ring update must equal fresh scene for identical phase and camera"
+        );
+        eprintln!(
+            "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
+            a.len() / 4
+        );
     }
     #[test]
     fn shader_is_valid_wgsl() {
