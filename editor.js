@@ -3,7 +3,7 @@ panel.id='panel'
 panel.hidden=true
 panel.innerHTML=`<style>
 article{cursor:pointer;white-space:pre-line;overflow-wrap:anywhere;max-width:18vw}
-#panel{position:fixed;inset:3vh auto auto 2vw;width:clamp(280px,24vw,390px);max-width:94vw;background:linear-gradient(130deg,#171612,#090a0d 55%);border:1px solid #433c31;border-radius:16px;padding:18px;box-sizing:border-box;font:14px system-ui;color:#f7f1e7;max-height:94vh;overflow:auto;scrollbar-color:#77603e transparent;color-scheme:dark}
+#panel{position:fixed;z-index:2;inset:3vh auto auto 2vw;width:clamp(280px,24vw,390px);max-width:94vw;background:linear-gradient(130deg,#171612,#090a0d 55%);border:1px solid #433c31;border-radius:16px;padding:18px;box-sizing:border-box;font:14px system-ui;color:#f7f1e7;max-height:94vh;overflow:auto;scrollbar-color:#77603e transparent;color-scheme:dark}
 #panel header{font-size:23px;font-weight:500;display:flex;justify-content:space-between;margin-bottom:12px}
 #panel input,#panel select,#panel button{box-sizing:border-box;min-width:0;border:1px solid #393835;border-radius:7px;background:#0d0e10;color:inherit;padding:8px 10px;width:100%;font:inherit}
 #panel button:hover,#panel input:focus{border-color:#eabc68}
