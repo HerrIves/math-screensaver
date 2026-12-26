@@ -3,7 +3,7 @@ use crate::{
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
-    storage::{open_donation, open_project, LocalData, Store, APPROVED_DONATION},
+    storage::{open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf};
@@ -127,6 +127,8 @@ pub struct App {
     pending_profile: Option<LocalData>,
     can_save_new: bool,
     retry_failed: bool,
+    /// Whether the failed save was an explicit "Save to a new file".
+    retry_new_file: bool,
     recovery_notice: bool,
     store: Store,
     persistence_ok: bool,
@@ -224,6 +226,7 @@ impl App {
             pending_profile: None,
             can_save_new: false,
             retry_failed: false,
+            retry_new_file: false,
             recovery_notice: false,
             store,
             persistence_ok,
@@ -282,32 +285,35 @@ impl App {
         if self.persistence_ok {
             let data = self.data();
             if let Some(pending) = &mut self.pending_profile {
-                if self.can_save_new && pending.curves != data.curves {
+                if pending.curves != data.curves {
                     // A previously failed editor save may contain a new formula;
                     // retain it while the user changes appearance settings.
-                    pending.palette = data.palette;
-                    pending.point_effect = data.point_effect;
+                    pending.palette = data.palette.clone();
+                    pending.point_effect = data.point_effect.clone();
                     pending.speed = data.speed;
-                    pending.display = data.display;
+                    pending.display = data.display.clone();
                     if label == "choice" {
-                        pending.selected = data.selected;
+                        pending.selected = data.selected.clone();
                     }
-                    self.message="Original profile still protected; save to a new profile to keep pending changes.".into();
+                    if !self.can_save_new {
+                        // Not a blocked file (for example, the collection is full):
+                        // still remember the settings, without the waiting formula.
+                        if let Err(e) = self.store.save(&data) {
+                            self.can_save_new = e.can_recover();
+                            self.save_error = e.to_string();
+                        }
+                    }
+                    self.message = "Your formula is not saved yet.".into();
                     return;
                 }
             }
             self.message = match self.store.save(&data) {
                 Ok(()) => {
-                    self.save_error.clear();
-                    self.pending_profile = None;
-                    self.retry_failed = false;
-                    self.recovery_notice = false;
+                    self.save_succeeded(false);
                     String::new()
                 }
                 Err(e) => {
-                    self.can_save_new = e.can_recover();
-                    self.pending_profile = Some(data);
-                    self.save_error = e.to_string();
+                    self.save_failed(data, &e);
                     format!("Could not remember {label}: {e}")
                 }
             };
@@ -317,6 +323,22 @@ impl App {
             self.message =
                 "Local collection could not be read; original file was not changed.".into();
         }
+    }
+    fn save_succeeded(&mut self, new_file: bool) {
+        self.save_error.clear();
+        self.pending_profile = None;
+        self.can_save_new = false;
+        self.retry_failed = false;
+        self.retry_new_file = false;
+        self.recovery_notice = new_file;
+    }
+    /// A first failure of an ordinary save; repeats are handled by `retry_save`.
+    fn save_failed(&mut self, data: LocalData, e: &SaveFailure) {
+        self.save_error = e.to_string();
+        self.pending_profile = Some(data);
+        self.can_save_new = e.can_recover();
+        self.retry_failed = false;
+        self.retry_new_file = false;
     }
     /// Repeats a failed save: to the same file, or to a new one only when the
     /// user explicitly asks for it.
@@ -380,10 +402,7 @@ impl App {
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
                 self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
                 self.display = data.display;
-                self.pending_profile = None;
-                self.save_error.clear();
-                self.retry_failed = false;
-                self.recovery_notice = new_file;
+                self.save_succeeded(new_file);
                 self.message = if new_file {
                     "Settings saved to a new file."
                 } else {
@@ -394,6 +413,7 @@ impl App {
             Err(e) => {
                 self.can_save_new = e.can_recover() || new_file;
                 self.retry_failed = true;
+                self.retry_new_file = new_file;
                 self.save_error = e.to_string();
                 self.message = format!("Still could not save: {e}");
             }
@@ -576,9 +596,7 @@ impl App {
         };
         data.selected = Some(f.clone());
         if let Err(e) = self.store.save(&data) {
-            self.can_save_new = e.can_recover();
-            self.pending_profile = Some(data);
-            self.save_error = e.to_string();
+            self.save_failed(data, &e);
             self.message = e.to_string();
             return;
         }
@@ -587,9 +605,7 @@ impl App {
         } else {
             self.local[i] = entry.clone()
         }
-        self.save_error.clear();
-        self.pending_profile = None;
-        self.recovery_notice = false;
+        self.save_succeeded(false);
         self.selected = Selection::Local(i);
         self.update_curve(entry.formula, entry.curve);
         self.message = "Saved on this device.".into();
@@ -1115,8 +1131,8 @@ impl App {
             self.settings = false;
         }
     }
-    /// What failed, what it means and what to do. Returns Some(false) to repeat
-    /// the same save and Some(true) to write a new file.
+    /// What failed, what it means and what to do. Returns whether to
+    /// write a new file; Try again repeats whichever kind of save failed.
     fn save_problem_ui(&self, ui: &mut egui::Ui) -> Option<bool> {
         let mut action = None;
         egui::Frame::none()
@@ -1130,6 +1146,23 @@ impl App {
                     (
                         "Saved settings could not be read",
                         "The file was not changed. New changes will be lost when you close the screensaver.",
+                    )
+                } else if self
+                    .pending_profile
+                    .as_ref()
+                    .is_some_and(|p| p.curves != self.data().curves)
+                {
+                    (
+                        if self.retry_failed {
+                            "Your formula is still not saved"
+                        } else {
+                            "Your formula is not saved"
+                        },
+                        if self.can_save_new {
+"It and your latest changes will be lost when you close the screensaver."
+} else {
+"It will be lost when you close the screensaver."
+},
                     )
                 } else if self.retry_failed {
                     (
@@ -1150,7 +1183,7 @@ impl App {
                     )
                     .fill(ACCENT);
                     if ui.add_sized([84., 28.], button).clicked() {
-                        action = Some(false);
+                        action = Some(self.retry_new_file);
                     }
                 }
                 egui::CollapsingHeader::new("Details")
@@ -2102,6 +2135,121 @@ mod tests {
             label_position(&out, "Show diagnostics"),
         );
         assert!(a.diagnostics.enabled);
+    }
+    /// Makes every write to the profile fail for real: a plain file takes the
+    /// folder's place until `unblock` puts the folder back.
+    fn block(path: &std::path::Path) {
+        if path.exists() {
+            std::fs::rename(path, path.with_extension("aside")).unwrap();
+        }
+        std::fs::write(path, b"blocked").unwrap();
+    }
+    fn unblock(path: &std::path::Path) {
+        std::fs::remove_file(path).unwrap();
+        let aside = path.with_extension("aside");
+        if aside.exists() {
+            std::fs::rename(aside, path).unwrap();
+        }
+    }
+    fn blocked_test_path(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("mathsaver-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+    fn local_names(app: &App) -> Vec<&str> {
+        app.local.iter().map(|e| e.formula.name.as_str()).collect()
+    }
+    fn settle(a: &mut App, ctx: &egui::Context, t: &mut f64) -> egui::FullOutput {
+        for _ in 0..4 {
+            frame(a, ctx, t, vec![]);
+        }
+        frame(a, ctx, t, vec![])
+    }
+    #[test]
+    fn unsaved_formula_survives_later_setting_changes_until_retry() {
+        let path = blocked_test_path("pending-formula");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.open_collection();
+        a.draft.name = "My curve".into();
+        block(&path);
+        a.save();
+        assert!(!a.can_save_new, "an error without the new-file option");
+        a.close_collection();
+        a.choose_palette(Palette::Blue);
+        unblock(&path);
+        // This write works, but the formula is still waiting for its own save.
+        a.choose_point_effect(PointEffect::Star);
+        assert!(!a.save_error.is_empty());
+        assert_eq!(a.pending_profile.as_ref().unwrap().curves.len(), 1);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let out = settle(&mut a, &ctx, &mut t);
+        label_position(&out, "Your formula is not saved");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        assert_eq!(local_names(&a), ["My curve"]);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(local_names(&reopened), ["My curve"]);
+        assert_eq!(reopened.palette, Palette::Blue);
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn try_again_after_a_failed_new_file_never_replaces_the_original() {
+        let path = blocked_test_path("retry-new-file");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        a.point_effect = PointEffect::Star;
+        a.pending_profile = Some(a.data());
+        a.can_save_new = true;
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let out = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Details"));
+        let out = settle(&mut a, &ctx, &mut t);
+        block(&path);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Save to a new file"),
+        );
+        unblock(&path);
+        let out = settle(&mut a, &ctx, &mut t);
+        label_position(&out, "Settings are still not saved");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        assert!(a.save_error.is_empty());
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        assert_eq!(
+            App::new(Some(path.clone()), false).unwrap().point_effect,
+            PointEffect::Star
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn a_new_failure_after_an_editor_save_is_not_called_a_repeat() {
+        let path = blocked_test_path("stale-retry");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        block(&path);
+        a.choose_point_effect(PointEffect::Star);
+        a.retry_save(false);
+        assert!(a.retry_failed);
+        unblock(&path);
+        a.save();
+        assert!(a.save_error.is_empty());
+        block(&path);
+        a.choose_point_effect(PointEffect::Comet);
+        assert!(!a.save_error.is_empty() && !a.retry_failed);
+        unblock(&path);
+        let _ = std::fs::remove_dir_all(path);
     }
     #[test]
     fn screen_choice_persists_and_auto_resets() {
