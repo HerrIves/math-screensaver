@@ -2,7 +2,7 @@
 <style>
 body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
 main{position:absolute;inset:0;z-index:0}
-article{position:absolute;z-index:1;top:6%;left:4%;text-shadow:0 1px 5px #000}
+article{position:absolute;z-index:1;top:max(6%,52px);left:4%;text-shadow:0 1px 5px #000}
 aside{position:absolute;z-index:1;inset:4% 5% 9% 80%;display:grid;grid-template-rows:repeat(3,1fr)}
 button{background:none;color:inherit;font:inherit;border:none;cursor:pointer}
 aside button:hover{filter:brightness(1.6)}canvas{display:block;width:100%;height:100%}aside canvas{height:78%}
@@ -14,14 +14,19 @@ footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility
 #follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
 main{cursor:grab;user-select:none}
 aside button{min-height:0}
+#collection-toggle{position:absolute;z-index:1;top:2%;left:4%;display:grid;place-items:center;width:30px;height:30px;padding:4px;opacity:.72;border-radius:6px;color:#ffebc6;text-shadow:0 1px 5px #000}
+#collection-toggle:hover,#collection-toggle:focus-visible{opacity:1;outline:1px solid currentColor;text-shadow:0 0 8px #f4ba66}
+#collection-toggle svg{width:20px;height:20px}
 </style>
 <article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
+<button id="collection-toggle" type="button" title="Open collection" aria-label="Open collection" aria-controls="panel" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/><circle cx="12" cy="12" r="7"/></svg></button>
 <main><canvas></canvas></main><aside></aside><button id="follow" title="Track point (F)" aria-pressed="false">◎</button><footer></footer>
 <script>
 const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
 let active=iso,color='#ffb535'
 /*PARSER*/
 const library=/*LIBRARY*/
+const donationUrl=/*DONATION*/
 let points=compile(library[0])
 let zoom=1,yaw=0,pitch=0,drag=null,follow=0,phase=165,orbitZoom=1
 const center=$('main canvas'), toggle=$('#follow')
