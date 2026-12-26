@@ -28,14 +28,14 @@ with sync_playwright() as pw:
  assert 'My curve' in page.inner_text('#export pre')
  page.click('#close')
  for i in [0,1,2,2]:page.locator('aside button').nth(i).click()
- page.keyboard.press('f')
+ page.keyboard.press('g')
  assert page.get_attribute('#follow','aria-pressed')=='true'
  assert page.evaluate('follow===1 && zoom===maxZoom')
  assert page.eval_on_selector('main','e=>{let r=e.getBoundingClientRect();return r.x===0&&r.y===0&&r.width===innerWidth&&r.height===innerHeight}')
- page.keyboard.press('f')
+ page.keyboard.press('g')
  assert page.evaluate('follow===2 && active===iso && zoom===3 && chasePos(track(phase),chaseBasis())[2]>1')
  assert page.evaluate('center.getContext("webgl2").getError()===0')
- page.keyboard.press('f')
+ page.keyboard.press('g')
  assert page.evaluate('follow===0 && zoom===orbitZoom')
  assert page.evaluate('trailProfile(0)===0 && trailProfile(1)===1 && trailProfile(.5)<.5')
  page.keyboard.press('Escape')
@@ -74,7 +74,7 @@ with sync_playwright() as pw:
   assert json.loads(Path(download.path()).read_text(encoding='utf8'))['x']=='sin(3*t)'
   page.click('#close')
   assert page.evaluate('panel.hidden')
-  page.keyboard.press('f')
+  page.keyboard.press('g')
   assert page.get_attribute('#follow','aria-pressed')=='true'
   page.keyboard.press('Escape')
   page.wait_for_selector('text=Restart')
