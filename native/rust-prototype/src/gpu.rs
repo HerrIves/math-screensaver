@@ -1302,7 +1302,11 @@ impl SceneGpu {
                 vertical.x,
                 vertical.y,
                 vertical.z,
-                if point_effect.is_star() { 1. } else { 0. },
+                match point_effect {
+                    PointEffect::Comet => 0.,
+                    PointEffect::ChristmasStar => 1.,
+                    PointEffect::Star => 2.,
+                },
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
@@ -2301,12 +2305,14 @@ mod tests {
         let glow = render(&fresh);
         let sample = |x: usize, y: usize| &glow[(y * size[0] as usize + x) * 4..][..3];
         let core = sample(160, 120);
-        let halo = sample(185, 131);
-        let ray = sample(160, 155);
+        // The ordinary Star now uses a compact optical footprint; its
+        // blue halo and diffraction rays are still visible near the nucleus.
+        let halo = sample(170, 124);
+        let ray = sample(160, 132);
         assert!(core.iter().all(|c| *c >= 245), "{core:?}");
         assert!(halo[2] >= 8 && halo[2] > halo[0], "{halo:?}");
         assert!(ray[2] > halo[2], "{ray:?} vs {halo:?}");
-        assert_eq!(sample(222, 120), [0, 0, 0], "no hard halo boundary");
+        assert_eq!(sample(186, 120), [0, 0, 0], "compact ordinary-star halo boundary");
         eprintln!("Actual isolated Star readback: core {core:?}, blue halo {halo:?}, diffraction ray {ray:?}");
         let mut lengths = Vec::new();
         let mut previous_ray = None;
