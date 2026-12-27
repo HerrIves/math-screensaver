@@ -11,3 +11,16 @@ jobs:
           persist-credentials: false
       - run: node validate.cjs
       - run: python3 build.py
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: native/rust-prototype
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      # Includes both formula collections, read by the parser of the program.
+      - run: cargo test --locked

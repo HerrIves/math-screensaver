@@ -590,15 +590,33 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
     Ok(curve)
 }
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
+/// One unusable file must not keep the program from starting, so it is left out
+/// here; `collection_files_are_valid` rejects it before a release.
 pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
-    BUILTIN_JSON
+    Ok(BUILTIN_JSON
         .iter()
-        .map(|s| serde_json::from_str::<Formula>(s).map_err(|e| e.to_string()))
-        .collect()
+        .filter_map(|s| serde_json::from_str::<Formula>(s).ok())
+        .collect())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Both collections with the parser that the program uses; CI runs this too.
+    #[test]
+    fn collection_files_are_valid() {
+        let mut names = std::collections::HashSet::new();
+        for json in BUILTIN_JSON {
+            let formula: Formula =
+                serde_json::from_str(json).unwrap_or_else(|e| panic!("{e}: {json}"));
+            compile(&formula).unwrap_or_else(|e| panic!("{}: {e}", formula.name));
+            assert!(
+                names.insert(formula.name.trim().to_lowercase()),
+                "Duplicate name: {}",
+                formula.name
+            );
+        }
+        assert!(!names.is_empty());
+    }
     #[test]
     fn exact_simultaneous_map_and_bounded_recurrence() {
         let map = builtin_formulas()
