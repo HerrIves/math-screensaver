@@ -5,9 +5,12 @@ param(
     [Parameter(Mandatory=$true)][ValidateRange(1,2147483647)][int]$TargetPid,
     [Parameter(Mandatory=$true)][ValidateSet('baseline','candidate')][string]$Variant,
     [Parameter(Mandatory=$true)][ValidateSet('Orbit','Center','Chase')][string]$Scene,
-    # The zoom that is on screen: Center opens at the maximum of the build (16 or 64), Chase at 3.
+    # The observed zoom; Center starts at the build's maximum, Chase at 3.
     [Parameter(Mandatory=$true)][ValidateRange(0.25,64)][double]$Zoom,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9]{3,5}x[0-9]{3,5}$')][string]$Resolution,
+    [string]$Curve = 'Christmas tree',
+    [ValidateSet('Comet','Star','Christmas Star')][string]$PointEffect = 'Christmas Star',
+    [ValidateSet('Gold','Teal','Blue','Violet','Pink','Garland')][string]$Palette = 'Garland',
     [ValidateRange(10,120)][int]$Seconds = 30,
     [string]$Output = ('MathSaver-gpu-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
 )
@@ -89,6 +92,7 @@ $maxSamples = @(foreach ($sample in $samples) {
 })
 $result = [PSCustomObject]@{
     variant=$Variant; sha256=$hash; scene_reported=$Scene; zoom_reported=$Zoom; resolution_reported=$Resolution
+    curve_reported=$Curve; effect_reported=$PointEffect; palette_reported=$Palette
     requested_seconds=$Seconds; observed_seconds=$clock.Elapsed.TotalSeconds; logical_processors=$logical
     gpu_counter_error=$counterError
     max_observed_engine_percent=(Summary $maxSamples)

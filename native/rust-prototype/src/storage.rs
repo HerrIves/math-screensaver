@@ -163,11 +163,12 @@ pub fn merge_curves(
                     merged.push(formula.clone());
                 }
             }
-            Some(old) => match merged.iter().position(|f| f == old) {
-                Some(at) => merged[at] = formula.clone(),
-                None if merged.contains(formula) => {}
-                None => merged.push(formula.clone()),
-            },
+            // The editor never reorders or deletes collection entries.
+            // Replace the exact unchanged slot only; do not overwrite a
+            // different equal formula on a concurrent edit or external reorder.
+            Some(old) if merged.get(i) == Some(old) => merged[i] = formula.clone(),
+            Some(_) if merged.contains(formula) => {}
+            Some(_) => merged.push(formula.clone()),
             None if merged.contains(formula) => {}
             None => merged.push(formula.clone()),
         }
@@ -329,23 +330,24 @@ impl Store {
         Ok(data)
     }
     /// Keeps two windows from reading and replacing the profile at the same time.
-    fn lock(&self) -> Result<Option<fs::File>, SaveFailure> {
-        let Ok(file) = fs::OpenOptions::new()
+    fn lock(&self) -> Result<fs::File, SaveFailure> {
+        // A failed lock cannot authorize an unlocked read/merge/write:
+        // another window may already be updating the same profile.
+        let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .open(self.dir.join(".curves.lock"))
-        else {
-            return Ok(None); // the save itself reports a folder that is not writable
-        };
+            .map_err(|e| SaveFailure::io("Open profile lock", &e))?;
         for _ in 0..25 {
             match file.try_lock() {
-                Ok(()) => return Ok(Some(file)),
+                Ok(()) => return Ok(file),
                 Err(fs::TryLockError::WouldBlock) => {
                     std::thread::sleep(std::time::Duration::from_millis(20))
                 }
-                // Some network drives have no locks; saving must still work there.
-                Err(fs::TryLockError::Error(_)) => return Ok(None),
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(SaveFailure::io("Acquire profile lock", &e));
+                }
             }
         }
         Err(SaveFailure::plain(
@@ -779,6 +781,11 @@ mod tests {
         assert_eq!(names(&["a"], &["a2"], &["a"], ""), ["a2"]);
         assert_eq!(names(&["a"], &["a2"], &["a"], "a"), ["a2", "a"]);
         assert_eq!(names(&["a"], &["a3"], &["a2"], "a2"), ["a3", "a2"]);
+        // A concurrent edit of one duplicate must not replace the other duplicate.
+        assert_eq!(
+            names(&["a", "a"], &["b", "a"], &["c", "a"], "c"),
+            ["b", "a", "c"]
+        );
         // The same formula saved in both windows is not doubled.
         assert_eq!(names(&[], &["b"], &["b"], "b"), ["b"]);
     }
@@ -798,6 +805,36 @@ mod tests {
         fs::write(dir.join("curves.json"), newer).unwrap();
         assert!(store.save(&LocalData::default()).is_err());
         assert_eq!(fs::read(dir.join("curves.json")).unwrap(), newer);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn unavailable_profile_lock_never_authorizes_an_unlocked_save() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-lock-failure-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        store.save(&LocalData::default()).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        fs::remove_file(dir.join(".curves.lock")).unwrap();
+        fs::create_dir(dir.join(".curves.lock")).unwrap();
+        let data = LocalData {
+            palette: Some("Blue".into()),
+            ..Default::default()
+        };
+        for error in [
+            store.save(&data).unwrap_err(),
+            store.save_to_new_profile(&data).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("profile lock"));
+            assert!(!error.can_recover());
+        }
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        assert!(generations(&dir).is_empty());
+        fs::remove_dir(dir.join(".curves.lock")).unwrap();
+        store.save(&data).unwrap();
+        assert_eq!(store.load().unwrap().palette.as_deref(), Some("Blue"));
         let _ = fs::remove_dir_all(dir);
     }
     #[test]

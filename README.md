@@ -11,7 +11,7 @@ It is a small native program written in Rust. It needs no browser, account or in
 - **Eight built-in shapes**, from a trefoil knot to a Christmas tree, each with its formula and three flat projections.
 - **Your own formulas.** Type x(t), y(t) and z(t) and see the shape at once.
 - **Six colors**, including Garland, whose lights change like those on a tree.
-- **A moving point** with a comet tail or a star glow. The camera can follow it or fly along the curve.
+- **A moving point** with a Comet, Star, or Christmas Star effect with gently changing diffraction rays. The camera can follow it or fly along the curve.
 - **A short tour** on the first start. You can show it again from Settings.
 
 ![Six shapes from the collection](docs/images/shapes.png)
@@ -52,6 +52,10 @@ Without `--window` it starts in full screen. To use it as a Windows screensaver,
 
 This is still a test version. It does not replace the lock screen: keep your system password and lock settings on.
 
+## Legacy fallback
+
+[Open the offline web preview](preview.html). Download the HTML and open it in a browser. It supports the seven shared formulas including Christmas tree/Garland, collection and editor, F to hide/show overlays, G to change camera, and the original system hosts. See [install notes](INSTALL.md) and [measurements](TESTS.md). The Rust-only Sin-Cos recurrence remains in the native collection. The preview is not a system lock.
+
 ## Your data
 
 Settings and your own formulas stay in a folder on your computer. The program sends nothing. It opens a web page only when you click **GitHub** or **Donate via PayPal** in Settings.
@@ -79,7 +83,7 @@ In the program, **Propose to collection** and then **Export JSON** create this f
 |---|---|
 | [`native/rust-prototype/`](native/rust-prototype/) | The program described here, with its [technical notes](native/rust-prototype/README.md) |
 | [`collections/`](collections/) | Shared shapes |
-| [`preview.html`](preview.html), [`native/`](native/) | The earlier web version, kept as a historical snapshot with six shapes, and its system hosts: [install notes](INSTALL.md), [measurements](TESTS.md) |
+| [`preview.html`](preview.html), [`native/`](native/) | The supported Legacy fallback with seven shared shapes including Christmas tree and its system hosts: [install notes](INSTALL.md), [measurements](TESTS.md) |
 | [`requirements.md`](requirements.md) | Requirements |
 
 Some working notes are in Russian.

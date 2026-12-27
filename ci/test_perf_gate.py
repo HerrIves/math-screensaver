@@ -1,0 +1,145 @@
+import json
+import unittest
+
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA
+
+
+def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
+    values = json.dumps([gpu] * frames)
+    rows = [f"GATE_RAW {case} cold=2 prepare={values} wall={values} gpu={values} "
+            f"submitted={submitted} vertices={vertices} total=100"
+            for case in cases]
+    return '\n'.join(['GATE_ADAPTER Vulkan "llvmpipe (test)"', *rows])
+
+
+def block(base, candidate, submitted=100, candidate_submitted=None):
+    if candidate_submitted is None:
+        candidate_submitted = submitted
+    return [{"variant": variant, "result": {
+        "adapter": "llvmpipe (test)", "metrics": {
+            "x/gpu_p95_ms": value,
+            "x/submitted_segments": submitted if variant == "base" else candidate_submitted,
+        }}} for variant, value in zip(
+            ("base", "candidate", "candidate", "base"),
+            (base[0], candidate[0], candidate[1], base[1]))]
+
+
+class ParseTests(unittest.TestCase):
+    def test_exact_metrics_and_adapter(self):
+        r = parse_scene(log(), ["x"], frames=30)
+        self.assertEqual(r["metrics"]["x/gpu_p95_ms"], 1.0)
+        self.assertEqual(r["metrics"]["x/submitted_vertices"], 360)
+
+    def test_adapter_can_follow_libtest_prefix(self):
+        text = 'test gpu::gate ... ' + log()
+        self.assertIn('llvmpipe', parse_scene(text, ['x'], frames=30)['adapter'])
+
+    def test_missing_and_duplicate_case(self):
+        for text, cases in ((log(), ["x", "y"]), (log(("x", "x")), ["x"])):
+            with self.assertRaises(ValueError):
+                parse_scene(text, cases, frames=30)
+
+    def test_missing_metric_and_bad_adapter(self):
+        for bad in (log().replace("llvmpipe", "Iris Xe"), log().replace("gpu=[", "bad=["),
+                    log(gpu=0), log(gpu=float("nan")), log(frames=29), log(vertices=0)):
+            with self.assertRaises(ValueError):
+                parse_scene(bad, ["x"], frames=30)
+
+    def test_missing_timestamp_not_silently_passed(self):
+        with self.assertRaises(ValueError):
+            parse_scene('GATE_ADAPTER Vulkan "llvmpipe"\n', ["x"], frames=30)
+
+
+class BaselineSelectionTests(unittest.TestCase):
+    def test_exact_pilot_migration_only(self):
+        self.assertEqual(baseline_kind(PILOT_REF, PILOT_SHA, True), "exact_pilot_migration")
+        self.assertEqual(baseline_kind("other", PILOT_SHA, True), "actual_target")
+        self.assertEqual(baseline_kind(PILOT_REF, "f" * 40, True), "actual_target")
+
+    def test_first_main_only_without_rust(self):
+        self.assertEqual(baseline_kind("main", "a" * 40, False), "first_main")
+        self.assertEqual(baseline_kind("main", "a" * 40, True), "actual_target")
+        with self.assertRaises(ValueError):
+            baseline_kind(PILOT_REF, PILOT_SHA, False)
+
+
+class CompareTests(unittest.TestCase):
+    def test_improvement(self):
+        result = compare_blocks([block([10, 11], [8, 9])] * 2)
+        self.assertEqual(result["x/gpu_p95_ms"]["verdict"], "not_increased")
+
+    def test_small_repeatable_increase_not_a_fixed_tolerance(self):
+        runs = [block([10, 10.01], [10.02, 10.03])] * 5
+        self.assertEqual(compare_blocks(runs[:2])["x/gpu_p95_ms"]["verdict"], "repeat_required")
+        self.assertEqual(compare_blocks(runs)["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
+
+    def test_noisy_spike_goes_to_repeat_not_failure(self):
+        a = block([10, 10], [11, 12])
+        b = block([10, 10], [9, 10])
+        self.assertEqual(compare_blocks([a, b])["x/gpu_p95_ms"]["verdict"], "repeat_required")
+        self.assertEqual(compare_blocks([a, b, b, b, b])["x/gpu_p95_ms"]["verdict"],
+                         "not_confirmed_noise")
+
+    def test_four_disjoint_regressions_and_one_baseline_outlier_fail(self):
+        bad = block([10, 10], [100, 100])
+        noise = block([1000, 1000], [100, 100])
+        result = compare_blocks([bad, bad, bad, bad, noise])
+        self.assertEqual(result["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
+
+    def test_positive_pooled_median_and_upward_majority_is_inconclusive(self):
+        up = block([100, 200], [190, 190])
+        same = block([100, 100], [100, 100])
+        r = compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]
+        self.assertEqual(r["disjoint_higher_blocks"], 0)
+        self.assertGreater(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "inconclusive_regression")
+
+    def test_overlapping_rss_upward_majority_within_observed_variation_is_noise(self):
+        up = block([124000, 124008], [124004, 124008])
+        same = block([124000, 124008], [124000, 124008])
+        r = compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]
+        self.assertGreater(r["median_delta"], 0)
+        self.assertEqual(r["upward_blocks"], 3)
+        self.assertLessEqual(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "not_confirmed_noise")
+
+    def test_three_disjoint_blocks_are_inconclusive_even_with_large_variability(self):
+        rows = [block([100,101],[102,103]), block([200,201],[202,203]),
+                block([300,301],[302,303]), block([10,1000],[10,1000]),
+                block([20,2000],[20,2000])]
+        r = compare_blocks(rows)["x/gpu_p95_ms"]
+        self.assertEqual(r["disjoint_higher_blocks"], 3)
+        self.assertLessEqual(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "inconclusive_regression")
+
+    def test_two_disjoint_small_changes_are_noise_when_wider_distribution_overlaps(self):
+        rows = [block([100,102],[103,104]), block([100,102],[103,104]),
+                block([95,105],[98,106]), block([90,110],[90,110]),
+                block([90,110],[90,110])]
+        r = compare_blocks(rows)["x/gpu_p95_ms"]
+        self.assertEqual(r["disjoint_higher_blocks"], 2)
+        self.assertGreater(r["median_delta"], 0)
+        self.assertLessEqual(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "not_confirmed_noise")
+
+    def test_exact_geometry_increase_fails_immediately(self):
+        verdict = compare_blocks([block([10, 10], [9, 9], 100, 101)])["x/submitted_segments"]
+        self.assertEqual(verdict["verdict"], "confirmed_regression")
+
+    def test_missing_metric_and_changed_adapter(self):
+        for field in ("adapter", "metric"):
+            b = block([10, 10], [9, 9])
+            if field == "adapter":
+                b[-1]["result"]["adapter"] = "different"
+            else:
+                del b[-1]["result"]["metrics"]["x/gpu_p95_ms"]
+            with self.assertRaises(ValueError):
+                compare_blocks([b])
+
+    def test_geometry_counts_are_not_noisy_timing(self):
+        with self.assertRaises(ValueError):
+            compare_blocks([block([10,10],[9,9],100,100), block([10,10],[9,9],100,99)])
+
+
+if __name__ == "__main__":
+    unittest.main()

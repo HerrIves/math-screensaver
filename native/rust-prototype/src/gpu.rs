@@ -27,8 +27,12 @@ struct PathCache {
     segments: u32,
     revision: Option<u64>,
     bounds: BTreeMap<i64, BlockBounds>,
+    fine: BTreeMap<i64, BlockBounds>,
 }
 const BLOCK: i64 = 256;
+const MINI: i64 = 32;
+const MINI_MIN_SEGMENTS: u32 = 65_536;
+const INDEX_SEGMENTS: u32 = 16_384;
 
 // Bounds enclose exact cached line endpoints; never approximate the path.
 #[derive(Clone, Copy)]
@@ -50,8 +54,8 @@ impl BlockBounds {
         self.max = self.max.max(p);
         self.count += 1;
     }
-    fn complete(self) -> bool {
-        i64::from(self.count) == BLOCK + 1
+    fn complete(self, width: i64) -> bool {
+        i64::from(self.count) == width + 1
     }
 }
 #[derive(Clone, Copy)]
@@ -66,7 +70,10 @@ struct Frustum {
 }
 impl Frustum {
     fn outside(self, b: BlockBounds) -> bool {
-        if !b.complete() {
+        self.outside_width(b, BLOCK)
+    }
+    fn outside_width(self, b: BlockBounds, width: i64) -> bool {
+        if !b.complete(width) {
             return false;
         }
         let center = (b.min + b.max) * 0.5 - self.origin;
@@ -125,6 +132,7 @@ impl PathCache {
             || needed_end > self.end + cap / 2;
         let (first, count) = if full {
             self.bounds.clear();
+            self.fine.clear();
             self.origin = needed_start;
             self.segments = segments;
             self.revision = Some(revision);
@@ -147,40 +155,80 @@ impl PathCache {
             .collect();
         // Aggregate contiguous samples before touching the BTreeMap: one
         // lookup per block, not one lookup per sample during a cold rebuild.
-        let mut i = 0;
-        while segments >= 16_384 && i < points.len() {
-            let at = first + i as i64;
-            let block = at.div_euclid(BLOCK);
-            let boundary = at.rem_euclid(BLOCK) == 0;
-            let n = ((block + 1) * BLOCK - at) as usize;
-            let end = (i + n).min(points.len());
-            let world = |p: &[f32; 4]| Vec3::new(p[0], p[1], p[2]);
-            let first_world = world(&points[i]);
-            if boundary {
-                self.bounds
-                    .entry(block - 1)
-                    .and_modify(|b| b.include(first_world))
-                    .or_insert_with(|| BlockBounds::new(first_world));
+        fn aggregate(
+            bounds_map: &mut BTreeMap<i64, BlockBounds>,
+            first: i64,
+            points: &[[f32; 4]],
+            width: i64,
+        ) {
+            let mut i = 0;
+            while i < points.len() {
+                let at = first + i as i64;
+                let block = at.div_euclid(width);
+                let boundary = at.rem_euclid(width) == 0;
+                let n = ((block + 1) * width - at) as usize;
+                let end = (i + n).min(points.len());
+                let world = |p: &[f32; 4]| Vec3::new(p[0], p[1], p[2]);
+                let first_world = world(&points[i]);
+                if boundary {
+                    bounds_map
+                        .entry(block - 1)
+                        .and_modify(|b| b.include(first_world))
+                        .or_insert_with(|| BlockBounds::new(first_world));
+                }
+                let mut bounds = BlockBounds::new(first_world);
+                for p in &points[i + 1..end] {
+                    bounds.include(world(p));
+                }
+                bounds_map
+                    .entry(block)
+                    .and_modify(|b| {
+                        b.min = b.min.min(bounds.min);
+                        b.max = b.max.max(bounds.max);
+                        b.count += bounds.count;
+                    })
+                    .or_insert(bounds);
+                i = end;
             }
-            let mut bounds = BlockBounds::new(first_world);
-            for p in &points[i + 1..end] {
-                bounds.include(world(p));
-            }
-            self.bounds
-                .entry(block)
-                .and_modify(|b| {
-                    b.min = b.min.min(bounds.min);
-                    b.max = b.max.max(bounds.max);
-                    b.count += bounds.count;
-                })
-                .or_insert(bounds);
-            i = end;
         }
         if segments >= 16_384 && !points.is_empty() {
             let oldest = self.end - cap + 1;
+            aggregate(&mut self.bounds, first, &points, BLOCK);
             self.bounds.retain(|&key, _| (key + 1) * BLOCK >= oldest);
+            if segments >= MINI_MIN_SEGMENTS {
+                aggregate(&mut self.fine, first, &points, MINI);
+                self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
+            }
         }
         (self.slot(grid - i64::from(segments)), slot, points, full)
+    }
+    fn visible_minis(&self, grid: i64, frustum: Frustum) -> Vec<i32> {
+        let start = grid - i64::from(self.segments);
+        let mut blocks = Vec::new();
+        let mut coarse = start.div_euclid(BLOCK);
+        while coarse * BLOCK < grid {
+            if !self
+                .bounds
+                .get(&coarse)
+                .is_some_and(|&b| frustum.outside(b))
+            {
+                let first = (coarse * BLOCK).max(start).div_euclid(MINI);
+                let end = ((coarse + 1) * BLOCK).min(grid);
+                let mut mini = first;
+                while mini * MINI < end {
+                    if !self
+                        .fine
+                        .get(&mini)
+                        .is_some_and(|&b| frustum.outside_width(b, MINI))
+                    {
+                        blocks.push((mini * MINI - start) as i32);
+                    }
+                    mini += 1;
+                }
+            }
+            coarse += 1;
+        }
+        blocks
     }
     fn visible_ranges(&self, grid: i64, frustum: Frustum) -> Vec<Range<u32>> {
         let start = grid - i64::from(self.segments);
@@ -314,18 +362,39 @@ pub enum PointEffect {
     #[default]
     Comet,
     Star,
+    ChristmasStar,
 }
+// Slow, independent optical diffraction-length modulation. Only the rays
+// move; the white core, halo, particle emission, and background stay unchanged.
+// Evaluate once per frame, rather than evaluating trigonometry per pixel.
+fn christmas_ray_lengths(seconds: f32) -> [f32; 4] {
+    let t = f64::from(seconds);
+    let wave =
+        |period: f64, phase: f64| (std::f64::consts::TAU * (t / period) + phase).sin() as f32;
+    [
+        1.0 + 0.39 * wave(3.6, 0.20) + 0.08 * wave(6.7, 1.2),
+        1.0 + 0.39 * wave(4.4, 2.45) + 0.08 * wave(7.6, 0.4),
+        1.0 + 0.34 * wave(3.9, 3.40) + 0.07 * wave(5.8, 2.2),
+        1.0 + 0.34 * wave(4.8, 5.15) + 0.07 * wave(6.9, 0.8),
+    ]
+}
+
 impl PointEffect {
-    pub const ALL: [Self; 2] = [Self::Comet, Self::Star];
+    pub const ALL: [Self; 3] = [Self::Comet, Self::Star, Self::ChristmasStar];
+    pub fn is_star(self) -> bool {
+        matches!(self, Self::Star | Self::ChristmasStar)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Comet => "Comet",
             Self::Star => "Star",
+            Self::ChristmasStar => "Christmas Star",
         }
     }
     pub fn from_label(value: Option<&str>) -> Self {
         match value {
             Some("Star") => Self::Star,
+            Some("Christmas Star") => Self::ChristmasStar,
             _ => Self::Comet,
         }
     }
@@ -464,7 +533,7 @@ impl Sparkler {
     ) -> ([[f32; 4]; STAR_SPARKS], [[f32; 4]; STAR_SPARKS]) {
         let mut positions = [[0.; 4]; STAR_SPARKS];
         let mut origins = [[0.; 4]; STAR_SPARKS];
-        if effect != PointEffect::Star {
+        if !effect.is_star() {
             self.sparks.clear();
             self.previous = None;
             return (positions, origins);
@@ -768,7 +837,12 @@ struct Params {
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
-    head: wgpu::RenderPipeline,
+    compact_core: wgpu::RenderPipeline,
+    quad_indices: wgpu::Buffer,
+    indexed_enabled: bool,
+    mini_buffer: wgpu::Buffer,
+    packed_count: u32,
+    packed_enabled: bool,
     uniforms: wgpu::Buffer,
     curve: wgpu::Buffer,
     bind: wgpu::BindGroup,
@@ -813,6 +887,12 @@ impl SceneGpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let mini_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Visible exact ribbon mini-block indices"),
+            size: u64::from(MAX_SEGMENTS / MINI as u32 + 2) * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Curve and parameters"),
             entries: &[
@@ -836,6 +916,16 @@ impl SceneGpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -849,6 +939,10 @@ impl SceneGpu {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: curve.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: mini_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -870,25 +964,28 @@ impl SceneGpu {
             color: add,
             alpha: wgpu::BlendComponent::REPLACE,
         };
-        let make = |label, depth_write, compare, blend| {
+        let make = |label, vertex, fragment, topology, depth_write, compare, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: "vs",
+                    entry_point: vertex,
                     buffers: &[],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: "fs",
+                    entry_point: fragment,
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
-                primitive: wgpu::PrimitiveState::default(),
+                primitive: wgpu::PrimitiveState {
+                    topology,
+                    ..Default::default()
+                },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
                     depth_write_enabled: depth_write,
@@ -902,19 +999,43 @@ impl SceneGpu {
         };
         let core = make(
             "Continuously composited luminous core",
+            "vs",
+            "fs",
+            wgpu::PrimitiveTopology::TriangleList,
             false,
             wgpu::CompareFunction::Always,
             Some(additive),
         );
-        let head = make(
-            "Glowing head",
+        // A 192 KiB local index template; base_vertex selects an absolute
+        // group. Preserve the exact triangle order (including near clipping).
+        let indices: Vec<u16> = (0..INDEX_SEGMENTS)
+            .flat_map(|seg| {
+                let b = (seg * 4) as u16;
+                [b, b + 1, b + 2, b, b + 2, b + 3]
+            })
+            .collect();
+        let quad_indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Exact quad index template"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let compact_core = make(
+            "Exact compacted ribbon triangle lists",
+            "compact_vs",
+            "fs",
+            wgpu::PrimitiveTopology::TriangleList,
             false,
             wgpu::CompareFunction::Always,
             Some(additive),
         );
         Self {
             core,
-            head,
+            compact_core,
+            quad_indices,
+            indexed_enabled: false,
+            mini_buffer,
+            packed_count: 0,
+            packed_enabled: false,
             uniforms: uniform,
             curve,
             bind,
@@ -1031,23 +1152,66 @@ impl SceneGpu {
                 span / viewport.w * camera.zoom / 3.65,
                 span / viewport.h * camera.zoom / 3.65,
             ];
-            self.ranges = self.cache.visible_ranges(
-                grid,
-                Frustum {
-                    origin,
-                    right,
-                    up,
-                    forward,
-                    scale,
-                    margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
-                    perspective: camera.follow == Follow::Chase,
-                },
-            );
+            let frustum = Frustum {
+                origin,
+                right,
+                up,
+                forward,
+                scale,
+                margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
+                perspective: camera.follow == Follow::Chase,
+            };
+            self.ranges = self.cache.visible_ranges(grid, frustum);
+            self.packed_enabled = false;
+            self.packed_count = 0;
+            let old_count = self.ranges.iter().map(|r| r.len()).sum::<usize>();
+            if segments >= MINI_MIN_SEGMENTS && old_count < 16_000 {
+                let blocks = self.cache.visible_minis(grid, frustum);
+                let count = blocks.len() * MINI as usize;
+                if count + 1 < old_count * 60 / 100 {
+                    if !blocks.is_empty() {
+                        queue.write_buffer(&self.mini_buffer, 0, bytemuck::cast_slice(&blocks));
+                    }
+                    self.packed_count = count as u32;
+                    self.packed_enabled = true;
+                }
+            }
         } else {
+            self.packed_enabled = false;
+            self.packed_count = 0;
             // Ordinary view keeps exactly the original vertex and shader path.
             self.ranges.clear();
             self.ranges.push(0..segments + 1);
         }
+        // The shader discards every fragment when freshness <= .07:
+        // the analytic maximum strength*value is < .00138 (threshold .002).
+        // Cull only through .065, leaving margin for f32 interpolation.
+        let history = if curve.recurrence_steps.is_some() {
+            720.
+        } else {
+            HISTORY
+        };
+        let cutoff = camera.phase - history * 0.935;
+        let start = grid - i64::from(segments);
+        let mut lo = 0u32;
+        let mut hi = segments;
+        while lo < hi {
+            let mid = lo + (hi - lo + 1) / 2;
+            if curve.mesh_phase((start + i64::from(mid)) as f64 * step) <= cutoff {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let oldest_visible = lo;
+        self.ranges.retain_mut(|r| {
+            r.start = r.start.max(oldest_visible);
+            r.start < r.end
+        });
+        // An indexed list reuses four corners on dense views; preserve the direct triangle
+        // path when there are few visible segments (same exact triangles).
+        self.indexed_enabled =
+            !self.packed_enabled && self.ranges.iter().map(|r| r.len()).sum::<usize>() >= 16_000;
         let sparks = self.comet.update(
             curve,
             revision,
@@ -1090,6 +1254,8 @@ impl SceneGpu {
                     };
             }
             comet_appearance(camera.zoom, &projected)
+        } else if point_effect == PointEffect::ChristmasStar {
+            christmas_ray_lengths(elapsed)
         } else {
             [1.; 4]
         };
@@ -1105,7 +1271,7 @@ impl SceneGpu {
         );
         let (ambient_field, ambient_count) = ambient_field(elapsed, viewport);
         self.ambient_count = ambient_count;
-        self.head_count = if point_effect == PointEffect::Star {
+        self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
         } else {
             (SPARKS + DUST_COUNT + 1) as u32
@@ -1136,11 +1302,7 @@ impl SceneGpu {
                 vertical.x,
                 vertical.y,
                 vertical.z,
-                if point_effect == PointEffect::Star {
-                    1.
-                } else {
-                    0.
-                },
+                if point_effect.is_star() { 1. } else { 0. },
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
@@ -1150,7 +1312,12 @@ impl SceneGpu {
             dust_vectors,
             appearance,
             spark_ages: self.comet.spark_ages(elapsed),
-            geometry: [if curve.has_mesh_warp() { 1. } else { 0. }, 0., 0., 0.],
+            geometry: [
+                if curve.has_mesh_warp() { 1. } else { 0. },
+                if self.packed_enabled { 1. } else { 0. },
+                0.,
+                0.,
+            ],
             star_positions,
             star_origins,
             ambient_field,
@@ -1164,15 +1331,44 @@ impl SceneGpu {
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
         if self.ambient_count > 0 {
-            pass.set_pipeline(&self.head);
+            pass.set_pipeline(&self.core);
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
-        pass.set_pipeline(&self.core);
-        for range in &self.ranges {
-            pass.draw(range.start * 6..range.end * 6, 0..1);
+        if self.packed_enabled {
+            if self.packed_count > 0 {
+                pass.set_pipeline(&self.compact_core);
+                pass.draw(0..self.packed_count * 6, 0..1);
+            }
+            pass.set_pipeline(&self.core);
+            pass.draw(
+                (self.cache.segments) * 6..(self.cache.segments + 1) * 6,
+                0..1,
+            );
+        } else if self.indexed_enabled {
+            pass.set_pipeline(&self.compact_core);
+            pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
+            for range in &self.ranges {
+                let mut start = range.start;
+                while start < range.end {
+                    let group = start / INDEX_SEGMENTS;
+                    let origin = group * INDEX_SEGMENTS;
+                    let end = range.end.min(origin + INDEX_SEGMENTS);
+                    pass.draw_indexed(
+                        (start - origin) * 6..(end - origin) * 6,
+                        (origin * 4) as i32,
+                        0..1,
+                    );
+                    start = end;
+                }
+            }
+        } else {
+            pass.set_pipeline(&self.core);
+            for range in &self.ranges {
+                pass.draw(range.start * 6..range.end * 6, 0..1);
+            }
         }
-        pass.set_pipeline(&self.head);
+        pass.set_pipeline(&self.core);
         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
     }
 }
@@ -1517,7 +1713,14 @@ mod tests {
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(60)
             .clamp(10, 300);
-        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let curve = crate::curve::compile(
+            &crate::curve::builtin_formulas()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.name == "Christmas tree")
+                .unwrap(),
+        )
+        .unwrap();
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let percentile = |samples: &mut Vec<f64>, q: f64| -> f64 {
             samples.sort_by(f64::total_cmp);
@@ -1527,7 +1730,7 @@ mod tests {
             "benchmark adapter={:?}, timestamp_query={timestamp}, frames={frames}",
             adapter.get_info()
         );
-        for [w, h] in [[640, 360], [1920, 1080]] {
+        for [w, h] in [[1920, 1080], [3440, 1440]] {
             let vp = Viewport::for_scene(w, h, false, true, 1.);
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("benchmark color"),
@@ -1545,11 +1748,26 @@ mod tests {
             });
             let view = texture.create_view(&Default::default());
             let depth = depth_texture(&device, w, h);
-            for follow in [Follow::Orbit, Follow::Chase] {
+            for (follow, zoom) in [
+                (Follow::Orbit, 1.),
+                (Follow::Center, 3.),
+                (Follow::Center, 16.),
+                (Follow::Center, 32.),
+                (Follow::Center, 64.),
+                (Follow::Chase, 3.),
+                (Follow::Chase, 16.),
+                (Follow::Chase, 32.),
+                (Follow::Chase, 64.),
+            ] {
                 let mut cam = Camera::default();
                 cam.set_follow(follow);
-                if follow == Follow::Chase {
-                    cam.zoom = crate::camera::MAX_ZOOM;
+                cam.capture_zoom(zoom);
+                cam.phase = 320.;
+                if let Ok(filter) = std::env::var("MATHSAVER_BENCH_FILTER") {
+                    let key = format!("{w}x{h}:{follow:?}:{zoom}");
+                    if !filter.split(',').any(|value| key.contains(value)) {
+                        continue;
+                    }
                 }
                 let mut scene = SceneGpu::new(&device, format);
                 let mut prepare = Vec::new();
@@ -1557,6 +1775,7 @@ mod tests {
                 let mut gpu = Vec::new();
                 let mut submitted = 0u64;
                 let mut total = 0u64;
+                let mut vertices = 0u64;
                 let mut cold_ms = 0.;
                 for i in 0..frames + 8 {
                     if i > 0 {
@@ -1569,7 +1788,7 @@ mod tests {
                         1,
                         &mut cam,
                         Palette::Garland,
-                        PointEffect::Comet,
+                        PointEffect::ChristmasStar,
                         vp,
                         i as f32 / 60.,
                     );
@@ -1641,14 +1860,31 @@ mod tests {
                         if let Some(ms) = gpu_ms {
                             gpu.push(ms);
                         }
-                        submitted += scene
-                            .ranges
-                            .iter()
-                            .map(|r| u64::from(r.end - r.start))
-                            .sum::<u64>();
+                        submitted += if scene.packed_enabled {
+                            u64::from(scene.packed_count) + 1
+                        } else {
+                            scene
+                                .ranges
+                                .iter()
+                                .map(|r| u64::from(r.end - r.start))
+                                .sum::<u64>()
+                        };
                         total += u64::from(scene.cache.segments) + 1;
+                        vertices += if scene.packed_enabled {
+                            (u64::from(scene.packed_count) + 1) * 6
+                        } else {
+                            scene
+                                .ranges
+                                .iter()
+                                .map(|r| u64::from(r.end - r.start))
+                                .sum::<u64>()
+                                * if scene.indexed_enabled { 4 } else { 6 }
+                        };
                     }
                 }
+                eprintln!(
+                    "RAW {w}x{h}:{follow:?}:{zoom} prepare={prepare:?} wall={wall:?} gpu={gpu:?}"
+                );
                 let gpu_report = if gpu.is_empty() {
                     "unavailable".into()
                 } else {
@@ -1658,9 +1894,9 @@ mod tests {
                         percentile(&mut gpu, 0.95)
                     )
                 };
-                eprintln!("BENCH {w}x{h} {follow:?} cold_prepare_ms={cold_ms:.3} prepare_p50/p95={:.3}/{:.3} serialized_p50/p95={:.3}/{:.3} gpu_ms_p50/p95={} submitted_segments_pct={:.2}",
+                eprintln!("BENCH {w}x{h} {follow:?} {zoom}x cold_prepare_ms={cold_ms:.3} prepare_p50/p95={:.3}/{:.3} serialized_p50/p95={:.3}/{:.3} gpu_ms_p50/p95={} submitted_segments_pct={:.2} submitted_vertices_pct={:.2}",
                     percentile(&mut prepare,0.5),percentile(&mut prepare,0.95),
-                    percentile(&mut wall,0.5),percentile(&mut wall,0.95),gpu_report,100.*submitted as f64/total as f64);
+                    percentile(&mut wall,0.5),percentile(&mut wall,0.95),gpu_report,100.*submitted as f64/total as f64,100.*vertices as f64/(total as f64*6.));
             }
         }
     }
@@ -1714,6 +1950,37 @@ mod tests {
         let ranges = cache.visible_ranges(0, ortho);
         assert!(ranges.iter().any(|r| r.contains(&512)));
         assert!(ranges.iter().any(|r| r.contains(&1024)));
+    }
+    #[test]
+    fn invisible_tail_bound_and_mini_alignment() {
+        use super::*;
+        let f = 0.07_f32;
+        let fade = f.powf(1.5);
+        let bound = |width: f32| width / (width * width + 1.44).sqrt();
+        let strength =
+            0.035 * bound(12. * fade) + 0.18 * bound(7. * fade) + 1.15 * bound(1.2 * fade);
+        let value = fade * 1.1 * 1.43 + 0.55 * (-(1. - f) * 420.).exp();
+        assert!(strength * value < 0.0014);
+        let cache = PathCache {
+            segments: 100,
+            ..Default::default()
+        };
+        let frustum = Frustum {
+            origin: Vec3::ZERO,
+            right: Vec3::X,
+            up: Vec3::Y,
+            forward: Vec3::Z,
+            scale: [1.; 2],
+            margin: [1.; 2],
+            perspective: false,
+        };
+        let offsets = cache.visible_minis(11, frustum);
+        let visible: Vec<_> = offsets
+            .iter()
+            .flat_map(|&offset| offset..offset + MINI as i32)
+            .filter(|&i| (0..100).contains(&i))
+            .collect();
+        assert_eq!(visible, (0..100).collect::<Vec<_>>());
     }
     #[test]
     fn ring_cache_updates_small_batches_without_periodic_rebuilds() {
@@ -2028,6 +2295,159 @@ mod tests {
             "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
             a.len() / 4
         );
+        // R42: inspect the real diffraction head on its own, without
+        // overlaying ribbons, particles or ambient glints.
+        fresh.ranges.clear();
+        let glow = render(&fresh);
+        let sample = |x: usize, y: usize| &glow[(y * size[0] as usize + x) * 4..][..3];
+        let core = sample(160, 120);
+        let halo = sample(185, 131);
+        let ray = sample(160, 155);
+        assert!(core.iter().all(|c| *c >= 245), "{core:?}");
+        assert!(halo[2] >= 8 && halo[2] > halo[0], "{halo:?}");
+        assert!(ray[2] > halo[2], "{ray:?} vs {halo:?}");
+        assert_eq!(sample(222, 120), [0, 0, 0], "no hard halo boundary");
+        eprintln!("Actual isolated Star readback: core {core:?}, blue halo {halo:?}, diffraction ray {ray:?}");
+        let mut lengths = Vec::new();
+        let mut previous_ray = None;
+        for i in 0..=240 {
+            fresh.prepare(
+                &queue,
+                &curve,
+                1,
+                &mut cam,
+                Palette::Gold,
+                PointEffect::ChristmasStar,
+                vp,
+                i as f32 / 60.,
+            );
+            fresh.ranges.clear();
+            fresh.ambient_count = 0;
+            fresh.head_count = 1;
+            let pixels = render(&fresh);
+            let at = |x: usize, y: usize| pixels[(y * size[0] as usize + x) * 4 + 2];
+            assert_eq!(at(160, 120), 255);
+            let horizontal = (0..62).rev().find(|&x| at(160 + x, 120) >= 20).unwrap();
+            let vertical = (0..62).rev().find(|&y| at(160, 120 + y) >= 20).unwrap();
+            if let Some((x, y)) = previous_ray {
+                assert!(
+                    horizontal.abs_diff(x) <= 1 && vertical.abs_diff(y) <= 1,
+                    "ray endpoint jumped from {x},{y} to {horizontal},{vertical}"
+                );
+            }
+            previous_ray = Some((horizontal, vertical));
+            lengths.push((horizontal, vertical));
+        }
+        let x_min = lengths.iter().map(|p| p.0).min().unwrap();
+        let x_max = lengths.iter().map(|p| p.0).max().unwrap();
+        let y_min = lengths.iter().map(|p| p.1).min().unwrap();
+        let y_max = lengths.iter().map(|p| p.1).max().unwrap();
+        assert!(
+            x_max - x_min >= 8 && y_max - y_min >= 8,
+            "insufficient ray length variation: {x_min}..{x_max}, {y_min}..{y_max}"
+        );
+        eprintln!("Christmas Star isolated shader at 60 Hz: horizontal {x_min}..{x_max}px, vertical {y_min}..{y_max}px, fixed white core, endpoint changes <= 1px");
+        // The optimized paths must preserve the same original quads and
+        // rendering order; exercise each against an unculled direct draw.
+        cam.set_follow(Follow::Chase);
+        cam.capture_zoom(64.);
+        cam.phase = 320.;
+        fresh.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut cam,
+            Palette::Garland,
+            PointEffect::ChristmasStar,
+            vp,
+            1.5,
+        );
+        fresh.head_count = 1;
+        fresh.ambient_count = 0;
+        assert!(fresh.packed_enabled, "expected packed high-zoom path");
+        let packed = render(&fresh);
+        fresh.packed_enabled = false;
+        fresh.indexed_enabled = false;
+        fresh.ranges = vec![0..fresh.cache.segments + 1];
+        assert_eq!(
+            packed,
+            render(&fresh),
+            "packed visibility must not change any rendered pixel"
+        );
+        cam.set_follow(Follow::Center);
+        cam.capture_zoom(3.);
+        fresh.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut cam,
+            Palette::Garland,
+            PointEffect::ChristmasStar,
+            vp,
+            1.5,
+        );
+        fresh.head_count = 1;
+        fresh.ambient_count = 0;
+        fresh.packed_enabled = false;
+        fresh.ranges = vec![0..fresh.cache.segments + 1];
+        fresh.indexed_enabled = false;
+        let direct = render(&fresh);
+        fresh.indexed_enabled = true;
+        let indexed = render(&fresh);
+        let max_delta = direct
+            .iter()
+            .zip(&indexed)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        let changed = direct
+            .chunks_exact(4)
+            .zip(indexed.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!("Exact ribbon GPU readback: packed equality; indexed max channel difference {max_delta}, changed pixels {changed}");
+        assert_eq!(
+            direct, indexed,
+            "indexed triangle order must preserve the exact raster output"
+        );
+        // Switch between all scene render paths and cache densities in a
+        // live sequence (no restart). Reference is the full direct drawing
+        // of the same prepared scene, including the identical moving head.
+        for (frame, (follow, zoom)) in [
+            (Follow::Orbit, 1.),
+            (Follow::Center, 3.),
+            (Follow::Center, 16.),
+            (Follow::Chase, 32.),
+            (Follow::Chase, 64.),
+            (Follow::Center, 16.),
+            (Follow::Orbit, 1.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cam.set_follow(follow);
+            cam.capture_zoom(zoom);
+            cam.advance(1. / 60., true);
+            fresh.prepare(
+                &queue,
+                &curve,
+                1,
+                &mut cam,
+                Palette::Garland,
+                PointEffect::ChristmasStar,
+                vp,
+                2. + frame as f32 / 60.,
+            );
+            let optimized = render(&fresh);
+            fresh.packed_enabled = false;
+            fresh.indexed_enabled = false;
+            fresh.ranges = vec![0..fresh.cache.segments + 1];
+            assert_eq!(
+                optimized,
+                render(&fresh),
+                "render changed at zoom/follow transition {follow:?} {zoom}"
+            );
+        }
     }
     #[test]
     fn projected_smooth_chord_receipt() {

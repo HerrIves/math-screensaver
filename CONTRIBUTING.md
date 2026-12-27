@@ -27,7 +27,7 @@ cargo fmt --check
 cargo test --locked
 ```
 
-Say in the pull request what you checked and on which system. Attach a screenshot if the change is visible.
+Follow [development rules and the mandatory paired resource gate](AGENTS.md). There must be no confirmed resource increase. State the exact compared revisions, checked modes, tests, and system in the pull request. Attach real before/after screenshots and motion evidence for graphics changes. Do not reduce image quality, resolution, or frame rate to pass the gate.
 
 ## Report a problem
 

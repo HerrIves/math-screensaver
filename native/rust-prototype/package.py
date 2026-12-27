@@ -48,7 +48,7 @@ def main():
     with zipfile.ZipFile(args.output, "w") as archive:
         for name in names:
             add(archive, name, binary, executable=True)
-        for file in ("README.md", "Cargo.lock", "PERFORMANCE-R23-R28.json", "PERFORMANCE-R31-R33.json", "PERFORMANCE-R34-R35.json", "PERFORMANCE-R36.json", "PERFORMANCE-PR20.json", "PERFORMANCE-R37.json", "PERFORMANCE-R38-R41.json", *(( "Benchmark-Native.ps1", "Benchmark-Gpu.ps1") if windows else ())):
+        for file in ("README.md", "Cargo.lock", "PERFORMANCE-R23-R28.json", "PERFORMANCE-R31-R33.json", "PERFORMANCE-R34-R35.json", "PERFORMANCE-R36.json", "PERFORMANCE-PR20.json", "PERFORMANCE-R37.json", "PERFORMANCE-R38-R41.json", "PERFORMANCE-R42.json", "PERFORMANCE-R43.json", "PERFORMANCE-R44.json", "PERFORMANCE-R44-EXPERIMENTS.json.gz", "PERFORMANCE-R45-INTEGRATION.json", "PERFORMANCE-R45-EXPERIMENTS.json.gz", *(( "Benchmark-Native.ps1", "Benchmark-Gpu.ps1") if windows else ())):
             add(archive, file, (HERE / file).read_bytes())
         add(archive, "LICENSE.txt", (HERE.parents[1] / "LICENSE").read_bytes())
         add(archive, "BUILD-INFO.json", (json.dumps(manifest, indent=2) + "\n").encode())

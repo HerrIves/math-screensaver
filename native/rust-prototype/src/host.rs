@@ -82,7 +82,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     .ok_or("Missing capture frame count")?
                     .parse::<u32>()
                     .map_err(|_| "Invalid capture frame count")?;
-                if !(1..=120).contains(&n) {
+                if !(1..=360).contains(&n) {
                     return Err("Invalid capture frame count".into());
                 }
                 opt.capture_frames = n;
