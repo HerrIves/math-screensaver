@@ -133,6 +133,12 @@ fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bo
     };
     palette.color().gamma_multiply(strength)
 }
+#[derive(Clone, Copy)]
+struct FrameHead {
+    revision: u64,
+    phase: f64,
+    point: glam::Vec3,
+}
 pub struct App {
     builtins: Vec<Entry>,
     local: Vec<Entry>,
@@ -141,6 +147,7 @@ pub struct App {
     pub current_formula: Formula,
     formula_layout: crate::math_layout::FormulaLayoutCache,
     projection_cache: [ProjectionCache; 3],
+    frame_head: Option<FrameHead>,
     pub curve: Curve,
     pub revision: u64,
     pub camera: Camera,
@@ -241,6 +248,7 @@ impl App {
             current_formula: entry.formula.clone(),
             formula_layout: Default::default(),
             projection_cache: Default::default(),
+            frame_head: None,
             draft: entry.formula.clone(),
             curve: entry.curve.clone(),
             builtins,
@@ -792,6 +800,21 @@ impl App {
         visual.window_stroke = Stroke::new(1.0_f32, BORDER);
         ctx.set_visuals(visual);
     }
+    pub fn frame_head(&mut self) -> glam::Vec3 {
+        let phase = self.camera.phase;
+        if let Some(head) = self.frame_head {
+            if head.revision == self.revision && head.phase == phase {
+                return head.point;
+            }
+        }
+        let point = self.curve.track(phase);
+        self.frame_head = Some(FrameHead {
+            revision: self.revision,
+            phase,
+            point,
+        });
+        point
+    }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.typing = false;
         let screen = ctx.screen_rect();
@@ -940,6 +963,7 @@ impl App {
                 self.tour_ui(ctx, &targets);
             }
         }
+        let head = self.frame_head();
         egui::Area::new(egui::Id::new("projections"))
             .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
             .show(ctx, |ui| {
@@ -957,6 +981,7 @@ impl App {
                         true,
                         &mut self.projection_cache[i],
                         self.revision,
+                        head,
                     ) {
                         self.camera.choose_projection(side);
                     }
@@ -1691,6 +1716,10 @@ impl ProjectionCache {
         painter.add(egui::Shape::mesh(self.0.as_ref().unwrap().1.clone()));
     }
 }
+fn projection_dot(r: Rect, curve: &Curve, view: View, head: glam::Vec3) -> Pos2 {
+    let v = view.project_for_curve(head, curve);
+    r.center() + Vec2::new(v.x, -v.y) * (r.width().min(r.height()) / 7.6)
+}
 fn projection(
     ui: &mut egui::Ui,
     curve: &Curve,
@@ -1701,6 +1730,7 @@ fn projection(
     axes: bool,
     cache: &mut ProjectionCache,
     revision: u64,
+    head: glam::Vec3,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let p = ui.painter();
@@ -1718,6 +1748,11 @@ fn projection(
     let r = Rect::from_min_max(rect.min + Vec2::new(0., font * 1.5), rect.max);
     if r.height() > 0. {
         cache.paint(ui, r, curve, view, color, axes, revision);
+        p.with_clip_rect(r).circle_filled(
+            projection_dot(r, curve, view, head),
+            2.2,
+            Color32::WHITE,
+        );
     }
     if response.hovered() || response.has_focus() {
         p.rect_stroke(rect, 4., Stroke::new(0.8_f32, TEXT));
@@ -1838,6 +1873,97 @@ mod tests {
                 assert!(cache.0.is_none());
             });
         });
+    }
+    #[test]
+    fn projection_dots_use_one_exact_world_head_and_do_not_rebuild_cached_paths() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        for name in [
+            "Trefoil",
+            "Lissajous",
+            "Orbit",
+            "Rose",
+            "Star knot",
+            "Wave",
+            "Christmas tree",
+            "Sin-Cos Map",
+        ] {
+            a.choose_named(name).unwrap();
+            a.camera.view = View::Iso;
+            a.camera.phase = 123.25;
+            let out = settle(&mut a, &ctx, &mut t);
+            let first = a.frame_head();
+            assert_eq!(first, a.curve.track(123.25));
+            let dots = |output: &egui::FullOutput| {
+                output
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Circle(c)
+                            if c.radius == 2.2
+                                && c.fill == Color32::WHITE
+                                && c.center.x > screen.width() * 0.8 =>
+                        {
+                            Some(c.center)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let shown = dots(&out);
+            assert_eq!(shown.len(), 3, "{name}");
+            let mesh_ptrs = a
+                .projection_cache
+                .each_ref()
+                .map(|cache| cache.0.as_ref().map(|(_, mesh)| mesh.vertices.as_ptr()));
+            for (i, view) in View::SIDES.into_iter().enumerate() {
+                let w = screen.width() * 0.15;
+                let h = screen.height() * 0.27;
+                // The exact plot rect is derived from the cached path for continuous shapes.
+                if let Some((key, _)) = a.projection_cache[i].0.as_ref() {
+                    let projected = view.project_for_curve(first, &a.curve);
+                    let expected = key.rect.center()
+                        + Vec2::new(projected.x, -projected.y)
+                            * (key.rect.width().min(key.rect.height()) / 7.6);
+                    assert!(shown[i].distance(expected) < 0.001, "{name} {view:?}");
+                } else {
+                    let text = out
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == view.label() => Some(t),
+                            _ => None,
+                        })
+                        .unwrap();
+                    let top = text.pos.y;
+                    let cx = text.pos.x + text.galley.size().x * 0.5;
+                    let font = (w * 0.11).clamp(11., 23.);
+                    let rect = Rect::from_min_max(
+                        Pos2::new(cx - w * 0.5, top + font * 1.5),
+                        Pos2::new(cx + w * 0.5, top + h),
+                    );
+                    assert!(
+                        shown[i].distance(projection_dot(rect, &a.curve, view, first)) < 0.001,
+                        "{name} {view:?}"
+                    );
+                }
+            }
+            a.camera.phase = 672.75;
+            let second = settle(&mut a, &ctx, &mut t);
+            assert_eq!(a.frame_head(), a.curve.track(672.75));
+            assert_ne!(first, a.frame_head());
+            assert_ne!(shown, dots(&second), "{name}");
+            assert_eq!(
+                mesh_ptrs,
+                a.projection_cache
+                    .each_ref()
+                    .map(|cache| cache.0.as_ref().map(|(_, mesh)| mesh.vertices.as_ptr())),
+                "cache rebuilt {name}"
+            );
+        }
     }
     #[test]
     fn recurrence_selection_edit_and_save_reload_preserves_type() {

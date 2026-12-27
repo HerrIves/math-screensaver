@@ -1049,6 +1049,7 @@ impl SceneGpu {
             cache_event: None,
         }
     }
+    #[allow(dead_code)] // Compatibility for the stable scene-only gate and other hosts.
     pub fn prepare(
         &mut self,
         queue: &wgpu::Queue,
@@ -1061,6 +1062,30 @@ impl SceneGpu {
         elapsed: f32,
     ) {
         let head = curve.track(camera.phase);
+        self.prepare_with_head(
+            queue,
+            curve,
+            revision,
+            camera,
+            palette,
+            point_effect,
+            viewport,
+            elapsed,
+            head,
+        );
+    }
+    pub fn prepare_with_head(
+        &mut self,
+        queue: &wgpu::Queue,
+        curve: &Curve,
+        revision: u64,
+        camera: &mut Camera,
+        palette: Palette,
+        point_effect: PointEffect,
+        viewport: Viewport,
+        elapsed: f32,
+        head: glam::Vec3,
+    ) {
         // Screen-space chord size also grows with physical resolution and perspective.
         let screen_scale = if camera.zoom >= 1.5 || camera.follow == Follow::Chase {
             (viewport.w.min(viewport.h) / 720.).max(1.)
