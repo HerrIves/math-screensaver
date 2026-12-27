@@ -294,3 +294,20 @@ geometry, frame pacing, safety and profile semantics. Then profile and iterate
 toward the least expensive implementation that preserves the approved visual
 character and motion; measure before accepting optimizations. Keep all
 previous approved styles available when experimenting with new ones.
+
+
+### New materials must preserve the fast path and interaction latency
+
+When extending an optical shader, qualify the existing materials as well as
+new ones; identical rendered pixels and geometry do not prove that the GPU
+compiler emitted equally cheap code. Compare the old default path, high-zoom
+tracking, first image, and whole-process CPU/RSS against the exact former
+renderer. If a candidate changes shader dispatch or pipeline creation, also
+measure persisted nondefault startup and actual palette selection from input
+through render submission and completion. Do not shift compilation cost into
+an interactive path to make the steady-state benchmark look faster. Avoid
+additional retained pipelines unless their memory, startup, switching latency
+and physical-adapter behavior are measured. Reject a design that causes
+repeatable visible stalls or increased resource use even when shader source
+or raster output matches. Keep rejected alternatives and raw observations in
+the experiment record; this rule does not relax the mandatory resource gate.
