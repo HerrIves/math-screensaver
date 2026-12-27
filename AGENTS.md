@@ -33,10 +33,15 @@ receipts describe past experiments, not today's acceptance threshold.
   both candidate measurements above both baseline measurements, and the pooled
   median rises. One outlier cannot conceal a repeatable increase. This is a
   conservative operational confirmation rule, not a statistical guarantee or
-  a fixed percentage tolerance. A positive pooled median and weaker upward
-  majority (three or more of five) is inconclusive and blocks acceptance pending
-  a fresh paired run. Isolated inconsistent timing is explicitly reported as
-  unconfirmed noise; do not claim a proven improvement from it. For deterministic absolute
+  a fixed percentage tolerance. For a weaker upward majority (at least three of
+  five) and positive pooled median, block as inconclusive pending a fresh paired
+  run only if at least three blocks are disjoint-higher or the positive median
+  delta exceeds the maximum of the two observed median absolute deviations
+  (MAD = median absolute distance from each variant's own pooled median).
+  Microscopic shifts within observed variation with fewer than three disjoint
+  blocks, and isolated inconsistent timing, are explicitly reported as
+  `not_confirmed_noise`, with raw data, median delta, MADs and counts. That is
+  not proof of exactly zero change or improvement. For deterministic absolute
   submitted work counts, an increase fails directly. Missing, invalid, changed
   backend, nondeterministic geometry, unsupported GPU timestamps, unavailable
   baseline, or missing workloads fail closed. No skipped required test is a pass.
