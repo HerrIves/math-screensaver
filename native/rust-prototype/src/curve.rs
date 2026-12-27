@@ -24,6 +24,165 @@ pub struct Formula {
     pub to: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recurrence: Option<Recurrence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fractal: Option<Fractal>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Fractal {
+    pub kind: FractalKind,
+    pub depth: String,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FractalKind {
+    KochSnowflake,
+    HeighwayDragon,
+}
+impl FractalKind {
+    pub fn max_depth(self) -> usize {
+        match self {
+            Self::KochSnowflake => 6,
+            Self::HeighwayDragon => 12,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::KochSnowflake => "Koch snowflake",
+            Self::HeighwayDragon => "Heighway dragon",
+        }
+    }
+    pub fn edges(self, depth: usize) -> usize {
+        match self {
+            Self::KochSnowflake => 3 * 4usize.pow(depth as u32),
+            Self::HeighwayDragon => 1usize << depth,
+        }
+    }
+}
+impl Fractal {
+    pub fn depth(&self) -> Result<usize, String> {
+        let max = self.kind.max_depth();
+        self.depth
+            .parse::<usize>()
+            .ok()
+            .filter(|n| self.depth.len() <= 2 && (1..=max).contains(n))
+            .ok_or_else(|| format!("Depth: enter an integer from 1 to {max}."))
+    }
+}
+impl Formula {
+    pub fn is_discrete(&self) -> bool {
+        self.recurrence.is_some() || self.fractal.is_some()
+    }
+    pub fn validate_fractal(&self) -> Result<(&Fractal, usize), String> {
+        let f = self.fractal.as_ref().ok_or("Missing fractal")?;
+        if self.name.trim().is_empty() || self.name.chars().count() > 42 {
+            return Err("Enter a name (1–42 characters).".into());
+        }
+        if self.recurrence.is_some()
+            || [&self.x, &self.y, &self.z, &self.from, &self.to]
+                .iter()
+                .any(|s| !s.is_empty())
+        {
+            return Err("Choose one fractal, recurrence, or parametric formula.".into());
+        }
+        Ok((f, f.depth()?))
+    }
+}
+fn fractal_vertices(kind: FractalKind, depth: usize) -> Vec<[f64; 2]> {
+    match kind {
+        FractalKind::KochSnowflake => {
+            let root3 = 3f64.sqrt();
+            let mut p = vec![[0., 0.], [1., 0.], [0.5, root3 / 2.], [0., 0.]];
+            for _ in 0..depth {
+                let mut next = Vec::with_capacity((p.len() - 1) * 4 + 1);
+                for edge in p.windows(2) {
+                    let a = edge[0];
+                    let b = edge[1];
+                    let d = [(b[0] - a[0]) / 3., (b[1] - a[1]) / 3.];
+                    let q = [a[0] + d[0], a[1] + d[1]];
+                    let r = [a[0] + 2. * d[0], a[1] + 2. * d[1]];
+                    next.extend([
+                        a,
+                        q,
+                        [
+                            q[0] + 0.5 * d[0] + root3 * 0.5 * d[1],
+                            q[1] - root3 * 0.5 * d[0] + 0.5 * d[1],
+                        ],
+                        r,
+                    ]);
+                }
+                next.push(*p.last().unwrap());
+                p = next;
+            }
+            p
+        }
+        FractalKind::HeighwayDragon => {
+            let mut turns: Vec<i8> = Vec::with_capacity((1usize << depth) - 1);
+            for _ in 0..depth {
+                let n = turns.len();
+                turns.push(1);
+                for i in (0..n).rev() {
+                    turns.push(-turns[i]);
+                }
+            }
+            let mut dir = [1i32, 0];
+            let mut pos = [0i32, 0];
+            let mut points = Vec::with_capacity(turns.len() + 2);
+            points.push([0., 0.]);
+            for i in 0..=turns.len() {
+                pos[0] += dir[0];
+                pos[1] += dir[1];
+                points.push([f64::from(pos[0]), f64::from(pos[1])]);
+                if let Some(&turn) = turns.get(i) {
+                    dir = [-i32::from(turn) * dir[1], i32::from(turn) * dir[0]];
+                }
+            }
+            points
+        }
+    }
+}
+fn compile_fractal(f: &Formula) -> Result<Curve, String> {
+    let (definition, depth) = f.validate_fractal()?;
+    let raw = fractal_vertices(definition.kind, depth);
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for p in &raw {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let center = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+    let radius = raw
+        .iter()
+        .map(|p| (p[0] - center[0]).hypot(p[1] - center[1]))
+        .fold(0., f64::max);
+    let points: Vec<Vec3> = raw
+        .iter()
+        .map(|p| {
+            Vec3::new(
+                ((p[0] - center[0]) * RADIUS / radius) as f32,
+                ((p[1] - center[1]) * RADIUS / radius) as f32,
+                0.,
+            )
+        })
+        .collect();
+    debug_assert_eq!(points.len() - 1, definition.kind.edges(depth));
+    // Both traverse exact consecutive edges then retrace (the snowflake's first
+    // and last point coincide); no closing chord or smooth interpolation.
+    Ok(Curve {
+        // A discrete curve samples points directly; no duplicate arc atlas.
+        arc: Vec::new(),
+        points,
+        open: true,
+        xy_upright: false,
+        recurrence_steps: Some(definition.kind.edges(depth)),
+        fractal: true,
+        preview_phases: Vec::new(),
+        mesh_forward: Vec::new(),
+        mesh_inverse: Vec::new(),
+        source_error: 0.,
+    })
 }
 /// Only the explicitly supported iterative map; no evaluated user expressions.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,6 +291,7 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
         open: true,
         xy_upright: false,
         recurrence_steps: Some(p.iterations),
+        fractal: false,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -145,6 +305,7 @@ pub struct Curve {
     pub open: bool,
     pub xy_upright: bool,
     pub recurrence_steps: Option<usize>,
+    pub fractal: bool,
     preview_phases: Vec<f32>,
     mesh_forward: Vec<f32>,
     mesh_inverse: Vec<f32>,
@@ -508,6 +669,9 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
     if formula.name.trim().is_empty() || formula.name.chars().count() > 42 {
         return Err("Enter a name (1–42 characters).".into());
     }
+    if formula.fractal.is_some() {
+        return compile_fractal(formula);
+    }
     if let Some(recurrence) = &formula.recurrence {
         if [
             &formula.x,
@@ -619,6 +783,7 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         open,
         xy_upright,
         recurrence_steps: None,
+        fractal: false,
         preview_phases,
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -747,9 +912,85 @@ mod tests {
         assert!(compile(&ambiguous).is_err());
     }
     #[test]
+    fn exact_fractal_rules_and_depth_limits() {
+        let koch = fractal_vertices(FractalKind::KochSnowflake, 1);
+        assert_eq!(koch.len(), 13);
+        assert_eq!(koch[0], koch[koch.len() - 1]);
+        assert!((koch[2][0] - 0.5).abs() < 1e-12 && (koch[2][1] + 3f64.sqrt() / 6.).abs() < 1e-12);
+        let dragon = fractal_vertices(FractalKind::HeighwayDragon, 2);
+        assert_eq!(
+            dragon,
+            vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.], [0., 2.]]
+        );
+        for kind in [FractalKind::KochSnowflake, FractalKind::HeighwayDragon] {
+            for depth in 1..=kind.max_depth() {
+                let raw = fractal_vertices(kind, depth);
+                assert_eq!(raw.len(), kind.edges(depth) + 1);
+                let length = match kind {
+                    FractalKind::KochSnowflake => 3f64.powi(-(depth as i32)),
+                    FractalKind::HeighwayDragon => 1.,
+                };
+                for w in raw.windows(2) {
+                    assert!(((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) - length).abs() < 1e-10);
+                }
+                if kind == FractalKind::KochSnowflake {
+                    assert_eq!(raw.first(), raw.last());
+                } else {
+                    assert_ne!(raw.first(), raw.last());
+                    for w in raw.windows(3) {
+                        let cross = (w[1][0] - w[0][0]) * (w[2][0] - w[1][0])
+                            + (w[1][1] - w[0][1]) * (w[2][1] - w[1][1]);
+                        assert_eq!(cross, 0.);
+                    }
+                }
+            }
+        }
+        for f in builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.fractal.is_some())
+        {
+            let kind = f.fractal.as_ref().unwrap().kind;
+            let mut max = f.clone();
+            max.fractal.as_mut().unwrap().depth = kind.max_depth().to_string();
+            let c = compile(&max).unwrap();
+            let n = kind.edges(kind.max_depth());
+            assert!(c.fractal && c.open && c.recurrence_steps == Some(n));
+            assert_eq!(c.points.len(), n + 1);
+            assert!(c.arc.is_empty());
+            // Exact every edge, including the seam and the retraced open Dragon.
+            let step = 720. / n as f64;
+            for k in 0..n {
+                let a = k as f64 * step;
+                let b = (k + 1) as f64 * step;
+                assert!(c.track(a).distance(c.points[k]) < 2e-6);
+                assert!(
+                    c.track((a + b) * 0.5)
+                        .distance(c.points[k].lerp(c.points[k + 1], 0.5))
+                        < 2e-6
+                );
+                assert!(c.track(1440. - a).distance(c.points[k]) < 2e-6);
+            }
+            assert_eq!(c.track(720.), *c.points.last().unwrap());
+            assert_eq!(c.track(1440.), c.points[0]);
+            assert_eq!(
+                serde_json::from_str::<Formula>(&serde_json::to_string(&f).unwrap()).unwrap(),
+                f
+            );
+            let mut invalid = f.clone();
+            invalid.fractal.as_mut().unwrap().depth = (kind.max_depth() + 1).to_string();
+            assert!(compile(&invalid).is_err());
+            invalid.fractal.as_mut().unwrap().depth = "0".into();
+            assert!(compile(&invalid).is_err());
+            invalid = f;
+            invalid.x = "t".into();
+            assert!(compile(&invalid).is_err());
+        }
+    }
+    #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 10);
         assert_eq!(all[0].name, "Trefoil");
         assert!(all.iter().any(|f| f.name == "Christmas tree"));
         for f in all {
@@ -758,6 +999,10 @@ mod tests {
                 f.recurrence
                     .as_ref()
                     .map(|m| m.parameters().unwrap().iterations + 1)
+                    .or_else(|| f
+                        .fractal
+                        .as_ref()
+                        .map(|f| f.kind.edges(f.depth().unwrap()) + 1))
                     .unwrap_or(721)
             )
         }
@@ -858,7 +1103,7 @@ mod tests {
     fn denser_atlas_against_independently_sampled_formula_reference() {
         let mut worst_improvement = 0.;
         for f in builtin_formulas().unwrap() {
-            if f.recurrence.is_some() {
+            if f.is_discrete() {
                 continue;
             }
             let old = super::compile_resolution(&f, STEPS * 8).unwrap();
@@ -904,6 +1149,7 @@ mod tests {
             from: "0".into(),
             to: "3".into(),
             recurrence: None,
+            fractal: None,
         };
         let c = compile(&f).unwrap();
         assert!(c.open);

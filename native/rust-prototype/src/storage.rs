@@ -316,45 +316,249 @@ fn publish_new(temp: &Path, dest: &Path) -> std::io::Result<()> {
     // Atomic no-overwrite publication; the temp is removed by the caller.
     fs::hard_link(temp, dest)
 }
+const EXPERIMENTAL_PROFILE: &str = "profile-v1.1";
+fn stable_profile_dir() -> Result<PathBuf, String> {
+    ProjectDirs::from("io", "HerrIves", "MathSaver")
+        .map(|p| p.data_local_dir().to_owned())
+        .ok_or_else(|| "No local profile directory".into())
+}
+// Resolve existing ancestors (including symlinks/junctions) before comparing
+// not-yet-created paths. This also handles relative/parent aliases.
+fn directory_identity(path: &Path) -> Result<PathBuf, String> {
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let mut existing = absolute.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(existing) {
+            Ok(mut resolved) => {
+                for part in missing.into_iter().rev() {
+                    if part == ".." {
+                        resolved.pop();
+                    } else {
+                        resolved.push(part);
+                    }
+                }
+                return Ok(resolved);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let part = existing
+                    .components()
+                    .next_back()
+                    .ok_or("Cannot resolve profile directory")?;
+                missing.push(part.as_os_str().to_os_string());
+                existing = existing
+                    .parent()
+                    .ok_or("Cannot resolve profile directory")?;
+            }
+            Err(e) => return Err(format!("Cannot resolve profile directory: {e}")),
+        }
+    }
+}
+// Windows canonical names are not globally unique: an administrative UNC
+// share can point at exactly the same files as a local drive. Experimental
+// writable profiles and recovery destinations must be ordinary local disks;
+// fail closed for network/device aliases instead of comparing their spelling.
+#[cfg(windows)]
+fn windows_local_path_prefix(path: &Path, require_disk: bool) -> bool {
+    use std::path::{Component, Prefix};
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => {
+            matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
+        _ => !require_disk,
+    }
+}
+#[cfg(windows)]
+fn ensure_local_profile_path(path: &Path) -> Result<(), String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    use std::path::{Component, Prefix};
+    let rejected = || {
+        "Choose an ordinary local disk for the experimental profile or recovery export. Network and device aliases are not supported.".to_owned()
+    };
+    if !windows_local_path_prefix(path, false) {
+        return Err(rejected());
+    }
+    // Canonicalize existing ancestors, checking mapped drives and junctions
+    // even when the requested child does not exist yet.
+    let resolved = directory_identity(path)?;
+    if !windows_local_path_prefix(&resolved, true) {
+        return Err(rejected());
+    }
+    let Some(Component::Prefix(prefix)) = resolved.components().next() else {
+        return Err(rejected());
+    };
+    let drive = match prefix.kind() {
+        Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => drive,
+        _ => return Err(rejected()),
+    };
+    let root = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
+    // DRIVE_REMOVABLE=2, DRIVE_FIXED=3, DRIVE_RAMDISK=6. Never permit
+    // unknown/no-root, mapped remote or optical drives as writable profiles.
+    if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6) {
+        return Err(rejected());
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+fn ensure_local_profile_path(_: &Path) -> Result<(), String> {
+    Ok(())
+}
+fn same_directory(a: &Path, b: &Path) -> Result<bool, String> {
+    let a = directory_identity(a)?;
+    let b = directory_identity(b)?;
+    #[cfg(windows)]
+    {
+        Ok(a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(a == b)
+    }
+}
+/// Recover the 1.0-compatible portion into a separate JSON file; never modify
+/// the source, publish over an existing file, or silently repair live profiles.
+pub fn export_stable_compatible_profile(source: &Path, destination: &Path) -> Result<(), String> {
+    let source_dir = source
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let destination_dir = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stable = stable_profile_dir()?;
+    ensure_local_profile_path(&stable)?;
+    // The source must also resolve locally so a UNC alias cannot defeat the
+    // separate-folder check for an otherwise local export destination.
+    ensure_local_profile_path(source_dir)?;
+    ensure_local_profile_path(destination_dir)?;
+    if same_directory(source_dir, destination_dir)?
+        || same_directory(&stable, destination_dir)?
+        || same_directory(&stable.join(EXPERIMENTAL_PROFILE), destination_dir)?
+    {
+        return Err(
+            "Export to a separate existing folder, not the source or live 1.0 profile.".into(),
+        );
+    }
+    if destination.extension().and_then(|s| s.to_str()) != Some("json") {
+        return Err("Choose a new .json export file.".into());
+    }
+    let mut data = read_profile(source, true)?;
+    data.curves.retain(|f| f.fractal.is_none());
+    if data.selected.as_ref().is_some_and(|f| f.fractal.is_some()) {
+        data.selected = None;
+    }
+    let bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
+    let temp = destination_dir.join(format!(
+        ".compatible-{}-{}.tmp",
+        std::process::id(),
+        stamp()
+    ));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
+    let result = file
+        .write_all(&bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|e| e.to_string());
+    drop(file);
+    let result = result.and_then(|_| {
+        if read_profile(&temp, true)? != data {
+            return Err("Export did not validate.".into());
+        }
+        publish_new(&temp, destination)
+            .map_err(|e| format!("Export could not create a new file (existing files kept): {e}"))
+    });
+    let _ = fs::remove_file(temp);
+    result
+}
 pub struct Store {
     dir: PathBuf,
+    import_from: Option<PathBuf>,
     active_path: std::cell::RefCell<Option<PathBuf>>,
     /// Formulas as last read or written here; the starting point for merging.
     base: std::cell::RefCell<Vec<Formula>>,
 }
 impl Store {
     pub fn new(override_dir: Option<PathBuf>) -> Result<Self, String> {
-        let dir = override_dir
-            .or_else(|| {
-                ProjectDirs::from("io", "HerrIves", "MathSaver")
-                    .map(|p| p.data_local_dir().to_owned())
-            })
-            .ok_or("No local profile directory")?;
+        Self::with_stable_path(stable_profile_dir()?, override_dir)
+    }
+    fn with_stable_path(stable: PathBuf, override_dir: Option<PathBuf>) -> Result<Self, String> {
+        ensure_local_profile_path(&stable)?;
+        let (dir, import_from) = match override_dir {
+            Some(dir) => {
+                ensure_local_profile_path(&dir)?;
+                if same_directory(&stable, &dir)? {
+                    return Err("The 1.0 profile is read-only to this experimental build. Select a separate --profile directory.".into());
+                }
+                (dir, None)
+            }
+            None => {
+                let dir = stable.join(EXPERIMENTAL_PROFILE);
+                ensure_local_profile_path(&dir)?;
+                if same_directory(&dir, &stable)? {
+                    return Err("The experimental profile aliases the 1.0 directory. No profile was changed.".into());
+                }
+                // Refuse a redirected child, not just an alias of the old root.
+                let expected = directory_identity(&stable)?.join(EXPERIMENTAL_PROFILE);
+                if directory_identity(&dir)? != expected {
+                    return Err(
+                        "The experimental profile path was redirected. No profile was changed."
+                            .into(),
+                    );
+                }
+                (dir, Some(stable))
+            }
+        };
         Ok(Self {
             dir,
+            import_from,
             active_path: std::cell::RefCell::new(None),
             base: Default::default(),
         })
     }
     pub fn load(&self) -> Result<LocalData, String> {
-        let Some((data, path)) = self.read_newest()? else {
-            return Ok(LocalData::default());
-        };
-        *self.active_path.borrow_mut() = Some(path);
-        *self.base.borrow_mut() = data.curves.clone();
-        Ok(data)
+        if let Some((data, path)) = self.read_newest()? {
+            *self.active_path.borrow_mut() = Some(path);
+            *self.base.borrow_mut() = data.curves.clone();
+            return Ok(data);
+        }
+        // Import only in memory when there is no experimental collection.
+        // Never set the active write path to the stable source, not even after
+        // importing a prior experimental profile accidentally stored there.
+        if let Some(old) = &self.import_from {
+            // Match the frozen 1.0 reader for the original curves.json:
+            // only an invalid selected formula is cleared; invalid collections
+            // or malformed JSON still fail closed. Recovery generations remain strict.
+            if let Some((data, _)) = Self::read_newest_in(old, false)? {
+                *self.base.borrow_mut() = data.curves.clone();
+                return Ok(data);
+            }
+        }
+        Ok(LocalData::default())
     }
     fn read_newest(&self) -> Result<Option<(LocalData, PathBuf)>, String> {
-        let versions = generations(&self.dir);
+        Self::read_newest_in(&self.dir, self.import_from.is_some())
+    }
+    fn read_newest_in(
+        dir: &Path,
+        strict_original: bool,
+    ) -> Result<Option<(LocalData, PathBuf)>, String> {
+        let versions = generations(dir);
         for (_, path) in &versions {
             if let Ok(data) = read_profile(path, true) {
                 return Ok(Some((data, path.clone())));
             }
         }
-        let original = self.dir.join("curves.json");
+        let original = dir.join("curves.json");
         match fs::symlink_metadata(&original) {
             Ok(_) => {
-                let data = read_profile(&original, false)?;
+                let data = read_profile(&original, strict_original)?;
                 Ok(Some((data, original)))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && versions.is_empty() => Ok(None),
@@ -737,6 +941,220 @@ pub fn open_donation(url: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::curve::builtin_formulas;
+    #[test]
+    fn experimental_profile_import_is_read_only_and_persists_separately() {
+        let root = std::env::temp_dir().join(format!(
+            "mathsaver-profile-isolation-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let stable = root.join("stable");
+        fs::create_dir_all(&stable).unwrap();
+        let mut forms = builtin_formulas().unwrap();
+        let mut a = forms.remove(0);
+        a.name = "Stable custom A".into();
+        let mut b = forms.remove(0);
+        b.name = "Stable custom B".into();
+        let fractal = forms.into_iter().find(|f| f.fractal.is_some()).unwrap();
+        let data = LocalData {
+            curves: vec![a.clone(), b],
+            selected: Some(a),
+            palette: Some("Teal".into()),
+            point_effect: Some("Star".into()),
+            speed: Some(0.75),
+            display: Some("id:display-1".into()),
+            ..Default::default()
+        };
+        let original = serde_json::to_vec_pretty(&data).unwrap();
+        let path = stable.join("curves.json");
+        fs::write(&path, &original).unwrap();
+        fs::write(stable.join(TOUR_FILE), b"").unwrap();
+        let store = Store::with_stable_path(stable.clone(), None).unwrap();
+        assert_eq!(store.load().unwrap(), data);
+        assert!(
+            !stable.join(EXPERIMENTAL_PROFILE).exists(),
+            "read-only import"
+        );
+        assert_eq!(
+            store.profile_path(),
+            stable.join(EXPERIMENTAL_PROFILE).join("curves.json")
+        );
+        let mut changed = data.clone();
+        changed.curves.push(fractal.clone());
+        changed.selected = Some(fractal);
+        assert_eq!(store.save(&changed).unwrap(), changed);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!stable.join(".curves.lock").exists());
+        assert_eq!(fs::read(stable.join(TOUR_FILE)).unwrap(), b"");
+        let later = Store::with_stable_path(stable.clone(), None).unwrap();
+        assert_eq!(later.load().unwrap(), changed);
+        assert_eq!(later.load().unwrap(), changed);
+        // Existing corrupt experimental collection must not silently import stable or overwrite.
+        let experimental = stable.join(EXPERIMENTAL_PROFILE).join("curves.json");
+        fs::write(&experimental, b"{broken").unwrap();
+        let corrupted = Store::with_stable_path(stable.clone(), None).unwrap();
+        assert!(corrupted.load().is_err());
+        assert!(corrupted.save(&data).is_err());
+        assert_eq!(fs::read(&experimental).unwrap(), b"{broken");
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(Store::with_stable_path(stable.clone(), Some(stable.clone())).is_err());
+        assert!(Store::with_stable_path(
+            stable.clone(),
+            Some(stable.join(".").join("..").join("stable"))
+        )
+        .is_err());
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias");
+            std::os::unix::fs::symlink(&stable, &alias).unwrap();
+            assert!(Store::with_stable_path(stable.clone(), Some(alias)).is_err());
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_unc_and_device_paths_are_rejected_without_opening_them() {
+        let local = std::env::temp_dir().join(format!(
+            "mathsaver-windows-profile-prefix-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        ensure_local_profile_path(&local).unwrap();
+        for raw in [
+            r"\\localhost\C$\Users\someone\profile",
+            r"\\127.0.0.1\C$\Users\someone\profile",
+            r"\\?\UNC\localhost\C$\Users\someone\profile",
+            r"\\.\C:\Users\someone\profile",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\profile",
+        ] {
+            let path = Path::new(raw);
+            assert!(!windows_local_path_prefix(path, false), "{raw}");
+            assert!(ensure_local_profile_path(path)
+                .unwrap_err()
+                .contains("Network and device"));
+            assert!(Store::with_stable_path(local.clone(), Some(path.to_owned())).is_err());
+        }
+        assert!(!local.exists());
+        for raw in [r"C:\Users\someone\profile", r"\\?\C:\Users\someone\profile"] {
+            assert!(windows_local_path_prefix(Path::new(raw), true), "{raw}");
+        }
+        assert!(windows_local_path_prefix(
+            Path::new("relative-profile"),
+            false
+        ));
+        assert!(!windows_local_path_prefix(
+            Path::new("relative-profile"),
+            true
+        ));
+    }
+
+    #[test]
+    fn stable_original_invalid_selection_imports_like_frozen_reader_without_writes() {
+        let root = std::env::temp_dir().join(format!(
+            "mathsaver-profile-tolerant-import-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let stable = root.join("stable");
+        fs::create_dir_all(&stable).unwrap();
+        let f = builtin_formulas().unwrap().remove(0);
+        let mut bad = f.clone();
+        bad.fractal = None;
+        bad.recurrence = None;
+        bad.x = "system(1)".into();
+        assert!(compile(&bad).is_err());
+        let data = LocalData {
+            curves: vec![f.clone()],
+            selected: Some(bad),
+            palette: Some("Gold".into()),
+            speed: Some(0.75),
+            ..Default::default()
+        };
+        let original = stable.join("curves.json");
+        let bytes = serde_json::to_vec_pretty(&data).unwrap();
+        fs::write(&original, &bytes).unwrap();
+        let expected = read_profile(&original, false).unwrap();
+        assert!(read_profile(&original, true).is_err());
+        let store = Store::with_stable_path(stable.clone(), None).unwrap();
+        assert_eq!(store.load().unwrap(), expected);
+        assert!(expected.selected.is_none());
+        assert_eq!(expected.curves, vec![f]);
+        assert_eq!(expected.palette.as_deref(), Some("Gold"));
+        assert!(!stable.join(EXPERIMENTAL_PROFILE).exists());
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(store.save(&expected).unwrap(), expected);
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert!(!stable.join(".curves.lock").exists());
+        assert_eq!(
+            Store::with_stable_path(stable.clone(), None)
+                .unwrap()
+                .load()
+                .unwrap(),
+            expected
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn poisoned_old_profile_can_be_imported_and_exported_without_touching_original() {
+        let root = std::env::temp_dir().join(format!(
+            "mathsaver-recovery-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let stable = root.join("stable");
+        let export = root.join("offline-export");
+        fs::create_dir_all(&stable).unwrap();
+        fs::create_dir_all(&export).unwrap();
+        let mut forms = builtin_formulas().unwrap();
+        let mut old = forms.remove(0);
+        old.name = "Prior custom".into();
+        let fractal = forms.into_iter().find(|f| f.fractal.is_some()).unwrap();
+        let data = LocalData {
+            curves: vec![old.clone(), fractal.clone()],
+            selected: Some(fractal),
+            palette: Some("Gold".into()),
+            speed: Some(0.8),
+            ..Default::default()
+        };
+        let original = serde_json::to_vec_pretty(&data).unwrap();
+        let src = stable.join("curves.json");
+        fs::write(&src, &original).unwrap();
+        let store = Store::with_stable_path(stable.clone(), None).unwrap();
+        assert_eq!(store.load().unwrap(), data);
+        store.save(&data).unwrap();
+        assert_eq!(
+            Store::with_stable_path(stable.clone(), None)
+                .unwrap()
+                .load()
+                .unwrap(),
+            data
+        );
+        let dest = export.join("compatible.json");
+        export_stable_compatible_profile(&src, &dest).unwrap();
+        let compatible = read_profile(&dest, true).unwrap();
+        assert_eq!(compatible.curves, vec![old]);
+        assert!(compatible.selected.is_none());
+        assert_eq!(compatible.palette, data.palette);
+        assert_eq!(compatible.speed, data.speed);
+        assert!(!std::str::from_utf8(&fs::read(&dest).unwrap())
+            .unwrap()
+            .contains("\"fractal\""));
+        let saved = fs::read(&dest).unwrap();
+        assert!(export_stable_compatible_profile(&src, &dest).is_err());
+        assert!(export_stable_compatible_profile(&src, &stable.join("no-write.json")).is_err());
+        assert_eq!(fs::read(&src).unwrap(), original);
+        assert_eq!(fs::read(&dest).unwrap(), saved);
+        // Corrupt stable import must fail closed when no isolated profile yet exists.
+        let other = root.join("corrupt");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("curves.json"), b"not-json").unwrap();
+        let store = Store::with_stable_path(other.clone(), None).unwrap();
+        assert!(store.load().is_err());
+        assert!(!other.join(EXPERIMENTAL_PROFILE).exists());
+        let _ = fs::remove_dir_all(root);
+    }
     #[test]
     fn proposal_encodes_only_reviewed_formula_as_utf8_query() {
         let mut formula = builtin_formulas().unwrap().remove(0);
