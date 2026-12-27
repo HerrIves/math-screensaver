@@ -119,6 +119,13 @@ fn track_control_color(palette: Palette, follow: Follow, highlighted: bool) -> C
     };
     palette.color().gamma_multiply(strength)
 }
+fn overlay_tint(color: Color32, opacity: f32) -> Color32 {
+    if opacity == 1. {
+        color
+    } else {
+        color.gamma_multiply(opacity)
+    }
+}
 fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bool) -> Color32 {
     let strength = if hidden {
         if focused {
@@ -776,6 +783,7 @@ impl App {
             return;
         }
         if key == egui::Key::F {
+            self.last_ui_activity = None;
             if self.focus {
                 self.shortcut(key);
                 if let Some(id) = self.overlay_focus.take() {
@@ -805,6 +813,10 @@ impl App {
         ctx.set_visuals(visual);
     }
     fn overlay_opacity(&mut self, ctx: &egui::Context) -> f32 {
+        if self.fade_always || self.focus || self.editor || self.settings || self.tour.is_some() {
+            self.last_ui_activity = None;
+            return 1.;
+        }
         let (now, active) = ctx.input(|i| {
             (
                 i.time,
@@ -820,21 +832,21 @@ impl App {
                 }),
             )
         });
-        let menu = self.editor || self.settings || self.tour.is_some();
         let last = self.last_ui_activity.get_or_insert(now);
-        if active || menu || now < *last {
+        if active || now < *last {
             *last = now;
         }
-        if self.fade_always || self.focus || menu {
-            return 1.;
-        }
         let progress = ((now - *last - AUTO_FADE_DELAY) / AUTO_FADE_DURATION).clamp(0., 1.);
-        (1. - 0.5 * progress) as f32
+        (1. - progress) as f32
     }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.typing = false;
         let opacity = self.overlay_opacity(ctx);
-        let settled_dim = opacity == 0.5;
+        // Auto at rest has no overlays, widgets or hit targets. Keep the
+        // scene mode unchanged; real input wakes the UI before it is built.
+        if opacity == 0. {
+            return;
+        }
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
@@ -865,23 +877,14 @@ impl App {
                 let area = egui::Area::new(egui::Id::new("formula"))
                     .fixed_pos(formula_at)
                     .show(ctx, |ui| {
-                        if opacity < 1. && !settled_dim {
+                        if opacity < 1. {
                             ui.set_opacity(opacity);
                         }
                         let max =
                             Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
                         if self
                             .formula_layout
-                            .widget(
-                                ui,
-                                &self.current_formula,
-                                max,
-                                if settled_dim {
-                                    overlay.gamma_multiply(0.5)
-                                } else {
-                                    overlay
-                                },
-                            )
+                            .widget(ui, &self.current_formula, max, overlay)
                             .clicked()
                         {
                             self.open_collection();
@@ -900,12 +903,14 @@ impl App {
                     let paint = ui.painter();
                     let stroke = Stroke::new(
                         1.3_f32,
-                        (if response.hovered() || response.has_focus() {
-                            TEXT
-                        } else {
-                            overlay
-                        })
-                        .gamma_multiply(opacity),
+                        overlay_tint(
+                            if response.hovered() || response.has_focus() {
+                                TEXT
+                            } else {
+                                overlay
+                            },
+                            opacity,
+                        ),
                     );
                     // The two overlapping sheets are centered half a point off `c`.
                     let middle = c + Vec2::new(0.5, -0.5);
@@ -915,7 +920,7 @@ impl App {
                     paint.rect_filled(
                         Rect::from_center_size(middle - shift, sheet),
                         2.,
-                        Color32::BLACK.gamma_multiply(opacity),
+                        overlay_tint(Color32::BLACK, opacity),
                     );
                     paint.rect_stroke(Rect::from_center_size(middle - shift, sheet), 2., stroke);
                     if response.on_hover_text("Open collection").clicked() {
@@ -932,12 +937,14 @@ impl App {
                     let c = r.center();
                     let stroke = Stroke::new(
                         1.3_f32,
-                        (if self.settings || response.hovered() || response.has_focus() {
-                            TEXT
-                        } else {
-                            overlay
-                        })
-                        .gamma_multiply(opacity),
+                        overlay_tint(
+                            if self.settings || response.hovered() || response.has_focus() {
+                                TEXT
+                            } else {
+                                overlay
+                            },
+                            opacity,
+                        ),
                     );
                     let paint = ui.painter();
                     paint.circle_stroke(c, 8. * MENU_ICON, stroke);
@@ -968,8 +975,10 @@ impl App {
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
                     });
-                    let color = track_control_color(self.palette, self.camera.follow, highlighted)
-                        .gamma_multiply(opacity);
+                    let color = overlay_tint(
+                        track_control_color(self.palette, self.camera.follow, highlighted),
+                        opacity,
+                    );
                     let painter = ui.painter();
                     let c = r.center();
                     painter.circle_stroke(
@@ -1017,7 +1026,7 @@ impl App {
         egui::Area::new(egui::Id::new("projections"))
             .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
             .show(ctx, |ui| {
-                if opacity < 1. && !settled_dim {
+                if opacity < 1. {
                     ui.set_opacity(opacity);
                 }
                 let w = (width * 0.15).max(42.);
@@ -1035,7 +1044,6 @@ impl App {
                         &mut self.projection_cache[i],
                         self.revision,
                         head,
-                        settled_dim,
                     ) {
                         self.camera.choose_projection(side);
                     }
@@ -1047,19 +1055,11 @@ impl App {
             egui::Area::new(egui::Id::new("diagnostics-overlay"))
                 .fixed_pos(rect.min)
                 .show(ctx, |ui| {
-                    if opacity < 1. && !settled_dim {
+                    if opacity < 1. {
                         ui.set_opacity(opacity);
                     }
                     let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
-                    ui.painter().rect_filled(
-                        r,
-                        6.,
-                        if settled_dim {
-                            PANEL.gamma_multiply(0.5)
-                        } else {
-                            PANEL
-                        },
-                    );
+                    ui.painter().rect_filled(r, 6., PANEL);
                     let inner = r.shrink(5.);
                     ui.allocate_ui_at_rect(inner, |ui| {
                         ui.set_clip_rect(inner);
@@ -1070,12 +1070,7 @@ impl App {
                             .show(ui, |ui| {
                                 ui.set_max_width(inner.width().max(1.));
                                 let label = |ui: &mut egui::Ui, text: &str| {
-                                    let text = RichText::new(text).size(12.5);
-                                    ui.label(if settled_dim {
-                                        text.color(TEXT.gamma_multiply(0.5))
-                                    } else {
-                                        text
-                                    });
+                                    ui.label(RichText::new(text).size(12.5));
                                 };
                                 label(
                                     ui,
@@ -1119,13 +1114,15 @@ impl App {
                     "Interface Auto — click to hide (F)"
                 };
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
-                let color = fade_control_color(
-                    self.palette,
-                    hidden,
-                    response.hovered(),
-                    response.has_focus(),
-                )
-                .gamma_multiply(if hidden { 1. } else { opacity });
+                let color = overlay_tint(
+                    fade_control_color(
+                        self.palette,
+                        hidden,
+                        response.hovered(),
+                        response.has_focus(),
+                    ),
+                    if hidden { 1. } else { opacity },
+                );
                 let c = r.center();
                 let stroke = Stroke::new(1.1_f32, color);
                 let paint = ui.painter();
@@ -1690,14 +1687,11 @@ fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> b
         false
     }
 }
-fn draw_axes(painter: &egui::Painter, r: Rect, view: View, axes: bool, dimmed: bool) {
+fn draw_axes(painter: &egui::Painter, r: Rect, view: View, axes: bool) {
     let c = r.center();
     let scale = r.width().min(r.height()) / 7.6;
     if axes && view != View::Iso {
-        let stroke = Stroke::new(
-            0.6_f32,
-            Color32::from_gray(68).gamma_multiply(if dimmed { 0.5 } else { 1. }),
-        );
+        let stroke = Stroke::new(0.6_f32, Color32::from_gray(68));
         painter.line_segment(
             [c - Vec2::X * scale * 3.5, c + Vec2::X * scale * 3.5],
             stroke,
@@ -1741,7 +1735,7 @@ fn draw_curve(
     axes: bool,
     step: usize,
 ) {
-    draw_axes(painter, r, view, axes, false);
+    draw_axes(painter, r, view, axes);
     painter.add(projected_curve_shape(r, curve, view, color, step));
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -1751,14 +1745,12 @@ struct ProjectionKey {
     rect: Rect,
     clip: Rect,
     color: Color32,
-    dimmed: bool,
     dpi: f32,
     options: egui::epaint::TessellationOptions,
 }
 #[derive(Default)]
 struct ProjectionCache(Option<(ProjectionKey, egui::Mesh)>);
 impl ProjectionCache {
-    #[cfg(test)]
     fn paint(
         &mut self,
         ui: &egui::Ui,
@@ -1768,19 +1760,6 @@ impl ProjectionCache {
         color: Color32,
         axes: bool,
         revision: u64,
-    ) {
-        self.paint_dimmed(ui, r, curve, view, color, axes, revision, false)
-    }
-    fn paint_dimmed(
-        &mut self,
-        ui: &egui::Ui,
-        r: Rect,
-        curve: &Curve,
-        view: View,
-        color: Color32,
-        axes: bool,
-        revision: u64,
-        dimmed: bool,
     ) {
         let painter = ui.painter();
         // Area setup can temporarily hide/disable the Painter; keep the exact
@@ -1793,28 +1772,16 @@ impl ProjectionCache {
             || options.debug_ignore_clip_rects
         {
             self.0 = None;
-            draw_axes(painter, r, view, axes, dimmed);
-            painter.add(projected_curve_shape(
-                r,
-                curve,
-                view,
-                if dimmed {
-                    color.gamma_multiply(0.5)
-                } else {
-                    color
-                },
-                2,
-            ));
+            draw_curve(painter, r, curve, view, color, axes, 2);
             return;
         }
-        draw_axes(painter, r, view, axes, dimmed);
+        draw_axes(painter, r, view, axes);
         let key = ProjectionKey {
             revision,
             view,
             rect: r,
             clip: painter.clip_rect(),
             color,
-            dimmed,
             dpi: ui.ctx().pixels_per_point(),
             options,
         };
@@ -1832,15 +1799,10 @@ impl ProjectionCache {
                 },
                 &mut output,
             );
-            let mut mesh = match output.pop().map(|p| p.primitive) {
+            let mesh = match output.pop().map(|p| p.primitive) {
                 Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
                 _ => egui::Mesh::default(),
             };
-            if dimmed {
-                for vertex in &mut mesh.vertices {
-                    vertex.color = vertex.color.gamma_multiply(0.5);
-                }
-            }
             self.0 = Some((key, mesh));
         }
         painter.add(egui::Shape::mesh(self.0.as_ref().unwrap().1.clone()));
@@ -1861,11 +1823,9 @@ fn projection(
     cache: &mut ProjectionCache,
     revision: u64,
     head: glam::Vec3,
-    dimmed: bool,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let p = ui.painter();
-    let tint = |c: Color32| if dimmed { c.gamma_multiply(0.5) } else { c };
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, format!("Show {}", view.label()))
     });
@@ -1875,19 +1835,19 @@ fn projection(
         egui::Align2::CENTER_TOP,
         view.label(),
         egui::FontId::proportional(font),
-        tint(TEXT),
+        TEXT,
     );
     let r = Rect::from_min_max(rect.min + Vec2::new(0., font * 1.5), rect.max);
     if r.height() > 0. {
-        cache.paint_dimmed(ui, r, curve, view, color, axes, revision, dimmed);
+        cache.paint(ui, r, curve, view, color, axes, revision);
         p.with_clip_rect(r).circle_filled(
             projection_dot(r, curve, view, head),
             2.2,
-            tint(Color32::WHITE),
+            Color32::WHITE,
         );
     }
     if response.hovered() || response.has_focus() {
-        p.rect_stroke(rect, 4., Stroke::new(0.8_f32, tint(TEXT)));
+        p.rect_stroke(rect, 4., Stroke::new(0.8_f32, TEXT));
     }
     response
         .on_hover_text(format!("Show {}", view.label()))
@@ -2317,15 +2277,33 @@ mod tests {
         };
         let full = settle(&mut a, &ctx, &mut time);
         assert!(!a.fade_always && !a.focus);
+        // Keep the pointer over the existing control while becoming idle.
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(fade.center())],
+        );
+        let cached = a
+            .projection_cache
+            .each_ref()
+            .map(|cache| cache.0.as_ref().unwrap().1.vertices.as_ptr());
         time += AUTO_FADE_DELAY + AUTO_FADE_DURATION + 1.;
-        let dim = frame(&mut a, &ctx, &mut time, vec![]);
-        assert!(ring(&dim).a() < ring(&full).a() && ring(&dim).a() > 0);
-        let cached = a.projection_cache.each_ref().map(|cache| {
-            let (key, mesh) = cache.0.as_ref().unwrap();
-            assert!(key.dimmed);
-            mesh.vertices.as_ptr()
-        });
-        frame(&mut a, &ctx, &mut time, vec![]);
+        let idle = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(idle
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        assert!(!a.focus && !a.fade_always);
+        let next = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(next
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        assert!(
+            !ctx.is_pointer_over_area(),
+            "fully hidden Auto has no hit targets"
+        );
         assert_eq!(
             cached,
             a.projection_cache.each_ref().map(|cache| cache
@@ -2387,8 +2365,11 @@ mod tests {
             vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
         );
         time += 9.;
-        let dim_again = frame(&mut a, &ctx, &mut time, vec![]);
-        assert!(ring(&dim_again).a() < ring(&full).a());
+        let hidden_again = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(hidden_again
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
         a.settings = true;
         let menu = settle(&mut a, &ctx, &mut time);
         assert!(has_label(&menu, "Settings"));
@@ -2400,6 +2381,99 @@ mod tests {
         assert!(!a.focus && !a.fade_always);
         // Mode is session-only: no profile field or settings write.
         assert!(!app().fade_always);
+    }
+    #[test]
+    fn auto_fade_transitions_to_zero_and_wakes_diagnostics_at_narrow_size() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let sample = |a: &mut App, time: f64, events: Vec<egui::Event>| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        for time in [0., 0.1, 0.2] {
+            sample(&mut a, time, vec![]);
+        }
+        let full = sample(&mut a, 0.3, vec![]);
+        let fade = bottom_layout(screen, true).fade;
+        let alpha = |out: &egui::FullOutput| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 9. && fade.contains(c.center) => {
+                        Some(c.stroke.color.a())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let intermediate = sample(&mut a, AUTO_FADE_DELAY + AUTO_FADE_DURATION / 2., vec![]);
+        assert!((i32::from(alpha(&intermediate)) * 2 - i32::from(alpha(&full))).abs() <= 2);
+        let hidden = sample(&mut a, 5., vec![]);
+        assert!(hidden
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        assert!(a.diagnostics.enabled && !a.focus);
+        // A direct press/release at the old invisible eye wakes, but must
+        // not activate the unseen control on that first click.
+        for (now, pressed) in [(5.05, true), (5.06, false)] {
+            sample(
+                &mut a,
+                now,
+                vec![egui::Event::PointerButton {
+                    pos: fade.center(),
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(!a.focus && !a.fade_always);
+        let awake = sample(
+            &mut a,
+            5.1,
+            vec![egui::Event::PointerMoved(Pos2::new(160., 120.))],
+        );
+        assert!(awake
+            .shapes
+            .iter()
+            .any(|s| !matches!(s.shape, egui::Shape::Noop)));
+        // F is explicitly manual Hide; it retains the eye and resets Auto on return.
+        a.native_shortcut(&ctx, egui::Key::F);
+        let manual = sample(&mut a, 20., vec![]);
+        assert!(
+            a.focus
+                && manual
+                    .shapes
+                    .iter()
+                    .any(|s| !matches!(s.shape, egui::Shape::Noop))
+        );
+        a.native_shortcut(&ctx, egui::Key::F);
+        let visible = sample(&mut a, 20.1, vec![]);
+        assert!(
+            !a.focus
+                && visible
+                    .shapes
+                    .iter()
+                    .any(|s| !matches!(s.shape, egui::Shape::Noop))
+        );
+        a.settings = true;
+        // Egui sizes a newly opened Area on its first frame.
+        for time in [50., 50.1, 50.2] {
+            sample(&mut a, time, vec![]);
+        }
+        let settings = sample(&mut a, 50.3, vec![]);
+        assert!(has_label(&settings, "Settings"));
     }
     #[test]
     fn actual_egui_pointer_and_text_workflow() {
