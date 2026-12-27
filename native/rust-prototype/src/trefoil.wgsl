@@ -13,7 +13,7 @@ struct Params {
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
     spark_ages: array<vec4<f32>,4>,
-    geometry: vec4<f32>, // curve warp, packed path, point head light, reserved
+    geometry: vec4<f32>, // curve warp, packed path, point head light, material ID
     star_positions: array<vec4<f32>,32>,
     star_origins: array<vec4<f32>,32>,
     ambient_field: array<vec4<f32>,64>,
@@ -314,6 +314,43 @@ fn lights(q:f32)->vec3<f32>{
     let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
     return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
 }
+// Silver conductor study: analytic, view-relative studio reflections across
+// the existing anti-aliased ribbon. No new geometry, textures, or draw pass.
+// A Gaussian convolved with a pixel footprint preserves subpixel energy.
+fn silver_lobe(distance:f32, center:f32, width:f32, aa:f32)->f32 {
+    let variance=width*width+aa*aa;
+    let d=distance-center;
+    return exp(-d*d/variance*1.6)*width*inverseSqrt(variance);
+}
+fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> {
+    // R44 CPU oldest-tail cull remains conservative: each lobe <= width/aa.
+    // At freshness <= .07, fade <= .01853 and aa >= .893, all channels
+    // <= 1.05 * 2.282 * fade^2 / aa < .00093, below the .002 cutoff.
+    let chrome=p.geometry.w==6.0;
+    let distance=v.uv.x*v.radius;
+    let cross=max(fade,0.00001);
+    // Phase is world anchored, including retraced open curves. Reflections
+    // vary smoothly with the camera's view-relative depth, not elapsed time.
+    let q=mod_positive(v.spot,1440.0);
+    let along=select(mod_positive(q,720.0),min(q,1440.0-q),p.focus.w>0.5);
+    let studio=0.5+0.5*cos(along*0.026179939+v.depth*0.72);
+    let key=select(smoothstep(0.07,0.87,studio),smoothstep(0.58,0.91,studio),chrome);
+    let shift=clamp(v.depth*0.14,-0.34,0.34);
+    let aa=mix(0.90,0.54,fade);
+    let body=silver_lobe(distance,0.0,select(2.0,1.9,chrome)*cross,aa);
+    let bright=silver_lobe(distance,(select(0.66,0.95,chrome)+shift)*cross,select(1.20,0.48,chrome)*cross,aa);
+    let rim=silver_lobe(distance,(-1.05+shift)*cross,select(0.65,0.52,chrome)*cross,aa);
+    let dark=body*select(0.18,0.13,chrome);
+    let reflected=bright*(select(0.38,0.32,chrome)+key*select(0.94,1.65,chrome));
+    let edge=rim*(select(0.34,0.68,chrome)+key*select(0.18,0.19,chrome));
+    let gain=fade*near_visibility*clamp(0.90+0.10*v.depth,0.65,1.05);
+    // Achromatic white reflection with just a cold highlight and dark steel
+    // edge, not a blue emissive palette. Chrome has the sharper dark intervals.
+    let rgb=vec3<f32>(0.53,0.59,0.66)*dark
+        + vec3<f32>(0.96,0.98,1.0)*reflected
+        + vec3<f32>(0.70,0.80,0.91)*edge;
+    return rgb*gain;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if v.kind==3u{
@@ -391,6 +428,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
+    if p.geometry.w==5.0 || p.geometry.w==6.0 {
+        let material=shade_silver_material(v,fade,near_visibility);
+        if material.z<0.002 {discard;}
+        return vec4<f32>(material,1.0);
+    }
     let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
     let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
     let distance=v.uv.x*v.radius;
