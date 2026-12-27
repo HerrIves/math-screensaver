@@ -279,3 +279,18 @@ merged or passed physical-device qualification.
   are strong evidence of unchanged runtime, but do not override a red gate.
   Never relax required checks or claim a full PASS from an inconclusive
   local subset. Record a separate physical-device qualification when needed.
+
+
+### Visual design before optimization
+
+For a new visual effect or material, start with the intended visual character
+and credible visual/physical references, before selecting an implementation
+or reducing the effect to a color constant. Compare independent visual
+concepts, including substantially different alternatives when the owner asks.
+Distinguish artistic concept boards from actual native captures and never use
+a mockup to claim an implementation or performance result. For approved
+concepts, prototype the effect in the native renderer with the existing
+geometry, frame pacing, safety and profile semantics. Then profile and iterate
+toward the least expensive implementation that preserves the approved visual
+character and motion; measure before accepting optimizations. Keep all
+previous approved styles available when experimenting with new ones.
