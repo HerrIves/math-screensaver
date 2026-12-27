@@ -5,6 +5,23 @@ reference. Do not silently relax the owner's acceptance criteria, add a
 dependency that requires installation at runtime, change security/lock-screen
 behavior, or publish private files.
 
+## At a glance
+
+| Topic | Rule | Details |
+|---|---|---|
+| Product | One shared Rust renderer and UI for Windows, macOS and Linux, all first-class | [Product scope](#product-scope-and-legacy-freeze-owner-decision-2026-12-27) |
+| Legacy | `legacy/` and the seven files in the root `collections/` are frozen; their checks keep running | [Product scope](#product-scope-and-legacy-freeze-owner-decision-2026-12-27) |
+| New shapes | Only in `native/rust-prototype/collections/` | [Contributing](CONTRIBUTING.md#add-a-shape) |
+| Resources | Zero confirmed regressions; both required checks must have run and passed | [Resource gate](#resource-regression-gate-mandatory) |
+| Changes to the gate | They cannot certify themselves; separate review and explicit evidence | [Resource gate](#resource-regression-gate-mandatory) |
+| Image | Never lower quality, resolution, frame rate or geometry to save resources | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity) |
+| Evidence | Real matched before/after screenshots and motion; state revisions, modes, tests and system | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity), [Contributing](CONTRIBUTING.md#change-the-program) |
+| Honest status | A build, an offscreen test or software Vulkan is not acceptance on a real computer | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity) |
+| Security | Do not bypass security software, restore quarantined files, or change the system lock | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity) |
+| Open tasks | Listed with their acceptance and working rules in one place | [TODO.md](TODO.md) |
+
+Where each document is kept: [documentation map](docs/README.md).
+
 ## Product scope and Legacy freeze (owner decision, 2026-12-27)
 
 - The Legacy web renderer and its Windows, macOS and Linux hosts are frozen at
@@ -20,11 +37,15 @@ behavior, or publish private files.
 - Owner-authorized path-only relocation (R66): the archived browser source,
   preview, scripts, checks, installation/verification records and old system
   hosts now live under `legacy/`, including `legacy/native/{windows,macos,linux,windows-tests}/`.
-  This is the sole exception to the frozen paths; only necessary path wiring
+  This is the sole exception to the frozen paths, apart from the removal below;
+  only necessary path wiring
   may change, not Legacy functionality or validation. The seven canonical
   files in root `collections/` remain frozen and shared by Legacy and Rust.
   New shape contributions belong in `native/rust-prototype/collections/`;
   the Rust build reads both that directory and the frozen root shapes.
+- Owner-authorized removal (2026-12-27): the unused `trefoil.svg`,
+  `trefoil.png`, `sketch.py` and `benchmark.py` were deleted from `legacy/`.
+  No Legacy build, check or runtime file used them.
 - Keep existing Legacy validation and CI gates running; the freeze is not an
   approval to weaken checks, alter authentication/security, or remove fallback
   functionality.
@@ -100,7 +121,7 @@ receipts describe past experiments, not today's acceptance threshold.
   one-time integration is only for `feat/rust-full-parity` at commit
   `0e190c334021a21de5a153cfb98664beb99da805`: it precedes the already
   owner-approved R37–R44 optimization history. The old-target hosted gate
-  genuinely failed; see [integration receipt](ci/INTEGRATION-BASELINE.md) for
+  genuinely failed; see [integration receipt](docs/history/resource-gate-r44-baseline.md) for
   both timing improvements and confirmed increases. The owner introduced the
   zero-confirmed-growth rule prospectively after accepting R44. Compare this
   integration's **entire workload** with the same exact R44 snapshot, not with
@@ -151,6 +172,8 @@ receipts describe past experiments, not today's acceptance threshold.
    attributes, excessive draw calls and data uploads. Compare real timings
    before accepting any replacement; fewer theoretical vertices or instructions
    alone do not prove improvement. Keep discarded variants and their data.
+   Owner exception (2026-12-27): the raw R20–R45 and R48 data and patches were
+   removed from the tree; they remain in the Git history.
 5. For every graphics iteration, compare actual matched screenshots plus motion
    through turns and seams, all eight built-ins and relevant effects/palettes,
    normal and high zoom (including 32×/64×), and projections. If changing the

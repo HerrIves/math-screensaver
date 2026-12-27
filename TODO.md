@@ -1,4 +1,21 @@
-# Owner UI worklist — 2026-12-27 (R49–R56)
+# Open tasks
+
+What still has to be done or confirmed. Finished work is recorded in [docs/history/](docs/history/).
+
+## Open acceptance from R01–R45
+
+The code for the R items exists; the check on real hardware is missing. Tests, cross-builds and software rendering do not close them. Details are in the [closed worklist](docs/history/worklist-r01-r45.md).
+
+| ID | Still to be confirmed |
+| --- | --- |
+| R10, R28 | Windows: saving the profile and writing `diagnostics.log` after "access denied" (OS error 5) |
+| R16 | Windows: cause of the Bitdefender quarantine after the Donate click |
+| R21, R27 | Windows with two or more monitors: black secondary screens, choosing and remembering the screen |
+| R22, R33 | Windows display: no periodic strobe of the picture or the lines |
+| R37 | Load of the Intel Iris Xe, measured for the process |
+| macOS | The native `.saver` host does not exist in this revision |
+
+## Owner UI worklist — 2026-12-27 (R49–R56)
 
 Owner decision: active shared Rust on Windows, macOS and Linux; Legacy frozen. One separate PR per item. Native before/after screenshots at identical phase, scene, resolution, scale and palette, plus tests and resource evidence; send each completed item's comparison to the owner. Ask Claude to review each exact PR independently before integration. Do not mix unrelated changes, merge unreviewed PRs, lower image quality/FPS/resolution or relax AGENTS.md resource rules. Record PR/head, review and evidence on each item. Coordinate shared files and pending Claude diagnostics PR #34; no overwriting other work. Before using the owner's local Docker, ask Claude whether it needs Docker; if free, tell it the intended usage and duration. Prefer cloud work when appropriate.
 
