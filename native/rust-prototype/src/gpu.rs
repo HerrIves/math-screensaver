@@ -813,6 +813,11 @@ fn comet_appearance(zoom: f32, points: &[glam::Vec2]) -> [f32; 4] {
     let extent = 1. - 0.18 * tight;
     [core, width, energy, extent]
 }
+// Match the Comet's normal-to-close optical brightness smoothly. The
+// geometry and radial spark energy stay unchanged.
+fn ordinary_star_head_gain(zoom: f32) -> f32 {
+    0.40 + 0.28 * smooth01((zoom - 1.) / 7.)
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
@@ -1319,7 +1324,11 @@ impl SceneGpu {
             geometry: [
                 if curve.has_mesh_warp() { 1. } else { 0. },
                 if self.packed_enabled { 1. } else { 0. },
-                0.,
+                if point_effect == PointEffect::Star {
+                    ordinary_star_head_gain(camera.zoom)
+                } else {
+                    1.
+                },
                 0.,
             ],
             star_positions,
@@ -2659,6 +2668,20 @@ mod tests {
             assert!(spark.sample(0.5)[3] > 0.);
         }
         assert!(comet.sparks.iter().all(|p| p.sample(1.)[3] == 0.));
+    }
+    #[test]
+    fn ordinary_star_head_light_matches_normal_to_close_smoothly() {
+        let gain = super::ordinary_star_head_gain;
+        assert_eq!(gain(0.25), 0.40);
+        assert_eq!(gain(1.), 0.40);
+        assert!((gain(8.) - 0.68).abs() < 0.00001);
+        assert_eq!(gain(8.), gain(64.));
+        let mut previous = gain(1.);
+        for i in 1..=700 {
+            let next = gain(1. + i as f32 * 0.01);
+            assert!(next >= previous && next - previous < 0.001);
+            previous = next;
+        }
     }
     #[test]
     fn comet_compacts_smoothly_at_folded_projected_turns() {

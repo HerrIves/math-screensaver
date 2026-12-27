@@ -13,7 +13,7 @@ struct Params {
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
     spark_ages: array<vec4<f32>,4>,
-    geometry: vec4<f32>,
+    geometry: vec4<f32>, // curve warp, packed path, point head light, reserved
     star_positions: array<vec4<f32>,32>,
     star_origins: array<vec4<f32>,32>,
     ambient_field: array<vec4<f32>,64>,
@@ -338,7 +338,10 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let raysoft=exp(-xy.x/(26.0*p.appearance.x)-xy.y*xy.y/5.6)+exp(-xy.y/(32.0*p.appearance.y)-xy.x*xy.x/5.6);
             let raydiag=exp(-diag.x/(22.0*p.appearance.z)-diag.y*diag.y/1.15)+exp(-diag.y/(22.0*p.appearance.w)-diag.x*diag.x/1.15);
             let rays=white*(rayx*0.49+rayy*0.56+raydiag*0.26)+inner_color*raysoft*0.14;
-            let edge=1.0-smoothstep(70.0,STAR_RADIUS,sqrt(r2));
+            // The compact ordinary Star should read like the Comet's
+            // luminous nucleus, not a second bright seasonal diffraction head.
+            // Keep the entire Christmas Star optical profile exactly intact.
+            let edge=(1.0-smoothstep(70.0,STAR_RADIUS,sqrt(r2)))*p.geometry.z;
             return vec4<f32>((outer+inner+core+rays)*edge,1.0);
         }
         // A compact hot nucleus and a soft spherical coma. The tail has its

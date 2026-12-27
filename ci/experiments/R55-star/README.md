@@ -46,3 +46,48 @@ Dedicated scene binaries built with the exact current stable harness/driver and 
 Raw targeted receipt (all per-frame timestamp samples, A/A and A/B, exact scene binary/harness hashes) retained privately, gzip SHA256 `f06ef755b9d3069682e795160a9d4098582c316a8c9e1d1350cc03bce1069007`. Raw visual RGB-hash manifest retained privately, gzip SHA256 `c73bcbf2fad3bc7068f254a3af2c6ae1e3df49696aced9b08f717d64eb9dabff`. No private access links in repository.
 
 Rustfmt-only test assertion formatting applied after the passing full suite; `cargo fmt --check` passed. Production source and tested binary behavior unchanged.
+
+
+## Brightness refinement after owner feedback (previous head `166bd7a82a993be967c6de95d82b61a1412fc45d`)
+
+Owner observed the ordinary Star still too bright and requested a nucleus approximately as bright as Comet. The ordinary Star head now uses a once-per-frame smooth optical gain, 0.40 through 1× and 0.68 from 8× onwards, with smoothstep between; shader uses the already reserved uniform field. No additional vertices, particles or dependency; the approved compact radius, radial extent, spark width, spark gain 0.55 and world radial motion remain unchanged. Christmas Star and Comet head gain is 1.0; their complete optical behavior remains unchanged.
+
+### Measured brightness and native captures
+
+Exact previous native binary SHA256 `6d022bca0fc0ae76c616988f04b55fccecaf918e0d5df4eebbb64a4bf1cb206b`; refined binary `cf27f396abdb7f524bece94470fcfbe9ba451bb00b52ac6ced57a39d94c0c5a9`. Rust 1.101.0 locked release; actual Mesa 25.0.7 llvmpipe Vulkan software adapter. Isolated native GPU readback of head-only and head+radial sparks, normalized Rec.709 RGB luminance integrated over the same 1280×720 target, with ribbons and ambient excluded. This measures rendered light, not a physical display photometer. Trefoil/Gold and Christmas tree/Garland, three fixed phases per mode. Previous ordinary head energy was 2.33–2.43× Comet at Orbit1 and 1.40–1.44× at Center/Chase16–64. Refined 48 matched Star/Comet combinations:
+
+| Mode | Median head luminance ratio Star/Comet | Range |
+| --- | ---: | ---: |
+| Orbit1 | 1.050 | 1.037–1.082 |
+| Center2 | 1.040 | 1.024–1.056 |
+| Center3 | 1.049 | 1.031–1.068 |
+| Center5 | 1.046 | 1.030–1.063 |
+| Center8/16/64, Chase64 | 1.021 | 1.006–1.036 |
+
+Relative ordinary head energy reduction approximately 55.5% default and 27.9% high zoom. Radial particle incremental visible-pixel p95 remains softer than Comet (0.324–0.512× Comet median across modes), retaining the unchanged original spark gain. Peak core stays luminous. Mid-zoom native captures and 60Hz synthetic motion verify no abrupt visual gain change in the tested range.
+
+Full native app captures: 114 matched cases, 288 frame pairs, 1280×720, speed 0.6, 60Hz simulation, identical phase/color/camera. Trefoil hero Orbit1 and Center64 30-frame sequences for each effect, plus Trefoil and tree at Orbit1, Center3/5/16/64 and Chase64 at phases165/320/348. **Comet 96/96 and Christmas Star 96/96 pixel-identical; ordinary Star 96/96 intentionally changed.** Native default, intermediate and close comparison images and motion provided privately for review. Full locked Rust release suite **98 passed, 0 failed, 1 ignored explicit performance**; rustfmt check passed. Includes new smooth head gain endpoints and monotonicity test.
+
+Raw visual and isolated luminance receipt gzip SHA256 `e269ae919a36bdd65bffa41574297d0fee491522894286e9099d96b04d902230`.
+
+### Targeted resource check of this refinement (INCONCLUSIVE)
+
+Compared prior PR head with refined candidate on the same fixed dedicated current scene harness, software Vulkan llvmpipe, identical 48+8 frames, CPU affinity, same per-case resolution and render path. Three counterbalanced A/A blocks; five A/B blocks; per-process CPU/RSS via POSIX wait4, jointly exclusive slot. Three ordinary Star scenarios plus unchanged Comet/Christmas controls. Raw measurements retained; not full hosted gate or physical GPU qualification.
+
+| Workload | GPU p50 before → after ms | Delta | A/A resolution | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| tree Orbit wide | 20.3312 → 21.8428 | +7.43% | 30.63% | unreliable |
+| tree Chase3 wide | 44.9230 → 45.9806 | +2.35% | 8.67% | not detectable |
+| tree Chase64 | 1.8473 → 1.8753 | +1.51% | 58.57% | unreliable |
+| tree Center16 (Comet) | 23.7785 → 25.1945 | +5.95% | 21.65% | unreliable |
+| tree Christmas64 (Christmas Star) | 5.1315 → 5.7954 | +12.94% | 29.12% | unreliable |
+
+| Process metric | Before → after | Delta | A/A resolution | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| Scene CPU seconds | 10.2437 → 10.5243 | +2.74% | 15.67% | unreliable |
+| Scene wall seconds | 6.2320 → 6.4022 | +2.73% | 22.63% | unreliable |
+| Peak RSS KiB | 238070 → 256694 | +7.82% | 10.25% | unreliable |
+
+48 metrics: 0 confirmed increases, 21 measurement-unreliable, 2 not-detectable, 15 prepare diagnostics, all 10 deterministic geometry metrics identical. Exact A/A runner uncertainty exceeds qualification limits on numerous acceptance metrics; even unchanged controls exhibit large differences. **Not a resource gate pass.** Required full hosted gate and physical GPU acceptance remain separate; no quality, FPS, resolution reduction or tolerance relaxation. No repeat to fish for a pass.
+
+Raw resource receipt includes all per-frame timestamps, calibration, A/B pairs and binary/harness hashes; gzip SHA256 `f03b7a4e9c2f248766d2bc4962fc55774165c77b67937e83b38beeb16dc08604`.
