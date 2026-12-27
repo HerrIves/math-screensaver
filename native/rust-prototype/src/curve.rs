@@ -639,7 +639,6 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Both collections with the parser that the program uses; CI runs this too.
     #[test]
     fn miniature_phase_is_on_the_displayed_polyline_for_every_formula() {
         for formula in builtin_formulas().unwrap() {
@@ -674,6 +673,7 @@ mod tests {
             }
         }
     }
+    /// Both collections with the parser that the program uses; CI runs this too.
     #[test]
     fn collection_files_are_valid() {
         let mut names = std::collections::HashSet::new();
