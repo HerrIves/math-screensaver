@@ -1,6 +1,6 @@
 # Verification — WebGL preview
 
-Chromium 131.0.6778.0, Linux x86_64 headless, software SwiftShader. The browser test checks WebGL initialisation, scrolling, filtering, preview validation, local save and reload, JSON staging, view changes, tracking and Escape. Run `python build.py`, then `CHROME=/path/to/chromium python test_ui.py`. Requires Python Playwright. For `benchmark.py` also install psutil. The benchmark uses three-second samples at 1280 × 720, counting submitted frames and aggregate CPU time of Chromium processes (100% per logical core). Summed RSS can double count shared pages.
+Chromium 131.0.6778.0, Linux x86_64 headless, software SwiftShader. The browser test checks WebGL initialisation, scrolling, filtering, preview validation, local save and reload, JSON staging, view changes, tracking and Escape. Run `python build.py`, then `python test_build.py` (also requires Node.js) and `python test_ui.py`. Requires Python Playwright; set CHROME=/path/to/chromium to use another browser. For `benchmark.py` also install psutil. The benchmark uses three-second samples at 1280 × 720, counting submitted frames and aggregate CPU time of Chromium processes (100% per logical core). Summed RSS can double count shared pages.
 
 |Mode|Before fps / CPU / MiB|Software preset fps / CPU / MiB|
 |---|---|---|
@@ -17,3 +17,15 @@ Compared visually with the supplied reference, the three loops and black backgro
 - Debian amd64 compiled, package extracted, linked dependencies resolved. Xvfb could not create a local socket in the executor. The GTK window and XScreenSaver embedding did not run.
 - macOS build script passed shell syntax checking only. No Apple SDK or desktop available.
 - Browser regression passed with native exit messaging added. No automatic idle, authentication or uninstallation result can be inferred from this.
+
+## Current-version visual refresh
+The draft includes viewport-sized canvas, transparent overlays, three camera states and a nonlinear trail width/brightness profile. `test_ui.py` checks full viewport bounds, close follow, chase, orbit restoration and taper endpoints. The native fullscreen entry point uses the ordinary scene; tests open the collection by clicking the formula, edit and save a curve, explicitly export its JSON, and leave via Escape, both with the normal URL and with a historical #saver URL. Native runtime interaction and real GPU performance need target-system verification.
+
+## Stable tracking
+The deterministic browser test checks immediate maximum zoom, frozen orientation while centered tracking advances, return of automatic orbit afterwards, and all six curves across the loop seam and open-curve turnaround. The chase camera must remain finite and orthonormal, keep the point in front and limit orientation changes per phase step. Equal-distance sampling is checked on Trefoil. Native desktop motion and physical GPU timing remain unverified.
+
+## Figure-only and camera shortcuts
+Run `python test_focus.py` against regenerated `preview.html` (same Playwright setup as above). The browser test checks F hides present and future overlay siblings, keeps the full-screen canvas animating, restores the previous overlay state and keyboard focus, and leaves camera cycling to G and the visible button. It also checks typing in inputs, textarea and editable content, modified/repeated keys, restoration of the open editor/draft, projection clicks, and Escape from figure-only mode. The normal browser test uses G for the camera cycle. Native host keyboard delivery remains a target-system check.
+
+## Windows monitor selection
+Run `dotnet run --project native/windows-tests/DisplaySelectionTests.csproj` for synthetic physical-size-vs-resolution, missing/invalid EDID, primary ties, negative origins, and EDID checksum tests. Target-system acceptance: on Windows with two displays choose a larger physical screen with lower resolution than the primary laptop display, set it left/above primary with different scaling, launch `/s` and verify the external screen is filled and other display is untouched; repeat with EDID absent or virtual monitor (pixel fallback), verify `/c` and `/p`, Esc, and password-protected resume. Cross-build and pure tests do not establish native placement or EDID lookup success.

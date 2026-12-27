@@ -1,0 +1,3029 @@
+use crate::{
+    camera::{Camera, Follow, View, DEFAULT_SPEED},
+    curve::{builtin_formulas, compile, Curve, Formula},
+    gpu::{Palette, PointEffect},
+    host::ScreenOption,
+    storage::{
+        merge_curves, open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION,
+    },
+    tour::{Targets, Tour},
+};
+use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use std::{collections::VecDeque, path::PathBuf};
+pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
+const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
+const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
+const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
+/// Size of the two top-left icons; their centers and 30-point click areas stay.
+const MENU_ICON: f32 = 0.85;
+pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Selection {
+    Builtin(usize),
+    Local(usize),
+}
+#[derive(Clone)]
+struct Entry {
+    formula: Formula,
+    curve: Curve,
+}
+impl Entry {
+    fn new(formula: Formula) -> Result<Self, String> {
+        let curve = compile(&formula)?;
+        Ok(Self { formula, curve })
+    }
+}
+#[derive(Default)]
+struct Diagnostics {
+    enabled: bool,
+    adapter: String,
+    last_present: Option<f64>,
+    last_sample: f64,
+    intervals: u32,
+    interval_sum: f64,
+    interval_samples: Vec<f64>,
+    latest: String,
+    lines: VecDeque<String>,
+    render_error: &'static str,
+    disk_error: String,
+    cache_samples: u64,
+    cache_full: u32,
+    cache_max_ms: f32,
+}
+fn safe_adapter(text: &str) -> String {
+    text.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " ._()-".contains(*c))
+        .take(80)
+        .collect()
+}
+const TRACK_RING: f32 = 9.65;
+const PALETTE_RING: f32 = 12.5;
+#[derive(Clone, Copy)]
+struct BottomLayout {
+    track: Rect,
+    fade: Rect,
+    palette: Rect,
+    diagnostics: Rect,
+    palette_options: Pos2,
+    menu_bottom: f32,
+    collection_bottom: f32,
+}
+fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
+    let h = screen.height();
+    let w = screen.width();
+    let x = screen.left() + w * 0.04 + 27.;
+    let palette_y = (screen.top() + h * 0.95 + 13.).min(screen.bottom() - 15.);
+    let track_y = (screen.top() + h * 0.87 + 15.)
+        .min(palette_y - 60.)
+        .max(screen.top() + 15.);
+    let track = Rect::from_center_size(Pos2::new(x, track_y), Vec2::splat(30.));
+    let palette = Rect::from_center_size(Pos2::new(x, palette_y), Vec2::splat(26.));
+    let fade = Rect::from_center_size(track.center().lerp(palette.center(), 0.5), Vec2::splat(26.));
+    let left = x + PALETTE_RING + 22.;
+    let right = (left + 365. * 1.5)
+        .min(screen.left() + w * 0.78)
+        .min(screen.right() - 8.)
+        .max(left + 1.);
+    let diagnostics = Rect::from_min_max(
+        Pos2::new(left, track.center().y - TRACK_RING),
+        Pos2::new(right, palette.center().y + PALETTE_RING),
+    );
+    BottomLayout {
+        track,
+        fade,
+        palette,
+        diagnostics,
+        palette_options: Pos2::new(left, (diagnostics.top() - 34.).max(screen.top())),
+        menu_bottom: (track.top() - 8.).max(screen.top() + 48.),
+        collection_bottom: if enabled {
+            (diagnostics.top() - 8.).max(screen.top() + 48.)
+        } else {
+            screen.bottom()
+        },
+    }
+}
+pub struct App {
+    builtins: Vec<Entry>,
+    local: Vec<Entry>,
+    selected: Selection,
+    draft: Formula,
+    pub current_formula: Formula,
+    formula_layout: crate::math_layout::FormulaLayoutCache,
+    projection_cache: [ProjectionCache; 3],
+    pub curve: Curve,
+    pub revision: u64,
+    pub camera: Camera,
+    pub palette: Palette,
+    pub point_effect: PointEffect,
+    pub display: Option<String>,
+    pub display_choices: Vec<ScreenOption>,
+    pub settings: bool,
+    pub palette_open: bool,
+    pub tour: Option<Tour>,
+    tour_seen: bool,
+    /// The small system preview: too small for the tour, however it is asked for.
+    pub preview: bool,
+    pub focus: bool,
+    pub editor: bool,
+    pub typing: bool,
+    search: String,
+    message: String,
+    export_json: Option<String>,
+    diagnostics: Diagnostics,
+    save_error: String,
+    pending_profile: Option<LocalData>,
+    can_save_new: bool,
+    retry_failed: bool,
+    /// Whether the failed save was an explicit "Save to a new file".
+    retry_new_file: bool,
+    recovery_notice: bool,
+    store: Store,
+    persistence_ok: bool,
+    overlay_focus: Option<egui::Id>,
+}
+impl App {
+    pub fn new(profile: Option<PathBuf>, configure: bool) -> Result<Self, String> {
+        let store = Store::new(profile)?;
+        let (data, message, persistence_ok) = match store.load() {
+            Ok(d) => (d, String::new(), true),
+            Err(e) => (LocalData::default(), e, false),
+        };
+        let fresh = data.selected.is_none()
+            && data.palette.is_none()
+            && data.curves.is_empty()
+            && persistence_ok;
+        let point_effect = PointEffect::from_label(data.point_effect.as_deref());
+        let mut camera = Camera::default();
+        camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+        let palette = Palette::ALL
+            .into_iter()
+            .find(|color| Some(color.label()) == data.palette.as_deref())
+            .unwrap_or(if fresh {
+                Palette::Garland
+            } else {
+                Palette::Gold
+            });
+        let builtins = builtin_formulas()?
+            .into_iter()
+            .filter_map(|f| Entry::new(f).ok())
+            .collect::<Vec<_>>();
+        if builtins.is_empty() {
+            return Err("Built-in collection missing".into());
+        }
+        let local = data
+            .curves
+            .into_iter()
+            .map(Entry::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        let selected = data
+            .selected
+            .as_ref()
+            .and_then(|f| {
+                builtins
+                    .iter()
+                    .position(|e| &e.formula == f)
+                    .map(Selection::Builtin)
+                    .or_else(|| {
+                        local
+                            .iter()
+                            .position(|e| &e.formula == f)
+                            .map(Selection::Local)
+                    })
+            })
+            .unwrap_or_else(|| {
+                Selection::Builtin(if fresh {
+                    builtins
+                        .iter()
+                        .position(|e| e.formula.name == "Christmas tree")
+                        .unwrap_or(0)
+                } else {
+                    0
+                })
+            });
+        let entry = match selected {
+            Selection::Builtin(i) => &builtins[i],
+            Selection::Local(i) => &local[i],
+        };
+        if entry.formula.recurrence.is_some() {
+            camera.view = View::Xy;
+        }
+        Ok(Self {
+            current_formula: entry.formula.clone(),
+            formula_layout: Default::default(),
+            projection_cache: Default::default(),
+            draft: entry.formula.clone(),
+            curve: entry.curve.clone(),
+            builtins,
+            local,
+            selected,
+            revision: 1,
+            camera,
+            palette,
+            point_effect,
+            display: data.display,
+            display_choices: Vec::new(),
+            settings: false,
+            palette_open: false,
+            tour: None,
+            tour_seen: store.tour_seen(),
+            preview: false,
+            focus: false,
+            editor: configure,
+            typing: false,
+            search: String::new(),
+            message,
+            export_json: None,
+            diagnostics: Diagnostics::default(),
+            save_error: String::new(),
+            pending_profile: None,
+            can_save_new: false,
+            retry_failed: false,
+            retry_new_file: false,
+            recovery_notice: false,
+            store,
+            persistence_ok,
+            overlay_focus: None,
+        })
+    }
+    fn entry(&self, id: Selection) -> &Entry {
+        match id {
+            Selection::Builtin(i) => &self.builtins[i],
+            Selection::Local(i) => &self.local[i],
+        }
+    }
+    fn find_formula(&self, formula: &Formula) -> Option<Selection> {
+        let at = |list: &[Entry]| list.iter().position(|e| &e.formula == formula);
+        at(&self.builtins)
+            .map(Selection::Builtin)
+            .or_else(|| at(&self.local).map(Selection::Local))
+    }
+    /// Shows the saved list, which may contain formulas from another window.
+    fn adopt_saved(&mut self, curves: Vec<Formula>) {
+        if self.local.iter().map(|e| &e.formula).eq(&curves) {
+            return;
+        }
+        let selected = self.entry(self.selected).formula.clone();
+        let mut old = std::mem::take(&mut self.local);
+        self.local = curves
+            .into_iter()
+            .filter_map(|f| match old.iter().position(|e| e.formula == f) {
+                Some(i) => Some(old.swap_remove(i)),
+                None => Entry::new(f).ok(), // already validated by the store
+            })
+            .collect();
+        if let Selection::Local(_) = self.selected {
+            self.selected = self
+                .local
+                .iter()
+                .position(|e| e.formula == selected)
+                .map(Selection::Local)
+                .unwrap_or(Selection::Builtin(0));
+        }
+    }
+    fn update_curve(&mut self, formula: Formula, curve: Curve) {
+        if formula.recurrence.is_some()
+            && self.current_formula.recurrence.is_none()
+            && self.camera.follow != Follow::Chase
+        {
+            self.camera.view = View::Xy;
+            self.camera.yaw = 0.;
+            self.camera.pitch = 0.;
+        }
+        self.curve = curve;
+        self.current_formula = formula;
+        self.revision = self.revision.wrapping_add(1);
+        self.camera.curve_changed();
+    }
+    fn data(&self) -> LocalData {
+        LocalData {
+            curves: self.local.iter().map(|e| e.formula.clone()).collect(),
+            selected: Some(self.entry(self.selected).formula.clone()),
+            palette: Some(self.palette.label().into()),
+            point_effect: Some(self.point_effect.label().into()),
+            speed: Some(self.camera.speed()),
+            display: self.display.clone(),
+            old_tour_seen: Default::default(),
+        }
+    }
+    fn choose(&mut self, id: Selection, persist: bool) {
+        let e = self.entry(id).clone();
+        self.selected = id;
+        self.draft = e.formula.clone();
+        self.update_curve(e.formula, e.curve);
+        self.export_json = None;
+        if persist {
+            self.remember_settings("choice");
+        } else if self.persistence_ok {
+            self.message.clear();
+        }
+    }
+    /// First launches only; not repeated once "Don't show again" is ticked, nor
+    /// when the profile is unreadable and that choice could not be remembered.
+    pub fn start_tour(&mut self) {
+        if !self.tour_seen && self.persistence_ok {
+            self.tour = Some(Tour::new(true, false));
+        }
+    }
+    fn tour_ui(&mut self, ctx: &egui::Context, targets: &Targets) {
+        let Some(tour) = &mut self.tour else { return };
+        let out = tour.show(ctx, targets, &self.curve, self.palette.color());
+        if out.close {
+            self.tour = None;
+        }
+        if let Some(seen) = out.remember {
+            self.tour_seen = seen;
+            if self.store.set_tour_seen(seen).is_err() {
+                self.message = "Could not remember the tour choice.".into();
+            }
+        }
+    }
+    fn choose_display(&mut self, display: Option<String>) {
+        if display != self.display {
+            self.display = display;
+            self.remember_settings("fullscreen screen");
+        }
+    }
+    fn remember_settings(&mut self, label: &str) {
+        if self.persistence_ok {
+            let data = self.data();
+            if let Some(pending) = &mut self.pending_profile {
+                let pending_formula = pending.curves != data.curves;
+                if pending_formula || self.retry_new_file {
+                    // Retain a failed editor save and the explicitly chosen
+                    // new-file recovery mode while other settings change.
+                    pending.palette = data.palette.clone();
+                    pending.point_effect = data.point_effect.clone();
+                    pending.speed = data.speed;
+                    pending.display = data.display.clone();
+                    if label == "choice" {
+                        pending.selected = data.selected.clone();
+                    }
+                    if !self.can_save_new && !self.retry_new_file {
+                        // Not a blocked file (for example, the collection is full):
+                        // still remember the settings, without the waiting formula.
+                        match self.store.save(&data) {
+                            Ok(saved) => {
+                                // Keep the waiting edits in step with the new list.
+                                pending.curves = merge_curves(
+                                    &data.curves,
+                                    &saved.curves,
+                                    &pending.curves,
+                                    pending.selected.as_ref(),
+                                );
+                                self.adopt_saved(saved.curves);
+                            }
+                            Err(e) => {
+                                self.can_save_new = e.can_recover();
+                                self.save_error = e.to_string();
+                            }
+                        }
+                    }
+                    self.message = if pending_formula {
+                        "Your formula is not saved yet."
+                    } else {
+                        "Your settings are not saved yet."
+                    }
+                    .into();
+                    return;
+                }
+            }
+            self.message = match self.store.save(&data) {
+                Ok(saved) => {
+                    self.adopt_saved(saved.curves);
+                    self.save_succeeded(false);
+                    String::new()
+                }
+                Err(e) => {
+                    self.save_failed(data, &e);
+                    format!("Could not remember {label}: {e}")
+                }
+            };
+        } else {
+            self.pending_profile = None;
+            self.save_error = "Profile could not be read; original file kept".into();
+            self.message =
+                "Local collection could not be read; original file was not changed.".into();
+        }
+    }
+    fn save_succeeded(&mut self, new_file: bool) {
+        self.save_error.clear();
+        self.pending_profile = None;
+        self.can_save_new = false;
+        self.retry_failed = false;
+        self.retry_new_file = false;
+        self.recovery_notice = new_file;
+    }
+    /// A first failure of an ordinary save; repeats are handled by `retry_save`.
+    fn save_failed(&mut self, data: LocalData, e: &SaveFailure) {
+        self.save_error = e.to_string();
+        self.pending_profile = Some(data);
+        self.can_save_new = e.can_recover();
+        self.retry_failed = false;
+        self.retry_new_file = false;
+    }
+    /// Repeats a failed save: to the same file, or to a new one only when the
+    /// user explicitly asks for it.
+    fn retry_save(&mut self, new_file: bool) {
+        let Some(data) = self.pending_profile.clone() else {
+            return;
+        };
+        self.retry_new_file = new_file;
+        // Validate the candidate before writing, without discarding the live
+        // collection or the protected original if any later step fails.
+        if data.curves.iter().any(|f| Entry::new(f.clone()).is_err()) {
+            self.message = "Could not validate the settings; nothing was written.".into();
+            self.retry_failed = true;
+            return;
+        }
+        let result = if new_file {
+            self.store.save_to_new_profile(&data)
+        } else {
+            self.store.save(&data)
+        };
+        match result {
+            Ok(saved) => {
+                self.adopt_saved(saved.curves);
+                self.selected = data
+                    .selected
+                    .as_ref()
+                    .and_then(|f| self.find_formula(f))
+                    .unwrap_or(Selection::Builtin(0));
+                let selection = self.selected;
+                let entry = self.entry(selection).clone();
+                self.draft = entry.formula.clone();
+                if self.current_formula != entry.formula {
+                    self.update_curve(entry.formula, entry.curve);
+                }
+                self.export_json = None;
+                if let Some(color) = Palette::ALL
+                    .into_iter()
+                    .find(|p| Some(p.label()) == data.palette.as_deref())
+                {
+                    self.palette = color;
+                }
+                self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
+                self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+                self.display = data.display;
+                self.save_succeeded(new_file);
+                self.message = if new_file {
+                    "Settings saved to a new file."
+                } else {
+                    "Settings saved."
+                }
+                .into();
+            }
+            Err(e) => {
+                self.can_save_new = e.can_recover() || new_file;
+                self.retry_failed = true;
+                self.retry_new_file = new_file;
+                self.save_error = e.to_string();
+                self.message = format!("Still could not save: {e}");
+            }
+        }
+    }
+    pub fn set_adapter(&mut self, name: &str) {
+        self.diagnostics.adapter = safe_adapter(name);
+    }
+    pub fn surface_error(&mut self, label: &'static str) {
+        if self.diagnostics.enabled {
+            self.diagnostics.render_error = label;
+        }
+    }
+    pub fn reset_present_clock(&mut self) {
+        let d = &mut self.diagnostics;
+        d.last_present = None;
+        d.last_sample = 0.;
+        d.intervals = 0;
+        d.interval_sum = 0.;
+        d.interval_samples.clear();
+    }
+    pub fn record_cache_update(&mut self, event: Option<(u32, f32, bool)>) {
+        if self.diagnostics.enabled {
+            if let Some((samples, ms, full)) = event {
+                let d = &mut self.diagnostics;
+                d.cache_samples += u64::from(samples);
+                d.cache_full += u32::from(full);
+                d.cache_max_ms = d.cache_max_ms.max(ms);
+            }
+        }
+    }
+    pub fn record_present(&mut self, elapsed: f64) {
+        let d = &mut self.diagnostics;
+        if !d.enabled {
+            return;
+        }
+        if let Some(previous) = d.last_present {
+            let interval = elapsed - previous;
+            if interval > 0. && interval.is_finite() {
+                d.intervals += 1;
+                d.interval_sum += interval;
+                if d.interval_samples.len() < 512 {
+                    d.interval_samples.push(interval);
+                }
+            }
+        }
+        d.last_present = Some(elapsed);
+        if d.last_sample == 0. {
+            d.last_sample = elapsed;
+        }
+        if elapsed - d.last_sample < 1. || d.intervals == 0 {
+            return;
+        }
+        let mean = d.interval_sum / f64::from(d.intervals);
+        d.interval_samples.sort_by(f64::total_cmp);
+        let n = d.interval_samples.len();
+        let p95 = d.interval_samples[(n - 1) * 95 / 100] * 1000.;
+        let max = d.interval_samples[n - 1] * 1000.;
+        let median = d.interval_samples[n / 2];
+        let gaps = d
+            .interval_samples
+            .iter()
+            .filter(|&&dt| dt > median * 1.5)
+            .count();
+        d.latest = format!(
+            "{:.1} FPS / {:.1} ms · p95 {:.1} · max {:.1} ({} gaps) | {:?} | zoom {:.2}x | speed {:.2}x",
+            1. / mean,
+            mean * 1000.,
+            p95,max,gaps,
+            self.camera.follow,
+            self.camera.zoom,
+            self.camera.speed()
+        );
+        d.latest.push_str(&format!(
+            " | cache {} pts, {:.1} ms max ({} full)",
+            d.cache_samples, d.cache_max_ms, d.cache_full
+        ));
+        d.cache_samples = 0;
+        d.cache_max_ms = 0.;
+        d.cache_full = 0;
+        // Log only a fixed metric schema, allowlisted adapter characters and safe save stages.
+        let line = format!(
+            "t={:.1}s {} | GPU {} | surface {} | save {}",
+            elapsed,
+            d.latest,
+            d.adapter,
+            d.render_error,
+            if self.save_error.is_empty() {
+                if self.recovery_notice {
+                    "New profile saved by explicit user action; original kept"
+                } else {
+                    "OK"
+                }
+            } else {
+                self.save_error.as_str()
+            }
+        );
+        d.lines.push_back(line);
+        while d.lines.len() > 20 {
+            d.lines.pop_front();
+        }
+        let mut log = d.lines.iter().cloned().collect::<Vec<_>>().join("\n");
+        while log.len() > 8192 {
+            d.lines.pop_front();
+            log = d.lines.iter().cloned().collect::<Vec<_>>().join("\n");
+        }
+        // Do not retry a denied file every second from the render loop.
+        // Toggling diagnostics off/on gives an explicit retry of the same path.
+        if d.disk_error.is_empty() {
+            if let Err(error) = self.store.write_diagnostics(&log) {
+                d.disk_error =
+                    format!("{error} — live metrics continue; toggle diagnostics to retry.");
+            }
+        }
+        d.intervals = 0;
+        d.interval_sum = 0.;
+        d.interval_samples.clear();
+        d.last_sample = elapsed;
+    }
+    pub(crate) fn toggle_diagnostics(&mut self, enabled: bool) {
+        let d = &mut self.diagnostics;
+        d.enabled = enabled;
+        d.last_present = None;
+        d.last_sample = 0.;
+        d.intervals = 0;
+        d.interval_sum = 0.;
+        d.interval_samples.clear();
+        d.latest.clear();
+        d.lines.clear();
+        d.render_error = "";
+        d.disk_error.clear();
+        d.cache_samples = 0;
+        d.cache_max_ms = 0.;
+        d.cache_full = 0;
+    }
+    fn choose_palette(&mut self, color: Palette) {
+        self.palette = color;
+        self.palette_open = false;
+        self.remember_settings("palette");
+    }
+    fn choose_point_effect(&mut self, effect: PointEffect) {
+        if self.point_effect == effect {
+            return;
+        }
+        self.point_effect = effect;
+        self.remember_settings("point effect");
+    }
+    fn preview(&mut self) {
+        self.export_json = None;
+        match compile(&self.draft) {
+            Ok(c) => {
+                self.update_curve(self.draft.clone(), c);
+                self.message.clear()
+            }
+            Err(e) => self.message = e,
+        }
+    }
+    fn save(&mut self) {
+        if !self.persistence_ok {
+            self.save_error = "Profile could not be read; original file kept".into();
+            self.message =
+                "Local collection could not be read; original file was not changed.".into();
+            return;
+        }
+        let f = self.draft.clone();
+        let entry = match Entry::new(f.clone()) {
+            Ok(e) => e,
+            Err(e) => {
+                self.message = e;
+                return;
+            }
+        };
+        let mut data = self.data();
+        let saved_count = data.curves.len();
+        if let Some(pending) = &self.pending_profile {
+            // Formulas whose save failed earlier go along with this one.
+            data.curves = pending.curves.clone();
+        }
+        if let Selection::Local(i) = self.selected {
+            data.curves[i] = f.clone();
+        } else if !data.curves[saved_count..].contains(&f) {
+            data.curves.push(f.clone());
+        }
+        data.selected = Some(f.clone());
+        // An explicitly selected new-file recovery remains authoritative
+        // until it succeeds, even when Save locally adds another formula.
+        let new_file = self.retry_new_file;
+        let result = if new_file {
+            self.store.save_to_new_profile(&data)
+        } else {
+            self.store.save(&data)
+        };
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.save_failed(data, &e);
+                self.retry_new_file = new_file;
+                self.can_save_new |= new_file;
+                self.message = e.to_string();
+                return;
+            }
+        };
+        self.adopt_saved(saved.curves);
+        self.save_succeeded(new_file);
+        // Prefer the user's own copy over an equal built-in one.
+        if let Some(i) = self.local.iter().rposition(|e| e.formula == f) {
+            self.selected = Selection::Local(i);
+        }
+        self.update_curve(entry.formula, entry.curve);
+        self.message = if new_file {
+            "Saved to a new file on this device."
+        } else {
+            "Saved on this device."
+        }
+        .into();
+        self.export_json = None;
+    }
+    pub fn choose_named(&mut self, name: &str) -> Result<(), String> {
+        let id = self
+            .builtins
+            .iter()
+            .position(|e| e.formula.name.eq_ignore_ascii_case(name))
+            .map(Selection::Builtin)
+            .or_else(|| {
+                self.local
+                    .iter()
+                    .position(|e| e.formula.name.eq_ignore_ascii_case(name))
+                    .map(Selection::Local)
+            })
+            .ok_or_else(|| format!("Unknown curve: {name}"))?;
+        self.choose(id, false);
+        Ok(())
+    }
+    fn open_collection(&mut self) {
+        self.editor = true;
+        self.settings = false;
+        self.choose(self.selected, false);
+    }
+    fn close_collection(&mut self) {
+        self.editor = false;
+        self.typing = false;
+        self.choose(self.selected, false);
+    }
+    pub fn shortcut(&mut self, key: egui::Key) {
+        if self.typing {
+            return;
+        }
+        match key {
+            egui::Key::F => self.focus = !self.focus,
+            egui::Key::G => self.camera.cycle(),
+            _ => {}
+        }
+    }
+    pub fn native_shortcut(&mut self, ctx: &egui::Context, key: egui::Key) {
+        if self.typing {
+            return;
+        }
+        if key == egui::Key::F {
+            if self.focus {
+                self.shortcut(key);
+                if let Some(id) = self.overlay_focus.take() {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+            } else {
+                self.overlay_focus = ctx.memory(|m| m.focused());
+                self.shortcut(key);
+            }
+        } else {
+            self.shortcut(key)
+        }
+    }
+    pub fn apply_style(ctx: &egui::Context) {
+        let mut visual = egui::Visuals::dark();
+        visual.override_text_color = Some(TEXT);
+        visual.window_fill = PANEL;
+        visual.panel_fill = PANEL;
+        visual.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(28, 26, 22, 185);
+        visual.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        visual.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(45, 34, 22, 205);
+        visual.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        visual.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(61, 44, 21, 220);
+        visual.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        visual.extreme_bg_color = Color32::from_rgba_unmultiplied(11, 11, 10, 170);
+        visual.window_stroke = Stroke::new(1.0_f32, BORDER);
+        ctx.set_visuals(visual);
+    }
+    pub fn ui(&mut self, ctx: &egui::Context) {
+        self.typing = false;
+        let screen = ctx.screen_rect();
+        let width = screen.width();
+        let height = screen.height();
+        let bottom = bottom_layout(screen, self.diagnostics.enabled);
+        if self.focus {
+            // The one dimmed, clickable Fade control always remains available.
+            self.fade_control(ctx, bottom.fade);
+            return;
+        }
+        if self.settings && !self.editor && height < 360. {
+            // The compact overlay uses the full height; do not paint other
+            // controls through its readable, translucent settings controls.
+            self.settings_ui(ctx, screen, bottom.menu_bottom);
+            return;
+        }
+        if self.editor {
+            self.collection_ui(ctx, screen, bottom.collection_bottom);
+        } else {
+            // Formula and menu icons share the curve color; Garland uses the same
+            // representative green as the projections.
+            let overlay = self.palette.color();
+            // The formula makes room for the menu, and for the tour card that
+            // opens in the same place to introduce it.
+            let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
+            let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
+            let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
+            if !self.settings && !tour_at_settings {
+                let area = egui::Area::new(egui::Id::new("formula"))
+                    .fixed_pos(formula_at)
+                    .show(ctx, |ui| {
+                        let max =
+                            Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
+                        if self
+                            .formula_layout
+                            .widget(ui, &self.current_formula, max, overlay)
+                            .clicked()
+                        {
+                            self.open_collection();
+                        }
+                    });
+                formula_rect = area.response.rect;
+            }
+            egui::Area::new(egui::Id::new("collection-toggle"))
+                .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
+                .show(ctx, |ui| {
+                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open collection")
+                    });
+                    let c = r.center();
+                    let paint = ui.painter();
+                    let stroke = Stroke::new(
+                        1.3_f32,
+                        if response.hovered() || response.has_focus() {
+                            TEXT
+                        } else {
+                            overlay
+                        },
+                    );
+                    // The two overlapping sheets are centered half a point off `c`.
+                    let middle = c + Vec2::new(0.5, -0.5);
+                    let shift = Vec2::new(2.5, -2.5) * MENU_ICON;
+                    let sheet = Vec2::new(16., 12.) * MENU_ICON;
+                    paint.rect_stroke(Rect::from_center_size(middle + shift, sheet), 2., stroke);
+                    paint.rect_filled(
+                        Rect::from_center_size(middle - shift, sheet),
+                        2.,
+                        Color32::BLACK,
+                    );
+                    paint.rect_stroke(Rect::from_center_size(middle - shift, sheet), 2., stroke);
+                    if response.on_hover_text("Open collection").clicked() {
+                        self.open_collection()
+                    }
+                });
+            egui::Area::new(egui::Id::new("settings-toggle"))
+                .fixed_pos(Pos2::new(width * 0.04 + 34., height * 0.02))
+                .show(ctx, |ui| {
+                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open settings")
+                    });
+                    let c = r.center();
+                    let stroke = Stroke::new(
+                        1.3_f32,
+                        if self.settings || response.hovered() || response.has_focus() {
+                            TEXT
+                        } else {
+                            overlay
+                        },
+                    );
+                    let paint = ui.painter();
+                    paint.circle_stroke(c, 8. * MENU_ICON, stroke);
+                    paint.circle_stroke(c, 3. * MENU_ICON, stroke);
+                    for i in 0..8 {
+                        let angle = i as f32 * std::f32::consts::TAU / 8.;
+                        let d = Vec2::new(angle.cos(), angle.sin()) * MENU_ICON;
+                        paint.line_segment([c + d * 8., c + d * 12.], stroke);
+                    }
+                    if response.on_hover_text("Open settings").clicked() {
+                        self.settings = !self.settings;
+                        self.palette_open = false;
+                    }
+                });
+            if self.settings && !self.editor {
+                self.settings_ui(ctx, screen, bottom.menu_bottom);
+            }
+            egui::Area::new(egui::Id::new("follow"))
+                .fixed_pos(bottom.track.min)
+                .show(ctx, |ui| {
+                    let title = match self.camera.follow {
+                        Follow::Orbit => "Track point (G)",
+                        Follow::Center => "Chase point (G)",
+                        Follow::Chase => "Return to orbit (G)",
+                    };
+                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                    response
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
+                    let color = if self.camera.follow == Follow::Orbit {
+                        TEXT
+                    } else {
+                        self.palette.color()
+                    };
+                    ui.painter()
+                        .circle_stroke(r.center(), 9., Stroke::new(1.3_f32, color));
+                    ui.painter()
+                        .circle_stroke(r.center(), 3., Stroke::new(1.3_f32, color));
+                    if response.on_hover_text(title).clicked() {
+                        self.camera.cycle()
+                    }
+                });
+            egui::Area::new(egui::Id::new("palette"))
+                .fixed_pos(bottom.palette.min)
+                .show(ctx, |ui| {
+                    if swatch(ui, self.palette, "Palette", true) {
+                        self.palette_open = !self.palette_open;
+                        if self.palette_open {
+                            self.settings = false;
+                        }
+                    }
+                });
+            if self.palette_open {
+                // Place swatches above, not over, the diagnostic rectangle.
+                egui::Area::new(egui::Id::new("palette-options"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(bottom.palette_options)
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            for color in Palette::ALL {
+                                if swatch(ui, color, color.label(), false) {
+                                    self.choose_palette(color);
+                                }
+                            }
+                        });
+                    });
+            }
+            self.fade_control(ctx, bottom.fade);
+            if self.focus {
+                return;
+            }
+            if self.tour.is_some() && !self.editor && !self.settings {
+                let targets = Targets {
+                    formula: formula_rect,
+                    controls: bottom.track.union(bottom.fade).union(bottom.palette),
+                    controls_top: bottom.palette_options.y,
+                    settings: Rect::from_min_size(
+                        Pos2::new(width * 0.04 + 34., height * 0.02),
+                        Vec2::splat(30.),
+                    ),
+                };
+                self.tour_ui(ctx, &targets);
+            }
+        }
+        egui::Area::new(egui::Id::new("projections"))
+            .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
+            .show(ctx, |ui| {
+                let w = (width * 0.15).max(42.);
+                let h = (height * 0.27).max(30.);
+                for (i, side) in View::SIDES.into_iter().enumerate() {
+                    let view = self.camera.side_view(side);
+                    if projection(
+                        ui,
+                        &self.curve,
+                        view,
+                        w,
+                        h,
+                        self.palette.color(),
+                        true,
+                        &mut self.projection_cache[i],
+                        self.revision,
+                    ) {
+                        self.camera.choose_projection(side);
+                    }
+                }
+            });
+        if self.diagnostics.enabled {
+            let d = &self.diagnostics;
+            let rect = bottom.diagnostics;
+            egui::Area::new(egui::Id::new("diagnostics-overlay"))
+                .fixed_pos(rect.min)
+                .show(ctx, |ui| {
+                    let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
+                    ui.painter().rect_filled(r, 6., PANEL);
+                    let inner = r.shrink(5.);
+                    ui.allocate_ui_at_rect(inner, |ui| {
+                        ui.set_clip_rect(inner);
+                        ui.set_width(inner.width().max(1.));
+                        egui::ScrollArea::vertical()
+                            .id_source("diagnostics-scroll")
+                            .max_height(inner.height().max(1.))
+                            .show(ui, |ui| {
+                                ui.set_max_width(inner.width().max(1.));
+                                let label = |ui: &mut egui::Ui, text: &str| {
+                                    ui.label(RichText::new(text).size(12.5));
+                                };
+                                label(
+                                    ui,
+                                    if d.latest.is_empty() {
+                                        "Measuring frame intervals…"
+                                    } else {
+                                        &d.latest
+                                    },
+                                );
+                                label(ui, &format!("GPU: {}", d.adapter));
+                                if !d.render_error.is_empty() {
+                                    label(ui, &format!("Surface: {}", d.render_error));
+                                }
+                                if !self.save_error.is_empty() {
+                                    label(ui, &self.save_error);
+                                }
+                                if self.recovery_notice {
+                                    label(ui, "New profile saved; original kept.");
+                                }
+                                if !d.disk_error.is_empty() {
+                                    label(ui, &d.disk_error);
+                                }
+                            });
+                    });
+                });
+        }
+    }
+    fn fade_control(&mut self, ctx: &egui::Context, rect: Rect) {
+        let hidden = self.focus;
+        let mut clicked = false;
+        egui::Area::new(egui::Id::new("fade-control"))
+            .fixed_pos(rect.min)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let (r, response) = ui.allocate_exact_size(rect.size(), Sense::click());
+                let title = if hidden {
+                    "Restore interface (F)"
+                } else {
+                    "Fade interface (F)"
+                };
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
+                let color = if hidden {
+                    TEXT.gamma_multiply(if response.hovered() { 0.50 } else { 0.35 })
+                } else if response.hovered() || response.has_focus() {
+                    TEXT
+                } else {
+                    TEXT.gamma_multiply(0.78)
+                };
+                let c = r.center();
+                let stroke = Stroke::new(1.1_f32, color);
+                let paint = ui.painter();
+                paint.circle_stroke(c, 9., stroke);
+                paint.add(egui::Shape::line(
+                    vec![
+                        c + Vec2::new(-6., 0.),
+                        c + Vec2::new(-3., -3.),
+                        c + Vec2::new(0., -4.),
+                        c + Vec2::new(3., -3.),
+                        c + Vec2::new(6., 0.),
+                        c + Vec2::new(3., 3.),
+                        c + Vec2::new(0., 4.),
+                        c + Vec2::new(-3., 3.),
+                        c + Vec2::new(-6., 0.),
+                    ],
+                    stroke,
+                ));
+                paint.circle_filled(c, 1.8, color);
+                clicked = if hidden {
+                    response.clicked()
+                } else {
+                    response.on_hover_text(title).clicked()
+                };
+            });
+        if clicked {
+            self.native_shortcut(ctx, egui::Key::F);
+        }
+    }
+    fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
+        let w = 248.0_f32.min((screen.width() - 24.).max(60.));
+        // Below the gear in ordinary windows. In a short preview, use the
+        // full height of the overlay so the three effect choices remain
+        // directly visible and the remainder is reachable by scrolling.
+        let compact = screen.height() < 360.;
+        let menu_bottom = if compact {
+            screen.bottom() - 4.
+        } else {
+            menu_bottom
+        };
+        let y = if compact {
+            screen.top() + 4.
+        } else {
+            (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom)
+        };
+        let mut close = false;
+        let mut chosen = None;
+        let mut speed = self.camera.speed();
+        let mut speed_commit = false;
+        let mut diagnostic_enabled = self.diagnostics.enabled;
+        let mut display = self.display.clone();
+        let mut donate = false;
+        let mut project = false;
+        let mut tour = false;
+        let mut retry = None;
+        let frame = egui::Frame::none()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .rounding(12.)
+            .inner_margin(12.);
+        egui::Area::new(egui::Id::new("point-settings-panel"))
+            .order(if compact {
+                egui::Order::Foreground
+            } else {
+                egui::Order::Middle
+            })
+            .fixed_pos(Pos2::new(screen.width() * 0.02, y))
+            .show(ctx, |ui| {
+                frame.show(ui, |ui| {
+                    ui.set_width(w);
+                    ui.horizontal(|ui| {
+                        ui.heading("Settings");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("×").on_hover_text("Close settings").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                    egui::ScrollArea::vertical()
+                        .id_source("settings-scroll")
+                        .max_height((menu_bottom - y - 56.).max(12.))
+                        .show(ui, |ui| {
+                            ui.set_width(w);
+                            if !self.persistence_ok || !self.save_error.is_empty() {
+                                retry = self.save_problem_ui(ui);
+                                ui.add_space(4.);
+                            } else if !self.message.is_empty() {
+                                ui.label(RichText::new(&self.message).color(ACCENT));
+                            }
+                            ui.add_space(4.);
+                            ui.label("Point effect");
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.;
+                                let size = Vec2::new((w - 6.) / 2., 36.);
+                                for effect in PointEffect::ALL[..2].iter().copied() {
+                                    let checked = self.point_effect == effect;
+                                    if effect_segment(ui, effect, checked, size) {
+                                        chosen = Some(effect);
+                                    }
+                                }
+                            });
+                            let christmas = PointEffect::ChristmasStar;
+                            if effect_segment(
+                                ui,
+                                christmas,
+                                self.point_effect == christmas,
+                                Vec2::new(w, 36.),
+                            ) {
+                                chosen = Some(christmas);
+                            }
+                            ui.add_space(6.);
+                            ui.horizontal(|ui| {
+                                ui.label("Movement speed");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(format!("{speed:.2}×")),
+                                );
+                            });
+                            ui.scope(|ui| {
+                                ui.spacing_mut().slider_width = w;
+                                ui.spacing_mut().item_spacing.y = 0.;
+                                ui.visuals_mut().selection.bg_fill = ACCENT;
+                                let slider = ui.add(
+                                    egui::Slider::new(
+                                        &mut speed,
+                                        crate::camera::MIN_SPEED..=crate::camera::MAX_SPEED,
+                                    )
+                                    .step_by(0.05)
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                                );
+                                // The visible label is a separate widget, so name the slider.
+                                slider.widget_info(|| {
+                                    egui::WidgetInfo::slider(f64::from(speed), "Movement speed")
+                                });
+                                speed_commit = slider.drag_stopped()
+                                    || (slider.changed() && !slider.dragged());
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Slower").size(11.5).color(MUTED));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
+                                );
+                            });
+                            ui.separator();
+                            egui::CollapsingHeader::new("Advanced")
+                                .id_source("settings-advanced")
+                                .default_open(diagnostic_enabled)
+                                .show(ui, |ui| {
+                                    ui.label("Show on");
+                                    let selected = match display.as_deref() {
+                                        None => "Largest screen (automatic)".to_owned(),
+                                        Some(key) => self
+                                            .display_choices
+                                            .iter()
+                                            .find(|d| d.key == key)
+                                            .map(|d| d.label.clone())
+                                            .unwrap_or_else(|| {
+                                                "Not connected – using largest".into()
+                                            }),
+                                    };
+                                    ui.spacing_mut().interact_size.y = 28.;
+                                    egui::ComboBox::from_id_source("fullscreen-screen")
+                                        .width(ui.available_width())
+                                        .wrap(true)
+                                        .selected_text(selected)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut display,
+                                                None,
+                                                "Largest screen (automatic)",
+                                            );
+                                            for option in &self.display_choices {
+                                                ui.selectable_value(
+                                                    &mut display,
+                                                    Some(option.key.clone()),
+                                                    &option.label,
+                                                );
+                                            }
+                                        });
+                                    ui.label(
+                                        RichText::new(
+                                            "Changes the next time the screensaver starts.",
+                                        )
+                                        .size(11.5)
+                                        .color(MUTED),
+                                    );
+                                    ui.add_space(6.);
+                                    // An unticked box needs a visible outline on the dark panel.
+                                    ui.visuals_mut().widgets.inactive.bg_stroke =
+                                        Stroke::new(1.0_f32, MUTED);
+                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                                });
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 14.;
+                                let link = |text: &str| {
+                                    egui::Button::new(RichText::new(text).color(ACCENT))
+                                        .frame(false)
+                                        .min_size(Vec2::new(0., 26.))
+                                };
+                                tour = !self.preview && ui.add(link("Show tour")).clicked();
+                                project = ui
+                                    .add(link("GitHub"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
+                                donate = ui
+                                    .add(link("Donate via PayPal"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
+                            });
+                        });
+                });
+            });
+        if let Some(effect) = chosen {
+            self.choose_point_effect(effect);
+        }
+        if self.camera.speed() != speed {
+            self.camera.set_speed(speed);
+        }
+        if speed_commit {
+            self.remember_settings("speed");
+        }
+        if display != self.display {
+            self.choose_display(display);
+        }
+        if diagnostic_enabled != self.diagnostics.enabled {
+            self.toggle_diagnostics(diagnostic_enabled);
+        }
+        if let Some(new_file) = retry {
+            self.retry_save(new_file);
+        }
+        if donate {
+            if let Err(e) = open_donation(APPROVED_DONATION) {
+                self.message = e;
+            }
+        }
+        if project {
+            if let Err(e) = open_project() {
+                self.message = e;
+            }
+        }
+        if tour {
+            self.tour = Some(Tour::new(false, self.tour_seen));
+        }
+        if close || tour {
+            self.settings = false;
+        }
+    }
+    /// What failed, what it means and what to do. Returns whether to
+    /// write a new file; Try again repeats whichever kind of save failed.
+    fn save_problem_ui(&self, ui: &mut egui::Ui) -> Option<bool> {
+        let mut action = None;
+        egui::Frame::none()
+            .fill(Color32::from_rgb(42, 26, 15))
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(141, 90, 44)))
+            .rounding(8.)
+            .inner_margin(10.)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let (title, text) = if !self.persistence_ok {
+                    (
+                        "Saved settings could not be read",
+                        "The file was not changed. New changes will be lost when you close the screensaver.",
+                    )
+                } else if self
+                    .pending_profile
+                    .as_ref()
+                    .is_some_and(|p| p.curves != self.data().curves)
+                {
+                    (
+                        if self.retry_failed {
+                            "Your formula is still not saved"
+                        } else {
+                            "Your formula is not saved"
+                        },
+                        if self.can_save_new {
+"It and your latest changes will be lost when you close the screensaver."
+} else {
+"It will be lost when you close the screensaver."
+},
+                    )
+                } else if self.retry_failed {
+                    (
+                        "Settings are still not saved",
+                        "Your changes work now but will be lost when you close the screensaver.",
+                    )
+                } else {
+                    (
+                        "Settings are not being saved",
+                        "Your changes work now but will be lost when you close the screensaver.",
+                    )
+                };
+                ui.label(RichText::new(title).strong().color(ACCENT));
+                ui.label(text);
+                if self.persistence_ok && self.pending_profile.is_some() {
+                    let button = egui::Button::new(
+                        RichText::new("Try again").color(Color32::from_rgb(33, 22, 6)),
+                    )
+                    .fill(ACCENT);
+                    if ui.add_sized([84., 28.], button).clicked() {
+                        action = Some(self.retry_new_file);
+                    }
+                }
+                egui::CollapsingHeader::new("Details")
+                    .id_source("save-problem-details")
+                    .show(ui, |ui| {
+                        let reason = if self.save_error.is_empty() {
+                            &self.message
+                        } else {
+                            &self.save_error
+                        };
+                        ui.label(RichText::new(reason).size(11.5));
+                        ui.label(
+                            RichText::new(self.store.profile_path().display().to_string()).size(11.5),
+                        );
+                        if self.pending_profile.is_some()
+                            && self.can_save_new
+                            && ui.button("Save to a new file").clicked()
+                        {
+                            action = Some(true);
+                        }
+                    });
+            });
+        action
+    }
+    fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect, collection_bottom: f32) {
+        let width = (screen.width() * 0.24)
+            .clamp(280., 390.)
+            .min((screen.width() - 12.).max(80.));
+        let max_height = (collection_bottom - screen.top() - screen.height() * 0.03 - 24.).max(30.);
+        let mut close = false;
+        let mut selected = None;
+        let mut changed = false;
+        let mut save = false;
+        let mut prepare = false;
+        let mut export = false;
+        let mut recover = false;
+        let frame = egui::Frame::none()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .rounding(14.)
+            .inner_margin(12.);
+        egui::Area::new(egui::Id::new("collection-panel")).fixed_pos(Pos2::new(screen.width()*0.02,screen.height()*0.03)).show(ctx,|ui|{
+            frame.show(ui,|ui|{
+                ui.set_width((width-24.).max(60.));ui.set_max_height(max_height);
+                ui.horizontal(|ui|{ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
+                egui::ScrollArea::vertical().id_source("collection-scroll").max_height((max_height-46.).max(12.)).show(ui,|ui|{
+                    let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
+                    self.typing|=r.has_focus();
+                    let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
+                    let entries=self.builtins.iter().enumerate().map(|(i,e)|(Selection::Builtin(i),e))
+                        .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)));
+                    let mut visible=0;
+                    egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
+                        egui::Grid::new("gallery-grid").num_columns(2).spacing(Vec2::splat(6.)).show(ui,|ui|{
+                            for (id,e) in entries.filter(|(_,e)|e.formula.name.to_lowercase().contains(&q)){
+                                if card(ui,e,card_w,id==self.selected){selected=Some(id)}
+                                visible+=1;if visible%2==0{ui.end_row();}
+                            }
+                        });
+                        if visible==0{ui.label("No matches");}
+                    });
+                    ui.separator();ui.label(RichText::new("My formula").size(17.));
+                    if self.draft.recurrence.is_some(){
+                        ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
+                        ui.small("y[n+1] = cos(2·x[n]·y[n] + b), z = 0");
+                        ui.small("Both updates use the previous pair. Edit the parameters:");
+                    }
+                    let fields: [(&str,&mut String,usize);6] = if let Some(map)=self.draft.recurrence.as_mut(){
+                        [("Name",&mut self.draft.name,42),("a",&mut map.a,24),("b",&mut map.b,24),
+                         ("x₀",&mut map.x0,24),("y₀",&mut map.y0,24),("Iterations",&mut map.iterations,8)]
+                    }else{
+                        [("Name",&mut self.draft.name,42),("x(t)",&mut self.draft.x,120),("y(t)",&mut self.draft.y,120),
+                        ("z(t)",&mut self.draft.z,120),("From",&mut self.draft.from,120),("To",&mut self.draft.to,120)]
+                    };
+                    egui::Grid::new("formula-fields").num_columns(2).show(ui,|ui|{
+                        for(label,field,limit) in fields{
+                            ui.label(label);
+                            let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-88.).max(28.)));
+                            changed|=r.changed();self.typing|=r.has_focus();ui.end_row();
+                        }
+                    });
+                    if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
+                    if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
+                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
+                    if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
+                    if let Some(json)=&self.export_json{
+                        ui.separator();ui.label("Review the JSON before exporting:");
+                        ui.label(RichText::new(json).monospace().small());
+                        if ui.button("Export JSON").clicked(){export=true}
+                        ui.small(if self.draft.recurrence.is_some() {"Add the exported file under native/rust-prototype/collections/ in a pull request. Nothing is sent automatically."} else {"Add the exported file under collections/ in a pull request. Nothing is sent automatically."});
+                    }
+                });
+            });
+        });
+        if let Some(id) = selected {
+            self.choose(id, true)
+        }
+        if changed {
+            self.preview()
+        }
+        if save {
+            self.save()
+        }
+        if prepare {
+            match compile(&self.draft)
+                .and_then(|_| serde_json::to_string_pretty(&self.draft).map_err(|e| e.to_string()))
+            {
+                Ok(s) => {
+                    self.export_json = Some(s);
+                    self.message.clear()
+                }
+                Err(e) => self.message = e,
+            }
+        }
+        if export {
+            match self.store.export(&self.draft) {
+                Ok(path) => self.message = format!("Exported: {}", path.display()),
+                Err(e) => self.message = e,
+            }
+        }
+        if recover {
+            self.retry_save(true);
+        }
+        if close {
+            self.close_collection()
+        }
+    }
+}
+fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: Vec2) -> bool {
+    let (r, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, checked, effect.label())
+    });
+    let active = checked || response.hovered() || response.has_focus();
+    let painter = ui.painter();
+    let fill = if active {
+        Color32::from_rgba_unmultiplied(38, 29, 19, 190)
+    } else {
+        PANEL
+    };
+    painter.rect_filled(r, 6., fill);
+    let border = if checked {
+        ACCENT
+    } else if response.has_focus() {
+        TEXT
+    } else {
+        BORDER
+    };
+    painter.rect_stroke(r, 6., Stroke::new(1.0_f32, border));
+    let c = Pos2::new(r.left() + 28., r.center().y);
+    painter.circle_filled(c, 6., Color32::from_rgba_unmultiplied(255, 189, 70, 65));
+    painter.circle_filled(c, 2.8, TEXT);
+    match effect {
+        PointEffect::Comet => {
+            for i in 1..=3 {
+                painter.circle_filled(
+                    c - Vec2::new(i as f32 * 4.5, 0.),
+                    (4 - i) as f32 * 0.45,
+                    ACCENT,
+                );
+            }
+        }
+        PointEffect::Star | PointEffect::ChristmasStar => {
+            for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
+                painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
+            }
+            if effect == PointEffect::ChristmasStar {
+                for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
+                    painter.line_segment([c - d, c + d], Stroke::new(0.7_f32, ACCENT));
+                }
+            }
+        }
+    }
+    painter.text(
+        Pos2::new(r.left() + 48., r.center().y),
+        egui::Align2::LEFT_CENTER,
+        effect.label(),
+        egui::FontId::proportional(14.),
+        if checked { ACCENT } else { TEXT },
+    );
+    if response.clicked() {
+        response.request_focus();
+        true
+    } else {
+        false
+    }
+}
+fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::splat(26.), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, label));
+    let c = r.center();
+    ui.painter().circle_filled(c, 10., palette.color());
+    if palette == Palette::Garland {
+        for (i, color) in [
+            Color32::RED,
+            Color32::YELLOW,
+            Color32::GREEN,
+            Color32::BLUE,
+            Color32::from_rgb(190, 132, 255),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let a = i as f32 * std::f32::consts::TAU / 5.;
+            ui.painter()
+                .circle_filled(c + Vec2::new(a.cos(), a.sin()) * 5., 3.4, *color);
+        }
+    }
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter()
+            .circle_stroke(c, 12., Stroke::new(1.0_f32, Color32::WHITE));
+    }
+    response.on_hover_text(label).clicked()
+}
+fn draw_axes(painter: &egui::Painter, r: Rect, view: View, axes: bool) {
+    let c = r.center();
+    let scale = r.width().min(r.height()) / 7.6;
+    if axes && view != View::Iso {
+        let stroke = Stroke::new(0.6_f32, Color32::from_gray(68));
+        painter.line_segment(
+            [c - Vec2::X * scale * 3.5, c + Vec2::X * scale * 3.5],
+            stroke,
+        );
+        painter.line_segment(
+            [c - Vec2::Y * scale * 3.5, c + Vec2::Y * scale * 3.5],
+            stroke,
+        );
+    }
+}
+fn projected_curve_shape(
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    step: usize,
+) -> egui::Shape {
+    let c = r.center();
+    let scale = r.width().min(r.height()) / 7.6;
+    let pts = curve
+        .points
+        .iter()
+        .step_by(if curve.recurrence_steps.is_some() {
+            1
+        } else {
+            step
+        })
+        .map(|p| {
+            let v = view.project_for_curve(*p, curve);
+            c + Vec2::new(v.x, -v.y) * scale
+        })
+        .collect();
+    egui::Shape::line(pts, Stroke::new(1.0_f32, color))
+}
+fn draw_curve(
+    painter: &egui::Painter,
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    axes: bool,
+    step: usize,
+) {
+    draw_axes(painter, r, view, axes);
+    painter.add(projected_curve_shape(r, curve, view, color, step));
+}
+#[derive(Clone, Copy, PartialEq)]
+struct ProjectionKey {
+    revision: u64,
+    view: View,
+    rect: Rect,
+    clip: Rect,
+    color: Color32,
+    dpi: f32,
+    options: egui::epaint::TessellationOptions,
+}
+#[derive(Default)]
+struct ProjectionCache(Option<(ProjectionKey, egui::Mesh)>);
+impl ProjectionCache {
+    fn paint(
+        &mut self,
+        ui: &egui::Ui,
+        r: Rect,
+        curve: &Curve,
+        view: View,
+        color: Color32,
+        axes: bool,
+        revision: u64,
+    ) {
+        let painter = ui.painter();
+        // Area setup can temporarily hide/disable the Painter; keep the exact
+        // original path for these cases, debug clipping, or larger recurrence maps.
+        let options = ui.ctx().tessellation_options(|o| *o);
+        if !ui.is_visible()
+            || !ui.is_enabled()
+            || curve.recurrence_steps.is_some()
+            || options.debug_paint_clip_rects
+            || options.debug_ignore_clip_rects
+        {
+            self.0 = None;
+            draw_curve(painter, r, curve, view, color, axes, 2);
+            return;
+        }
+        draw_axes(painter, r, view, axes);
+        let key = ProjectionKey {
+            revision,
+            view,
+            rect: r,
+            clip: painter.clip_rect(),
+            color,
+            dpi: ui.ctx().pixels_per_point(),
+            options,
+        };
+        if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+            // Same egui tessellator, stroke, positions, clip, AA options and order;
+            // path uses only WHITE_UV, not font atlas dimensions or prepared discs.
+            let shape = projected_curve_shape(r, curve, view, color, 2);
+            let mut tessellator =
+                egui::epaint::tessellator::Tessellator::new(key.dpi, options, [1, 1], Vec::new());
+            let mut output = Vec::new();
+            tessellator.tessellate_clipped_shape(
+                egui::epaint::ClippedShape {
+                    clip_rect: key.clip,
+                    shape,
+                },
+                &mut output,
+            );
+            let mesh = match output.pop().map(|p| p.primitive) {
+                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                _ => egui::Mesh::default(),
+            };
+            self.0 = Some((key, mesh));
+        }
+        painter.add(egui::Shape::mesh(self.0.as_ref().unwrap().1.clone()));
+    }
+}
+fn projection(
+    ui: &mut egui::Ui,
+    curve: &Curve,
+    view: View,
+    w: f32,
+    h: f32,
+    color: Color32,
+    axes: bool,
+    cache: &mut ProjectionCache,
+    revision: u64,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    let p = ui.painter();
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, format!("Show {}", view.label()))
+    });
+    let font = (w * 0.11).clamp(11., 23.);
+    p.text(
+        rect.center_top(),
+        egui::Align2::CENTER_TOP,
+        view.label(),
+        egui::FontId::proportional(font),
+        TEXT,
+    );
+    let r = Rect::from_min_max(rect.min + Vec2::new(0., font * 1.5), rect.max);
+    if r.height() > 0. {
+        cache.paint(ui, r, curve, view, color, axes, revision);
+    }
+    if response.hovered() || response.has_focus() {
+        p.rect_stroke(rect, 4., Stroke::new(0.8_f32, TEXT));
+    }
+    response
+        .on_hover_text(format!("Show {}", view.label()))
+        .clicked()
+}
+fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::new(w, 92.), Sense::click());
+    if !ui.is_rect_visible(r) {
+        return false;
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, entry.formula.name.clone())
+    });
+    let paint = ui.painter().with_clip_rect(r);
+    paint.rect_filled(r, 6., Color32::from_rgba_unmultiplied(15, 16, 16, 150));
+    paint.rect_stroke(
+        r,
+        6.,
+        Stroke::new(
+            1.0_f32,
+            if selected || response.hovered() || response.has_focus() {
+                Color32::from_rgb(237, 179, 83)
+            } else {
+                BORDER
+            },
+        ),
+    );
+    let plot = Rect::from_min_max(r.min + Vec2::new(4., 4.), r.max - Vec2::new(4., 23.));
+    draw_curve(
+        &paint,
+        plot,
+        &entry.curve,
+        View::Iso,
+        Color32::from_rgb(215, 169, 99),
+        false,
+        4,
+    );
+    paint.text(
+        r.center_bottom() - Vec2::new(0., 5.),
+        egui::Align2::CENTER_BOTTOM,
+        &entry.formula.name,
+        egui::FontId::proportional(11.),
+        TEXT,
+    );
+    response.on_hover_text(&entry.formula.name).clicked()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app() -> App {
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-app-test-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        App::new(Some(path), false).unwrap()
+    }
+    #[test]
+    fn static_projection_cache_is_exact_and_invalidates() {
+        let forms = crate::curve::builtin_formulas().unwrap();
+        let curve =
+            crate::curve::compile(&forms.iter().find(|f| f.name == "Christmas tree").unwrap())
+                .unwrap();
+        let map = crate::curve::compile(&forms.iter().find(|f| f.name == "Sin-Cos Map").unwrap())
+            .unwrap();
+        let ctx = egui::Context::default();
+        let mut cache = ProjectionCache::default();
+        let r = Rect::from_min_size(Pos2::new(30., 40.), Vec2::new(135., 98.));
+        let mut dpi = 1.;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                cache.paint(ui, r, &curve, View::Xy, Color32::GREEN, true, 1);
+                let (key, mesh) = cache.0.as_ref().unwrap();
+                let vertices = mesh.vertices.as_ptr();
+                dpi = key.dpi;
+                let actual = ctx.tessellate(
+                    vec![egui::epaint::ClippedShape {
+                        clip_rect: key.clip,
+                        shape: projected_curve_shape(r, &curve, View::Xy, Color32::GREEN, 2),
+                    }],
+                    key.dpi,
+                );
+                let egui::epaint::Primitive::Mesh(expected) = &actual[0].primitive else {
+                    panic!("expected a mesh")
+                };
+                assert_eq!(expected, mesh);
+                cache.paint(ui, r, &curve, View::Xy, Color32::GREEN, true, 1);
+                assert_eq!(cache.0.as_ref().unwrap().1.vertices.as_ptr(), vertices);
+                cache.paint(ui, r, &curve, View::Xz, Color32::GOLD, true, 2);
+                let key = cache.0.as_ref().unwrap().0;
+                assert_eq!(key.revision, 2);
+                assert_eq!(key.view, View::Xz);
+                assert_eq!(key.color, Color32::GOLD);
+                cache.paint(
+                    ui,
+                    r.translate(Vec2::new(5., 0.)),
+                    &curve,
+                    View::Xz,
+                    Color32::GOLD,
+                    true,
+                    2,
+                );
+                assert_ne!(cache.0.as_ref().unwrap().0.rect, key.rect);
+            });
+        });
+        ctx.set_pixels_per_point(dpi * 1.5);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                cache.paint(ui, r, &curve, View::Xy, Color32::GREEN, true, 1);
+                assert_ne!(cache.0.as_ref().unwrap().0.dpi, dpi);
+                cache.paint(ui, r, &map, View::Xy, Color32::GREEN, true, 3);
+                assert!(cache.0.is_none());
+            });
+        });
+    }
+    #[test]
+    fn recurrence_selection_edit_and_save_reload_preserves_type() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-recurrence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.choose_named("Sin-Cos Map").unwrap();
+        assert_eq!(a.camera.view, View::Xy);
+        assert!(a.curve.recurrence_steps.is_some());
+        a.open_collection();
+        let before = a.current_formula.clone();
+        a.draft.recurrence.as_mut().unwrap().a = "NaN".into();
+        a.preview();
+        assert_eq!(a.current_formula, before);
+        a.draft.recurrence.as_mut().unwrap().a = "0.5".into();
+        a.draft.name = "My Sin-Cos".into();
+        a.preview();
+        a.save();
+        let actual = a.current_formula.clone();
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.current_formula, actual);
+        assert_eq!(reopened.current_formula.recurrence.unwrap().a, "0.5");
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn focus_keeps_editor_draft_camera_and_palette() {
+        let mut a = app();
+        a.open_collection();
+        a.draft.name = "Draft".into();
+        a.palette = Palette::Garland;
+        a.camera.cycle();
+        a.shortcut(egui::Key::F);
+        assert!(a.focus && a.editor);
+        a.shortcut(egui::Key::F);
+        assert!(!a.focus && a.editor);
+        assert_eq!(a.draft.name, "Draft");
+        assert_eq!(a.camera.follow, Follow::Center);
+        assert_eq!(a.palette, Palette::Garland);
+        a.typing = true;
+        a.shortcut(egui::Key::F);
+        a.shortcut(egui::Key::G);
+        assert!(!a.focus);
+        assert_eq!(a.camera.follow, Follow::Center);
+    }
+    fn frame(
+        a: &mut App,
+        ctx: &egui::Context,
+        t: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        *t += 0.2;
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.))),
+                time: Some(*t),
+                events,
+                ..Default::default()
+            },
+            |ctx| a.ui(ctx),
+        )
+    }
+    fn click(a: &mut App, ctx: &egui::Context, t: &mut f64, pos: Pos2) -> egui::FullOutput {
+        frame(
+            a,
+            ctx,
+            t,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        frame(
+            a,
+            ctx,
+            t,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        )
+    }
+    fn label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|s| {
+                if let egui::Shape::Text(text) = &s.shape {
+                    if text.galley.text() == label {
+                        Some(text.pos + text.galley.size() * 0.5)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("Missing UI label {label}"))
+    }
+    fn has_label(output: &egui::FullOutput, label: &str) -> bool {
+        output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label))
+    }
+    fn assert_only_fade(output: &egui::FullOutput) {
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            true,
+        );
+        let mut visible = 0;
+        for shape in &output.shapes {
+            if matches!(shape.shape, egui::Shape::Noop) {
+                continue;
+            }
+            let bounds = shape.shape.visual_bounding_rect();
+            assert!(
+                b.fade.expand(2.).contains_rect(bounds),
+                "unexpected visible shape {bounds:?}"
+            );
+            visible += 1;
+        }
+        assert!(visible > 0, "Fade must always remain available");
+    }
+    #[test]
+    fn fade_control_click_and_f_restore_only_dimmed_control() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            true,
+        );
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let zoom = a.camera.zoom;
+        let palette = a.palette;
+        click(&mut a, &ctx, &mut time, b.fade.center());
+        assert!(a.focus);
+        let hidden = frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        assert_only_fade(&hidden);
+        assert!(hidden.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && c.stroke.color==TEXT.gamma_multiply(0.35))));
+        click(&mut a, &ctx, &mut time, b.fade.center());
+        assert!(!a.focus);
+        assert_eq!(a.camera.zoom, zoom);
+        assert_eq!(a.palette, palette);
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(a.focus);
+        let hidden = frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        assert_only_fade(&hidden);
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(!a.focus);
+    }
+    #[test]
+    fn actual_egui_pointer_and_text_workflow() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let xy = label_position(&out, "XY");
+        click(&mut a, &ctx, &mut time, xy + Vec2::new(0., 60.));
+        assert_eq!(a.camera.view, View::Xy);
+        let gear = Pos2::new(66., 29.);
+        click(&mut a, &ctx, &mut time, gear);
+        assert!(a.editor);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let search = label_position(&out, "Search curves");
+        click(&mut a, &ctx, &mut time, search);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::Text("Wave".into())],
+        );
+        assert_eq!(a.search, "Wave");
+        assert!(a.typing);
+        a.shortcut(egui::Key::F);
+        assert!(!a.focus);
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let wave = label_position(&out, "Wave");
+        click(&mut a, &ctx, &mut time, wave - Vec2::new(0., 25.));
+        assert_eq!(a.current_formula.name, "Wave");
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(!a.typing);
+        a.draft.name = "Test native save".into();
+        a.preview();
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let save = label_position(&out, "Save locally");
+        click(&mut a, &ctx, &mut time, save);
+        assert!(a.local.iter().any(|e| e.formula.name == "Test native save"));
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let propose = label_position(&out, "Propose to collection");
+        click(&mut a, &ctx, &mut time, propose);
+        assert!(a
+            .export_json
+            .as_ref()
+            .is_some_and(|s| s.contains("Test native save")));
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
+        a.shortcut(egui::Key::F);
+        assert!(a.editor && a.export_json.is_some());
+    }
+    #[test]
+    fn palette_click_survives_restart_and_preserves_selection() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-palette-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), true).unwrap();
+        let tree = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.name == "Christmas tree")
+            .unwrap();
+        a.choose(Selection::Builtin(tree), true);
+        a.draft.name = "My Christmas tree".into();
+        a.save();
+        let chosen = a.current_formula.clone();
+        a.close_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let swatch_pos = |out: &egui::FullOutput, color: Palette| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 10. && c.fill == color.color() => {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("Palette swatch")
+        };
+        a.palette = Palette::Gold;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Gold));
+        assert!(a.palette_open);
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Garland));
+        assert_eq!(a.palette, Palette::Garland);
+        drop(a);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.palette, Palette::Garland);
+        assert_eq!(reopened.current_formula, chosen);
+        assert_eq!(reopened.local.len(), 1);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn old_or_unknown_palette_defaults_to_gold_without_losing_formulas() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-old-palette-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        let formula = builtin_formulas().unwrap().remove(0);
+        for palette in [
+            None,
+            Some(serde_json::json!("unknown")),
+            Some(serde_json::json!(123)),
+        ] {
+            let mut profile =
+                serde_json::json!({"curves": [formula.clone()], "selected": formula.clone()});
+            if let Some(value) = palette {
+                profile["palette"] = value;
+            }
+            std::fs::write(
+                path.join("curves.json"),
+                serde_json::to_vec(&profile).unwrap(),
+            )
+            .unwrap();
+            let reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, Palette::Gold);
+            assert_eq!(reopened.current_formula, formula);
+            assert_eq!(reopened.local.len(), 1);
+            assert!(reopened.persistence_ok);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn fresh_profile_starts_with_christmas_tree_and_garland() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-fresh-christmas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.current_formula.name, "Christmas tree");
+        assert_eq!(a.palette, Palette::Garland);
+        a.open_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Donate via PayPal")
+        ));
+        a.close_collection();
+        a.settings = true;
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        // The owner wants Donate last; both links share the bottom row.
+        let (donate, project) = (
+            label_position(&out, "Donate via PayPal"),
+            label_position(&out, "GitHub"),
+        );
+        assert!(donate.x > project.x && (donate.y - project.y).abs() < 1.);
+        assert!(project.y > label_position(&out, "Advanced").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn diagnostic_layout_aligns_with_control_rings_at_small_sizes() {
+        for (w, h) in [(1280., 720.), (640., 360.), (320., 240.)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+            let b = bottom_layout(screen, true);
+            assert_eq!(
+                b.fade.center(),
+                b.track.center().lerp(b.palette.center(), 0.5)
+            );
+            assert!(!b.track.intersects(b.fade) && !b.fade.intersects(b.palette));
+            assert!((b.diagnostics.top() - (b.track.center().y - TRACK_RING)).abs() < 0.001);
+            assert!((b.diagnostics.bottom() - (b.palette.center().y + PALETTE_RING)).abs() < 0.001);
+            assert!(b.diagnostics.left() > b.track.center().x + PALETTE_RING);
+            assert!(screen.contains_rect(b.diagnostics));
+            assert!(b.palette_options.y + 26. <= b.diagnostics.top());
+            assert!(b.menu_bottom < b.track.top());
+        }
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let label = label_position(&out, "Measuring frame intervals…");
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            true,
+        );
+        assert!(b.diagnostics.contains(label));
+        assert!(label_position(&out, "Settings").y < label.y);
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
+    }
+    #[test]
+    fn expanded_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        a.palette_open = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
+            let b = bottom_layout(screen, true);
+            let mut out = egui::FullOutput::default();
+            for i in 0..4 {
+                out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(i as f64 * 0.2),
+                        ..Default::default()
+                    },
+                    |ctx| a.ui(ctx),
+                );
+            }
+            let circles: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 10. => Some(c.center),
+                    _ => None,
+                })
+                .collect();
+            assert!(circles.len() >= 7);
+            assert!(circles.iter().all(|c| screen.contains(*c)
+                && !b
+                    .diagnostics
+                    .intersects(Rect::from_center_size(*c, Vec2::splat(22.)))));
+        }
+    }
+    #[test]
+    fn explicit_recovery_button_preserves_original_and_pending_settings() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-recovery-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        a.palette = Palette::Blue;
+        a.point_effect = PointEffect::Star;
+        a.camera.set_speed(0.9);
+        a.pending_profile = Some(a.data());
+        a.can_save_new = true;
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        label_position(&out, "Settings are not being saved");
+        assert!(!has_label(&out, "Save to a new file"));
+        let details = label_position(&out, "Details");
+        click(&mut a, &ctx, &mut t, details);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        let button = label_position(&out, "Save to a new file");
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        click(&mut a, &ctx, &mut t, button);
+        assert!(a.pending_profile.is_none() && a.recovery_notice);
+        let reopened = App::new(Some(path.clone()), true).unwrap();
+        assert_eq!(reopened.palette, Palette::Blue);
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        assert_eq!(reopened.camera.speed(), 0.9);
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn diagnostics_failure_is_local_and_retry_is_explicit() {
+        let path = std::env::temp_dir().join(format!(
+            "mathsaver-diagnostic-denied-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(path.join("diagnostics.log")).unwrap();
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.toggle_diagnostics(true);
+        for n in 0..90 {
+            a.record_present(n as f64 / 60.);
+        }
+        assert!(!a.diagnostics.disk_error.is_empty());
+        assert!(!a.diagnostics.latest.is_empty());
+        std::fs::remove_dir(path.join("diagnostics.log")).unwrap();
+        for n in 90..180 {
+            a.record_present(n as f64 / 60.);
+        }
+        assert!(!path.join("diagnostics.log").exists());
+        a.toggle_diagnostics(false);
+        a.toggle_diagnostics(true);
+        for n in 180..270 {
+            a.record_present(n as f64 / 60.);
+        }
+        assert!(path.join("diagnostics.log").is_file());
+        assert!(a.diagnostics.disk_error.is_empty());
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn diagnostic_width_is_one_and_half_times_prior_width_when_room_exists() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let b = bottom_layout(bounds, true);
+        assert!((b.diagnostics.width() - 547.5).abs() < 0.01);
+        let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let b = bottom_layout(small, true);
+        assert!(small.contains_rect(b.diagnostics));
+        assert!(b.diagnostics.width() < 547.5);
+    }
+    #[test]
+    fn controls_shift_down_and_right_and_increase_log_gap() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let b = bottom_layout(bounds, true);
+        assert!(b.track.center().x > 66.);
+        assert!(b.palette.center().y > 654.);
+        assert!(b.diagnostics.left() - b.palette.center().x - PALETTE_RING >= 22.);
+        assert!(bounds.contains_rect(b.diagnostics));
+    }
+    #[test]
+    fn diagnostic_interval_percentile_and_gap_are_observed_not_display_fps() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        let mut now = 1.;
+        a.record_present(now);
+        for i in 0..65 {
+            now += if i == 20 { 0.060 } else { 1. / 60. };
+            a.record_present(now);
+        }
+        assert!(a.diagnostics.latest.contains("p95"));
+        assert!(a.diagnostics.latest.contains("max 60.0"));
+        assert!(a.diagnostics.latest.contains("1 gaps"));
+        a.reset_present_clock();
+        assert!(a.diagnostics.interval_samples.is_empty());
+    }
+    #[test]
+    fn speed_settings_and_diagnostics_are_local_and_bounded() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-diagnostic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.camera.speed(), DEFAULT_SPEED);
+        a.camera.set_speed(1.25);
+        a.remember_settings("speed");
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().camera.speed(),
+            1.25
+        );
+        a.set_adapter("Intel(R) Graphics\n/private/path");
+        a.record_present(2.);
+        assert!(!path.join("diagnostics.log").exists());
+        a.toggle_diagnostics(true);
+        for i in 0..2000 {
+            a.record_present(f64::from(i + 1) / 30.);
+        }
+        let log = std::fs::read_to_string(path.join("diagnostics.log")).unwrap();
+        assert!(log.contains("30.0 FPS") && log.contains("speed 1.25x"));
+        assert!(log.len() <= 8192 && log.lines().count() <= 20);
+        assert!(
+            !log.contains("Christmas tree")
+                && !log.contains("https://")
+                && !log.contains("private")
+        );
+        a.shortcut(egui::Key::F);
+        let ctx = egui::Context::default();
+        let mut time = 0.;
+        frame(&mut a, &ctx, &mut time, vec![]);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
+        a.toggle_diagnostics(false);
+        for i in 0..200 {
+            a.record_present(f64::from(i + 3000) / 30.);
+        }
+        assert_eq!(
+            std::fs::read_to_string(path.join("diagnostics.log")).unwrap(),
+            log
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn settings_try_again_repeats_the_failed_save_and_reports_both_outcomes() {
+        let path = std::env::temp_dir().join(format!("mathsaver-retry-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_file(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        // A real failure: a plain file stands where the profile folder must be.
+        std::fs::write(&path, b"blocked").unwrap();
+        a.choose_point_effect(PointEffect::Star);
+        assert!(!a.save_error.is_empty() && a.pending_profile.is_some());
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        label_position(&out, "Settings are not being saved");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        label_position(&out, "Settings are still not saved");
+        std::fs::remove_file(&path).unwrap();
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(a.save_error.is_empty() && a.pending_profile.is_none());
+        label_position(&out, "Settings saved.");
+        assert!(!has_label(&out, "Try again"));
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().point_effect,
+            PointEffect::Star
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn formula_and_menu_icons_follow_the_curve_color() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        for palette in Palette::ALL {
+            a.palette = palette;
+            let out = settle(&mut a, &ctx, &mut t);
+            let color = palette.color();
+            let (mut texts, mut icons) = (0, 0);
+            for s in &out.shapes {
+                let r = s.shape.visual_bounding_rect();
+                if !r.is_positive() || r.right() > 330. || r.top() > 300. {
+                    continue;
+                }
+                match &s.shape {
+                    egui::Shape::Text(text) => {
+                        texts += 1;
+                        let own = text.galley.job.sections.iter().map(|s| s.format.color);
+                        for c in own {
+                            let c = text.override_text_color.unwrap_or(c);
+                            let c = if c == Color32::PLACEHOLDER {
+                                text.fallback_color
+                            } else {
+                                c
+                            };
+                            assert_eq!(c, color, "{palette:?}: {}", text.galley.text());
+                        }
+                    }
+                    egui::Shape::Circle(c) => {
+                        icons += 1;
+                        assert_eq!(c.stroke.color, color, "{palette:?}: gear");
+                    }
+                    egui::Shape::Rect(b) if b.stroke.width > 0. => {
+                        icons += 1;
+                        assert_eq!(b.stroke.color, color, "{palette:?}: collection");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(texts > 3 && icons == 4, "{texts} texts, {icons} icon parts");
+        }
+    }
+    #[test]
+    fn settings_opens_below_its_button_and_keeps_diagnostics_under_advanced() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        a.settings = true;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        let title = label_position(&out, "Settings");
+        assert!((44. ..90.).contains(&title.y), "menu at {title:?}");
+        assert!(!has_label(&out, "Show diagnostics"));
+        let last = label_position(&out, "GitHub");
+        assert!(last.y < 620., "links visible without scrolling: {last:?}");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Advanced"));
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Show diagnostics"),
+        );
+        assert!(a.diagnostics.enabled);
+    }
+    #[test]
+    fn settings_small_viewport_scroll_reaches_last_link_without_overflow() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut out = egui::FullOutput::default();
+        for i in 0..15 {
+            let events = if i >= 4 {
+                vec![
+                    egui::Event::PointerMoved(Pos2::new(100., 110.)),
+                    egui::Event::Scroll(Vec2::new(0., -160.)),
+                ]
+            } else {
+                vec![]
+            };
+            out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(i as f64 * 0.2),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
+        let visible = |label: &str| {
+            out.shapes.iter().any(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let center = t.pos + t.galley.size() * 0.5;
+                    t.galley.text() == label
+                        && screen.contains(center)
+                        && s.clip_rect.contains(center)
+                } else {
+                    false
+                }
+            })
+        };
+        assert!(visible("GitHub") && visible("Donate via PayPal"));
+    }
+    /// Makes every write to the profile fail for real: a plain file takes the
+    /// folder's place until `unblock` puts the folder back.
+    fn block(path: &std::path::Path) {
+        if path.exists() {
+            std::fs::rename(path, path.with_extension("aside")).unwrap();
+        }
+        std::fs::write(path, b"blocked").unwrap();
+    }
+    fn unblock(path: &std::path::Path) {
+        std::fs::remove_file(path).unwrap();
+        let aside = path.with_extension("aside");
+        if aside.exists() {
+            std::fs::rename(aside, path).unwrap();
+        }
+    }
+    fn blocked_test_path(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("mathsaver-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+    fn local_names(app: &App) -> Vec<&str> {
+        app.local.iter().map(|e| e.formula.name.as_str()).collect()
+    }
+    fn settle(a: &mut App, ctx: &egui::Context, t: &mut f64) -> egui::FullOutput {
+        for _ in 0..4 {
+            frame(a, ctx, t, vec![]);
+        }
+        frame(a, ctx, t, vec![])
+    }
+    #[test]
+    fn second_window_keeps_formulas_saved_by_the_first() {
+        let path = blocked_test_path("two-windows");
+        let open = || App::new(Some(path.clone()), false).unwrap();
+        let add = |a: &mut App, name: &str| {
+            a.choose(Selection::Builtin(0), false);
+            a.draft.name = name.into();
+            a.save();
+            assert!(a.save_error.is_empty(), "{}", a.save_error);
+        };
+        let mut first = open();
+        add(&mut first, "Old");
+        let (mut first, mut second) = (open(), open());
+        add(&mut first, "From first");
+        // The second window still has the old list in memory.
+        second.palette = Palette::Pink;
+        second.remember_settings("color");
+        assert_eq!(local_names(&second), ["Old", "From first"]);
+        assert_eq!(second.entry(second.selected).formula.name, "Old");
+        add(&mut second, "From second");
+        // The first one edits its own formula without losing the new one.
+        first.draft.name = "From first, edited".into();
+        first.save();
+        let expected = ["Old", "From first, edited", "From second"];
+        assert_eq!(local_names(&first), expected);
+        assert_eq!(first.entry(first.selected).formula.name, expected[1]);
+        assert_eq!(local_names(&open()), expected);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn saving_another_formula_keeps_the_one_that_failed() {
+        let path = blocked_test_path("two-formulas");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.open_collection();
+        block(&path);
+        a.draft.name = "A".into();
+        a.save();
+        a.save(); // pressed again: still one A
+        a.draft.name = "B".into();
+        a.save();
+        unblock(&path);
+        a.draft.name = "C".into();
+        a.save();
+        assert!(a.pending_profile.is_none() && a.save_error.is_empty());
+        assert_eq!(local_names(&a), ["A", "B", "C"]);
+        assert_eq!(a.entry(a.selected).formula.name, "C");
+        let a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(local_names(&a), ["A", "B", "C"]);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn unsaved_formula_survives_later_setting_changes_until_retry() {
+        let path = blocked_test_path("pending-formula");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.open_collection();
+        a.draft.name = "My curve".into();
+        block(&path);
+        a.save();
+        assert!(!a.can_save_new, "an error without the new-file option");
+        a.close_collection();
+        a.choose_palette(Palette::Blue);
+        unblock(&path);
+        // This write works, but the formula is still waiting for its own save.
+        a.choose_point_effect(PointEffect::Star);
+        assert!(!a.save_error.is_empty());
+        assert_eq!(a.pending_profile.as_ref().unwrap().curves.len(), 1);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let out = settle(&mut a, &ctx, &mut t);
+        label_position(&out, "Your formula is not saved");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        assert_eq!(local_names(&a), ["My curve"]);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(local_names(&reopened), ["My curve"]);
+        assert_eq!(reopened.palette, Palette::Blue);
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn settings_change_after_failed_new_file_keeps_original_and_retry_target() {
+        let path = blocked_test_path("retry-new-file-change");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        a.point_effect = PointEffect::Star;
+        a.pending_profile = Some(a.data());
+        a.can_save_new = true;
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        block(&path);
+        a.retry_save(true);
+        unblock(&path);
+        assert!(a.retry_failed && a.retry_new_file);
+        // Access is back but changing a setting is not permission to replace
+        // the protected original after the explicit new-file recovery choice.
+        a.choose_palette(Palette::Blue);
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        assert!(a.retry_failed && a.retry_new_file);
+        assert_eq!(
+            a.pending_profile.as_ref().unwrap().palette.as_deref(),
+            Some("Blue")
+        );
+        a.retry_save(a.retry_new_file);
+        assert!(a.save_error.is_empty());
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.palette, Palette::Blue);
+        assert_eq!(reopened.point_effect, PointEffect::Star);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn save_locally_after_failed_new_file_does_not_replace_protected_original() {
+        let path = blocked_test_path("save-editor-after-new-file-failure");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        let mut pending = a.data();
+        let mut first = a.draft.clone();
+        first.name = "Pending formula".into();
+        pending.curves.push(first);
+        a.pending_profile = Some(pending);
+        a.can_save_new = true;
+        block(&path);
+        a.retry_save(true);
+        assert!(a.retry_failed && a.retry_new_file);
+        unblock(&path);
+        a.open_collection();
+        a.draft.name = "Another formula".into();
+        a.save();
+        assert!(a.recovery_notice && a.save_error.is_empty());
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(
+            local_names(&reopened),
+            ["Pending formula", "Another formula"]
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn validation_failure_remembers_explicit_new_file_retry_target() {
+        let path = blocked_test_path("retry-new-file-validation");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        let mut data = a.data();
+        let mut invalid = a.draft.clone();
+        invalid.name.clear();
+        data.curves.push(invalid);
+        a.pending_profile = Some(data);
+        a.can_save_new = true;
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.retry_save(true);
+        assert!(a.retry_failed && a.retry_new_file);
+        assert!(a.message.contains("nothing was written"));
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        assert!(a.pending_profile.is_some());
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn try_again_after_a_failed_new_file_never_replaces_the_original() {
+        let path = blocked_test_path("retry-new-file");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        a.point_effect = PointEffect::Star;
+        a.pending_profile = Some(a.data());
+        a.can_save_new = true;
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let out = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Details"));
+        let out = settle(&mut a, &ctx, &mut t);
+        block(&path);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Save to a new file"),
+        );
+        unblock(&path);
+        let out = settle(&mut a, &ctx, &mut t);
+        label_position(&out, "Settings are still not saved");
+        click(&mut a, &ctx, &mut t, label_position(&out, "Try again"));
+        assert!(a.save_error.is_empty());
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        assert_eq!(
+            App::new(Some(path.clone()), false).unwrap().point_effect,
+            PointEffect::Star
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn a_new_failure_after_an_editor_save_is_not_called_a_repeat() {
+        let path = blocked_test_path("stale-retry");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        block(&path);
+        a.choose_point_effect(PointEffect::Star);
+        a.retry_save(false);
+        assert!(a.retry_failed);
+        unblock(&path);
+        a.save();
+        assert!(a.save_error.is_empty());
+        block(&path);
+        a.choose_point_effect(PointEffect::Comet);
+        assert!(!a.save_error.is_empty() && !a.retry_failed);
+        unblock(&path);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn tour_repeats_until_ticked_and_can_be_shown_again_from_settings() {
+        let path = blocked_test_path("tour");
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        for (i, (title, _)) in crate::tour::STEPS.iter().enumerate() {
+            let out = settle(&mut a, &ctx, &mut t);
+            label_position(&out, title);
+            let last = i + 1 == crate::tour::STEPS.len();
+            let next = label_position(&out, if last { "Done" } else { "Next" });
+            click(&mut a, &ctx, &mut t, next);
+        }
+        assert!(a.tour.is_none());
+        // Finished but not ticked: the next launch shows it again.
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        let out = settle(&mut a, &ctx, &mut t);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Don't show again"),
+        );
+        // Remembered at once: Esc may end the program right here.
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        assert!(a.tour.is_none());
+        a.settings = true;
+        let out = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Show tour"));
+        assert!(!a.settings);
+        let out = settle(&mut a, &ctx, &mut t);
+        label_position(&out, crate::tour::STEPS[0].0);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Skip"));
+        assert!(a.tour.is_none());
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert!(a.tour_seen);
+        // The tiny system preview does not offer it at all.
+        a.preview = true;
+        a.settings = true;
+        assert!(!has_label(&settle(&mut a, &ctx, &mut t), "Show tour"));
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn tour_hides_with_the_interface_and_leaves_an_unattended_screen() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        a.tour_seen = false;
+        a.start_tour();
+        settle(&mut a, &ctx, &mut t);
+        a.shortcut(egui::Key::F);
+        settle(&mut a, &ctx, &mut t);
+        let hidden = frame(&mut a, &ctx, &mut t, vec![]);
+        assert_only_fade(&hidden);
+        a.shortcut(egui::Key::F);
+        let title = crate::tour::STEPS[0].0;
+        assert!(has_label(&settle(&mut a, &ctx, &mut t), title));
+        t += 60.;
+        frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(a.tour.is_none() && !a.tour_seen);
+        // Asked for from Settings, it waits as long as needed.
+        a.tour = Some(Tour::new(false, false));
+        settle(&mut a, &ctx, &mut t);
+        t += 60.;
+        assert!(has_label(&settle(&mut a, &ctx, &mut t), title));
+    }
+    #[test]
+    fn screen_choice_persists_and_auto_resets() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-display-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.display, None);
+        a.choose_display(Some("id:monitor-b".into()));
+        let mut reopened = App::new(Some(path.clone()), true).unwrap();
+        assert_eq!(reopened.display.as_deref(), Some("id:monitor-b"));
+        reopened.choose_display(None);
+        assert_eq!(App::new(Some(path.clone()), false).unwrap().display, None);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn screen_dropdown_uses_two_simulated_displays_and_auto() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-display-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.display_choices = vec![
+            ScreenOption {
+                key: "id:monitor-a".into(),
+                label: "Screen 1 · Primary".into(),
+            },
+            ScreenOption {
+                key: "id:monitor-b".into(),
+                label: "Screen 2".into(),
+            },
+        ];
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!has_label(&out, "Show on"));
+        click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let auto = label_position(&out, "Largest screen (automatic)");
+        click(&mut a, &ctx, &mut time, auto);
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let second = label_position(&out, "Screen 2");
+        click(&mut a, &ctx, &mut time, second);
+        assert_eq!(a.display.as_deref(), Some("id:monitor-b"));
+        assert_eq!(
+            App::new(Some(path.clone()), false)
+                .unwrap()
+                .display
+                .as_deref(),
+            Some("id:monitor-b")
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn settings_effect_choice_is_immediate_persistent_and_hidden_in_focus() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-effect-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.point_effect, PointEffect::Comet);
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        click(&mut a, &ctx, &mut time, Pos2::new(100., 29.));
+        assert!(a.settings && !a.editor);
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..3 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let star = label_position(&out, "Star");
+        click(&mut a, &ctx, &mut time, star);
+        assert_eq!(a.point_effect, PointEffect::Star);
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().point_effect,
+            PointEffect::Star
+        );
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        let christmas = label_position(&out, "Christmas Star");
+        assert!(christmas.x > 0. && christmas.y > 0.);
+        click(&mut a, &ctx, &mut time, christmas);
+        assert_eq!(a.point_effect, PointEffect::ChristmasStar);
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
+        a.shortcut(egui::Key::F);
+        assert!(a.settings);
+        a.open_collection();
+        assert!(a.editor && !a.settings);
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().point_effect,
+            PointEffect::ChristmasStar
+        );
+        let mut data = a.data();
+        data.point_effect = Some("unknown".into());
+        a.store.save(&data).unwrap();
+        assert_eq!(
+            App::new(Some(path.clone()), false).unwrap().point_effect,
+            PointEffect::Comet
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn christmas_star_compact_settings_keyboard() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut output = draw(&mut a, vec![]);
+        for _ in 0..3 {
+            output = draw(&mut a, vec![]);
+        }
+        for label in ["Comet", "Star", "Christmas Star"] {
+            let at = label_position(&output, label);
+            assert!(
+                at.x >= 0. && at.x <= 320. && at.y >= 0. && at.y <= 240.,
+                "{label}: {at:?}"
+            );
+            let visible = output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)
+                    && s.clip_rect.contains(at)
+            });
+            assert!(visible, "{label} is clipped");
+        }
+        let star = label_position(&output, "Star");
+        draw(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(star),
+                egui::Event::PointerButton {
+                    pos: star,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        draw(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos: star,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(a.point_effect, PointEffect::Star);
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        draw(&mut a, vec![key(egui::Key::Tab, true)]);
+        draw(&mut a, vec![key(egui::Key::Tab, false)]);
+        draw(&mut a, vec![key(egui::Key::Space, true)]);
+        assert_eq!(a.point_effect, PointEffect::ChristmasStar);
+    }
+    #[test]
+    fn invalid_draft_retains_previous_valid_scene() {
+        let mut a = app();
+        let rev = a.revision;
+        a.draft.x = "invalid()".into();
+        a.preview();
+        assert_eq!(a.revision, rev);
+        assert!(!a.message.is_empty());
+    }
+}

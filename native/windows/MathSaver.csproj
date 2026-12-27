@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3405.78" />
+    <Content Include="../../donation-url.txt" Link="donation-url.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../preview.html" Link="preview.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="SkipUnusedWpf" BeforeTargets="ResolveAssemblyReferences">
