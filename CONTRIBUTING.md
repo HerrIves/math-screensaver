@@ -1,20 +1,21 @@
 # Contributing
 
-New shapes, bug reports and fixes are welcome. What you contribute is published under the [MIT license](LICENSE) of this project.
+New shapes, bug reports and fixes are welcome for the active Rust product on Windows, macOS and Linux. Legacy is frozen at [`9d0084b8`](https://github.com/HerrIves/math-screensaver/tree/9d0084b81c607d8f8f366fa85e6fa3487bd26c74) and retained as reference/fallback; do not propose new Legacy features or alter its runtime, root collection or tests. What you contribute is published under the [MIT license](LICENSE) of this project.
 
 ## Add a shape
 
 1. Try your formula in the program: click the formula, edit it and watch the result.
 2. Choose **Propose to collection**, then **Export JSON**. The file is saved in your Downloads folder.
-3. Put the file in `collections/` with a short lowercase name, such as `my-shape.json`.
+3. Put the file in `native/rust-prototype/collections/` with a short lowercase name, such as `my-shape.json`. Do not modify the seven frozen root collection files, even if an older export message suggests the root path.
 4. Open a pull request with a picture of the shape.
 
 Formulas can use `t`, `pi`, numbers, `+ - * / ^`, brackets, `sin`, `cos`, `abs` and `sqrt`.
 
-Check the file first. The second command runs the parser that the program uses; run it in `native/rust-prototype`:
+From the repository root, keep the frozen Legacy collection check and run the actual Rust parser against both collection directories:
 
 ```text
 node validate.cjs
+cd native/rust-prototype
 cargo test --locked collection
 ```
 

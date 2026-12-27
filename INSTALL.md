@@ -1,4 +1,6 @@
-# Math Screensaver 0.9 • experimental packages
+# Math Screensaver 0.9 • archived Legacy packages
+
+Legacy is frozen at [`9d0084b8`](https://github.com/HerrIves/math-screensaver/tree/9d0084b81c607d8f8f366fa85e6fa3487bd26c74). These historical experimental installation instructions are retained as a fallback/reference, not an active development path. For current native Rust Windows, macOS and Linux development, see [Rust technical notes](native/rust-prototype/README.md). Existing Legacy validation remains in place.
 
 The native hosts have not passed desktop acceptance. Test in a separate session. Keep the existing system lock, password and sleep policies enabled. This visualizer provides no authentication. Host-controlled idle sessions may intercept input before the scene receives it. Open preview.html for standalone editing. Local curves are stored per web profile and do not automatically synchronize between the browser and native hosts.
 

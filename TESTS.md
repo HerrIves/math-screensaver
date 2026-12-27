@@ -1,4 +1,6 @@
-# Verification — WebGL preview
+# Verification — archived Legacy WebGL preview
+
+These historical verification records apply to the frozen Legacy fallback at `9d0084b81c607d8f8f366fa85e6fa3487bd26c74`. Its existing build, collection and browser checks remain mandatory; no new Legacy features are planned. Active native Rust evidence and the current resource gate are recorded in [Rust technical notes](native/rust-prototype/README.md) and [development rules](AGENTS.md).
 
 Chromium 131.0.6778.0, Linux x86_64 headless, software SwiftShader. The browser test checks WebGL initialisation, scrolling, filtering, preview validation, local save and reload, JSON staging, view changes, tracking and Escape. Run `python build.py`, then `python test_build.py` (also requires Node.js) and `python test_ui.py`. Requires Python Playwright; set CHROME=/path/to/chromium to use another browser. For `benchmark.py` also install psutil. The benchmark uses three-second samples at 1280 × 720, counting submitted frames and aggregate CPU time of Chromium processes (100% per logical core). Summed RSS can double count shared pages.
 

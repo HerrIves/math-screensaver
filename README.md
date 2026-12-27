@@ -46,15 +46,17 @@ Without `--window` it starts in full screen. To use it as a Windows screensaver,
 
 | System | State |
 |---|---|
-| Windows 10/11 x64 | Main target. Test builds run; they are not signed, so Windows or an antivirus may warn about them. |
-| Linux x86-64 | Builds and passes its tests. Desktop use is little tested. |
-| macOS | Not verified. There is no `.saver` bundle for this version yet. |
+| Windows 10/11 x64 | Active native Rust target. Test builds run; unsigned binaries may be flagged. System-host acceptance remains separate. |
+| macOS | Active native Rust target. Native `.saver` is not present at this revision; build and system integration must be verified on macOS. |
+| Linux x86-64 | Active native Rust target. Builds and passes its tests; native desktop/host acceptance remains separate. |
 
-This is still a test version. It does not replace the lock screen: keep your system password and lock settings on.
+Windows, macOS and Linux are first-class targets for one shared Rust renderer and UI, with separate system integration for each platform. This is still a test version. It does not replace the lock screen: keep your system password and lock settings on.
 
-## Legacy fallback
+## Archived Legacy fallback
 
-[Open the offline web preview](preview.html). Download the HTML and open it in a browser. It supports the seven shared formulas including Christmas tree/Garland, collection and editor, F to hide/show overlays, G to change camera, and the original system hosts. See [install notes](INSTALL.md) and [measurements](TESTS.md). The Rust-only Sin-Cos recurrence remains in the native collection. The preview is not a system lock.
+Legacy development is frozen at [the owner-approved revision](https://github.com/HerrIves/math-screensaver/tree/9d0084b81c607d8f8f366fa85e6fa3487bd26c74). The web renderer, existing hosts and seven original shared shapes remain available as a read-only reference and fallback; they will receive no new features. Existing checks remain enabled.
+
+[Open the archived offline web preview](preview.html). Download the HTML and open it in a browser. It supports the seven shared formulas including Christmas tree/Garland, collection and editor, F to hide/show overlays, G to change camera, and the original system hosts. See [install notes](INSTALL.md) and [measurements](TESTS.md). The Rust-only Sin-Cos recurrence remains in the native collection. The preview is not a system lock.
 
 ## Your data
 
@@ -62,7 +64,7 @@ Settings and your own formulas stay in a folder on your computer. The program se
 
 ## Add a shape
 
-A shape is one small file in [`collections/`](collections/):
+A new Rust shape is one small file in [`native/rust-prototype/collections/`](native/rust-prototype/collections/). The seven original root shapes remain fixed for the archived Legacy preview:
 
 ```json
 {
@@ -82,8 +84,9 @@ In the program, **Propose to collection** and then **Export JSON** create this f
 | Path | Contents |
 |---|---|
 | [`native/rust-prototype/`](native/rust-prototype/) | The program described here, with its [technical notes](native/rust-prototype/README.md) |
-| [`collections/`](collections/) | Shared shapes |
-| [`preview.html`](preview.html), [`native/`](native/) | The supported Legacy fallback with seven shared shapes including Christmas tree and its system hosts: [install notes](INSTALL.md), [measurements](TESTS.md) |
+| [`collections/`](collections/) | Frozen original seven shapes, still embedded by both versions |
+| [`native/rust-prototype/collections/`](native/rust-prototype/collections/) | Active Rust-only shape contributions |
+| [`preview.html`](preview.html), old hosts in [`native/`](native/) | Archived Legacy fallback: [historical install notes](INSTALL.md), [verification records](TESTS.md) |
 | [`requirements.md`](requirements.md) | Requirements |
 
 Some working notes are in Russian.
