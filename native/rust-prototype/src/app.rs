@@ -4,16 +4,17 @@ use crate::{
     gpu::{Palette, PointEffect},
     host::ScreenOption,
     storage::{open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION},
+    tour::{Targets, Tour},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf};
-const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
 const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
 const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
 const MENU_ICON: f32 = 0.85;
-const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Selection {
@@ -118,6 +119,8 @@ pub struct App {
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
     pub palette_open: bool,
+    pub tour: Option<Tour>,
+    tour_seen: bool,
     pub focus: bool,
     pub editor: bool,
     pub typing: bool,
@@ -217,6 +220,8 @@ impl App {
             display_choices: Vec::new(),
             settings: false,
             palette_open: false,
+            tour: None,
+            tour_seen: data.tour_seen.unwrap_or(false),
             focus: false,
             editor: configure,
             typing: false,
@@ -263,6 +268,7 @@ impl App {
             point_effect: Some(self.point_effect.label().into()),
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
+            tour_seen: self.tour_seen.then_some(true),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -275,6 +281,24 @@ impl App {
             self.remember_settings("choice");
         } else if self.persistence_ok {
             self.message.clear();
+        }
+    }
+    /// First launches only; not repeated once "Don't show again" is ticked, nor
+    /// when the profile is unreadable and that choice could not be remembered.
+    pub fn start_tour(&mut self) {
+        if !self.tour_seen && self.persistence_ok {
+            self.tour = Some(Tour::new(true, false));
+        }
+    }
+    fn tour_ui(&mut self, ctx: &egui::Context, targets: &Targets) {
+        let Some(tour) = &mut self.tour else { return };
+        let out = tour.show(ctx, targets, &self.curve, self.palette.color());
+        if out.close {
+            self.tour = None;
+        }
+        if let Some(seen) = out.remember {
+            self.tour_seen = seen;
+            self.remember_settings("tour");
         }
     }
     fn choose_display(&mut self, display: Option<String>) {
@@ -295,6 +319,7 @@ impl App {
                     pending.point_effect = data.point_effect.clone();
                     pending.speed = data.speed;
                     pending.display = data.display.clone();
+                    pending.tour_seen = data.tour_seen;
                     if label == "choice" {
                         pending.selected = data.selected.clone();
                     }
@@ -706,9 +731,14 @@ impl App {
             // Formula and menu icons share the curve color; Garland uses the same
             // representative green as the projections.
             let overlay = self.palette.color();
-            if !self.settings {
-                egui::Area::new(egui::Id::new("formula"))
-                    .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
+            // The formula makes room for the menu, and for the tour card that
+            // opens in the same place to introduce it.
+            let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
+            let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
+            let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
+            if !self.settings && !tour_at_settings {
+                let area = egui::Area::new(egui::Id::new("formula"))
+                    .fixed_pos(formula_at)
                     .show(ctx, |ui| {
                         let max =
                             Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
@@ -723,6 +753,7 @@ impl App {
                             self.open_collection();
                         }
                     });
+                formula_rect = area.response.rect;
             }
             egui::Area::new(egui::Id::new("collection-toggle"))
                 .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
@@ -840,6 +871,18 @@ impl App {
             self.fade_control(ctx, bottom.fade);
             if self.focus {
                 return;
+            }
+            if !self.editor && !self.settings {
+                let targets = Targets {
+                    formula: formula_rect,
+                    controls: bottom.track.union(bottom.fade).union(bottom.palette),
+                    controls_top: bottom.palette_options.y,
+                    settings: Rect::from_min_size(
+                        Pos2::new(width * 0.04 + 34., height * 0.02),
+                        Vec2::splat(30.),
+                    ),
+                };
+                self.tour_ui(ctx, &targets);
             }
         }
         egui::Area::new(egui::Id::new("projections"))
@@ -962,6 +1005,7 @@ impl App {
         let mut display = self.display.clone();
         let mut donate = false;
         let mut project = false;
+        let mut tour = false;
         let mut retry = None;
         let frame = egui::Frame::none()
             .fill(PANEL)
@@ -1093,6 +1137,7 @@ impl App {
                                         .frame(false)
                                         .min_size(Vec2::new(0., 26.))
                                 };
+                                tour = ui.add(link("Show tour")).clicked();
                                 project = ui
                                     .add(link("GitHub"))
                                     .on_hover_text("Opens your browser")
@@ -1133,7 +1178,10 @@ impl App {
                 self.message = e;
             }
         }
-        if close {
+        if tour {
+            self.tour = Some(Tour::new(false, self.tour_seen));
+        }
+        if close || tour {
             self.settings = false;
         }
     }
@@ -2392,6 +2440,72 @@ mod tests {
         assert!(!a.save_error.is_empty() && !a.retry_failed);
         unblock(&path);
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn tour_repeats_until_ticked_and_can_be_shown_again_from_settings() {
+        let path = blocked_test_path("tour");
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        for (i, (title, _)) in crate::tour::STEPS.iter().enumerate() {
+            let out = settle(&mut a, &ctx, &mut t);
+            label_position(&out, title);
+            let last = i + 1 == crate::tour::STEPS.len();
+            let next = label_position(&out, if last { "Done" } else { "Next" });
+            click(&mut a, &ctx, &mut t, next);
+        }
+        assert!(a.tour.is_none());
+        // Finished but not ticked: the next launch shows it again.
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        let out = settle(&mut a, &ctx, &mut t);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Don't show again"),
+        );
+        // Remembered at once: Esc may end the program right here.
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        assert!(a.tour.is_none());
+        a.settings = true;
+        let out = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Show tour"));
+        assert!(!a.settings);
+        let out = settle(&mut a, &ctx, &mut t);
+        label_position(&out, crate::tour::STEPS[0].0);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Skip"));
+        assert!(a.tour.is_none());
+        assert!(App::new(Some(path.clone()), false).unwrap().tour_seen);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn tour_hides_with_the_interface_and_leaves_an_unattended_screen() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        a.tour_seen = false;
+        a.start_tour();
+        settle(&mut a, &ctx, &mut t);
+        a.shortcut(egui::Key::F);
+        settle(&mut a, &ctx, &mut t);
+        let hidden = frame(&mut a, &ctx, &mut t, vec![]);
+        assert_only_fade(&hidden);
+        a.shortcut(egui::Key::F);
+        let title = crate::tour::STEPS[0].0;
+        assert!(has_label(&settle(&mut a, &ctx, &mut t), title));
+        t += 60.;
+        frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(a.tour.is_none() && !a.tour_seen);
+        // Asked for from Settings, it waits as long as needed.
+        a.tour = Some(Tour::new(false, false));
+        settle(&mut a, &ctx, &mut t);
+        t += 60.;
+        assert!(has_label(&settle(&mut a, &ctx, &mut t), title));
     }
     #[test]
     fn screen_choice_persists_and_auto_resets() {

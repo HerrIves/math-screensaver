@@ -42,6 +42,15 @@ pub struct LocalData {
         skip_serializing_if = "Option::is_none"
     )]
     pub display: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "read_flag",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tour_seen: Option<bool>,
+}
+fn read_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool())
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -574,6 +583,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
+            tour_seen: Some(true),
         };
         store.save(&local).unwrap();
         assert_eq!(store.load().unwrap().curves, vec![f.clone()]);
@@ -664,6 +674,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
+            tour_seen: Some(true),
         };
         store.save(&data).unwrap();
         let original = fs::read(dir.join("curves.json")).unwrap();

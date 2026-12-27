@@ -26,6 +26,7 @@ pub struct Options {
     pub capture: Option<std::path::PathBuf>,
     pub capture_phase: Option<f32>,
     pub capture_settings: bool,
+    pub capture_tour: Option<usize>,
     pub capture_xy: bool,
     pub capture_zoom: Option<f32>,
     pub capture_diagnostics: bool,
@@ -47,6 +48,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture: None,
         capture_phase: None,
         capture_settings: false,
+        capture_tour: None,
         capture_xy: false,
         capture_zoom: None,
         capture_diagnostics: false,
@@ -90,6 +92,15 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 opt.capture = Some(args.get(i).ok_or("Missing capture path")?.into());
             }
             "--capture-settings" => opt.capture_settings = true,
+            "--capture-tour" => {
+                i += 1;
+                let step = args
+                    .get(i)
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|n| (1..=crate::tour::STEPS.len()).contains(n))
+                    .ok_or("Tour step must be 1 to 4")?;
+                opt.capture_tour = Some(step);
+            }
             "--capture-xy" => opt.capture_xy = true,
             "--capture-diagnostics" => opt.capture_diagnostics = true,
             "--capture-palette" => opt.capture_palette = true,

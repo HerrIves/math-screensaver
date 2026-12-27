@@ -7,6 +7,7 @@ mod gpu;
 mod host;
 mod math_layout;
 mod storage;
+mod tour;
 
 use app::App;
 use camera::Follow;
@@ -234,7 +235,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-xy] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N]; F figure only, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -272,6 +273,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             app.settings = false;
             app.focus = false;
         }
+        if let Some(step) = options.capture_tour {
+            app.editor = false;
+            app.settings = false;
+            app.focus = false;
+            let mut tour = tour::Tour::new(false, false);
+            tour.step = step - 1;
+            app.tour = Some(tour);
+        }
         if options.capture_diagnostics {
             app.toggle_diagnostics(true);
         }
@@ -284,6 +293,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if options.garland {
         app.palette = gpu::Palette::Garland;
+    }
+    // Never in the small system preview or over the collection editor.
+    if matches!(options.mode, Mode::Fullscreen | Mode::Window) && !options.focus {
+        app.start_tour();
     }
     let mut builder = EventLoopBuilder::new();
     #[cfg(target_os = "linux")]
