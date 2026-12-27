@@ -1,0 +1,1043 @@
+use crate::curve::{compile, Formula};
+use directories::{ProjectDirs, UserDirs};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+const MAX_BYTES: u64 = 1024 * 1024;
+const MAX_CURVES: usize = 256;
+const TOUR_FILE: &str = "tour-seen";
+pub const PROJECT_URL: &str = "https://github.com/HerrIves/math-screensaver";
+pub const APPROVED_DONATION: &str = "https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94";
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct LocalData {
+    #[serde(default)]
+    pub curves: Vec<Formula>,
+    #[serde(default)]
+    pub selected: Option<Formula>,
+    #[serde(
+        default,
+        deserialize_with = "read_palette",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub palette: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "read_palette",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub point_effect: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "read_speed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub speed: Option<f32>,
+    #[serde(
+        default,
+        deserialize_with = "read_display",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display: Option<String>,
+    /// Written by early test builds of the tour; accepted, ignored and dropped by
+    /// the next save. The choice is a separate file now, see `Store::tour_seen`.
+    #[serde(default, skip_serializing, rename = "tour_seen")]
+    pub old_tour_seen: serde::de::IgnoredAny,
+}
+fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_str()
+        .map(str::to_owned))
+}
+fn read_display<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_str()
+        .filter(|s| s.len() <= 2048 && (s.starts_with("id:") || s.starts_with("pos:")))
+        .map(str::to_owned))
+}
+fn read_speed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_f64()
+        .map(|v| v as f32)
+        .filter(|v| {
+            v.is_finite() && (crate::camera::MIN_SPEED..=crate::camera::MAX_SPEED).contains(v)
+        }))
+}
+fn save_error(stage: &str, e: &std::io::Error) -> String {
+    format!(
+        "{stage} (profile/curves.json): {:?}, OS error {}. No existing file was changed.",
+        e.kind(),
+        e.raw_os_error()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "none".into())
+    )
+}
+fn retry_replace(
+    mut replace: impl FnMut() -> std::io::Result<()>,
+    windows: bool,
+    mut wait: impl FnMut(u64),
+) -> std::io::Result<()> {
+    for delay in [15, 30, 60, 120, 0] {
+        match replace() {
+            Ok(()) => return Ok(()),
+            Err(e) if windows && delay != 0 && matches!(e.raw_os_error(), Some(32 | 33)) => {
+                wait(delay)
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
+#[derive(Debug)]
+pub struct SaveFailure {
+    message: String,
+    recoverable: bool,
+}
+impl std::fmt::Display for SaveFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl SaveFailure {
+    fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            recoverable: false,
+        }
+    }
+    fn io(stage: &str, e: &std::io::Error) -> Self {
+        Self::plain(save_error(stage, e))
+    }
+    pub fn can_recover(&self) -> bool {
+        self.recoverable
+    }
+}
+fn read_profile(path: &Path, strict: bool) -> Result<LocalData, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("Local collection is too large; original file was not changed.".into());
+    }
+    let mut data: LocalData = serde_json::from_slice(&bytes)
+        .map_err(|_| "Invalid local collection; original file kept.")?;
+    if data.curves.len() > MAX_CURVES {
+        return Err("Local collection exceeds the maximum number of curves.".into());
+    }
+    if data.curves.iter().any(|f| compile(f).is_err()) {
+        return Err("Local collection contains an invalid formula; original file kept.".into());
+    }
+    if data.selected.as_ref().is_some_and(|f| compile(f).is_err()) {
+        if strict {
+            return Err("Invalid generation selection".into());
+        }
+        data.selected = None;
+    }
+    Ok(data)
+}
+/// Applies the changes made in this window (`base` -> `ours`) to the newest
+/// `disk` list, so that formulas saved by another window are kept. Edits keep
+/// their index in `ours`; new formulas are appended to it.
+pub fn merge_curves(
+    base: &[Formula],
+    disk: &[Formula],
+    ours: &[Formula],
+    selected: Option<&Formula>,
+) -> Vec<Formula> {
+    if disk == base {
+        return ours.to_vec();
+    }
+    let mut merged = disk.to_vec();
+    for (i, formula) in ours.iter().enumerate() {
+        match base.get(i) {
+            Some(old) if old == formula => {
+                // Edited in another window: its version wins, but the formula
+                // that is open here must not disappear.
+                if selected == Some(formula) && !merged.contains(formula) {
+                    merged.push(formula.clone());
+                }
+            }
+            // The editor never reorders or deletes collection entries.
+            // Replace the exact unchanged slot only; do not overwrite a
+            // different equal formula on a concurrent edit or external reorder.
+            Some(old) if merged.get(i) == Some(old) => merged[i] = formula.clone(),
+            Some(_) if merged.contains(formula) => {}
+            Some(_) => merged.push(formula.clone()),
+            None if merged.contains(formula) => {}
+            None => merged.push(formula.clone()),
+        }
+    }
+    merged
+}
+fn generation_key(name: &str) -> Option<(u128, u32, u16)> {
+    let core = name.strip_prefix("curves-v1-")?.strip_suffix(".json")?;
+    let mut parts = core.split('-');
+    let t = parts.next()?;
+    let p = parts.next()?;
+    let c = parts.next()?;
+    if parts.next().is_some()
+        || t.len() != 39
+        || p.len() != 10
+        || c.len() != 3
+        || !t
+            .bytes()
+            .chain(p.bytes())
+            .chain(c.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((t.parse().ok()?, p.parse().ok()?, c.parse().ok()?))
+}
+fn generations(dir: &Path) -> Vec<((u128, u32, u16), PathBuf)> {
+    let mut out: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            if !e.file_type().ok()?.is_file() {
+                return None;
+            }
+            let name = e.file_name();
+            Some((generation_key(name.to_str()?)?, e.path()))
+        })
+        .collect();
+    out.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    out
+}
+#[cfg(windows)]
+fn publish_new(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    let a: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+    let b: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
+    // MOVEFILE_WRITE_THROUGH only: no replace-existing and no copy-across-volumes.
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 8) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+#[cfg(not(windows))]
+fn publish_new(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    // Atomic no-overwrite publication; the temp is removed by the caller.
+    fs::hard_link(temp, dest)
+}
+pub struct Store {
+    dir: PathBuf,
+    active_path: std::cell::RefCell<Option<PathBuf>>,
+    /// Formulas as last read or written here; the starting point for merging.
+    base: std::cell::RefCell<Vec<Formula>>,
+}
+impl Store {
+    pub fn new(override_dir: Option<PathBuf>) -> Result<Self, String> {
+        let dir = override_dir
+            .or_else(|| {
+                ProjectDirs::from("io", "HerrIves", "MathSaver")
+                    .map(|p| p.data_local_dir().to_owned())
+            })
+            .ok_or("No local profile directory")?;
+        Ok(Self {
+            dir,
+            active_path: std::cell::RefCell::new(None),
+            base: Default::default(),
+        })
+    }
+    pub fn load(&self) -> Result<LocalData, String> {
+        let Some((data, path)) = self.read_newest()? else {
+            return Ok(LocalData::default());
+        };
+        *self.active_path.borrow_mut() = Some(path);
+        *self.base.borrow_mut() = data.curves.clone();
+        Ok(data)
+    }
+    fn read_newest(&self) -> Result<Option<(LocalData, PathBuf)>, String> {
+        let versions = generations(&self.dir);
+        for (_, path) in &versions {
+            if let Ok(data) = read_profile(path, true) {
+                return Ok(Some((data, path.clone())));
+            }
+        }
+        let original = self.dir.join("curves.json");
+        match fs::symlink_metadata(&original) {
+            Ok(_) => {
+                let data = read_profile(&original, false)?;
+                Ok(Some((data, original)))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && versions.is_empty() => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err("No valid recovery profile; existing versions kept.".into())
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    /// Returns what was written: `data` plus formulas saved by another window.
+    pub fn save(&self, data: &LocalData) -> Result<LocalData, SaveFailure> {
+        self.save_merged(data, false)
+    }
+    // Called only from an explicit user recovery action after failed replacement.
+    pub fn save_to_new_profile(&self, data: &LocalData) -> Result<LocalData, SaveFailure> {
+        self.save_merged(data, true)
+    }
+    fn save_merged(&self, data: &LocalData, explicit_new: bool) -> Result<LocalData, SaveFailure> {
+        fs::create_dir_all(&self.dir).map_err(|e| SaveFailure::io("Create profile folder", &e))?;
+        // Held until the new file is in place; released by the system on a crash.
+        let _lock = self.lock()?;
+        let mut data = data.clone();
+        let newest = match self.read_newest() {
+            // Another program may hold the file for a moment.
+            Err(_) if !explicit_new => {
+                let original = self.dir.join("curves.json");
+                retry_replace(
+                    || fs::File::open(&original).map(drop),
+                    cfg!(windows),
+                    |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+                )
+                .map_err(|e| SaveFailure {
+                    message: save_error("Read profile before saving", &e),
+                    recoverable: cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)),
+                })?;
+                self.read_newest().map_err(SaveFailure::plain)?
+            }
+            // The user asked for a new file because the old one is not usable.
+            newest => newest.unwrap_or(None),
+        };
+        if let Some((disk, _)) = newest {
+            data.curves = merge_curves(
+                &self.base.borrow(),
+                &disk.curves,
+                &data.curves,
+                data.selected.as_ref(),
+            );
+        }
+        self.save_impl(
+            &data,
+            explicit_new,
+            cfg!(windows),
+            |a, b| fs::rename(a, b),
+            |a, b| publish_new(a, b),
+        )?;
+        *self.base.borrow_mut() = data.curves.clone();
+        Ok(data)
+    }
+    /// Keeps two windows from reading and replacing the profile at the same time.
+    fn lock(&self) -> Result<fs::File, SaveFailure> {
+        // A failed lock cannot authorize an unlocked read/merge/write:
+        // another window may already be updating the same profile.
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(".curves.lock"))
+            .map_err(|e| SaveFailure::io("Open profile lock", &e))?;
+        for _ in 0..25 {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                }
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(SaveFailure::io("Acquire profile lock", &e));
+                }
+            }
+        }
+        Err(SaveFailure::plain(
+            "Another MathSaver window is saving. No existing file was changed.",
+        ))
+    }
+    fn save_impl(
+        &self,
+        data: &LocalData,
+        explicit_new: bool,
+        windows: bool,
+        mut replace: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+        mut publish: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<(), SaveFailure> {
+        if data.curves.len() > MAX_CURVES {
+            return Err(SaveFailure::plain("Maximum local collection size reached."));
+        }
+        let bytes = serde_json::to_vec_pretty(data)
+            .map_err(|_| SaveFailure::plain("Could not encode local collection"))?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(SaveFailure::plain("Local collection is too large."));
+        }
+        fs::create_dir_all(&self.dir).map_err(|e| SaveFailure::io("Create profile folder", &e))?;
+        let temp = self
+            .dir
+            .join(format!(".curves-{}-{}.tmp", std::process::id(), stamp()));
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)
+            .map_err(|e| SaveFailure::io("Create temporary profile", &e))?;
+        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(e) = result {
+            let _ = fs::remove_file(&temp);
+            return Err(SaveFailure::io("Write/sync temporary profile", &e));
+        }
+        let result = (|| {
+            let versions = generations(&self.dir);
+            // Only a previously validated recovery version indicates that the user
+            // has chosen versioned storage. Corrupt names do not switch the mode.
+            let versioned =
+                explicit_new || versions.iter().any(|(_, p)| read_profile(p, true).is_ok());
+            if !versioned {
+                let dest = self.dir.join("curves.json");
+                return retry_replace(||replace(&temp,&dest),windows,|ms|std::thread::sleep(std::time::Duration::from_millis(ms)))
+                    .map(|()| { *self.active_path.borrow_mut()=Some(dest); })
+                    .map_err(|e|SaveFailure {
+                        message:save_error("Replace profile; check folder/file permissions or another running instance",&e),
+                        recoverable: windows && matches!(e.raw_os_error(),Some(5|32|33)),
+                    });
+            }
+            if read_profile(&temp, true).map_err(SaveFailure::plain)? != *data {
+                return Err(SaveFailure::plain(
+                    "Temporary recovery profile did not validate; original kept.",
+                ));
+            }
+            let highest = versions
+                .iter()
+                .find(|(_, p)| read_profile(p, true).is_ok())
+                .map(|(key, _)| key.0)
+                .unwrap_or(0);
+            let epoch = stamp().max(
+                highest
+                    .checked_add(1)
+                    .ok_or_else(|| SaveFailure::plain("Invalid profile generation counter"))?,
+            );
+            for attempt in 0..100u16 {
+                let dest = self.dir.join(format!(
+                    "curves-v1-{epoch:039}-{:010}-{attempt:03}.json",
+                    std::process::id()
+                ));
+                match publish(&temp,&dest) {
+                    Ok(()) => {
+                        if read_profile(&dest,true).map_err(SaveFailure::plain)? != *data {
+                            return Err(SaveFailure::plain("Published recovery profile did not validate; original kept."));
+                        }
+                        // Never delete the canonical original; retain the newest eight
+                        // versions and any older snapshot with distinct user formulas.
+                        self.cleanup_redundant(&dest,data);
+                        *self.active_path.borrow_mut()=Some(dest);
+                        return Ok(());
+                    }
+                    Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists || (windows && matches!(e.raw_os_error(),Some(80|183))) => continue,
+                    Err(e) => return Err(SaveFailure::plain(format!("Publish new profile (profile/curves-v1-*.json): {:?}, OS error {:?}. No existing file was changed.",e.kind(),e.raw_os_error()))),
+                }
+            }
+            Err(SaveFailure::plain(
+                "Could not reserve unique recovery profile. No existing file was changed.",
+            ))
+        })();
+        // Windows move consumed temp; Unix publication links it; failed temp is ignored by load.
+        let _ = fs::remove_file(&temp);
+        result
+    }
+    fn cleanup_redundant(&self, published: &Path, data: &LocalData) {
+        let versions = generations(&self.dir);
+        // Only prune when this exact verified file is still the newest candidate;
+        // never remove snapshots produced by a parallel writer after publication.
+        if versions.first().map(|(_, p)| p.as_path()) != Some(published) {
+            return;
+        }
+        for (_, path) in versions.iter().skip(8).take(32) {
+            if let Ok(old) = read_profile(path, true) {
+                if old.curves == data.curves && old.selected == data.selected {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+    pub fn profile_path(&self) -> PathBuf {
+        self.active_path
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| self.dir.join("curves.json"))
+    }
+    /// Kept outside curves.json: builds without the tour reject unknown fields
+    /// there, and going back to one must not lose access to the profile.
+    pub fn tour_seen(&self) -> bool {
+        self.dir.join(TOUR_FILE).is_file()
+    }
+    pub fn set_tour_seen(&self, seen: bool) -> std::io::Result<()> {
+        let file = self.dir.join(TOUR_FILE);
+        if seen {
+            fs::create_dir_all(&self.dir)?;
+            return fs::write(file, b"");
+        }
+        match fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+    pub fn write_diagnostics(&self, sanitized: &str) -> Result<(), String> {
+        if sanitized.len() > 8192 {
+            return Err("Diagnostic log exceeds limit".into());
+        }
+        fs::create_dir_all(&self.dir).map_err(|e| {
+            format!(
+                "Create diagnostics folder (profile/diagnostics.log): {:?}, OS error {:?}",
+                e.kind(),
+                e.raw_os_error()
+            )
+        })?;
+        fs::write(self.dir.join("diagnostics.log"), sanitized).map_err(|e| {
+            format!(
+                "Write profile/diagnostics.log: {:?}, OS error {:?}",
+                e.kind(),
+                e.raw_os_error()
+            )
+        })
+    }
+    pub fn write_error(&self, message: &str) {
+        if fs::create_dir_all(&self.dir).is_ok() {
+            let category = if message.contains("graphics adapter") {
+                "Graphics adapter unavailable"
+            } else if message.contains("profile") {
+                "Local profile unavailable"
+            } else if message.contains("preview") || message.contains("Preview") {
+                "Preview host unavailable"
+            } else {
+                "Startup or rendering failure"
+            };
+            let _ = fs::write(self.dir.join("last-error.txt"), category.as_bytes());
+        }
+    }
+    pub fn export(&self, formula: &Formula) -> Result<PathBuf, String> {
+        compile(formula)?;
+        let bytes = serde_json::to_vec_pretty(formula).map_err(|e| e.to_string())?;
+        let dir = UserDirs::new()
+            .and_then(|u| u.download_dir().map(Path::to_owned))
+            .unwrap_or_else(|| self.dir.join("exports"));
+        export_to(&dir, formula, &bytes)
+    }
+}
+fn stamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+fn safe_filename(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(42)
+        .collect();
+    if s.trim_matches('_').is_empty() {
+        "curve".into()
+    } else {
+        s
+    }
+}
+fn export_to(dir: &Path, formula: &Formula, bytes: &[u8]) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    for n in 0..100u32 {
+        let suffix = if n == 0 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        let p = dir.join(format!(
+            "MathSaver-{}{}.json",
+            safe_filename(&formula.name),
+            suffix
+        ));
+        match fs::OpenOptions::new().create_new(true).write(true).open(&p) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+                    drop(file);
+                    let _ = fs::remove_file(&p);
+                    return Err(e.to_string());
+                }
+                return Ok(p);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Too many existing exports with that name.".into())
+}
+pub fn validate_donation(s: &str) -> Option<String> {
+    let url = s.trim();
+    if url == APPROVED_DONATION {
+        Some(url.into())
+    } else {
+        None
+    }
+}
+#[derive(Clone, Copy)]
+enum ApprovedLink {
+    PayPal,
+    GitHub,
+}
+impl ApprovedLink {
+    fn url(self) -> &'static str {
+        match self {
+            Self::PayPal => APPROVED_DONATION,
+            Self::GitHub => PROJECT_URL,
+        }
+    }
+}
+#[cfg(any(windows, test))]
+fn shell_result(result: isize) -> Result<(), String> {
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Windows could not open the approved link (ShellExecuteW code {result})."
+        ))
+    }
+}
+#[cfg(windows)]
+fn open_approved(link: ApprovedLink) -> Result<(), String> {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+    let url: Vec<u16> = link.url().encode_utf16().chain(Some(0)).collect();
+    // Only the two static, owner-approved HTTPS constants reach this native API.
+    // No command interpreter, parameters, hidden launch, elevation, or retry.
+    let result = unsafe {
+        ShellExecuteW(
+            0,
+            operation.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    shell_result(result)
+}
+#[cfg(not(windows))]
+fn open_approved(link: ApprovedLink) -> Result<(), String> {
+    open::that(link.url()).map_err(|_| "Could not open approved link".into())
+}
+pub fn open_project() -> Result<(), String> {
+    open_approved(ApprovedLink::GitHub)
+}
+pub fn open_donation(url: &str) -> Result<(), String> {
+    validate_donation(url)
+        .ok_or("PayPal link is not configured or is not the owner-approved HTTPS link.")?;
+    open_approved(ApprovedLink::PayPal)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::curve::builtin_formulas;
+    #[test]
+    fn speed_point_one_round_trips_and_invalid_values_are_rejected() {
+        use super::{LocalData, Store};
+        let path = std::env::temp_dir().join(format!("mathsaver-speed-min-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let store = Store::new(Some(path.clone())).unwrap();
+        let mut d = LocalData::default();
+        d.speed = Some(0.1);
+        store.save(&d).unwrap();
+        assert_eq!(store.load().unwrap().speed, Some(0.1));
+        for (raw, expected) in [
+            ("0.1", Some(0.1)),
+            ("0.09", None),
+            ("2.01", None),
+            ("2.0", Some(2.0)),
+        ] {
+            let text = format!(r#"{{"curves":[],"speed":{raw}}}"#);
+            let d: LocalData = serde_json::from_str(&text).unwrap();
+            assert_eq!(d.speed, expected);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn recurrence_export_keeps_typed_equations_and_parameters() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-map-export-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let formula = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Sin-Cos Map")
+            .unwrap();
+        let data = serde_json::to_vec_pretty(&formula).unwrap();
+        let first = export_to(&dir, &formula, &data).unwrap();
+        let second = export_to(&dir, &formula, &data).unwrap();
+        assert_ne!(first, second);
+        for path in [first, second] {
+            let output: serde_json::Value =
+                serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert!(output.get("x").is_none());
+            assert_eq!(output["recurrence"]["kind"], "sin-cos-map");
+            let restored: Formula = serde_json::from_value(output).unwrap();
+            assert_eq!(restored, formula);
+            assert_eq!(compile(&restored).unwrap().points.len(), 385);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn local_save_reload_and_export_no_overwrite() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-storage-test-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        let f = builtin_formulas().unwrap().remove(0);
+        let mut local = LocalData {
+            curves: vec![f.clone()],
+            selected: Some(f.clone()),
+            palette: Some("Garland".into()),
+            point_effect: Some("Star".into()),
+            speed: Some(0.75),
+            display: Some("id:monitor-b".into()),
+            old_tour_seen: Default::default(),
+        };
+        store.save(&local).unwrap();
+        assert_eq!(store.load().unwrap().curves, vec![f.clone()]);
+        local.curves.clear();
+        store.save(&local).unwrap();
+        assert!(store.load().unwrap().curves.is_empty());
+        assert_eq!(store.load().unwrap().selected, Some(f.clone()));
+        assert_eq!(store.load().unwrap().palette.as_deref(), Some("Garland"));
+        assert_eq!(store.load().unwrap().point_effect.as_deref(), Some("Star"));
+        assert_eq!(store.load().unwrap().speed, Some(0.75));
+        assert_eq!(
+            store.load().unwrap().display.as_deref(),
+            Some("id:monitor-b")
+        );
+        let bytes = serde_json::to_vec_pretty(&f).unwrap();
+        let a = export_to(&dir, &f, &bytes).unwrap();
+        let b = export_to(&dir, &f, &bytes).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::read(a).unwrap(), bytes);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn tour_choice_never_enters_the_shared_profile() {
+        let dir = std::env::temp_dir().join(format!("mathsaver-tour-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(Some(dir.clone())).unwrap();
+        assert!(!store.tour_seen());
+        store.set_tour_seen(true).unwrap();
+        assert!(store.tour_seen());
+        // A profile from an early test build still opens and loses the field.
+        fs::write(dir.join("curves.json"), br#"{"tour_seen":true}"#).unwrap();
+        let data = store.load().unwrap();
+        store.save(&data).unwrap();
+        let saved = fs::read_to_string(dir.join("curves.json")).unwrap();
+        assert!(!saved.contains("tour"));
+        store.set_tour_seen(false).unwrap();
+        store.set_tour_seen(false).unwrap();
+        assert!(!store.tour_seen());
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn merge_applies_only_the_changes_made_in_this_window() {
+        let f = |name: &str| Formula {
+            name: name.into(),
+            ..crate::curve::builtin_formulas().unwrap().remove(0)
+        };
+        let names = |base: &[&str], disk: &[&str], ours: &[&str], selected: &str| {
+            let all = |n: &[&str]| n.iter().map(|n| f(n)).collect::<Vec<_>>();
+            merge_curves(&all(base), &all(disk), &all(ours), Some(&f(selected)))
+                .iter()
+                .map(|f| f.name.clone())
+                .collect::<Vec<_>>()
+        };
+        // Nothing changed elsewhere, or only elsewhere.
+        assert_eq!(names(&["a"], &["a"], &["a", "b"], "b"), ["a", "b"]);
+        assert_eq!(names(&["a"], &["a", "x"], &["a"], ""), ["a", "x"]);
+        // New here and elsewhere; edited here; edited elsewhere; edited in both.
+        assert_eq!(
+            names(&["a"], &["a", "x"], &["a", "b"], "b"),
+            ["a", "x", "b"]
+        );
+        assert_eq!(names(&["a"], &["a", "x"], &["a2"], "a2"), ["a2", "x"]);
+        assert_eq!(names(&["a"], &["a2"], &["a"], ""), ["a2"]);
+        assert_eq!(names(&["a"], &["a2"], &["a"], "a"), ["a2", "a"]);
+        assert_eq!(names(&["a"], &["a3"], &["a2"], "a2"), ["a3", "a2"]);
+        // A concurrent edit of one duplicate must not replace the other duplicate.
+        assert_eq!(
+            names(&["a", "a"], &["b", "a"], &["c", "a"], "c"),
+            ["b", "a", "c"]
+        );
+        // The same formula saved in both windows is not doubled.
+        assert_eq!(names(&[], &["b"], &["b"], "b"), ["b"]);
+    }
+    #[test]
+    fn save_waits_for_another_window_and_never_replaces_an_unreadable_profile() {
+        let dir = std::env::temp_dir().join(format!("mathsaver-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(Some(dir.clone())).unwrap();
+        store.save(&LocalData::default()).unwrap();
+        let held = store.lock().unwrap();
+        let error = store.save(&LocalData::default()).unwrap_err();
+        assert!(error.to_string().contains("Another MathSaver window"));
+        drop(held);
+        store.save(&LocalData::default()).unwrap();
+        // For example, written by a newer version while this one was running.
+        let newer = br#"{"curves":[],"future":1}"#;
+        fs::write(dir.join("curves.json"), newer).unwrap();
+        assert!(store.save(&LocalData::default()).is_err());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), newer);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn unavailable_profile_lock_never_authorizes_an_unlocked_save() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-lock-failure-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        store.save(&LocalData::default()).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        fs::remove_file(dir.join(".curves.lock")).unwrap();
+        fs::create_dir(dir.join(".curves.lock")).unwrap();
+        let data = LocalData {
+            palette: Some("Blue".into()),
+            ..Default::default()
+        };
+        for error in [
+            store.save(&data).unwrap_err(),
+            store.save_to_new_profile(&data).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("profile lock"));
+            assert!(!error.can_recover());
+        }
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        assert!(generations(&dir).is_empty());
+        fs::remove_dir(dir.join(".curves.lock")).unwrap();
+        store.save(&data).unwrap();
+        assert_eq!(store.load().unwrap().palette.as_deref(), Some("Blue"));
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn windows_replace_retry_is_bounded_and_preserves_old_data_on_failure() {
+        let mut attempts = 0;
+        let mut waits = vec![];
+        retry_replace(
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    Err(std::io::Error::from_raw_os_error(32))
+                } else {
+                    Ok(())
+                }
+            },
+            true,
+            |ms| waits.push(ms),
+        )
+        .unwrap();
+        assert_eq!(attempts, 3);
+        assert_eq!(waits, [15, 30]);
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-replace-test-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("curves.json");
+        fs::write(&old, b"original").unwrap();
+        attempts = 0;
+        let err = retry_replace(
+            || {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(5))
+            },
+            true,
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(attempts, 1);
+        assert_eq!(fs::read(&old).unwrap(), b"original");
+        assert!(save_error("Replace profile", &err).contains("OS error 5"));
+        attempts = 0;
+        assert!(retry_replace(
+            || {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(5))
+            },
+            false,
+            |_| panic!("Unexpected retry")
+        )
+        .is_err());
+        assert_eq!(attempts, 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn denied_replace_needs_explicit_recovery_and_versions_reload_without_touching_original() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-generation-test-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        let f = builtin_formulas().unwrap().remove(0);
+        let mut data = LocalData {
+            curves: vec![f.clone()],
+            selected: Some(f.clone()),
+            palette: Some("Gold".into()),
+            point_effect: Some("Star".into()),
+            speed: Some(0.75),
+            display: Some("id:monitor-b".into()),
+            old_tour_seen: Default::default(),
+        };
+        store.save(&data).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        data.palette = Some("Blue".into());
+        let err = store
+            .save_impl(
+                &data,
+                false,
+                true,
+                |_, _| Err(std::io::Error::from_raw_os_error(5)),
+                |_, _| panic!("Must not silently publish recovery"),
+            )
+            .unwrap_err();
+        assert!(err.can_recover());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        assert!(generations(&dir).is_empty());
+        let err = store
+            .save_impl(
+                &data,
+                true,
+                true,
+                |_, _| panic!("Explicit recovery must not replace original"),
+                |_, _| Err(std::io::Error::from_raw_os_error(5)),
+            )
+            .unwrap_err();
+        assert!(!err.can_recover());
+        assert!(generations(&dir).is_empty());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        store.save_to_new_profile(&data).unwrap();
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        let reopened = Store::new(Some(dir.clone())).unwrap();
+        assert_eq!(reopened.load().unwrap(), data);
+        assert_ne!(reopened.profile_path(), dir.join("curves.json"));
+        // Later settings persist through versioning without attempting the protected path.
+        data.speed = Some(1.4);
+        data.point_effect = Some("Comet".into());
+        reopened
+            .save_impl(
+                &data,
+                false,
+                true,
+                |_, _| panic!("Versioned mode must not replace original"),
+                |a, b| publish_new(a, b),
+            )
+            .unwrap();
+        assert_eq!(reopened.load().unwrap(), data);
+        // Unknown naming scheme and syntactically corrupt or unknown-field generation are ignored.
+        fs::write(dir.join("curves-v2-invalid.json"), b"{}").unwrap();
+        fs::write(
+            dir.join(format!("curves-v1-{:039}-0000000000-000.json", u128::MAX)),
+            b"{\"curves\":[42]}",
+        )
+        .unwrap();
+        fs::write(
+            dir.join(format!("curves-v1-{:039}-0000000000-001.json", u128::MAX)),
+            b"{\"unknown\":true}",
+        )
+        .unwrap();
+        fs::write(dir.join(".curves-torn.tmp"), b"{}").unwrap();
+        assert_eq!(Store::new(Some(dir.clone())).unwrap().load().unwrap(), data);
+        // A corrupt newer candidate must not block new valid save or force original replacement.
+        data.palette = Some("Pink".into());
+        reopened.save(&data).unwrap();
+        assert_eq!(reopened.load().unwrap(), data);
+        for (_, path) in generations(&dir) {
+            fs::remove_file(path).unwrap();
+        }
+        assert_eq!(
+            Store::new(Some(dir.clone()))
+                .unwrap()
+                .load()
+                .unwrap()
+                .palette
+                .as_deref(),
+            Some("Gold")
+        );
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn verified_generation_cleanup_keeps_distinct_formula_history_and_original() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-generation-cleanup-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        let f = builtin_formulas().unwrap().remove(0);
+        let data = LocalData {
+            curves: vec![f.clone()],
+            selected: Some(f),
+            ..Default::default()
+        };
+        store.save(&data).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        store.save_to_new_profile(&LocalData::default()).unwrap(); // distinct older history
+        for n in 0..15 {
+            let mut d = data.clone();
+            d.speed = Some(0.25 + n as f32 * 0.05);
+            store.save(&d).unwrap();
+        }
+        let versions = generations(&dir);
+        assert_eq!(versions.len(), 9);
+        assert_eq!(
+            read_profile(&versions.last().unwrap().1, true).unwrap(),
+            LocalData::default()
+        );
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn native_shell_result_and_static_url_allowlist() {
+        assert!(shell_result(33).is_ok());
+        assert!(shell_result(32).is_err());
+        assert!(shell_result(5).is_err());
+        assert_eq!(ApprovedLink::GitHub.url(), PROJECT_URL);
+        assert_eq!(ApprovedLink::PayPal.url(), APPROVED_DONATION);
+    }
+    #[test]
+    fn donation_is_exact_allowlisted_url() {
+        assert_eq!(
+            validate_donation(APPROVED_DONATION).as_deref(),
+            Some(APPROVED_DONATION)
+        );
+        for s in [
+            "",
+            "http://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94",
+            "https://evil.example/",
+            "https://www.paypal.com/qrcodes/p2pqrc/anything",
+        ] {
+            assert!(validate_donation(s).is_none());
+        }
+    }
+}

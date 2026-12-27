@@ -1,0 +1,588 @@
+use crate::curve::Curve;
+use glam::{Quat, Vec3};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Iso = 0,
+    Xy = 1,
+    Xz = 2,
+    Yz = 3,
+}
+impl View {
+    pub const SIDES: [Self; 3] = [Self::Xy, Self::Xz, Self::Yz];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Iso => "Isometric",
+            Self::Xy => "XY",
+            Self::Xz => "XZ",
+            Self::Yz => "YZ",
+        }
+    }
+    pub fn project_for_curve(self, p: Vec3, curve: &Curve) -> Vec3 {
+        if self == Self::Xy && curve.xy_upright {
+            Vec3::new(p.x, -p.y, -p.z)
+        } else {
+            self.project(p)
+        }
+    }
+    pub fn shader_index(self, curve: &Curve) -> u32 {
+        if self == Self::Xy && curve.xy_upright {
+            4
+        } else {
+            self as u32
+        }
+    }
+    pub fn project(self, p: Vec3) -> Vec3 {
+        let Vec3 { x, y, z } = p;
+        match self {
+            Self::Xy => Vec3::new(x, y, z),
+            Self::Xz => Vec3::new(x, z, -y),
+            Self::Yz => Vec3::new(y, z, x),
+            Self::Iso => Vec3::new(
+                (x - y) / 2_f32.sqrt(),
+                (x + y - 2. * z) / 6_f32.sqrt(),
+                (x + y + z) / 3_f32.sqrt(),
+            ),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follow {
+    Orbit = 0,
+    Center = 1,
+    Chase = 2,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Basis {
+    pub right: Vec3,
+    pub vertical: Vec3,
+    pub forward: Vec3,
+    pub eye: Vec3,
+}
+#[derive(Debug)]
+pub struct Camera {
+    pub view: View,
+    pub follow: Follow,
+    pub zoom: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub phase: f64,
+    orbit_zoom: f32,
+    phase_rate: f32,
+    speed: f32,
+    chase: Option<(f64, Basis)>,
+}
+pub const MAX_ZOOM: f32 = 64.;
+pub const MIN_SPEED: f32 = 0.1;
+pub const MAX_SPEED: f32 = 2.;
+pub const DEFAULT_SPEED: f32 = 0.6;
+fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
+    if v.length_squared() > 1e-12 {
+        v.normalize()
+    } else {
+        fallback
+    }
+}
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            view: View::Iso,
+            follow: Follow::Orbit,
+            zoom: 1.,
+            yaw: 0.,
+            pitch: 0.,
+            phase: 165.,
+            orbit_zoom: 1.,
+            phase_rate: 36. * DEFAULT_SPEED,
+            speed: DEFAULT_SPEED,
+            chase: None,
+        }
+    }
+}
+impl Camera {
+    pub fn set_follow(&mut self, mode: Follow) {
+        if self.follow == Follow::Orbit && mode != Follow::Orbit {
+            self.orbit_zoom = self.zoom;
+        }
+        self.follow = mode;
+        self.zoom = match mode {
+            Follow::Orbit => self.orbit_zoom,
+            Follow::Center => MAX_ZOOM,
+            Follow::Chase => 3.,
+        };
+        // Mode switches already reframe the scene; start the tighter view at
+        // its slower tracking speed rather than spending the first few frames
+        // flying at the old orbit speed.
+        self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+        self.chase = None;
+        if mode == Follow::Chase {
+            self.view = View::Iso;
+        }
+    }
+    pub fn cycle(&mut self) {
+        self.set_follow(match self.follow {
+            Follow::Orbit => Follow::Center,
+            Follow::Center => Follow::Chase,
+            Follow::Chase => Follow::Orbit,
+        });
+    }
+    pub fn choose_projection(&mut self, side: View) {
+        if self.follow == Follow::Chase {
+            self.set_follow(Follow::Orbit)
+        }
+        self.view = if self.view == side { View::Iso } else { side };
+        self.yaw = 0.;
+        self.pitch = 0.;
+    }
+    pub fn side_view(&self, side: View) -> View {
+        if self.view == side {
+            View::Iso
+        } else {
+            side
+        }
+    }
+    pub fn reset(&mut self) {
+        self.set_follow(Follow::Orbit);
+        self.zoom = 1.;
+        self.yaw = 0.;
+        self.pitch = 0.
+    }
+    pub fn change_zoom(&mut self, factor: f32) {
+        self.zoom = (self.zoom * factor).clamp(0.25, MAX_ZOOM);
+    }
+    // Explicit offscreen Center16 retains the previous initial phase rate for
+    // exact baseline comparison; actual runtime wheel still eases naturally.
+    pub fn capture_zoom(&mut self, zoom: f32) {
+        self.zoom = zoom.clamp(0.25, MAX_ZOOM);
+        if self.follow == Follow::Center {
+            self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+        }
+    }
+    pub fn drag(&mut self, dx: f32, dy: f32) {
+        self.yaw += dx * 0.008;
+        self.pitch += dy * 0.008;
+    }
+    pub fn curve_changed(&mut self) {
+        self.chase = None;
+    }
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = if speed.is_finite() {
+            speed.clamp(MIN_SPEED, MAX_SPEED)
+        } else {
+            DEFAULT_SPEED
+        };
+    }
+    pub fn initialize_speed(&mut self, speed: f32) {
+        self.set_speed(speed);
+        self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+    }
+    pub fn advance(&mut self, dt: f32, can_orbit: bool) {
+        let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
+            0.050
+        } else {
+            0.1
+        };
+        let dt = dt.clamp(0., limit);
+        // At high magnification use a slower screen-space follow speed;
+        // approach it continuously rather than jumping at a mode change.
+        let rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+        let k = 1. - (-dt / 0.12).exp();
+        let previous = self.phase_rate;
+        self.phase_rate += (rate - self.phase_rate) * k;
+        self.phase += f64::from(dt) * f64::from(previous + self.phase_rate) * 0.5;
+        if self.view == View::Iso && self.follow == Follow::Orbit && can_orbit {
+            self.yaw += dt * 0.12;
+        }
+    }
+    pub fn basis(&mut self, curve: &Curve) -> Basis {
+        let target = unit(
+            curve.track(self.phase + 5.) - curve.track(self.phase - 5.),
+            self.chase.map(|(_, b)| b.forward).unwrap_or(Vec3::Z),
+        );
+        let mut b = if let Some((old_phase, prev)) = self.chase {
+            let delta = (self.phase - old_phase) as f32;
+            if delta > 0. {
+                let angle = prev.forward.dot(target).clamp(-1., 1.).acos();
+                let axis = unit(prev.forward.cross(target), prev.vertical);
+                let turn = (angle * (1. - (-delta / 4.).exp())).min(delta * 0.035);
+                let rotation = Quat::from_axis_angle(axis, turn);
+                let forward = unit(rotation * prev.forward, prev.forward);
+                let vertical0 = rotation * prev.vertical;
+                let right = unit(forward.cross(vertical0), prev.right);
+                Basis {
+                    right,
+                    vertical: unit(right.cross(forward), prev.vertical),
+                    forward,
+                    eye: Vec3::ZERO,
+                }
+            } else {
+                prev
+            }
+        } else {
+            let reference = if target.y.abs() > 0.94 {
+                Vec3::Z
+            } else {
+                Vec3::Y
+            };
+            let right = unit(target.cross(reference), Vec3::X);
+            Basis {
+                right,
+                vertical: unit(right.cross(target), Vec3::Y),
+                forward: target,
+                eye: Vec3::ZERO,
+            }
+        };
+        // Follow behind the point with the already smoothed orientation.
+        // A world-space vertical offset was magnified by the perspective zoom,
+        // driving the head outside the viewport at 16x.
+        b.eye = curve.track(self.phase) - b.forward * 1.3;
+        self.chase = Some((self.phase, b));
+        b
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::curve::{builtin_formulas, compile};
+    #[test]
+    fn emit_geometry_probe_receipts_when_requested() {
+        let Some(path) = std::env::var_os("MATHSAVER_PROBE_OUT") else {
+            return;
+        };
+        use std::{
+            fs::File,
+            io::{BufWriter, Write},
+        };
+        let mut out = BufWriter::new(File::create(path).unwrap());
+        writeln!(out, "scenario,frame,id,q,x,y,nx,ny,z").unwrap();
+        let formulas = builtin_formulas().unwrap();
+        for (scenario, name, start, follow, zoom) in [
+            ("trefoil_normal", "Trefoil", 220., Follow::Orbit, 1.),
+            ("tree_chase1", "Christmas tree", 220., Follow::Chase, 1.),
+            (
+                "tree_chase16",
+                "Christmas tree",
+                348.421,
+                Follow::Chase,
+                16.,
+            ),
+            ("tree_center16", "Christmas tree", 220., Follow::Center, 16.),
+            ("tree_turn16", "Christmas tree", 719.5, Follow::Center, 16.),
+        ] {
+            let curve = compile(formulas.iter().find(|f| f.name == name).unwrap()).unwrap();
+            let mut camera = Camera::default();
+            if follow != Follow::Orbit {
+                camera.set_follow(follow);
+            }
+            camera.zoom = zoom;
+            camera.phase = start;
+            let mut visible_ids = Vec::new();
+            for frame in 0..120 {
+                if frame > 0 {
+                    camera.advance(1. / 60., false);
+                }
+                let basis = if follow == Follow::Chase {
+                    Some(camera.basis(&curve))
+                } else {
+                    None
+                };
+                let target = if follow == Follow::Center {
+                    curve.track(camera.phase)
+                } else {
+                    Vec3::ZERO
+                };
+                let project = |world: Vec3| -> Option<(f32, f32, f32)> {
+                    let v = if let Some(b) = basis {
+                        let p = world - b.eye;
+                        Vec3::new(p.dot(b.right), p.dot(b.vertical), p.dot(b.forward))
+                    } else {
+                        let p = world - target;
+                        let a = camera.yaw;
+                        let b = camera.pitch;
+                        let x = a.cos() * p.x + a.sin() * p.z;
+                        let z = -a.sin() * p.x + a.cos() * p.z;
+                        Vec3::new(x, b.cos() * p.y - b.sin() * z, b.sin() * p.y + b.cos() * z)
+                    };
+                    if follow == Follow::Chase && v.z < 0.92 {
+                        return None;
+                    }
+                    let scale = 360. * zoom / (2. * 3.65)
+                        * if follow == Follow::Chase {
+                            1. / v.z
+                        } else {
+                            1.
+                        };
+                    Some((320. + v.x * scale, 180. - v.y * scale, v.z))
+                };
+                let ids: Vec<usize> = if frame == 0 {
+                    (0..4800).collect()
+                } else {
+                    visible_ids.clone()
+                };
+                for id in ids {
+                    let q = start - 9900. + id as f64 * 2.;
+                    let Some((x, y, z)) = project(curve.track(q)) else {
+                        continue;
+                    };
+                    if !(8. ..632.).contains(&x) || !(8. ..352.).contains(&y) {
+                        continue;
+                    }
+                    // Exclude the moving nucleus and the fade control's UI region.
+                    if follow != Follow::Orbit && (x - 320.).hypot(y - 180.) < 65. {
+                        continue;
+                    }
+                    if x < 65. && y > 310. {
+                        continue;
+                    }
+                    let Some((ax, ay, _)) = project(curve.track(q - 0.03)) else {
+                        continue;
+                    };
+                    let Some((bx, by, _)) = project(curve.track(q + 0.03)) else {
+                        continue;
+                    };
+                    let dx = bx - ax;
+                    let dy = by - ay;
+                    let length = dx.hypot(dy);
+                    if length < 0.002 {
+                        continue;
+                    }
+                    if frame == 0 {
+                        visible_ids.push(id);
+                    }
+                    writeln!(
+                        out,
+                        "{scenario},{frame},{id},{q:.6},{x:.5},{y:.5},{:.5},{:.5},{z:.5}",
+                        -dy / length,
+                        dx / length
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    #[test]
+    fn christmas_xy_is_rotated_consistently_without_affecting_other_views() {
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let tree = crate::curve::compile(
+            formulas
+                .iter()
+                .find(|f| f.name == "Christmas tree")
+                .unwrap(),
+        )
+        .unwrap();
+        let ordinary = crate::curve::compile(&formulas[0]).unwrap();
+        let p = Vec3::new(1., -2., 3.);
+        assert_eq!(View::Xy.project_for_curve(p, &tree), Vec3::new(1., 2., -3.));
+        assert_eq!(View::Xy.shader_index(&tree), 4);
+        assert_eq!(View::Xy.project_for_curve(p, &ordinary), p);
+        assert_eq!(View::Xy.shader_index(&ordinary), View::Xy as u32);
+        for view in [View::Iso, View::Xz, View::Yz] {
+            assert_eq!(view.project_for_curve(p, &tree), view.project(p));
+            assert_eq!(view.shader_index(&tree), view as u32);
+        }
+    }
+    #[test]
+    fn speed_is_clamped_and_wall_clock_based() {
+        let mut a = Camera::default();
+        let mut b = Camera::default();
+        let start = a.phase;
+        assert_eq!(a.speed(), DEFAULT_SPEED);
+        for _ in 0..60 {
+            a.advance(1. / 60., true);
+        }
+        for _ in 0..30 {
+            b.advance(1. / 30., true);
+        }
+        assert!((a.phase - b.phase).abs() < 0.001);
+        assert!((a.phase - start - 21.6).abs() < 0.001);
+        a.set_speed(2.5);
+        assert_eq!(a.speed(), 2.);
+        let prev = a.phase;
+        a.advance(1. / 60., true);
+        assert!(a.phase - prev < 0.6); // smooth acceleration, no instantaneous jump
+        a.set_speed(f32::NAN);
+        assert_eq!(a.speed(), DEFAULT_SPEED);
+        a.set_speed(0.1);
+        assert_eq!(a.speed(), MIN_SPEED);
+        a.set_follow(Follow::Center);
+        assert!((a.phase_rate - 36. * MIN_SPEED / MAX_ZOOM.sqrt()).abs() < 0.001);
+    }
+    #[test]
+    fn camera_cycle_and_projection() {
+        let mut c = Camera::default();
+        c.zoom = 2.;
+        c.yaw = 0.4;
+        c.cycle();
+        assert_eq!(c.follow, Follow::Center);
+        assert_eq!(c.zoom, MAX_ZOOM);
+        let y = c.yaw;
+        c.advance(0.08, true);
+        assert_eq!(c.yaw, y);
+        c.choose_projection(View::Xy);
+        assert_eq!(c.view, View::Xy);
+        assert_eq!(c.follow, Follow::Center);
+        c.cycle();
+        assert_eq!(c.follow, Follow::Chase);
+        assert_eq!(c.view, View::Iso);
+        c.cycle();
+        assert_eq!(c.zoom, 2.);
+        assert_eq!(c.follow, Follow::Orbit);
+        c.choose_projection(View::Yz);
+        assert_eq!(c.side_view(View::Yz), View::Iso);
+        c.choose_projection(View::Yz);
+        assert_eq!(c.view, View::Iso);
+    }
+    #[test]
+    fn zoom_limits_and_follow_restore_orbit_zoom() {
+        let mut c = Camera::default();
+        c.change_zoom(100.);
+        assert_eq!(c.zoom, MAX_ZOOM);
+        c.change_zoom(0.0001);
+        assert_eq!(c.zoom, 0.25);
+        c.change_zoom(8.);
+        assert_eq!(c.zoom, 2.);
+        c.set_follow(Follow::Center);
+        assert_eq!(c.zoom, MAX_ZOOM);
+        c.set_follow(Follow::Orbit);
+        assert_eq!(c.zoom, 2.);
+    }
+    #[test]
+    fn tracking_frames_keep_a_smooth_center_and_phase_through_open_and_closed_seams() {
+        for formula in builtin_formulas().unwrap() {
+            let curve = compile(&formula).unwrap();
+            let mut c = Camera::default();
+            c.set_follow(Follow::Center);
+            c.phase = 719.;
+            let mut previous = curve.track(c.phase);
+            let mut last_delta = Vec3::ZERO;
+            for i in 0..3000 {
+                let phase = c.phase;
+                c.advance(1. / 60., true);
+                let current = curve.track(c.phase);
+                let delta = current - previous;
+                assert!(current.is_finite() && delta.is_finite());
+                assert!(c.phase >= phase && c.phase - phase <= 0.61);
+                if let Some(n) = curve.recurrence_steps {
+                    // A discrete recurrence has genuine corners. Its display interpolates
+                    // only between successive points, never splines through an iterate.
+                    let max_edge = curve
+                        .points
+                        .windows(2)
+                        .map(|p| p[0].distance(p[1]))
+                        .fold(0., f32::max);
+                    let bound = max_edge * (c.phase - phase) as f32 * n as f32 / 720.;
+                    assert!(delta.length() <= bound + 0.001, "{}", formula.name);
+                } else if i > 0 {
+                    assert!((delta - last_delta).length() < 0.12, "{}", formula.name);
+                }
+                previous = current;
+                last_delta = delta;
+            }
+        }
+    }
+    #[test]
+    fn tracking_phase_keeps_subframe_precision_after_long_uptime() {
+        let mut c = Camera::default();
+        c.phase = 10_000_000.;
+        c.set_follow(Follow::Center);
+        let mut p = c.phase;
+        for _ in 0..120 {
+            c.advance(1. / 60., true);
+            assert!(
+                (c.phase - p - f64::from(36. * DEFAULT_SPEED / MAX_ZOOM.sqrt() / 60.)).abs()
+                    < 0.001
+            );
+            p = c.phase;
+        }
+    }
+    #[test]
+    fn chase_head_has_constant_camera_coordinates_through_seams_and_stalls() {
+        for formula in builtin_formulas().unwrap() {
+            let curve = compile(&formula).unwrap();
+            let mut c = Camera::default();
+            c.set_follow(Follow::Chase);
+            for start in [719., 1439., 10_000_000.] {
+                c.phase = start;
+                c.curve_changed();
+                for i in 0..180 {
+                    let before = c.phase;
+                    c.advance(if i == 80 { 0.25 } else { 1. / 60. }, true);
+                    assert!(c.phase - before < 0.75);
+                    let b = c.basis(&curve);
+                    let v = curve.track(c.phase) - b.eye;
+                    assert!(v.dot(b.right).abs() < 2e-5);
+                    assert!(v.dot(b.vertical).abs() < 2e-5);
+                    assert!((v.dot(b.forward) - 1.3).abs() < 2e-5);
+                }
+            }
+        }
+    }
+    #[test]
+    fn tracking_head_stays_at_screen_center_for_all_curves_zooms_and_views() {
+        for formula in builtin_formulas().unwrap() {
+            let curve = compile(&formula).unwrap();
+            let mut c = Camera::default();
+            for mode in [Follow::Center, Follow::Chase] {
+                c.set_follow(mode);
+                for start in [0., 719., 1439., 10_000_000.] {
+                    c.phase = start;
+                    c.curve_changed();
+                    for i in 0..112 {
+                        c.change_zoom(if i % 2 == 0 { 1.15 } else { 1. / 1.15 });
+                        if i % 16 == 0 {
+                            c.zoom = [0.25, 1., 3., 8., 16., 32., MAX_ZOOM][i / 16];
+                        }
+                        c.advance(1. / 60., false);
+                        let head = curve.track(c.phase);
+                        let (x, y, z) = if mode == Follow::Chase {
+                            let b = c.basis(&curve);
+                            let delta = head - b.eye;
+                            (
+                                delta.dot(b.right),
+                                delta.dot(b.vertical),
+                                delta.dot(b.forward),
+                            )
+                        } else {
+                            let view = View::SIDES[i % 3];
+                            let delta = view.project_for_curve(head - head, &curve);
+                            (delta.x, delta.y, 1.)
+                        };
+                        for (w, h) in [(1280., 720.), (3440., 1440.), (720., 1280.)] {
+                            let span = f32::min(w, h);
+                            let px = w * 0.5 + x / z * span * c.zoom / 7.3;
+                            let py = h * 0.5 - y / z * span * c.zoom / 7.3;
+                            assert!(
+                                (px - w / 2.).abs() < 0.05 && (py - h / 2.).abs() < 0.05,
+                                "{} {:?} x{} at phase {}",
+                                formula.name,
+                                mode,
+                                c.zoom,
+                                c.phase
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn chase_is_finite_and_smooth() {
+        let curve = compile(&builtin_formulas().unwrap()[0]).unwrap();
+        let mut c = Camera::default();
+        c.set_follow(Follow::Chase);
+        let mut prev = c.basis(&curve);
+        for _ in 0..1000 {
+            c.advance(1. / 30., true);
+            let b = c.basis(&curve);
+            assert!(b.right.is_finite() && b.forward.is_finite() && b.eye.is_finite());
+            assert!(prev.forward.dot(b.forward) > 0.99);
+            assert!(b.right.dot(b.forward).abs() < 1e-5);
+            let dir = curve.track(c.phase) - b.eye;
+            assert!(dir.dot(b.forward) > 1.2);
+            prev = b;
+        }
+    }
+}

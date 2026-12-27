@@ -1,78 +1,408 @@
 struct Params {
-    scene: vec4<f32>,
-    camera: vec4<f32>,
+    scene: vec4<f32>,       // phase, viewport width, height, zoom
+    camera: vec4<f32>,      // yaw, pitch, follow mode, projection
+    focus: vec4<f32>,       // centered target, open flag
+    tint: vec4<f32>,        // RGB, garland flag
+    right: vec4<f32>,       // chase right, elapsed seconds
+    vertical: vec4<f32>, // chase vertical xyz; w point effect (0 comet, 1 star)
+    forward: vec4<f32>, // xyz chase forward, w phase remainder in grid cell
+    eye: vec4<f32>, // xyz chase eye, w segment count
+    head: vec4<f32>, // CPU path center, w offset into cached world samples
+    sparks: array<vec4<f32>,16>, // independent world positions and remaining light
+    dust_positions: array<vec4<f32>,30>, // advected xyz, normalized age
+    dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
+    appearance: vec4<f32>, // comet appearance or four star diffraction lengths
+    spark_ages: array<vec4<f32>,4>,
+    geometry: vec4<f32>,
+    star_positions: array<vec4<f32>,32>,
+    star_origins: array<vec4<f32>,32>,
+    ambient_field: array<vec4<f32>,64>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
+@group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> mini_blocks: array<i32>;
+const HISTORY:f32=10080.0;
 
-const SEGMENTS: u32 = 1536u;
-const TRAIL: f32 = 18.8495559215;
-const MESH: u32 = SEGMENTS * 6u;
-
-fn curve(t: f32, age: f32) -> vec3<f32> {
-    let drift = age * 0.12;
-    return vec3<f32>(sin(t) + 2.0*sin(2.0*t), cos(t)-2.0*cos(2.0*t), -sin(3.0*t))
-        + vec3<f32>(sin(t*0.49), cos(t*0.49), sin(t*0.31))*drift;
+fn mod_positive(x:f32,y:f32)->f32{return x-floor(x/y)*y;}
+const NEAR:f32=0.15;
+const CLEAR_NEAR:f32=0.20;
+const FADE_NEAR:f32=0.85;
+fn history_span()->f32{return select(HISTORY,720.0,p.focus.w>1.5);}
+fn step_size()->f32{return history_span()/p.eye.w;}
+fn anchor_phase()->f32{return p.scene.x-p.forward.w;}
+fn sample_value(index:i32)->vec4<f32>{
+    let capacity=i32(p.eye.w)+1028;
+    let raw=i32(p.head.w)+index;
+    let slot=select(raw,raw-capacity,raw>=capacity);
+    return curve[u32(select(slot,slot+capacity,slot<0))];
 }
-fn rotate(v: vec3<f32>) -> vec3<f32> {
-    let a = p.camera.x;
-    let b = p.camera.y;
-    let x = cos(a)*v.x + sin(a)*v.z;
-    let z = -sin(a)*v.x + cos(a)*v.z;
-    return vec3<f32>(x, cos(b)*v.y - sin(b)*z, sin(b)*v.y + cos(b)*z);
+fn sample_at(index:i32)->vec3<f32>{return sample_value(index).xyz;}
+fn unwrap_phase(stored:f32,expected:f32)->f32{return stored+round((expected-stored)/1440.0)*1440.0;}
+fn direction(v:vec3<f32>)->vec3<f32>{
+    if p.camera.z>1.5 {
+        return vec3<f32>(dot(v,p.right.xyz),dot(v,p.vertical.xyz),dot(v,p.forward.xyz));
+    }
+    let view=u32(p.camera.w);
+    var point=v;
+    if view==0u || view==4u {point=vec3<f32>(v.x,-v.y,-v.z);}
+    if view==2u {point=vec3<f32>(v.x,v.z,-v.y);}
+    if view==3u {point=v.yzx;}
+    let a=p.camera.x;let b=p.camera.y;
+    let x=cos(a)*point.x+sin(a)*point.z;
+    let z=-sin(a)*point.x+cos(a)*point.z;
+    return vec3<f32>(x,cos(b)*point.y-sin(b)*z,sin(b)*point.y+cos(b)*z);
 }
-fn projected(v: vec3<f32>) -> vec2<f32> {
-    let span = min(p.scene.y, p.scene.z);
-    return v.xy * vec2<f32>(span / p.scene.y, span / p.scene.z) * p.camera.z / 3.65;
+fn camera(v:vec3<f32>)->vec3<f32>{
+    if p.camera.z>1.5{return direction(v-p.eye.xyz);}
+    return direction(v-p.focus.xyz);
 }
-fn ndc_pixel() -> vec2<f32> { return vec2<f32>(2.0 / p.scene.y, 2.0 / p.scene.z); }
-
+fn scale()->vec2<f32>{
+    let span=min(p.scene.y,p.scene.z);
+    return vec2<f32>(span/p.scene.y,span/p.scene.z)*p.scene.w/3.65;
+}
+fn pixel()->vec2<f32>{return vec2<f32>(2.0/p.scene.y,2.0/p.scene.z);}
+// A single quad, optically sized in pixels rather than world units.
+// Keep sparkle emissions independent from this stationary diffraction pattern.
+const STAR_RADIUS:f32=88.0;
+fn star_screen_scale()->f32{return clamp(min(p.scene.y,p.scene.z)/720.0,0.68,1.45);}
+fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
+    if p.camera.z>1.5{
+        return vec4<f32>(v.xy*scale()+offset*v.z,v.z-NEAR,v.z);
+    }
+    return vec4<f32>(v.xy*scale()+offset,clamp(0.5-v.z*0.06,0.001,0.999),1.0);
+}
+fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
+    if p.camera.z>1.5 {
+        if v.z<CLEAR_NEAR || head.z<CLEAR_NEAR {return vec2<f32>(0.0);}
+        return (v.xy/v.z-head.xy/head.z)*scale()/pixel();
+    }
+    return (v.xy-head.xy)*scale()/pixel();
+}
 struct VertexOut {
-    @builtin(position) pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) fade: f32,
-    @location(2) @interpolate(flat) kind: u32,
+    @builtin(position) pos:vec4<f32>,
+    @location(0) @interpolate(linear) uv:vec2<f32>,
+    @location(1) freshness:f32,
+    @location(2) depth:f32,
+    @location(3) spot:f32,
+    @location(4) @interpolate(flat) kind:u32,
+    @location(5) @interpolate(linear) radius:f32,
+    @location(6) camera_z:f32,
 }
 @vertex
-fn vs(@builtin(vertex_index) i: u32) -> VertexOut {
-    var out: VertexOut;
-    let phase = p.scene.x * 2.2;
-    let head = curve(phase, 0.0);
-    let focus = head * p.scene.w;
-    let edge = i % 6u;
-    let endpoint = select(0.0, 1.0, edge == 1u || edge == 2u || edge == 4u);
-    let side = select(-1.0, 1.0, edge == 2u || edge == 4u || edge == 5u);
-    if i >= 2u*MESH {
-        let uv = vec2<f32>(endpoint*2.0-1.0, side);
-        out.pos = vec4<f32>(projected(rotate(head-focus)) + uv*14.0*ndc_pixel(), 0.0, 1.0);
-        out.uv = uv;
-        out.fade = 1.0;
-        out.kind = 2u;
+fn vs(@builtin(vertex_index) i:u32)->VertexOut{
+    return vertex(i);
+}
+@vertex
+fn compact_vs(@builtin(vertex_index) i:u32)->VertexOut{
+    // One alternate triangle-list pipeline, mode constant for the draw.
+    // The ordinary direct path remains a separate unchanged entry.
+    if p.geometry.y>0.5 {
+        let slot=i/6u;
+        let seg=mini_blocks[slot/32u]+i32(slot%32u);
+        if seg<0 || seg>=i32(p.eye.w) {
+            var out:VertexOut;
+            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=0u;out.radius=0.0;out.camera_z=0.0;
+            return out;
+        }
+        return vertex(u32(seg)*6u+i%6u);
+    }
+    // Same exact oriented triangle list and shared corner order.
+    let corner=i%4u;
+    let edge=select(corner,5u,corner==3u);
+    return vertex((i/4u)*6u+edge);
+}
+fn vertex(i:u32)->VertexOut{
+    let segments=u32(p.eye.w);
+    let mesh=(segments+1u)*6u;
+    let edge=i%6u;
+    let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
+    let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
+    var out:VertexOut;
+    if i>=3u*mesh{
+        let uv=vec2<f32>(endpoint*2.0-1.0,side);
+        let spark=(i-3u*mesh)/6u;
+        // Ambient glints are a separate screen-space layer, never attached
+        // to the curve or subjected to camera culling.
+        if spark>=47u {
+            let k=spark-47u;let star=p.ambient_field[k];
+            out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
+            if star.z<=0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=star.z;out.depth=f32(k%3u)/2.0;out.spot=0.0;out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
+        }
+        let head=camera(p.head.xyz);
+        if spark == 0u {
+            let star=p.vertical.w>0.5;
+            out.pos=clip(head,uv*select(22.0*p.appearance.x,STAR_RADIUS*star_screen_scale(),star)*pixel());
+            out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
+            return out;
+        }
+        if p.vertical.w>0.5 {
+            let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
+            let v=camera(parcel.xyz);let origin=camera(birth.xyz);
+            let radial=screen_delta(v,origin);let translation=screen_delta(origin,head);
+            let a=birth.w;let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.65,1.4);
+            // Radial motion retains its own world direction. Compress only
+            // diffraction extent and birth-to-current approach so the visual
+            // reads as a sparkler, not a directional comet wake.
+            let extent=max(0.1,(22.0+48.0*a)*screen_scale);
+            let drift=radial*inverseSqrt(1.0+dot(radial,radial)/(extent*extent));
+            let carry_extent=max(0.1,10.0*screen_scale);
+            let carry=translation*inverseSqrt(1.0+dot(translation,translation)/(carry_extent*carry_extent));
+            let axis=select(vec2<f32>(1.0,0.0),radial/max(length(radial),0.0001),length(radial)>0.0001);
+            let normal=vec2<f32>(-axis.y,axis.x);
+            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale;
+            let stretch=1.8+1.1*sqrt(parcel.w);
+            out.pos=clip(head,(carry+drift+axis*uv.x*width*stretch+normal*uv.y*width)*pixel());
+            if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || origin.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=parcel.w;out.depth=a;out.spot=f32(k%3u)/2.0;out.kind=6u;out.radius=width;out.camera_z=v.z;return out;
+        }
+        if spark>16u {
+            let k=spark-17u;
+            let parcel=p.dust_positions[k];
+            let emission=p.dust_vectors[k];
+            let v=camera(parcel.xyz);
+            let behind=p.camera.z>1.5 && v.z<CLEAR_NEAR;
+            let age=parcel.w;
+            let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.6,1.4);
+            // Keep the emitted 3-D wake and its curvature, but use a smooth
+            // optical compression of projected distance to avoid losing the
+            // dusty near-field at extreme magnification. This is not a
+            // fixed-length straight tail or reorientation to today's tangent.
+            let delta=screen_delta(v,head);
+            let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w;
+            let age_extent=max(0.1,max_extent*age*(1.35-0.35*age));
+            let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(age_extent*age_extent));
+            let projected=screen_delta(camera(parcel.xyz+emission.xyz*0.05),v);
+            let direction=select(vec2<f32>(1.0,0.0),projected/max(length(projected),0.0001),length(projected)>0.0001);
+            let normal=vec2<f32>(-direction.y,direction.x);
+            let nominal_width=mix(6.5,20.0,age)*screen_scale;
+            let width=nominal_width*p.appearance.y;
+            let stretch=mix(1.0,1.8,smoothstep(0.0,4.0,length(projected)));
+            let offset=direction*uv.x*width*stretch+normal*uv.y*width;
+            // Each parcel stays broad and diffuse, and snowballing overlap
+            // during a turn is bounded by the local density of old particles.
+            let neighbor_k=select(k+1u,k-1u,k==29u);
+            let neighbor=p.dust_positions[neighbor_k];
+            let neighbor_v=camera(neighbor.xyz);
+            let nd=screen_delta(neighbor_v,head);
+            let neighbor_extent=max(0.1,max_extent*neighbor.w*(1.35-0.35*neighbor.w));
+            let nc=nd*inverseSqrt(1.0+dot(nd,nd)/(neighbor_extent*neighbor_extent));
+            let spacing=select(width*0.55,length(nc-compact),p.dust_vectors[neighbor_k].w>0.0);
+            let density=clamp(spacing/(nominal_width*stretch*0.40),0.12,1.0);
+            out.pos=clip(head,(compact+offset)*pixel());
+            if emission.w<=0.0 || p.vertical.w>0.5 || behind {
+                out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+            }
+            out.uv=uv;out.freshness=emission.w*density*p.appearance.z;out.depth=age;out.spot=0.0;out.kind=5u;out.radius=width;out.camera_z=v.z;
+            return out;
+        }
+        let index=spark-1u;
+        let particle=p.sparks[index];
+        let age=p.spark_ages[index/4u][index%4u];
+        let v=camera(particle.xyz); 
+        let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x;
+        if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
+            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+        } else {
+            let delta=screen_delta(v,head);
+            let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.6,1.4);
+            let extent=max(0.1,mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*age*(1.4-0.30*age));
+            let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(extent*extent));
+            out.pos=clip(head,(compact+uv*size)*pixel());
+        }
+        out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
         return out;
     }
-    let kind = i / MESH;
-    let seg = (i % MESH) / 6u;
-    let age = 1.0 - (f32(seg) + endpoint) / f32(SEGMENTS);
-    let t = phase - TRAIL*age;
-    let v = rotate(curve(t, age) - focus);
-    let tangent = rotate(curve(t+0.002, age) - curve(t-0.002, age)).xy;
-    let normal = vec2<f32>(-tangent.y,tangent.x) / max(length(tangent),0.00001);
-    let fade = pow(clamp(1.0-age,0.0,1.0),1.7);
-    let width = select(4.8, 1.1, kind == 1u) * fade;
-    out.pos = vec4<f32>(projected(v)+normal*side*width*ndc_pixel(), 0.0, 1.0);
-    out.uv = vec2<f32>(side,0.0);
-    out.fade = fade * clamp(0.72+0.20*v.z,0.25,1.0);
-    out.kind = kind;
+    let kind=i/mesh;
+    let seg=(i%mesh)/6u;
+    let step=step_size();
+    let anchor=anchor_phase();
+    var q0=anchor-history_span()+f32(seg)*step;
+    var q1=q0+step;
+    let a_sample=sample_value(i32(seg));
+    let b_sample=sample_value(i32(seg)+1);
+    var a=a_sample.xyz;var b=b_sample.xyz;
+    if p.geometry.x>0.5 {
+        q0=unwrap_phase(a_sample.w,q0);q1=unwrap_phase(b_sample.w,q1);
+    }
+    // Exact tail and head cut only the first/last segment; all other
+    // positions remain identical from frame to frame.
+    if seg==0u {
+        a=mix(a,b,clamp((p.scene.x-history_span()-q0)/max(q1-q0,0.000001),0.0,1.0));
+        q0=p.scene.x-history_span();
+    }
+    if seg==segments {
+        q0=anchor;q1=p.scene.x;b=p.head.xyz;
+    }
+    var va=camera(a);var vb=camera(b);
+    var clipped=false;
+    if p.camera.z>1.5 {
+        // Clip the world-space line before any division or ribbon expansion.
+        // A behind-eye point must not generate a huge projected tangent.
+        if va.z<=CLEAR_NEAR && vb.z<=CLEAR_NEAR {
+            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+            out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=kind;out.radius=0.0;out.camera_z=0.0;
+            return out;
+        }
+        if va.z<CLEAR_NEAR {
+            let t=clamp((CLEAR_NEAR-va.z)/(vb.z-va.z),0.0,1.0);
+            a=mix(a,b,t);va=mix(va,vb,t);q0=mix(q0,q1,t);clipped=true;
+        }
+        if vb.z<CLEAR_NEAR {
+            let t=clamp((CLEAR_NEAR-va.z)/(vb.z-va.z),0.0,1.0);
+            b=mix(a,b,t);vb=mix(va,vb,t);q1=mix(q0,q1,t);clipped=true;
+        }
+    }
+    let q=mix(q0,q1,endpoint);
+    let point=mix(a,b,endpoint);
+    let v=mix(va,vb,endpoint);
+    let freshness=clamp(1.0-(p.scene.x-q)/history_span(),0.0,1.0);
+    // Exact cache indices make adjacent endpoints share a deterministic
+    // normal. A bounded bevel at a genuine projected reversal reduces the
+    // ribbon footprint rather than flipping one adjacent triangle.
+    let knots=i32(seg)+i32(endpoint);
+    let before=camera(sample_at(knots-1));
+    let after=camera(sample_at(knots+1));
+    var chord=(vb-va).xy;
+    if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
+    var t=chord;
+    var bevel=1.0;
+    let shared_endpoint=!(seg==0u && endpoint==0.0) && !(seg==segments && endpoint==1.0) && !clipped;
+    if shared_endpoint && (p.camera.z<1.5 || (before.z>=CLEAR_NEAR && after.z>=CLEAR_NEAR)) {
+        var incoming=v.xy-before.xy;
+        var outgoing=after.xy-v.xy;
+        if p.camera.z>1.5 {
+            incoming=v.xy/v.z-before.xy/before.z;
+            outgoing=after.xy/after.z-v.xy/v.z;
+        }
+        let il=length(incoming);
+        let ol=length(outgoing);
+        if il>0.000001 && ol>0.000001 {
+            let a_dir=incoming/il;
+            let b_dir=outgoing/ol;
+            t=a_dir+b_dir;
+            let alignment=clamp(dot(a_dir,b_dir),-1.0,1.0);
+            bevel=max(0.14,sqrt((1.0+alignment)*0.5));
+            if length(t)<0.00001 {t=a_dir;}
+        } else if il>0.000001 {
+            t=incoming;
+        } else if ol>0.000001 {
+            t=outgoing;
+        }
+    }
+    let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
+    let f=pow(clamp(freshness,0.0,1.0),1.5);
+    let width=max(12.0*f,1.2*f+2.4)*bevel;
+    let radius=width;
+    out.pos=clip(v,normal*side*width*pixel());
+    out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
+    out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
     return out;
 }
+fn lights(q:f32)->vec3<f32>{
+    let u=mod_positive(q,1440.0);
+    let along=select(mod_positive(u,720.0),min(u,1440.0-u),p.focus.w>0.5)/12.0;
+    let i=mod_positive(floor(along),60.0);
+    let d=fract(along)-0.5;
+    let hue=fract(i*0.618+mod_positive(p.scene.x/36.0,20.0)/20.0);
+    let k=vec3<f32>(hue*6.0)+vec3<f32>(0.0,4.0,2.0);
+    let bulb=clamp(abs(k-floor(k/vec3<f32>(6.0))*vec3<f32>(6.0)-vec3<f32>(3.0))-vec3<f32>(1.0),vec3<f32>(0.0),vec3<f32>(1.0));
+    let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
+    return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
+}
 @fragment
-fn fs(vertex: VertexOut) -> @location(0) vec4<f32> {
-    let gold = vec3<f32>(1.0,0.48,0.07);
-    var strength: f32;
-    if vertex.kind == 2u {
-        let d = dot(vertex.uv,vertex.uv);
-        strength = 0.5 * exp(-d*6.0)+1.2*exp(-d*70.0);
-        return vec4<f32>(gold*strength+vec3<f32>(0.12)*exp(-d*110.0),1.0);
+fn fs(v:VertexOut)->@location(0) vec4<f32>{
+    if v.kind==3u{
+        let warm=vec3<f32>(1.0,0.97,0.90);
+        let tint=mix(p.tint.xyz,warm,0.13);
+        if p.vertical.w>0.5 {
+            // White-hot photospheric core, deep blue graduated scattering
+            // halo and four long delicate diffraction spikes. A weaker
+            // diagonal pair adds depth without making a hard eight-point icon.
+            let px=v.uv*STAR_RADIUS;
+            let r2=dot(px,px);
+            let xy=abs(px);
+            let diag=abs(vec2<f32>(px.x+px.y,px.x-px.y)*0.70710678);
+            let white=vec3<f32>(0.95,0.98,1.0);
+            let blue=mix(vec3<f32>(0.10,0.30,1.0),p.tint.xyz,0.14);
+            let inner_color=mix(vec3<f32>(0.45,0.67,1.0),p.tint.xyz,0.16);
+            let outer=blue*(0.23*exp(-r2/320.0)+0.12*exp(-r2/1280.0)+0.035*exp(-r2/3000.0));
+            let inner=inner_color*(0.60*exp(-r2/77.0)+0.36*exp(-r2/215.0));
+            let core=white*(1.9*exp(-r2/14.0)+0.64*exp(-r2/42.0));
+            let rayx=exp(-xy.x/(29.0*p.appearance.x)-xy.y*xy.y/1.26);
+            let rayy=exp(-xy.y/(36.0*p.appearance.y)-xy.x*xy.x/1.26);
+            let raysoft=exp(-xy.x/(26.0*p.appearance.x)-xy.y*xy.y/5.6)+exp(-xy.y/(32.0*p.appearance.y)-xy.x*xy.x/5.6);
+            let raydiag=exp(-diag.x/(22.0*p.appearance.z)-diag.y*diag.y/1.15)+exp(-diag.y/(22.0*p.appearance.w)-diag.x*diag.x/1.15);
+            let rays=white*(rayx*0.49+rayy*0.56+raydiag*0.26)+inner_color*raysoft*0.14;
+            let edge=1.0-smoothstep(70.0,STAR_RADIUS,sqrt(r2));
+            return vec4<f32>((outer+inner+core+rays)*edge,1.0);
+        }
+        // A compact hot nucleus and a soft spherical coma. The tail has its
+        // own world-space parcels, not a head-aligned elongated rectangle.
+        let px=v.uv*22.0;
+        let r2=dot(px,px);
+        let ink=mix(p.tint.xyz,warm,0.18);
+        let halo=ink*(0.19*exp(-r2/105.0)+0.60*exp(-r2/23.0));
+        let core=warm*1.35*exp(-r2/8.2);
+        return vec4<f32>(halo+core,1.0);
     }
-    strength = exp(-vertex.uv.x*vertex.uv.x*3.0)*vertex.fade*select(0.045,0.55,vertex.kind == 1u);
-    return vec4<f32>(gold*strength,1.0);
+    if v.kind==7u {
+        let d=dot(v.uv,v.uv);
+        let color=mix(vec3<f32>(0.66,0.80,1.0),vec3<f32>(1.0,0.87,0.64),v.depth);
+        let light=(0.18*exp(-d*2.8)+0.82*exp(-d*7.0))*v.freshness;
+        return vec4<f32>(color*light,1.0);
+    }
+    if v.kind==6u {
+        let d=dot(v.uv,v.uv);
+        let warm=mix(vec3<f32>(1.0,0.90,0.70),vec3<f32>(0.70,0.87,1.0),v.spot*0.65);
+        let ink=mix(p.tint.xyz,warm,0.70);
+        let light=(0.33*exp(-d*2.8)+1.08*exp(-d*6.0))*v.freshness;
+        return vec4<f32>(ink*light,1.0);
+    }
+    if v.kind==5u{
+        let d=dot(v.uv,v.uv);
+        let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.88),0.48*(1.0-v.depth));
+        let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
+        // Overlapping low-energy Gaussian parcels form a widening smoke-like
+        // wake. The brighter young part gives way to diffuse, cooler old dust.
+        let light=(0.32*(1.0-v.depth)*exp(-d*4.5)+0.32*exp(-d*2.0))*v.freshness*near_visibility;
+        return vec4<f32>(ink*light,1.0);
+    }
+    if v.kind==4u{
+        if p.vertical.w>0.5{discard;}
+        let d=dot(v.uv,v.uv);
+        let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.85),0.46);
+        let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
+        let light=(0.62*exp(-d*5.2)+0.15*exp(-d*2.7))*v.freshness*near_visibility;
+        return vec4<f32>(ink*light,1.0);
+    }
+    let age=1.0-v.freshness;
+    if age<0.0||age>=1.0{discard;}
+    let fade=pow(v.freshness,1.5);
+    let near_light=clamp(0.65+0.26*v.depth,0.14,1.1);
+    // Hide the cut behind a continuous attenuation band, not by deleting
+    // an entire strand. The head at z=1.3 stays fully visible.
+    let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
+    if near_visibility<0.002{discard;}
+    let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
+    let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
+    let distance=v.uv.x*v.radius;
+    let d2=distance*distance;
+    // Convolve each Gaussian with a minimum pixel footprint; scale peak
+    // inversely with increased width to preserve integrated stripe energy.
+    // Avoid discontinuous per-layer cutoff at subpixel radii.
+    let glow0=max(12.0*fade,0.00001);
+    let mid0=max(7.0*fade,0.00001);
+    let r=max(1.2*fade,0.00001);
+    let glow_width=sqrt(glow0*glow0+1.44);
+    let mid_width=sqrt(mid0*mid0+1.44);
+    let aa=mix(1.2,0.52,smoothstep(0.35,0.8,fade));
+    let footprint=sqrt(r*r+aa*aa);
+    let outer=0.035*exp(-d2/(glow_width*glow_width)*4.0)*(glow0/glow_width);
+    let middle=0.18*exp(-d2/(mid_width*mid_width)*4.0)*(mid0/mid_width);
+    let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
+    let strength=outer+middle+core;
+    if strength*value<0.002{discard;}
+    let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
+    return vec4<f32>(ink*strength*value,1.0);
 }
