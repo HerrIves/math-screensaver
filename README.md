@@ -8,9 +8,10 @@ It is a small native program written in Rust. It needs no browser, account or in
 
 ## What it can do
 
-- **Eight built-in shapes**, from a trefoil knot to a Christmas tree, each with its formula and three flat projections.
+- **Ten built-in shapes**, from a trefoil knot to a Christmas tree, each with its formula and three flat projections.
 - **Your own formulas.** Type x(t), y(t) and z(t) and see the shape at once.
-- **Six colors**, including Garland, whose lights change like those on a tree.
+- **Fractal paths.** Koch snowflake and Heighway dragon use exact self-similar polygonal steps; edit their recursion depth. They are planar mathematical curves shown in the same 3D viewport, not infinitely detailed point clouds.
+- **Seventeen palette choices**, including the nine original colors and eight optional experimental optical materials (Neon Tube, Neon Arc, Gold Satin, Gold Mirror, Silver Mercury, Silver Chrome, Stardust Nebula and Stardust Trail). Garland’s lights change like those on a tree.
 - **A moving point** with a Comet, Star, or Christmas Star effect with gently changing diffraction rays. The camera can follow it or fly along the curve.
 - **A short tour** on the first start. You can show it again from Settings.
 
@@ -94,3 +95,16 @@ Some working notes are in Russian.
 ## License
 
 [MIT](LICENSE). The libraries and fonts it uses keep their own licenses.
+
+
+### Experimental profile isolation (1.1 fractal builds)
+
+The experimental build stores collection, selection, settings, recovery files, locks and diagnostics in `profile-v1.1/` inside the normal MathSaver local data directory. On first use it may read the previous profile into memory, but it never writes to the original 1.0 file. A later explicit save or settings change saves only to the isolated directory. Existing experimental data takes priority; invalid data is reported without replacing it. The optional `--profile DIRECTORY` argument is for a separate, intentionally isolated directory; the live 1.0 path and its canonical aliases are rejected. On Windows, profile and recovery source/destination paths must resolve to ordinary local disks; UNC shares (including localhost administrative shares), network drives and device paths are rejected. Normal local paths, canonical verbatim disk paths and relative paths resolving locally are supported. First-use import uses the frozen 1.0 reader’s treatment of an invalid selected formula in the original file: it clears only that selection in memory and keeps valid formulas and settings. Malformed files or invalid collections still fail closed.
+
+If an earlier experimental version already saved a fractal into the original profile, keep the full original directory and all recovery files as a backup. This build can read the prior data into its isolated profile. To produce a 1.0-compatible copy, explicitly run:
+
+```text
+MathSaver --export-stable-profile PATH/TO/OLD/curves.json PATH/TO/SEPARATE_FOLDER/compatible.json
+```
+
+On Windows use the existing EXE with that argument from PowerShell (quote both paths). Use a new destination file in a separate existing folder. The export validates the source, retains compatible formulas and settings, omits only fractal formulas from the exported copy, and clears a selected fractal so 1.0 can choose a supported curve. It never writes over the source, an existing destination, or a live default profile. Preserve the complete original bytes and isolated 1.1 copy. Review the export and its source/recovery versions before making any separate, explicit restoration of your 1.0 profile. Do not copy a fractal-bearing file into 1.0.

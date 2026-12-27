@@ -29,12 +29,39 @@ enum Selection {
 #[derive(Clone)]
 struct Entry {
     formula: Formula,
-    curve: Arc<Curve>,
+    curve: std::cell::OnceCell<Arc<Curve>>,
+    fractal_thumbnail: Option<Box<std::cell::RefCell<FractalThumbnail>>>,
 }
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
-        let curve = Arc::new(compile(&formula)?);
-        Ok(Self { formula, curve })
+        let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
+        let fractal_thumbnail = formula
+            .fractal
+            .is_some()
+            .then(|| Box::new(std::cell::RefCell::new(FractalThumbnail::default())));
+        Ok(Self {
+            formula,
+            curve,
+            fractal_thumbnail,
+        })
+    }
+    fn builtin(formula: Formula) -> Result<Self, String> {
+        if formula.fractal.is_some() {
+            formula.validate_fractal()?;
+            Ok(Self {
+                formula,
+                curve: std::cell::OnceCell::new(),
+                fractal_thumbnail: Some(Box::new(std::cell::RefCell::new(
+                    FractalThumbnail::default(),
+                ))),
+            })
+        } else {
+            Self::new(formula)
+        }
+    }
+    fn curve(&self) -> &Arc<Curve> {
+        self.curve
+            .get_or_init(|| Arc::new(compile(&self.formula).expect("validated built-in fractal")))
     }
 }
 #[derive(Default)]
@@ -235,7 +262,7 @@ impl App {
             });
         let builtins = builtin_formulas()?
             .into_iter()
-            .filter_map(|f| Entry::new(f).ok())
+            .filter_map(|f| Entry::builtin(f).ok())
             .collect::<Vec<_>>();
         if builtins.is_empty() {
             return Err("Built-in collection missing".into());
@@ -275,7 +302,7 @@ impl App {
             Selection::Builtin(i) => &builtins[i],
             Selection::Local(i) => &local[i],
         };
-        if entry.formula.recurrence.is_some() {
+        if entry.formula.is_discrete() {
             camera.view = View::Xy;
         }
         Ok(Self {
@@ -283,7 +310,7 @@ impl App {
             formula_layout: Default::default(),
             projection_cache: Default::default(),
             draft: entry.formula.clone(),
-            curve: entry.curve.clone(),
+            curve: entry.curve().clone(),
             builtins,
             christmas_tree_index,
             local,
@@ -356,8 +383,8 @@ impl App {
         }
     }
     fn update_curve(&mut self, formula: Formula, curve: Arc<Curve>) {
-        if formula.recurrence.is_some()
-            && self.current_formula.recurrence.is_none()
+        if formula.is_discrete()
+            && !self.current_formula.is_discrete()
             && self.camera.follow != Follow::Chase
         {
             self.camera.view = View::Xy;
@@ -381,10 +408,12 @@ impl App {
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
-        let e = self.entry(id).clone();
+        let e = self.entry(id);
+        let curve = e.curve().clone();
+        let formula = e.formula.clone();
         self.selected = id;
-        self.draft = e.formula.clone();
-        self.update_curve(e.formula, e.curve);
+        self.draft = formula.clone();
+        self.update_curve(formula, curve);
         self.export_json = None;
         if persist {
             self.remember_settings("choice");
@@ -524,10 +553,12 @@ impl App {
                     .and_then(|f| self.find_formula(f))
                     .unwrap_or(Selection::Builtin(0));
                 let selection = self.selected;
-                let entry = self.entry(selection).clone();
-                self.draft = entry.formula.clone();
-                if self.current_formula != entry.formula {
-                    self.update_curve(entry.formula, entry.curve);
+                let entry = self.entry(selection);
+                let formula = entry.formula.clone();
+                let curve = entry.curve().clone();
+                self.draft = formula.clone();
+                if self.current_formula != formula {
+                    self.update_curve(formula, curve);
                 }
                 self.export_json = None;
                 if let Some(color) = Palette::ALL
@@ -812,9 +843,9 @@ impl App {
         }
         let selected = self.entry(self.selected);
         let curve = if selected.formula == f {
-            selected.curve.clone()
+            selected.curve().clone()
         } else {
-            entry.curve
+            entry.curve().clone()
         };
         self.update_curve(entry.formula, curve);
         self.message = if new_file {
@@ -1650,6 +1681,17 @@ impl App {
                         if visible==0{ui.label("No matches");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
+                    if let Some(fractal)=self.draft.fractal.as_mut() {
+                        ui.label(fractal.kind.name());
+                        ui.small(format!("Recursive depth 1–{}. Higher depth adds exact corners; finite approximation of an infinite mathematical curve.",fractal.kind.max_depth()));
+                        egui::Grid::new("fractal-fields").num_columns(2).show(ui,|ui|{
+                            for(label,field,limit) in [("Name",&mut self.draft.name,42),("Depth",&mut fractal.depth,2)] {
+                                ui.label(label);
+                                let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-88.).max(28.)));
+                                changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
+                            }
+                        });
+                    } else {
                     formula_help(ui, self.draft.recurrence.is_some());
                     if self.draft.recurrence.is_some(){
                         ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
@@ -1670,6 +1712,7 @@ impl App {
                             changed|=r.changed();self.typing|=r.has_focus();ui.end_row();
                         }
                     });
+                    }
                     if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
                     if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
                     if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
@@ -1914,6 +1957,126 @@ fn projected_curve_shape(
         .collect();
     egui::Shape::line(pts, Stroke::new(1.0_f32, color))
 }
+// Only static miniature paths use this screen-error-bounded LOD; the main
+// scene keeps every recursive vertex and its precise segment interpolation.
+fn simplify_fractal_preview(points: &[Pos2], tolerance: f32) -> Vec<Pos2> {
+    if points.len() <= 2 {
+        return points.to_vec();
+    }
+    let mut keep = vec![false; points.len()];
+    let last = points.len() - 1;
+    keep[0] = true;
+    keep[last] = true;
+    let mut ranges = vec![(0, last)];
+    let threshold = tolerance * tolerance;
+    while let Some((a, b)) = ranges.pop() {
+        let start = points[a];
+        let span = points[b] - start;
+        let len = span.length_sq();
+        let mut worst = threshold;
+        let mut split = None;
+        for i in a + 1..b {
+            let offset = points[i] - start;
+            let u = if len > 0. {
+                (offset.dot(span) / len).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let error = (offset - span * u).length_sq();
+            if error > worst {
+                worst = error;
+                split = Some(i);
+            }
+        }
+        if let Some(i) = split {
+            keep[i] = true;
+            ranges.push((a, i));
+            ranges.push((i, b));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(p, keep)| keep.then_some(*p))
+        .collect()
+}
+fn miniature_curve_shape(
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    step: usize,
+    dpi: f32,
+) -> egui::Shape {
+    if !curve.fractal {
+        return projected_curve_shape(r, curve, view, color, step);
+    }
+    let center = r.center();
+    let scale = r.width().min(r.height()) / 7.6;
+    let points: Vec<_> = curve
+        .points
+        .iter()
+        .map(|p| {
+            let v = view.project_for_curve(*p, curve);
+            center + Vec2::new(v.x, -v.y) * scale
+        })
+        .collect();
+    // At most a quarter of a physical pixel deviation on the miniature path.
+    // Endpoints and every resolvable corner remain in the original order.
+    egui::Shape::line(
+        simplify_fractal_preview(&points, 0.25 / dpi.max(0.01)),
+        Stroke::new(1.0_f32, color),
+    )
+}
+#[derive(Clone, Copy, PartialEq)]
+struct FractalThumbnailKey {
+    size: Vec2,
+    dpi: f32,
+    options: egui::epaint::TessellationOptions,
+}
+#[derive(Clone, Default)]
+struct FractalThumbnail(Option<(FractalThumbnailKey, egui::Mesh)>);
+impl FractalThumbnail {
+    fn paint(&mut self, painter: &egui::Painter, r: Rect, curve: &Curve) {
+        let key = FractalThumbnailKey {
+            size: r.size(),
+            dpi: painter.ctx().pixels_per_point(),
+            options: painter.ctx().tessellation_options(|o| *o),
+        };
+        let color = Color32::from_rgb(215, 169, 99);
+        if key.options.debug_paint_clip_rects || key.options.debug_ignore_clip_rects {
+            painter.add(miniature_curve_shape(r, curve, View::Xy, color, 4, key.dpi));
+            return;
+        }
+        if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+            let local = Rect::from_min_size(Pos2::ZERO, key.size);
+            let shape = miniature_curve_shape(local, curve, View::Xy, color, 4, key.dpi);
+            let mut tessellator = egui::epaint::tessellator::Tessellator::new(
+                key.dpi,
+                key.options,
+                [1, 1],
+                Vec::new(),
+            );
+            let mut output = Vec::new();
+            tessellator.tessellate_clipped_shape(
+                egui::epaint::ClippedShape {
+                    clip_rect: local,
+                    shape,
+                },
+                &mut output,
+            );
+            let mesh = match output.pop().map(|p| p.primitive) {
+                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                _ => egui::Mesh::default(),
+            };
+            self.0 = Some((key, mesh));
+        }
+        // Local coordinates, independent of gallery scrolling and current scissor.
+        let mut mesh = self.0.as_ref().unwrap().1.clone();
+        mesh.translate(r.min.to_vec2());
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
 fn draw_curve(
     painter: &egui::Painter,
     r: Rect,
@@ -1936,7 +2099,7 @@ struct ProjectionKey {
     dpi: f32,
     options: egui::epaint::TessellationOptions,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ProjectionCache(Option<(ProjectionKey, egui::Mesh)>);
 impl ProjectionCache {
     fn paint(
@@ -1955,12 +2118,24 @@ impl ProjectionCache {
         let options = ui.ctx().tessellation_options(|o| *o);
         if !ui.is_visible()
             || !ui.is_enabled()
-            || curve.recurrence_steps.is_some()
+            || (curve.recurrence_steps.is_some() && !curve.fractal)
             || options.debug_paint_clip_rects
             || options.debug_ignore_clip_rects
         {
             self.0 = None;
-            draw_curve(painter, r, curve, view, color, axes, 2);
+            if curve.fractal {
+                draw_axes(painter, r, view, axes);
+                painter.add(miniature_curve_shape(
+                    r,
+                    curve,
+                    view,
+                    color,
+                    2,
+                    ui.ctx().pixels_per_point(),
+                ));
+            } else {
+                draw_curve(painter, r, curve, view, color, axes, 2);
+            }
             return;
         }
         draw_axes(painter, r, view, axes);
@@ -1976,7 +2151,7 @@ impl ProjectionCache {
         if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
             // Same egui tessellator, stroke, positions, clip, AA options and order;
             // path uses only WHITE_UV, not font atlas dimensions or prepared discs.
-            let shape = projected_curve_shape(r, curve, view, color, 2);
+            let shape = miniature_curve_shape(r, curve, view, color, 2, key.dpi);
             let mut tessellator =
                 egui::epaint::tessellator::Tessellator::new(key.dpi, options, [1, 1], Vec::new());
             let mut output = Vec::new();
@@ -2064,15 +2239,30 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         ),
     );
     let plot = Rect::from_min_max(r.min + Vec2::new(4., 4.), r.max - Vec2::new(4., 23.));
-    draw_curve(
-        &paint,
-        plot,
-        &entry.curve,
-        View::Iso,
-        Color32::from_rgb(215, 169, 99),
-        false,
-        4,
-    );
+    if let Some(cache) = &entry.fractal_thumbnail {
+        if ui.is_enabled() {
+            cache.borrow_mut().paint(&paint, plot, entry.curve());
+        } else {
+            paint.add(miniature_curve_shape(
+                plot,
+                entry.curve(),
+                View::Xy,
+                Color32::from_rgb(215, 169, 99),
+                4,
+                ui.ctx().pixels_per_point(),
+            ));
+        }
+    } else {
+        draw_curve(
+            &paint,
+            plot,
+            entry.curve(),
+            View::Iso,
+            Color32::from_rgb(215, 169, 99),
+            false,
+            4,
+        );
+    }
     paint.text(
         r.center_bottom() - Vec2::new(0., 5.),
         egui::Align2::CENTER_BOTTOM,
@@ -2097,27 +2287,73 @@ mod tests {
         App::new(Some(path), false).unwrap()
     }
     #[test]
+    fn fractal_miniature_lod_is_bounded_and_keeps_resolvable_corners() {
+        let forms = crate::curve::builtin_formulas().unwrap();
+        for f in forms.iter().filter(|f| f.fractal.is_some()) {
+            let mut f = f.clone();
+            let fractal = f.fractal.as_mut().unwrap();
+            fractal.depth = fractal.kind.max_depth().to_string();
+            let c = crate::curve::compile(&f).unwrap();
+            for size in [70., 260.] {
+                for dpi in [1., 2.] {
+                    for view in [View::Xy, View::Xz, View::Yz, View::Iso] {
+                        let points: Vec<_> = c
+                            .points
+                            .iter()
+                            .map(|p| {
+                                let v = view.project_for_curve(*p, &c);
+                                Pos2::new(v.x, -v.y) * (size / 7.6)
+                            })
+                            .collect();
+                        let simplified = simplify_fractal_preview(&points, 0.25 / dpi);
+                        assert_eq!(simplified.first(), points.first());
+                        assert_eq!(simplified.last(), points.last());
+                        for p in &points {
+                            let closest = simplified
+                                .windows(2)
+                                .map(|pair| {
+                                    let span = pair[1] - pair[0];
+                                    let len = span.length_sq();
+                                    let d = *p - pair[0];
+                                    let u = if len > 0. {
+                                        (d.dot(span) / len).clamp(0., 1.)
+                                    } else {
+                                        0.
+                                    };
+                                    (d - span * u).length_sq()
+                                })
+                                .fold(f32::INFINITY, f32::min);
+                            assert!(closest.sqrt() <= 0.251 / dpi);
+                        }
+                    }
+                }
+            }
+        }
+        let corner = [Pos2::new(0., 0.), Pos2::new(1., 1.), Pos2::new(2., 0.)];
+        assert_eq!(simplify_fractal_preview(&corner, 0.25), corner);
+    }
+    #[test]
     fn active_curve_shares_catalog_geometry_and_preview_is_independent() {
         let mut a = app();
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         a.choose_named("Christmas tree").unwrap();
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         let original = Arc::downgrade(&a.curve);
         let phase = a.curve.preview_point(123.25);
         a.draft.name = "Memory-test custom tree".into();
         a.preview();
-        assert!(!Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(!Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         assert_eq!(a.curve.preview_point(123.25), phase);
         let preview = Arc::downgrade(&a.curve);
         a.save();
         assert!(preview.upgrade().is_none());
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         assert_eq!(a.curve.preview_point(123.25), phase);
         a.choose_named("Christmas tree").unwrap();
         assert!(Arc::ptr_eq(&a.curve, &original.upgrade().unwrap()));
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         a.choose_named("Sin-Cos Map").unwrap();
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         assert!(a.curve.recurrence_steps.is_some());
     }
     #[test]
@@ -2267,6 +2503,45 @@ mod tests {
                 "cache rebuilt {name}"
             );
         }
+    }
+    #[test]
+    fn fractals_are_lazy_until_selected_and_save_depth_without_change_to_defaults() {
+        let mut a = app();
+        for e in &a.builtins {
+            if e.formula.fractal.is_some() {
+                assert!(
+                    e.curve.get().is_none(),
+                    "fractals must not allocate startup geometry"
+                );
+            }
+        }
+        let name = a.current_formula.name.clone();
+        let palette = a.palette;
+        assert_ne!(name, "Koch snowflake");
+        a.choose_named("Koch snowflake").unwrap();
+        assert!(a.curve.fractal);
+        assert_eq!(a.palette, palette);
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
+        assert_eq!(a.curve.points.len(), 3073);
+        a.draft.fractal.as_mut().unwrap().depth = "6".into();
+        a.preview();
+        assert_eq!(a.curve.points.len(), 12289);
+        a.save();
+        assert!(a
+            .local
+            .iter()
+            .any(|e| e.formula.fractal.as_ref().is_some_and(|f| f.depth == "6")));
+        a.choose_named("Heighway dragon").unwrap();
+        assert_eq!(a.curve.points.len(), 2049);
+        let previous = a.curve.clone();
+        a.draft.fractal.as_mut().unwrap().depth = "99".into();
+        a.preview();
+        assert!(
+            Arc::ptr_eq(&previous, &a.curve),
+            "invalid depth retains previous graph"
+        );
+        a.choose_named(&name).unwrap();
+        assert!(!a.curve.fractal);
     }
     #[test]
     fn recurrence_selection_edit_and_save_reload_preserves_type() {
@@ -2878,6 +3153,171 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn new_palettes_select_in_settings_and_survive_restart() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-new-palettes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let initial_formula = a.current_formula.clone();
+        let initial_effect = a.point_effect;
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        assert_eq!(Palette::ALL.len(), 17);
+        assert_eq!(a.palette, Palette::Garland);
+        for palette in Palette::ALL {
+            let out = settle(&mut a, &ctx, &mut time);
+            let center = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 10.
+                            && c.fill == palette.color()
+                            && s.clip_rect.contains(c.center) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("visible new palette swatch");
+            click(&mut a, &ctx, &mut time, center);
+            assert_eq!(a.palette, palette);
+            let reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, palette);
+            assert_eq!(reopened.current_formula, initial_formula);
+            assert_eq!(reopened.point_effect, initial_effect);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn gold_material_swatches_select_and_persist_without_changing_curve_or_point() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-gold-material-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let formula = a.current_formula.clone();
+        let effect = a.point_effect;
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        for palette in [Palette::GoldSatin, Palette::GoldMirror, Palette::Gold] {
+            let out = settle(&mut a, &ctx, &mut time);
+            let center = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 10.
+                            && c.fill == palette.color()
+                            && s.clip_rect.contains(c.center) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("visible Gold material swatch");
+            click(&mut a, &ctx, &mut time, center);
+            assert_eq!(a.palette, palette);
+            let reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, palette);
+            assert_eq!(reopened.current_formula, formula);
+            assert_eq!(reopened.point_effect, effect);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn narrow_settings_scroll_reaches_every_palette_swatch() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut found = [false; Palette::ALL.len()];
+        let last = *Palette::ALL.last().unwrap();
+        let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Circle(c)
+                    if c.radius == 10.
+                        && c.fill == palette.color()
+                        && screen.contains(c.center)
+                        && s.clip_rect.contains(c.center) =>
+                {
+                    Some(c.center)
+                }
+                _ => None,
+            })
+        };
+        let mut clicked = false;
+        for i in 0..24 {
+            let events = if i < 4 {
+                vec![]
+            } else {
+                vec![
+                    egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                    egui::Event::Scroll(Vec2::new(0., -40.)),
+                ]
+            };
+            let output = frame(events);
+            for (j, palette) in Palette::ALL.iter().enumerate() {
+                found[j] |= swatch_pos(&output, *palette).is_some();
+            }
+            if !clicked && swatch_pos(&output, last).is_some() {
+                let settled = frame(vec![]);
+                if let Some(pos) = swatch_pos(&settled, last) {
+                    frame(vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        },
+                    ]);
+                    let selected = frame(vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    }]);
+                    clicked = selected.shapes.iter().any(|s| matches!(&s.shape,
+                        egui::Shape::Circle(c) if c.radius == 12. && c.stroke.color == Color32::WHITE
+                            && c.center.distance(pos) < 1.));
+                }
+            }
+            if clicked && found.iter().all(|visible| *visible) {
+                break;
+            }
+        }
+        assert!(
+            found.into_iter().all(|visible| visible),
+            "not every palette reachable: {found:?}"
+        );
+        drop(frame);
+        assert!(
+            clicked,
+            "last swatch must be selectable and show its selected ring"
+        );
+        assert_eq!(a.palette, last);
+    }
+    #[test]
     fn old_or_unknown_palette_defaults_to_gold_without_losing_formulas() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-old-palette-test-{}", std::process::id()));
@@ -3154,16 +3594,24 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
-                    egui::Shape::Circle(c) if c.radius == 10. => Some(c.center),
+                    egui::Shape::Circle(c) if c.radius == 10. => {
+                        // ScrollArea lays out every swatch, including offscreen ones.
+                        // Only the clipped painted region can overlap another panel.
+                        let painted = Rect::from_center_size(c.center, Vec2::splat(22.))
+                            .intersect(s.clip_rect);
+                        painted.is_positive().then_some(painted)
+                    }
                     _ => None,
                 })
                 .collect();
-            assert_eq!(circles.len(), 6);
-            assert!(circles.iter().all(|c| screen.contains(*c)));
+            assert!(!circles.is_empty(), "at least one palette is visible");
+            assert!(circles.iter().all(|r| screen.contains_rect(*r)));
             if dimensions.y >= 360. {
-                assert!(circles.iter().all(|c| !b
-                    .diagnostics
-                    .intersects(Rect::from_center_size(*c, Vec2::splat(22.)))));
+                assert!(
+                    circles.iter().all(|r| !b.diagnostics.intersects(*r)),
+                    "painted swatch {circles:?} overlaps diagnostics {:?}",
+                    b.diagnostics
+                );
             }
         }
     }
@@ -4138,6 +4586,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             recurrence: None,
+            fractal: None,
         };
         assert!(compile(&example).is_ok());
         for expr in [

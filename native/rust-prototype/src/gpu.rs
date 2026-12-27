@@ -2,7 +2,7 @@ use crate::{
     camera::{Camera, Follow},
     curve::Curve,
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
@@ -316,15 +316,37 @@ pub enum Palette {
     Violet,
     Pink,
     Garland,
+    Neon,
+    Silver,
+    Stardust,
+    NeonTube,
+    NeonArc,
+    GoldSatin,
+    GoldMirror,
+    SilverMercury,
+    SilverChrome,
+    StardustNebula,
+    StardustTrail,
 }
 impl Palette {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 17] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
         Self::Violet,
         Self::Pink,
         Self::Garland,
+        Self::Neon,
+        Self::Silver,
+        Self::Stardust,
+        Self::NeonTube,
+        Self::NeonArc,
+        Self::GoldSatin,
+        Self::GoldMirror,
+        Self::SilverMercury,
+        Self::SilverChrome,
+        Self::StardustNebula,
+        Self::StardustTrail,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -334,6 +356,17 @@ impl Palette {
             Self::Violet => "Violet",
             Self::Pink => "Pink",
             Self::Garland => "Garland",
+            Self::Neon => "Neon",
+            Self::Silver => "Silver",
+            Self::Stardust => "Stardust",
+            Self::NeonTube => "Neon Tube",
+            Self::NeonArc => "Neon Arc",
+            Self::GoldSatin => "Gold Satin",
+            Self::GoldMirror => "Gold Mirror",
+            Self::SilverMercury => "Silver Mercury",
+            Self::SilverChrome => "Silver Chrome",
+            Self::StardustNebula => "Stardust Nebula",
+            Self::StardustTrail => "Stardust Trail",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -344,8 +377,36 @@ impl Palette {
             Self::Violet => [190, 132, 255],
             Self::Pink => [255, 119, 157],
             Self::Garland => [63, 208, 122],
+            // Electric lime is distinguishable from both existing cyan Teal
+            // and the coloured-bulb Garland. The same hot core and restrained
+            // Gaussian glow remain; no new light/particle geometry.
+            Self::Neon => [160, 255, 36],
+            Self::Silver => [203, 224, 240],
+            Self::Stardust => [165, 150, 199],
+            Self::NeonTube => [255, 75, 35],
+            Self::NeonArc => [101, 156, 255],
+            Self::GoldSatin => [219, 164, 83],
+            Self::GoldMirror => [250, 216, 152],
+            Self::SilverMercury => [211, 221, 231],
+            Self::SilverChrome => [240, 244, 249],
+            Self::StardustNebula => [179, 160, 240],
+            Self::StardustTrail => [205, 184, 231],
         };
         egui::Color32::from_rgb(r, g, b)
+    }
+    // geometry.w is reserved for optical materials; tint.w remains Garland.
+    fn material_id(self) -> f32 {
+        match self {
+            Self::NeonTube => 1.,
+            Self::NeonArc => 2.,
+            Self::GoldSatin => 3.,
+            Self::GoldMirror => 4.,
+            Self::SilverMercury => 5.,
+            Self::SilverChrome => 6.,
+            Self::StardustNebula => 7.,
+            Self::StardustTrail => 8.,
+            _ => 0.,
+        }
     }
     fn rgb(self) -> [f32; 4] {
         let c = self.color();
@@ -428,7 +489,7 @@ const STAR_SPARKS: usize = 32;
 const STAR_INTERVAL: f64 = 0.027;
 const STAR_MAX_LIFETIME: f64 = 0.82;
 const AMBIENT_MAX: usize = 64;
-fn hash32(mut x: u32) -> u32 {
+const fn hash32(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb352d);
     x ^= x >> 15;
@@ -436,39 +497,129 @@ fn hash32(mut x: u32) -> u32 {
     x ^= x >> 16;
     x
 }
-fn rand01(seed: u32) -> f32 {
+const fn rand01(seed: u32) -> f32 {
     (hash32(seed) >> 8) as f32 * (1. / 16777216.)
 }
 fn smooth01(x: f32) -> f32 {
     let t = x.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
-// Independent, deterministic distant glints. Each slot is dark at a cycle
-// boundary so a new position is never visible as a jump. No curve or camera
-// coordinates are used; the field therefore survives switching the formula.
-fn ambient_field(elapsed: f32, viewport: Viewport) -> ([[f32; 4]; AMBIENT_MAX], u32) {
+#[derive(Clone, Copy)]
+struct DistantStar {
+    xy: [f32; 2],
+    peak: f32,
+    size: f32,
+    inverse_period: f64,
+    phase: f64,
+    flare_center: f32,
+    parallax: f32,
+}
+// Stable, deterministic sky anchors. Compute the seeded constants at compile
+// time; no per-frame hashing, random relocation, allocation or buffer growth.
+const fn distant_stars() -> [DistantStar; AMBIENT_MAX] {
+    let mut stars = [DistantStar {
+        xy: [0.; 2],
+        peak: 0.,
+        size: 0.,
+        inverse_period: 0.,
+        phase: 0.,
+        flare_center: 0.,
+        parallax: 0.,
+    }; AMBIENT_MAX];
+    let mut i = 0;
+    while i < AMBIENT_MAX {
+        let seed = (i as u32 + 1).wrapping_mul(0x9e3779b9);
+        stars[i] = DistantStar {
+            xy: [
+                rand01(seed ^ 0x91c3) * 1.88 - 0.94,
+                rand01(seed ^ 0x5e21) * 1.88 - 0.94,
+            ],
+            peak: 0.17 + 0.26 * rand01(seed ^ 0x7a35),
+            size: 2.6 + 2.6 * rand01(seed ^ 0x9d1c),
+            inverse_period: 1. / (8. + 9. * rand01(seed ^ 0x2c37)) as f64,
+            phase: rand01(seed ^ 0x52bc) as f64,
+            flare_center: 0.30 + 0.40 * rand01(seed ^ 0x64cd),
+            parallax: 0.45 + 0.55 * rand01(seed ^ 0x7ed2),
+        };
+        i += 1;
+    }
+    stars
+}
+const DISTANT_STARS: [DistantStar; AMBIENT_MAX] = distant_stars();
+#[derive(Default)]
+struct DistantDrift {
+    current: Vec2,
+    elapsed: Option<f32>,
+}
+impl DistantDrift {
+    fn update(&mut self, elapsed: f32, target: Vec2) -> Vec2 {
+        // A slow bounded displacement rather than zooming or teleporting the
+        // sky; an explicit camera-mode reframe also eases the sky itself.
+        if let Some(previous) = self.elapsed {
+            let dt = (elapsed - previous).clamp(0., 0.1);
+            self.current = self.current.lerp(target, dt / (0.65 + dt));
+        } else {
+            self.current = target;
+        }
+        self.elapsed = Some(elapsed);
+        self.current
+    }
+}
+fn distant_shift(
+    camera: &Camera,
+    curve: &Curve,
+    head: Vec3,
+    eye: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+) -> Vec2 {
+    let (turn, origin) = if camera.follow == Follow::Chase {
+        (
+            Vec2::new(forward.x, forward.y),
+            Vec2::new(eye.dot(right), eye.dot(up)),
+        )
+    } else {
+        let origin = if camera.follow == Follow::Center {
+            camera.view.project_for_curve(head, curve)
+        } else {
+            Vec3::ZERO
+        };
+        (
+            Vec2::new(camera.yaw.sin(), camera.pitch.sin()),
+            origin.truncate(),
+        )
+    };
+    // These are very distant light sources. Ignore magnification and use a
+    // bounded low-amplitude translation in screen pixels, independent of
+    // formula scale, zoom and output resolution. At most 21 px on each axis.
+    let bounded = origin / (Vec2::splat(2.) + origin.abs());
+    -14. * turn - 7. * bounded
+}
+fn ambient_field(elapsed: f32, viewport: Viewport, drift: Vec2) -> ([[f32; 4]; AMBIENT_MAX], u32) {
     let mut field = [[0.; 4]; AMBIENT_MAX];
     if !viewport.ambient {
         return (field, 0);
     }
     let n =
         ((viewport.w * viewport.h / (1280. * 720.) * 42.).round() as usize).clamp(12, AMBIENT_MAX);
-    for (i, p) in field.iter_mut().enumerate().take(n) {
-        let seed = (i as u32 + 1).wrapping_mul(0x9e3779b9);
-        let period = 8. + 9. * rand01(seed ^ 0x2c37);
-        let time = f64::from(elapsed.max(0.)) + f64::from(period * rand01(seed ^ 0x52bc));
-        let cycle = (time / f64::from(period)).floor() as u32;
-        let frac = (time / f64::from(period)).fract() as f32;
-        let age = frac / 0.75;
+    let t = f64::from(elapsed.max(0.));
+    // Convert once per frame; additionally bound small viewport movement so
+    // stars remain within the sky, even at the edge of a tiny preview.
+    let drift = (drift * Vec2::new(2. / viewport.w, 2. / viewport.h))
+        .clamp(Vec2::splat(-0.055), Vec2::splat(0.055));
+    for (p, star) in field.iter_mut().zip(DISTANT_STARS.iter()).take(n) {
+        let age = ((t * star.inverse_period + star.phase).fract() / 0.75) as f32;
+        // Same active duty cycle and footprint as the prior ambient pass;
+        // retain most starlight with a brief, gently eased, independent flare.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
-        let e = seed.wrapping_add(cycle.wrapping_mul(0x85ebca6b));
-        let tint = 0.17 + 0.26 * rand01(e ^ 0x7a35);
-        let size = 2.6 + 2.6 * rand01(e ^ 0x9d1c);
+        let flare = smooth01(1. - (age - star.flare_center).abs() / 0.12);
+        let light = star.peak * envelope * (0.72 + 0.28 * flare);
         *p = [
-            rand01(e ^ 0x91c3) * 1.94 - 0.97,
-            rand01(e ^ 0x5e21) * 1.94 - 0.97,
-            tint * envelope,
-            size,
+            star.xy[0] + drift.x * star.parallax,
+            star.xy[1] + drift.y * star.parallax,
+            light,
+            star.size,
         ];
     }
     (field, n as u32)
@@ -858,6 +1009,7 @@ pub struct SceneGpu {
     sparkler: Sparkler,
     head_count: u32,
     ambient_count: u32,
+    distant_drift: DistantDrift,
     cache_event: Option<(u32, f32, bool)>,
 }
 impl SceneGpu {
@@ -1051,6 +1203,7 @@ impl SceneGpu {
             sparkler: Sparkler::default(),
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
+            distant_drift: DistantDrift::default(),
             cache_event: None,
         }
     }
@@ -1274,7 +1427,15 @@ impl SceneGpu {
             point_effect,
             camera.speed(),
         );
-        let (ambient_field, ambient_count) = ambient_field(elapsed, viewport);
+        let drift = if viewport.ambient {
+            self.distant_drift.update(
+                elapsed,
+                distant_shift(camera, curve, head, eye, right, vertical, forward),
+            )
+        } else {
+            Vec2::ZERO
+        };
+        let (ambient_field, ambient_count) = ambient_field(elapsed, viewport, drift);
         self.ambient_count = ambient_count;
         self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
@@ -1329,7 +1490,7 @@ impl SceneGpu {
                 } else {
                     1.
                 },
-                0.,
+                palette.material_id(),
             ],
             star_positions,
             star_origins,
@@ -1610,6 +1771,209 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn gold_materials_append_distinct_ids_without_changing_original_palette_abi() {
+        use super::Palette;
+        assert_eq!(
+            Palette::ALL[11..13],
+            [Palette::GoldSatin, Palette::GoldMirror]
+        );
+        assert!(Palette::ALL[..9].iter().all(|p| p.material_id() == 0.));
+        for (p, label, material_id) in [
+            (Palette::GoldSatin, "Gold Satin", 3.),
+            (Palette::GoldMirror, "Gold Mirror", 4.),
+        ] {
+            assert_eq!(p.label(), label);
+            assert_eq!(p.material_id(), material_id);
+            assert_eq!(p.rgb()[3], 0.); // Garland remains the sole flag owner.
+            assert_ne!(p.color(), Palette::Gold.color());
+        }
+        assert_ne!(Palette::GoldSatin.color(), Palette::GoldMirror.color());
+    }
+    #[test]
+    fn extended_palettes_keep_original_rgb_and_shader_abi() {
+        use super::Palette;
+        let expected = [
+            (Palette::Gold, "Gold", [255, 181, 53]),
+            (Palette::Teal, "Teal", [66, 228, 218]),
+            (Palette::Blue, "Blue", [138, 202, 255]),
+            (Palette::Violet, "Violet", [190, 132, 255]),
+            (Palette::Pink, "Pink", [255, 119, 157]),
+            (Palette::Garland, "Garland", [63, 208, 122]),
+            (Palette::Neon, "Neon", [160, 255, 36]),
+            (Palette::Silver, "Silver", [203, 224, 240]),
+            (Palette::Stardust, "Stardust", [165, 150, 199]),
+            (Palette::NeonTube, "Neon Tube", [255, 75, 35]),
+            (Palette::NeonArc, "Neon Arc", [101, 156, 255]),
+            (Palette::GoldSatin, "Gold Satin", [219, 164, 83]),
+            (Palette::GoldMirror, "Gold Mirror", [250, 216, 152]),
+            (Palette::SilverMercury, "Silver Mercury", [211, 221, 231]),
+            (Palette::SilverChrome, "Silver Chrome", [240, 244, 249]),
+            (Palette::StardustNebula, "Stardust Nebula", [179, 160, 240]),
+            (Palette::StardustTrail, "Stardust Trail", [205, 184, 231]),
+        ];
+        assert_eq!(Palette::ALL.len(), expected.len());
+        for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
+            assert_eq!(Palette::ALL[i], palette);
+            assert_eq!(palette.material_id(), i.saturating_sub(8) as f32);
+            assert_eq!(palette.label(), label);
+            assert_eq!(palette.color(), egui::Color32::from_rgb(r, g, b));
+            assert_eq!(
+                palette.rgb(),
+                [
+                    r as f32 / 255.,
+                    g as f32 / 255.,
+                    b as f32 / 255.,
+                    if palette == Palette::Garland { 1. } else { 0. },
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn neon_materials_submit_the_same_geometry_and_particles() {
+        use super::*;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
+            ..Default::default()
+        });
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            }))
+        else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut scenes = [
+            SceneGpu::new(&device, format),
+            SceneGpu::new(&device, format),
+            SceneGpu::new(&device, format),
+        ];
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let count = |scene: &SceneGpu| {
+            let segments = if scene.packed_enabled {
+                scene.packed_count as usize + 1
+            } else {
+                scene.ranges.iter().map(|r| r.len()).sum::<usize>()
+            };
+            let vertices = if scene.indexed_enabled {
+                segments * 4
+            } else {
+                segments * 6
+            };
+            (
+                segments,
+                vertices,
+                scene.indexed_enabled,
+                scene.packed_enabled,
+                scene.head_count,
+                scene.ambient_count,
+                scene.ranges.clone(),
+            )
+        };
+        for (index, formula) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
+            let curve = crate::curve::compile(formula).unwrap();
+            for (follow, zoom) in [
+                (Follow::Orbit, 1.),
+                (Follow::Center, 16.),
+                (Follow::Chase, 64.),
+            ] {
+                for (scene, palette) in
+                    scenes
+                        .iter_mut()
+                        .zip([Palette::Neon, Palette::NeonTube, Palette::NeonArc])
+                {
+                    let mut camera = Camera::default();
+                    camera.set_follow(follow);
+                    camera.capture_zoom(zoom);
+                    camera.phase = 320.;
+                    scene.prepare(
+                        &queue,
+                        &curve,
+                        index as u64 + 1,
+                        &mut camera,
+                        palette,
+                        PointEffect::Comet,
+                        vp,
+                        0.,
+                    );
+                    queue.submit(std::iter::empty());
+                }
+                let expected = count(&scenes[0]);
+                assert_eq!(expected, count(&scenes[1]));
+                assert_eq!(expected, count(&scenes[2]));
+                eprintln!("NEON_COUNTS {} {:?} {}x segments={} vertices={} heads={} ambient={} indexed={} packed={}",formula.name,follow,zoom,expected.0,expected.1,expected.4,expected.5,expected.2,expected.3);
+            }
+        }
+        device.poll(wgpu::Maintain::Wait);
+    }
+
+    #[test]
+    fn silver_materials_have_distinct_ids_and_neutral_ui_colors() {
+        use super::Palette;
+        let mercury = Palette::SilverMercury;
+        let chrome = Palette::SilverChrome;
+        assert_eq!(Palette::ALL[13..15], [mercury, chrome]);
+        assert_eq!((mercury.material_id(), chrome.material_id()), (5., 6.));
+        for p in [mercury, chrome] {
+            assert_eq!(p.rgb()[3], 0.);
+            let c = p.color();
+            assert!(c.b() - c.r() < 24);
+            assert_ne!(p.color(), Palette::Silver.color());
+            assert_ne!(p.color(), Palette::Blue.color());
+        }
+        assert_ne!(mercury.color(), chrome.color());
+    }
+
+    #[test]
+    fn silver_materials_respect_oldest_fragment_cull_bound() {
+        // For each Gaussian, exp <= 1 and sqrt(width^2+aa^2) >= aa.
+        // The shader's RGB components, near visibility, and studio key are
+        // <= 1, and its final gain <= 1.05*fade.
+        let mercury_width_sum = 2.0 * 0.18 + 1.20 * 1.32 + 0.65 * 0.52;
+        let chrome_width_sum = 1.9 * 0.13 + 0.48 * 1.97 + 0.52 * 0.87;
+        for freshness in [0.0_f32, 0.0649, 0.065, 0.0651, 0.0699, 0.07] {
+            let fade = freshness.powf(1.5);
+            // Every tracking mode and zoom has exactly unit optical lift
+            // below fade .10 (smoothstep lower bound). No cull change.
+            assert!(fade <= 0.10);
+            let aa = 0.90 - 0.36 * fade;
+            for width_sum in [mercury_width_sum, chrome_width_sum] {
+                for depth in [-100., -3., 0., 3., 100.] {
+                    for near_visibility in [0.0_f32, 0.002, 0.5, 1.] {
+                        let depth_gain = (0.90_f32 + 0.10 * depth).clamp(0.65, 1.05);
+                        assert!(
+                            depth_gain * near_visibility * fade * fade * width_sum / aa < 0.002
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stardust_materials_have_distinct_ids_and_never_set_garland_flag() {
+        use super::Palette;
+        let nebula = Palette::ALL
+            .iter()
+            .position(|p| *p == Palette::StardustNebula)
+            .unwrap();
+        let trail = Palette::ALL
+            .iter()
+            .position(|p| *p == Palette::StardustTrail)
+            .unwrap();
+        assert!(nebula >= 9);
+        assert_eq!(trail, nebula + 1);
+        assert_eq!(Palette::StardustNebula.material_id(), 7.);
+        assert_eq!(Palette::StardustTrail.material_id(), 8.);
+        assert_eq!(Palette::StardustNebula.rgb()[3], 0.);
+        assert_eq!(Palette::StardustTrail.rgb()[3], 0.);
+    }
+
+    #[test]
     fn high_zoom_raises_mesh_density_only_as_needed() {
         use super::segments_for_zoom;
         assert_eq!(segments_for_zoom(1.), 4096);
@@ -1659,8 +2023,8 @@ mod tests {
     }
     #[test]
     fn recurrence_grid_keeps_every_iterate_on_a_vertex() {
-        for n in [32, 384, 1001, 2048] {
-            for zoom in [1., 8., 16.] {
+        for n in [32, 384, 1001, 2048, 3072, 4096, 12_288] {
+            for zoom in [1., 8., 16., 32., 64.] {
                 let target = super::segments_for_zoom(zoom);
                 let segments = super::recurrence_segments(target, n);
                 assert_eq!(segments % n as u32, 0);
@@ -2308,6 +2672,70 @@ mod tests {
             "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
             a.len() / 4
         );
+        // R70: real device readback of both conductor profiles, identical
+        // camera/phase/curve, with deterministic scene work and no particles.
+        let mut silver_images = Vec::new();
+        let mut silver_work = Vec::new();
+        for palette in [
+            Palette::Silver,
+            Palette::SilverMercury,
+            Palette::SilverChrome,
+        ] {
+            let mut scene = SceneGpu::new(&device, format);
+            let mut camera = Camera::default();
+            camera.phase = 355.;
+            camera.set_follow(Follow::Orbit);
+            camera.capture_zoom(1.);
+            scene.prepare(
+                &queue,
+                &curve,
+                1,
+                &mut camera,
+                palette,
+                PointEffect::Comet,
+                vp,
+                0.,
+            );
+            let ribbons = if scene.packed_enabled {
+                scene.packed_count + 1
+            } else {
+                scene.ranges.iter().map(|r| r.end - r.start).sum::<u32>()
+            };
+            silver_work.push((
+                scene.mesh,
+                ribbons,
+                scene.ranges.clone(),
+                scene.packed_enabled,
+                scene.indexed_enabled,
+                scene.head_count,
+                scene.ambient_count,
+            ));
+            scene.head_count = 0;
+            scene.ambient_count = 0;
+            let image = render(&scene);
+            // Same actual material and exact same uniform, submit hidden
+            // oldest ribbons as well. This tests the conservative cutoff
+            // against readback rather than only testing the algebra.
+            assert!(!scene.packed_enabled);
+            scene.ranges = vec![0..scene.cache.segments + 1];
+            assert_eq!(
+                image,
+                render(&scene),
+                "{palette:?} oldest-tail/frustum cull changed pixels"
+            );
+            let visible = image.chunks_exact(4).filter(|pixel| pixel[2] > 8).count();
+            assert!(visible > 100, "{palette:?}, visible pixels {visible}");
+            silver_images.push(image);
+        }
+        assert_eq!(silver_work[0], silver_work[1]);
+        assert_eq!(silver_work[0], silver_work[2]);
+        assert_ne!(silver_images[0], silver_images[1]);
+        assert_ne!(silver_images[0], silver_images[2]);
+        assert_ne!(silver_images[1], silver_images[2]);
+        eprintln!(
+            "Silver three distinct native readbacks; identical draw work: {:?}",
+            silver_work[0]
+        );
         // R42: inspect the real diffraction head on its own, without
         // overlaying ribbons, particles or ambient glints.
         fresh.ranges.clear();
@@ -2467,6 +2895,135 @@ mod tests {
                 "render changed at zoom/follow transition {follow:?} {zoom}"
             );
         }
+        // R63 actual GPU readback: isolate the EXISTING ambient pass,
+        // compare the same time with fixed and rotating camera, and verify
+        // that figure-only mode still produces no ambient pixels.
+        let ambient_vp = Viewport::for_scene(size[0], size[1], false, false, 1.);
+        let mut fixed = SceneGpu::new(&device, format);
+        let mut turned = SceneGpu::new(&device, format);
+        let mut fixed_cam = Camera::default();
+        let mut turned_cam = Camera::default();
+        for frame in 0..=120 {
+            turned_cam.yaw = frame as f32 * 0.012;
+            for (scene, camera) in [(&mut fixed, &mut fixed_cam), (&mut turned, &mut turned_cam)] {
+                scene.prepare(
+                    &queue,
+                    &curve,
+                    1,
+                    camera,
+                    Palette::Gold,
+                    PointEffect::Comet,
+                    ambient_vp,
+                    frame as f32 / 60.,
+                );
+                queue.submit(std::iter::empty());
+            }
+        }
+        for scene in [&mut fixed, &mut turned] {
+            assert_eq!(scene.ambient_count, 12);
+            scene.ranges.clear();
+            scene.packed_enabled = false;
+            scene.indexed_enabled = false;
+            scene.head_count = 0;
+        }
+        let a = render(&fixed);
+        let b = render(&turned);
+        let lit = |pixels: &[u8]| {
+            pixels
+                .chunks_exact(4)
+                .filter(|p| p[..3].iter().any(|&v| v > 4))
+                .count()
+        };
+        assert!(lit(&a) > 20 && lit(&b) > 20);
+        assert_ne!(
+            a, b,
+            "camera motion must gently shift the background itself"
+        );
+        turned.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut turned_cam,
+            Palette::Gold,
+            PointEffect::Comet,
+            vp,
+            2.,
+        );
+        turned.ranges.clear();
+        turned.packed_enabled = false;
+        turned.indexed_enabled = false;
+        turned.head_count = 0;
+        assert_eq!(turned.ambient_count, 0);
+        assert_eq!(lit(&render(&turned)), 0);
+        eprintln!(
+            "R63 native isolated ambient readback: fixed {} lit pixels, rotated {}, focus 0",
+            lit(&a),
+            lit(&b)
+        );
+        // R71 materials only shade the existing submitted ribbon. Isolate
+        // that ribbon from moving head/ambient effects to test the material
+        // itself, then compare the optimized and full direct draw paths.
+        for (follow, zoom) in [(Follow::Orbit, 1.), (Follow::Chase, 32.)] {
+            cam.set_follow(follow);
+            cam.capture_zoom(zoom);
+            cam.phase = 320.;
+            let mut images = Vec::new();
+            let mut counts = None;
+            for palette in [
+                Palette::Stardust,
+                Palette::StardustNebula,
+                Palette::StardustTrail,
+                Palette::Stardust,
+            ] {
+                fresh.prepare(
+                    &queue,
+                    &curve,
+                    1,
+                    &mut cam,
+                    palette,
+                    PointEffect::Comet,
+                    vp,
+                    2.,
+                );
+                let current = (
+                    fresh.cache.segments,
+                    fresh.head_count,
+                    fresh.ambient_count,
+                    fresh.packed_count,
+                    fresh.ranges.clone(),
+                );
+                if let Some(ref expected) = counts {
+                    assert_eq!(expected, &current);
+                }
+                counts = Some(current);
+                fresh.head_count = 0;
+                fresh.ambient_count = 0;
+                let optimized = render(&fresh);
+                fresh.packed_enabled = false;
+                fresh.indexed_enabled = false;
+                fresh.ranges = vec![0..fresh.cache.segments + 1];
+                assert_eq!(optimized, render(&fresh));
+                assert!(optimized.chunks_exact(4).any(|p| p[2] > 8));
+                images.push(optimized);
+            }
+            assert_eq!(
+                images[0], images[3],
+                "base Stardust raster changes after switching materials"
+            );
+            assert_ne!(
+                images[0], images[1],
+                "Nebula must shade the ribbon differently"
+            );
+            assert_ne!(
+                images[0], images[2],
+                "Trail must shade the ribbon differently"
+            );
+            assert_ne!(
+                images[1], images[2],
+                "Variants must be independently distinguishable"
+            );
+        }
+        eprintln!("R71 actual Stardust ribbon readback: distinct materials, unchanged submitted geometry, old material restored and exact culling parity");
     }
     #[test]
     fn projected_smooth_chord_receipt() {
@@ -2474,7 +3031,7 @@ mod tests {
         use crate::curve::{builtin_formulas, compile_resolution, STEPS};
         use glam::{Vec2, Vec3};
         for f in builtin_formulas().unwrap() {
-            if f.recurrence.is_some() {
+            if f.is_discrete() {
                 continue;
             }
             let old = compile_resolution(&f, STEPS * 8).unwrap();
@@ -2625,27 +3182,130 @@ mod tests {
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
-        use super::{ambient_field, Viewport, AMBIENT_MAX};
+        use super::{ambient_field, smooth01, Vec2, Viewport, AMBIENT_MAX, DISTANT_STARS};
         let vp = Viewport::for_scene(1280, 720, false, false, 1.);
-        let (a, n) = ambient_field(3., vp);
-        assert_eq!((a, n), ambient_field(3., vp));
-        assert!(n > 10 && n <= AMBIENT_MAX as u32);
+        let (a, n) = ambient_field(3., vp, Vec2::ZERO);
+        assert_eq!((a, n), ambient_field(3., vp, Vec2::ZERO));
+        assert_eq!(n, 42);
+        assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
             .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.44));
-        for i in 0..720 {
-            let (a, _) = ambient_field(i as f32 / 60., vp);
-            let (b, _) = ambient_field((i + 1) as f32 / 60., vp);
-            for (a, b) in a.iter().zip(b.iter()) {
-                if a[0] != b[0] || a[1] != b[1] {
-                    assert!(a[2] < 0.002 && b[2] < 0.002);
-                } else {
-                    assert!((a[2] - b[2]).abs() < 0.015);
+        let mut previous = ambient_field(0., vp, Vec2::ZERO).0;
+        let mut flare_counts = [0; AMBIENT_MAX];
+        let mut light_sum = 0_f64;
+        let mut prior_envelope_sum = 0_f64;
+        for i in 1..=2400 {
+            let next = ambient_field(i as f32 / 60., vp, Vec2::ZERO).0;
+            let mut active_flares = 0;
+            for (j, (a, b)) in previous
+                .iter()
+                .zip(next.iter())
+                .take(n as usize)
+                .enumerate()
+            {
+                // No random teleport, even at the exact cycle wrap.
+                assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
+                assert!((a[2] - b[2]).abs() < 0.015);
+                let star = DISTANT_STARS[j];
+                let age = ((f64::from(i as f32 / 60.) * star.inverse_period + star.phase).fract()
+                    / 0.75) as f32;
+                let prior = star.peak * smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
+                assert!(b[2] >= 0.72 * prior - 1e-6 && b[2] <= prior + 1e-6);
+                light_sum += f64::from(b[2]);
+                prior_envelope_sum += f64::from(prior);
+                if b[2] > prior * 0.72 + 0.03 {
+                    flare_counts[j] += 1;
+                    active_flares += 1;
                 }
             }
+            assert!(active_flares < 12);
+            previous = next;
         }
+        assert!(
+            flare_counts
+                .iter()
+                .take(n as usize)
+                .filter(|&&c| c > 0)
+                .count()
+                > 25
+        );
+        // Retain a substantial fraction of the undimmed prior envelope;
+        // the rare additional pulse never exceeds that original peak.
+        assert!((0.72..=0.85).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
-        assert_eq!(ambient_field(3., clean).1, 0);
+        assert_eq!(ambient_field(3., clean, Vec2::ZERO).1, 0);
+    }
+    #[test]
+    fn distant_glints_drift_continuously_with_small_depth_difference() {
+        use super::{
+            ambient_field, distant_shift, Camera, DistantDrift, Follow, Vec2, Vec3, Viewport,
+        };
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let curve = crate::curve::compile(&formulas[0]).unwrap();
+        let mut camera = Camera::default();
+        let mut state = DistantDrift::default();
+        let mut previous = state.update(0., Vec2::ZERO);
+        for i in 1..=1200 {
+            if i == 401 {
+                camera.set_follow(Follow::Center);
+            }
+            if i == 801 {
+                camera.set_follow(Follow::Chase);
+            }
+            camera.advance(1. / 60., true);
+            let head = curve.track(camera.phase);
+            let (eye, right, up, forward) = if camera.follow == Follow::Chase {
+                let b = camera.basis(&curve);
+                (b.eye, b.right, b.vertical, b.forward)
+            } else {
+                (Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z)
+            };
+            let target = distant_shift(&camera, &curve, head, eye, right, up, forward);
+            assert!(target.abs().max_element() <= 21.01);
+            let drift = state.update(i as f32 / 60., target);
+            assert!((drift - previous).abs().max_element() < 1.1);
+            previous = drift;
+        }
+        let base = ambient_field(3., vp, Vec2::ZERO).0;
+        let moved = ambient_field(3., vp, Vec2::new(20., -20.)).0;
+        let delta0 = moved[0][0] - base[0][0];
+        let delta1 = moved[1][0] - base[1][0];
+        assert!((delta0 - delta1).abs() > 0.0001);
+        for (a, b) in base.iter().zip(moved.iter()).take(42) {
+            assert!(b[0].abs() < 1. && b[1].abs() < 1.);
+            assert!(b[0] > a[0] && b[1] < a[1]);
+            assert_eq!((a[2], a[3]), (b[2], b[3]));
+        }
+        // Same absolute pixel shift for FHD, ultrawide and normal desktop;
+        // tiny preview additionally clamps NDC to stay within the sky.
+        let mut expected = None;
+        for (w, h) in [
+            (640, 360),
+            (1280, 720),
+            (1920, 1080),
+            (3440, 1440),
+            (3840, 2160),
+        ] {
+            let vp = Viewport::for_scene(w, h, false, false, 1.);
+            let fixed = ambient_field(3., vp, Vec2::ZERO).0;
+            let shifted = ambient_field(3., vp, Vec2::new(19., -19.)).0;
+            let displacement = Vec2::new(
+                (shifted[0][0] - fixed[0][0]) * w as f32 * 0.5,
+                (shifted[0][1] - fixed[0][1]) * h as f32 * 0.5,
+            );
+            assert!(displacement.abs().max_element() <= 19.001);
+            if w >= 1280 {
+                if let Some(expected) = expected {
+                    let diff: Vec2 = displacement - expected;
+                    assert!(diff.abs().max_element() < 0.0003);
+                } else {
+                    expected = Some(displacement);
+                }
+            }
+            assert!(shifted.iter().all(|p| p[0].abs() < 1. && p[1].abs() < 1.));
+        }
     }
     #[test]
     fn comet_sparks_keep_independent_longer_narrow_emissions() {

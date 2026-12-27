@@ -239,9 +239,19 @@ mod pacing_tests {
 }
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--export-stable-profile")
+    {
+        if args.len() != 3 {
+            return Err("Use --export-stable-profile SOURCE.json NEW_DESTINATION.json".into());
+        }
+        storage::export_stable_compatible_profile(Path::new(&args[1]), Path::new(&args[2]))?;
+        return Ok(());
+    }
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -634,6 +644,13 @@ fn main() {
         let message = format!("MathSaver: {e}");
         eprintln!("{message}");
         let args: Vec<String> = std::env::args().skip(1).collect();
+        // Recovery exports must not create or alter any live profile on failure.
+        if args
+            .first()
+            .is_some_and(|arg| arg == "--export-stable-profile")
+        {
+            std::process::exit(1);
+        }
         let options = host::parse_options(&args).ok();
         if let Ok(store) = storage::Store::new(options.as_ref().and_then(|o| o.profile.clone())) {
             store.write_error(&message);

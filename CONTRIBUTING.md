@@ -12,6 +12,8 @@ New shapes, bug reports and fixes are welcome for the active Rust product on Win
 
 Formulas can use `t`, `pi`, numbers, `+ - * / ^`, brackets, `sin`, `cos`, `abs` and `sqrt`.
 
+Native-only fractals may use the typed definition `"fractal": {"kind":"koch-snowflake","depth":"5"}` or `"fractal": {"kind":"heighway-dragon","depth":"11"}` in place of parametric coordinates and recurrence fields (never combine types). Depth is an integer 1–6 for Koch or 1–12 for Dragon. Every vertex of the finite approximation is retained; no arbitrary recursion/evaluation. New shape files go only in the native collection.
+
 From the repository root, keep the frozen Legacy collection check and run the actual Rust parser against both collection directories:
 
 ```text

@@ -392,6 +392,35 @@ impl Layout<'_> {
         rows
     }
     fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
+        if let Some(fractal) = &f.fractal {
+            let small = size * 0.9;
+            let (prefix, base, note) = match fractal.kind {
+                crate::curve::FractalKind::KochSnowflake => ("N = 3 ·", "4", ", 60° peaks"),
+                crate::curve::FractalKind::HeighwayDragon => ("N =", "2", ", turns ±90°"),
+            };
+            // The installed font does not guarantee a Unicode superscript n.
+            // Use the native math layout's actual raised exponent instead.
+            let rule = self.horizontal(
+                vec![
+                    self.text(prefix, small),
+                    self.power(self.text(base, small), self.text("n", small * 0.68), small),
+                    self.text(note, small),
+                ],
+                small * 0.13,
+            );
+            return vec![
+                self.text(fractal.kind.name(), size),
+                rule,
+                self.text(
+                    format!(
+                        "n = {} (max {}), z = 0",
+                        fractal.depth,
+                        fractal.kind.max_depth()
+                    ),
+                    size * 0.8,
+                ),
+            ];
+        }
         if let Some(map) = &f.recurrence {
             return self.map_rows(map, size);
         }
@@ -640,6 +669,28 @@ mod tests {
                     .iter()
                     .any(|m| matches!(m,Mark::Glyph(_,g) if g.job.text=="π")));
                 for formula in crate::curve::builtin_formulas().unwrap() {
+                    if formula.fractal.is_some() {
+                        let rows = l.rows(&formula, 13., 248.);
+                        let raised = rows[1]
+                            .marks
+                            .iter()
+                            .find_map(|m| match m {
+                                Mark::Glyph(p, g) if g.job.text == "n" => Some(p.y),
+                                _ => None,
+                            })
+                            .expect("actual raised exponent glyph");
+                        let base = rows[1]
+                            .marks
+                            .iter()
+                            .find_map(|m| match m {
+                                Mark::Glyph(p, g) if g.job.text == "4" || g.job.text == "2" => {
+                                    Some(p.y)
+                                }
+                                _ => None,
+                            })
+                            .unwrap();
+                        assert!(raised < base, "exponent must be raised");
+                    }
                     for max in [Vec2::new(248., 170.), Vec2::new(130., 112.)] {
                         let (_, _, d) = fit(&l, &formula, 13., max);
                         assert!(
