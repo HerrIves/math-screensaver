@@ -60,6 +60,10 @@ fn scale()->vec2<f32>{
     return vec2<f32>(span/p.scene.y,span/p.scene.z)*p.scene.w/3.65;
 }
 fn pixel()->vec2<f32>{return vec2<f32>(2.0/p.scene.y,2.0/p.scene.z);}
+// A single quad, optically sized in pixels rather than world units.
+// Keep sparkle emissions independent from this stationary diffraction pattern.
+const STAR_RADIUS:f32=88.0;
+fn star_screen_scale()->f32{return clamp(min(p.scene.y,p.scene.z)/720.0,0.68,1.45);}
 fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
     if p.camera.z>1.5{
         return vec4<f32>(v.xy*scale()+offset*v.z,v.z-NEAR,v.z);
@@ -105,7 +109,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         let head=camera(p.head.xyz);
         if spark == 0u {
             let star=p.vertical.w>0.5;
-            out.pos=clip(head,uv*select(22.0*p.appearance.x,19.0,star)*pixel());
+            out.pos=clip(head,uv*select(22.0*p.appearance.x,STAR_RADIUS*star_screen_scale(),star)*pixel());
             out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
             return out;
         }
@@ -289,19 +293,26 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let warm=vec3<f32>(1.0,0.97,0.90);
         let tint=mix(p.tint.xyz,warm,0.13);
         if p.vertical.w>0.5 {
-            // Small diffraction glint in screen pixels: soft radial central
-            // light and graded, unequal, subpixel-antialiased rays.
-            let px=v.uv*19.0;
+            // White-hot photospheric core, deep blue graduated scattering
+            // halo and four long delicate diffraction spikes. A weaker
+            // diagonal pair adds depth without making a hard eight-point icon.
+            let px=v.uv*STAR_RADIUS;
             let r2=dot(px,px);
             let xy=abs(px);
-            let halo=tint*(0.16*exp(-r2/70.0)+0.43*exp(-r2/20.0));
-            let core=warm*1.43*exp(-r2/5.3);
-            let h=0.68+0.20*exp(-xy.x*0.12);
-            let w=0.68+0.20*exp(-xy.y*0.12);
-            let rayx=exp(-xy.x*0.28-xy.y*xy.y/(h*h));
-            let rayy=exp(-xy.y*0.22-xy.x*xy.x/(w*w));
-            let rays=tint*(rayx*0.24+rayy*0.29);
-            return vec4<f32>(halo+core+rays,1.0);
+            let diag=abs(vec2<f32>(px.x+px.y,px.x-px.y)*0.70710678);
+            let white=vec3<f32>(0.95,0.98,1.0);
+            let blue=mix(vec3<f32>(0.10,0.30,1.0),p.tint.xyz,0.14);
+            let inner_color=mix(vec3<f32>(0.45,0.67,1.0),p.tint.xyz,0.16);
+            let outer=blue*(0.23*exp(-r2/320.0)+0.12*exp(-r2/1280.0)+0.035*exp(-r2/3000.0));
+            let inner=inner_color*(0.60*exp(-r2/77.0)+0.36*exp(-r2/215.0));
+            let core=white*(1.9*exp(-r2/14.0)+0.64*exp(-r2/42.0));
+            let rayx=exp(-xy.x/29.0-xy.y*xy.y/1.26);
+            let rayy=exp(-xy.y/36.0-xy.x*xy.x/1.26);
+            let raysoft=exp(-xy.x/26.0-xy.y*xy.y/5.6)+exp(-xy.y/32.0-xy.x*xy.x/5.6);
+            let raydiag=exp(-diag.x/22.0-diag.y*diag.y/1.15)+exp(-diag.y/22.0-diag.x*diag.x/1.15);
+            let rays=white*(rayx*0.49+rayy*0.56+raydiag*0.26)+inner_color*raysoft*0.14;
+            let edge=1.0-smoothstep(70.0,STAR_RADIUS,sqrt(r2));
+            return vec4<f32>((outer+inner+core+rays)*edge,1.0);
         }
         // A compact hot nucleus and a soft spherical coma. The tail has its
         // own world-space parcels, not a head-aligned elongated rectangle.

@@ -2028,6 +2028,19 @@ mod tests {
             "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
             a.len() / 4
         );
+        // R42: inspect the real diffraction head on its own, without
+        // overlaying ribbons, particles or ambient glints.
+        fresh.ranges.clear();
+        let glow = render(&fresh);
+        let sample = |x: usize, y: usize| &glow[(y * size[0] as usize + x) * 4..][..3];
+        let core = sample(160, 120);
+        let halo = sample(185, 131);
+        let ray = sample(160, 155);
+        assert!(core.iter().all(|c| *c >= 245), "{core:?}");
+        assert!(halo[2] >= 8 && halo[2] > halo[0], "{halo:?}");
+        assert!(ray[2] > halo[2], "{ray:?} vs {halo:?}");
+        assert_eq!(sample(222, 120), [0, 0, 0], "no hard halo boundary");
+        eprintln!("Actual isolated Star readback: core {core:?}, blue halo {halo:?}, diffraction ray {ray:?}");
     }
     #[test]
     fn projected_smooth_chord_receipt() {
