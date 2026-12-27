@@ -66,7 +66,18 @@ for blocked in ("evil.example:443","127.0.0.1:443","100.64.0.1:443","host.docker
     assert status(blocked) == 403
 for allowed in ("api.github.com:443","index.crates.io:443","static.crates.io:443"):
     assert status(allowed) == 200
-print("ISOLATION_VERIFIED: unprivileged, no daemon socket, direct public TCP blocked, proxy allowlist")
+# Narrow probes to known Windows host services and the assigned Docker
+# gateway; no LAN scan. Negative probes do NOT replace external enforcement.
+for target in filter(None, ("host.docker.internal", os.environ.get("MATHSAVER_DOCKER_GATEWAY"))):
+    for port in (135,445):
+        try:
+            with socket.create_connection((target,port),timeout=3):
+                raise AssertionError(f"direct host/gateway service reachable: {port}")
+        except OSError:
+            pass
+assert not any(line.split()[1]=="00000000" for line in open("/proc/net/route")
+               if len(line.split()) > 2), "unexpected default IPv4 route"
+print("ISOLATION_VERIFIED: unprivileged, no daemon socket, no default route, narrow host/gateway probes blocked, proxy allowlist")
 """
 
 
@@ -121,7 +132,14 @@ def main():
         cmd(["docker", "network", "connect", "--alias", "ci-proxy", internal, proxy],
             timeout=30)
         # Probe before creating a token. No host files, agent, or socket mounts.
+        network = json.loads(cmd(["docker", "network", "inspect", internal],
+                                 capture_output=True, timeout=30).stdout)[0]
+        if network.get("Internal") is not True or network.get("EnableIPv6") is not False:
+            raise RuntimeError("Unexpected internal-network isolation settings")
+        gateway = next((c.get("Gateway", "") for c in network["IPAM"]["Config"]
+                        if "." in c.get("Gateway", "")), "")
         cmd(["docker", "run", "--rm", "--network", internal, "--cap-drop=ALL",
+             "-e", "MATHSAVER_DOCKER_GATEWAY="+gateway,
              "--security-opt=no-new-privileges:true", "--entrypoint", "python3",
              RUNNER_IMAGE, "-c", PROBE], timeout=60)
         no_heimdall_work()

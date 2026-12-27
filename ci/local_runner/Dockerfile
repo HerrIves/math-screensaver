@@ -15,7 +15,8 @@ RUN apt-get update -q && apt-get install -y --no-install-recommends \
     && tar -xzf /tmp/runner.tar.gz -C /home/pwuser/runner \
     && rm /tmp/runner.tar.gz && chown -R 1001:1001 /home/pwuser/runner
 COPY entrypoint.sh /usr/local/bin/mathsaver-runner-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/mathsaver-runner-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/mathsaver-runner-entrypoint.sh \
+    && chmod 0755 /usr/local/bin/mathsaver-runner-entrypoint.sh
 ENV HOME=/home/pwuser RUSTUP_HOME=/home/pwuser/.rustup CARGO_HOME=/home/pwuser/.cargo \
     RUNNER_TOOL_CACHE=/opt/hostedtoolcache PATH=/home/pwuser/.cargo/bin:$PATH \
     NO_PROXY=127.0.0.1,localhost,::1 no_proxy=127.0.0.1,localhost,::1
