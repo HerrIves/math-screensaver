@@ -322,3 +322,12 @@ actual long-running update path separately from first-image and whole-process
 metrics. R72's prefix-eviction experiment reduced targeted small append time
 by 63–75%, but was held because a separate first-image RSS increase remained
 unexplained. A local stage win alone is not permission to accept the change.
+
+Validate the actual runtime state of each varied benchmark or visual fixture
+before accepting its comparison (selected curve, palette, effect, projection,
+zoom, visibility, profile generation and driver). Merely writing an input
+file or naming a case is not evidence that the program loaded that input.
+Check the accepted persistence path and parsed state; require visibly or
+numerically distinct control cases where meaningful. If a fixture used an
+ignored path or default value, correct the recorded coverage and rerun only
+the affected test with the corrected fixture.
