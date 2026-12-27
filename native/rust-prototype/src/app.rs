@@ -1926,6 +1926,20 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("Missing UI label {label}"))
     }
+    // Collection card labels precede the matching value in the editor's Name field.
+    fn first_label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap_or_else(|| panic!("Missing UI label {label}"))
+    }
     fn has_label(output: &egui::FullOutput, label: &str) -> bool {
         output
             .shapes
@@ -2142,9 +2156,12 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let tree = label_position(&out, "Christmas tree");
-        let trefoil = label_position(&out, "Trefoil");
-        assert!(tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.);
+        let tree = first_label_position(&out, "Christmas tree");
+        let trefoil = first_label_position(&out, "Trefoil");
+        assert!(
+            tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.,
+            "Tree card {tree:?} must precede Trefoil card {trefoil:?}"
+        );
         assert!(!out.shapes.iter().any(
             |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Donate via PayPal")
         ));
@@ -2189,9 +2206,12 @@ mod tests {
         App::apply_style(&ctx);
         let mut time = 0.;
         let out = settle(&mut a, &ctx, &mut time);
-        let tree = label_position(&out, "Christmas tree");
-        let trefoil = label_position(&out, "Trefoil");
-        assert!(tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.);
+        let tree = first_label_position(&out, "Christmas tree");
+        let trefoil = first_label_position(&out, "Trefoil");
+        assert!(
+            tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.,
+            "Tree card {tree:?} must precede Trefoil card {trefoil:?}"
+        );
         assert_eq!(a.current_formula, saved_formula);
         assert_eq!(a.palette, Palette::Blue);
 
@@ -2205,7 +2225,13 @@ mod tests {
                 .count(),
             1
         );
-        assert!(!has_label(&out, "Trefoil"));
+        // Trefoil remains in the editor's Name field, but not among the filtered cards.
+        let tree = first_label_position(&out, "Christmas tree");
+        let trefoil = first_label_position(&out, "Trefoil");
+        assert!(
+            trefoil.y > tree.y + 5.,
+            "Filtered gallery card {tree:?}, saved editor name {trefoil:?}"
+        );
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
