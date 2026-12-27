@@ -43,7 +43,10 @@ fn capture(
     .ok_or("No offscreen graphics adapter")?;
     eprintln!("Offscreen adapter: {:?}", adapter.get_info());
     let info = adapter.get_info();
-    app.set_adapter(&format!("{} ({:?})", info.name, info.backend));
+    app.set_adapter(
+        &format!("{} ({:?})", info.name, info.backend),
+        load::on_intel_chip(&info),
+    );
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
@@ -344,7 +347,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             window.focus_window();
         }
     }
-    app.set_adapter(&renderer.adapter_name);
+    app.set_adapter(
+        &renderer.adapter_name,
+        load::on_intel_chip(&renderer.adapter.get_info()),
+    );
     let context = egui::Context::default();
     App::apply_style(&context);
     let mut state = egui_winit::State::new(

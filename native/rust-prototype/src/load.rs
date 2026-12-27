@@ -99,20 +99,43 @@ fn engine(instance: &str) -> Option<(u32, &str, &str)> {
 }
 /// Task Manager's rule: an adapter is as busy as its busiest engine. Only the
 /// adapters that this process uses count, so a second graphics card does not mix in.
+/// `known` keeps them for the seconds without own work; without any there is no reading.
 #[cfg(any(windows, test))]
-fn gpu_load(readings: &[(String, f32)], own: u32, windows: &[u32]) -> Option<GpuLoad> {
+fn gpu_load(
+    readings: &[(String, f32)],
+    own: u32,
+    windows: &[u32],
+    known: &mut Vec<String>,
+) -> Option<GpuLoad> {
     let parsed: Vec<_> = readings
         .iter()
         .filter_map(|(name, value)| Some((engine(name)?, *value)))
         .collect();
-    let used: Vec<&str> = parsed
-        .iter()
-        .filter(|((pid, ..), value)| *pid == own && *value > 0.)
-        .map(|((_, adapter, _), _)| *adapter)
-        .collect();
+    let own_adapters = |least: f32| {
+        let mut found: Vec<String> = parsed
+            .iter()
+            .filter(|((pid, ..), value)| *pid == own && *value > least)
+            .map(|((_, adapter, _), _)| adapter.to_string())
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    let working = own_adapters(0.);
+    if !working.is_empty() {
+        *known = working;
+    }
+    let mut used = known.clone();
+    if used.is_empty() {
+        // Open but idle on one card is certain; on several it is not.
+        used = own_adapters(-1.);
+        if used.len() != 1 {
+            return None;
+        }
+    }
     let mut engines = std::collections::BTreeMap::<&str, GpuLoad>::new();
     for ((pid, adapter, engine), value) in parsed {
-        if !used.is_empty() && !used.contains(&adapter) {
+        if !used.iter().any(|u| u == adapter) {
             continue;
         }
         let e = engines.entry(engine).or_insert(GpuLoad {
@@ -137,6 +160,11 @@ fn gpu_load(readings: &[(String, f32)], own: u32, windows: &[u32]) -> Option<Gpu
         busiest.total = 100.;
     }
     Some(busiest)
+}
+/// The meter covers the graphics part of an Intel chip, not a separate card.
+/// The name does not tell them apart: Intel uses "Arc" for both.
+pub fn on_intel_chip(info: &wgpu::AdapterInfo) -> bool {
+    info.vendor == 0x8086 && info.device_type == wgpu::DeviceType::IntegratedGpu
 }
 /// Milliwatts by meter name -> (graphics, whole chip) in watts. `PP1` is the
 /// graphics part of an Intel chip; `PKG` is the whole chip, once per socket.
@@ -330,6 +358,8 @@ mod system {
         clock: Instant,
         busy: Option<f64>,
         compositors: Vec<u32>,
+        /// Adapters on which this process last did graphics work.
+        adapters: Vec<String>,
         reads: u32,
     }
     impl Probe {
@@ -340,6 +370,7 @@ mod system {
                 clock: Instant::now(),
                 busy: busy_seconds(),
                 compositors: compositors(),
+                adapters: Vec::new(),
                 reads: 0,
             }
         }
@@ -360,9 +391,14 @@ mod system {
                 ..Load::default()
             };
             if let Some(q) = self.query.as_ref().filter(|q| q.collect()) {
-                load.gpu = q
-                    .values(q.gpu)
-                    .and_then(|v| gpu_load(&v, std::process::id(), &self.compositors));
+                load.gpu = q.values(q.gpu).and_then(|v| {
+                    gpu_load(
+                        &v,
+                        std::process::id(),
+                        &self.compositors,
+                        &mut self.adapters,
+                    )
+                });
                 (load.gpu_watts, load.chip_watts) =
                     q.values(q.power).map_or((None, None), |v| watts(&v));
             }
@@ -496,18 +532,75 @@ mod tests {
             ("pid_5_luid_0x0_0xB_phys_0_eng_0_engtype_3D", 90.),
             ("unexpected", 99.),
         ]);
-        let g = gpu_load(&readings, 7, &[9]).unwrap();
+        let g = gpu_load(&readings, 7, &[9], &mut Vec::new()).unwrap();
         assert_eq!((g.total, g.saver, g.windows), (50., 24., 25.));
     }
     #[test]
     fn gpu_load_at_zero_above_hundred_and_missing() {
         let name = "pid_7_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
         let other = "pid_8_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
-        let g = gpu_load(&named(&[(name, 0.), (other, 0.)]), 7, &[]).unwrap();
+        let g = gpu_load(&named(&[(name, 0.), (other, 0.)]), 7, &[], &mut Vec::new()).unwrap();
         assert_eq!((g.total, g.saver, g.windows), (0., 0., 0.));
-        let g = gpu_load(&named(&[(name, 80.), (other, 80.)]), 7, &[]).unwrap();
+        let g = gpu_load(
+            &named(&[(name, 80.), (other, 80.)]),
+            7,
+            &[],
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert_eq!((g.total, g.saver), (100., 50.));
-        assert_eq!(gpu_load(&[], 7, &[]), None);
+        assert_eq!(gpu_load(&[], 7, &[], &mut Vec::new()), None);
+    }
+    #[test]
+    fn gpu_load_never_shows_a_card_that_the_saver_is_not_known_to_use() {
+        let own_a = "pid_7_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
+        let own_b = "pid_7_luid_0x0_0xB_phys_0_eng_0_engtype_3D";
+        let game_a = "pid_5_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
+        let game_b = "pid_5_luid_0x0_0xB_phys_0_eng_0_engtype_3D";
+        let mut known = Vec::new();
+        let mut total =
+            |list: &[(&str, f32)]| gpu_load(&named(list), 7, &[], &mut known).map(|g| g.total);
+        // Nothing of the saver yet, or idle on two cards: unknown, not the busy card.
+        assert_eq!(total(&[(game_a, 5.), (game_b, 90.)]), None);
+        let idle = [(own_a, 0.), (own_b, 0.), (game_a, 5.), (game_b, 90.)];
+        assert_eq!(total(&idle), None);
+        // Idle on one card only: that card.
+        assert_eq!(total(&[(own_a, 0.), (game_a, 5.), (game_b, 90.)]), Some(5.));
+        assert_eq!(total(&idle), None);
+        // Once it has worked on a card, an idle second still shows that card.
+        assert_eq!(
+            total(&[(own_a, 20.), (game_a, 5.), (game_b, 90.)]),
+            Some(25.)
+        );
+        assert_eq!(total(&idle), Some(5.));
+        assert_eq!(total(&[(game_a, 5.), (game_b, 90.)]), Some(5.));
+        // It moves to the other card; then that card disappears.
+        assert_eq!(total(&[(own_a, 0.), (own_b, 3.), (game_b, 90.)]), Some(93.));
+        assert_eq!(total(&[(game_a, 5.)]), None);
+    }
+    #[test]
+    fn chip_power_belongs_only_to_integrated_intel_graphics() {
+        use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other};
+        let info = |name: &str, vendor, device_type| wgpu::AdapterInfo {
+            name: name.into(),
+            vendor,
+            device: 0,
+            device_type,
+            driver: String::new(),
+            driver_info: String::new(),
+            backend: wgpu::Backend::Vulkan,
+        };
+        for (name, vendor, kind, expected) in [
+            ("Intel(R) Iris(R) Xe Graphics", 0x8086, IntegratedGpu, true),
+            ("Intel(R) Arc(TM) Graphics", 0x8086, IntegratedGpu, true),
+            ("Intel(R) Arc(TM) A770 Graphics", 0x8086, DiscreteGpu, false),
+            ("Intel(R) Graphics", 0x8086, Other, false),
+            ("AMD Radeon(TM) Graphics", 0x1002, IntegratedGpu, false),
+            ("NVIDIA GeForce RTX 4070", 0x10de, DiscreteGpu, false),
+            ("llvmpipe", 0x10005, Cpu, false),
+        ] {
+            assert_eq!(on_intel_chip(&info(name, vendor, kind)), expected, "{name}");
+        }
     }
     #[test]
     fn power_is_in_watts_and_absent_without_a_sensor() {

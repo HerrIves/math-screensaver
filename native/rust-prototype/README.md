@@ -110,8 +110,8 @@ The panel shows graphs with the present value at the right end. At rest it is na
 
 | Row | Meaning | Green / yellow / red |
 | --- | --- | --- |
-| GPU | Load of the busiest engine of the graphics card that the screensaver uses, all programs together. The filled part is the screensaver's own share. | below 25% / 25–50% / above 50% |
-| GPU power | Power of the graphics part of the chip, in watts | not rated |
+| GPU | Load of the busiest engine of the graphics card that the screensaver uses, all programs together. The filled part is the screensaver's own share. `n/a` until that card is known. | below 25% / 25–50% / above 50% |
+| GPU power | Power of the graphics part of an Intel chip, in watts. The row is absent for a separate graphics card. | not rated |
 | CPU | Share of all processor cores that the screensaver uses | below 5% / 5–15% / above 15% |
 | FPS | Successful presentations per second, compared with the target: 30 in the ordinary orbit, otherwise the refresh rate of the display | from 95% / from 80% / below 80% of the target |
 

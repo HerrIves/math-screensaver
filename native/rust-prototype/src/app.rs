@@ -40,6 +40,8 @@ impl Entry {
 struct Diagnostics {
     enabled: bool,
     adapter: String,
+    /// Whether the chip's power meter covers this adapter.
+    chip_graphics: bool,
     last_present: Option<f64>,
     last_sample: f64,
     intervals: u32,
@@ -512,8 +514,9 @@ impl App {
             }
         }
     }
-    pub fn set_adapter(&mut self, name: &str) {
+    pub fn set_adapter(&mut self, name: &str, chip_graphics: bool) {
         self.diagnostics.adapter = safe_adapter(name);
+        self.diagnostics.chip_graphics = chip_graphics;
     }
     pub fn surface_error(&mut self, label: &'static str) {
         if self.diagnostics.enabled {
@@ -604,8 +607,7 @@ impl App {
             .as_ref()
             .and_then(Sampler::latest)
             .unwrap_or_default();
-        if !d.adapter.contains("Intel") {
-            // The meter covers the graphics part of an Intel chip, not another card.
+        if !d.chip_graphics {
             load.gpu_watts = None;
         }
         let readings = load.describe();
@@ -2504,7 +2506,7 @@ mod tests {
             App::new(Some(path.clone()), true).unwrap().camera.speed(),
             1.25
         );
-        a.set_adapter("Intel(R) Graphics\n/private/path");
+        a.set_adapter("Intel(R) Graphics\n/private/path", true);
         a.record_present(2.);
         assert!(!path.join("diagnostics.log").exists());
         a.toggle_diagnostics(true);
