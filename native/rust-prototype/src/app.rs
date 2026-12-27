@@ -908,15 +908,32 @@ impl App {
                         Follow::Chase => "Return to orbit (G)",
                     };
                     let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    response
-                        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
-                    let color = track_control_color(
-                        self.palette,
-                        self.camera.follow,
-                        response.hovered() || response.has_focus(),
+                    let active = self.camera.follow != Follow::Orbit;
+                    let highlighted = response.hovered() || response.has_focus();
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
+                    });
+                    let color = track_control_color(self.palette, self.camera.follow, highlighted);
+                    let painter = ui.painter();
+                    let c = r.center();
+                    painter.circle_stroke(
+                        c,
+                        9.,
+                        Stroke::new(if active { 2.0_f32 } else { 1.3 }, color),
                     );
-                    ui.painter()
-                        .circle_stroke(r.center(), 9., Stroke::new(1.3_f32, color));
+                    // A tracked point has four reticle marks, not only a stronger color.
+                    // Hover/keyboard focus is an independent rounded-square outline.
+                    if active {
+                        for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                            painter.line_segment(
+                                [c + d * 9.5, c + d * 12.5],
+                                Stroke::new(1.5_f32, color),
+                            );
+                        }
+                    }
+                    if highlighted {
+                        painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
+                    }
                     ui.painter()
                         .circle_stroke(r.center(), 3., Stroke::new(1.3_f32, color));
                     if response.on_hover_text(title).clicked() {
@@ -1559,9 +1576,13 @@ fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> b
                 .circle_filled(c + Vec2::new(a.cos(), a.sin()) * 5., 3.4, *color);
         }
     }
-    if selected || response.hovered() || response.has_focus() {
+    if selected {
         ui.painter()
             .circle_stroke(c, 12., Stroke::new(1.0_f32, Color32::WHITE));
+    }
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_stroke(r.shrink(0.5), 3., Stroke::new(1.0_f32, Color32::WHITE));
     }
     if response.clone().on_hover_text(label).clicked() {
         response.request_focus();
@@ -2118,8 +2139,19 @@ mod tests {
             repeat: false,
             modifiers: Default::default(),
         };
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, true)]);
-        frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
+        let focused = frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
+        let selected = swatch_pos(&focused, Palette::Pink);
+        let next = swatch_pos(&focused, Palette::Garland);
+        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==Color32::WHITE)));
+        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && (r.rect.width()-25.).abs()<1. && r.stroke.color==Color32::WHITE)));
+        assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next && c.stroke.color==Color32::WHITE)));
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
         assert_eq!(a.palette, Palette::Garland);
         drop(a);
@@ -2519,6 +2551,12 @@ mod tests {
                 })
                 .expect("control ring")
         };
+        let reticle = |out: &egui::FullOutput| {
+            out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::LineSegment { points, .. } if b.track.contains(points[0]) && b.track.contains(points[1]))).count()
+        };
+        let highlight = |out: &egui::FullOutput| {
+            out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if b.track.expand(1.).contains_rect(r.rect) && (r.rect.width()-28.).abs()<1. && r.stroke.width > 0.))
+        };
         for palette in Palette::ALL {
             a.palette = palette;
             a.camera.set_follow(Follow::Orbit);
@@ -2532,9 +2570,34 @@ mod tests {
                 ring_color(&out, b.fade),
                 palette.color().gamma_multiply(0.78)
             );
+            assert_eq!(reticle(&out), 0);
+            let hover_off = frame(
+                &mut a,
+                &ctx,
+                &mut t,
+                vec![egui::Event::PointerMoved(b.track.center())],
+            );
+            assert_eq!(reticle(&hover_off), 0);
+            assert!(highlight(&hover_off));
+            frame(
+                &mut a,
+                &ctx,
+                &mut t,
+                vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+            );
             a.camera.set_follow(Follow::Center);
             let out = settle(&mut a, &ctx, &mut t);
             assert_eq!(ring_color(&out, b.track), palette.color());
+            assert_eq!(reticle(&out), 4);
+            assert!(!highlight(&out));
+            let hover_on = frame(
+                &mut a,
+                &ctx,
+                &mut t,
+                vec![egui::Event::PointerMoved(b.track.center())],
+            );
+            assert_eq!(reticle(&hover_on), 4);
+            assert!(highlight(&hover_on));
             let hovered = frame(
                 &mut a,
                 &ctx,
