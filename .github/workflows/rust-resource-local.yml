@@ -14,6 +14,14 @@ on:
       one_job_label:
         description: Unique label math-screensaver-perf-<32 lowercase hex> supplied by operator
         required: true
+      isolation_mode:
+        description: External isolation required; only exact historical main trial is separately authorized
+        type: choice
+        options:
+          - externally_isolated
+          - historical_main_trial
+        default: externally_isolated
+        required: true
       reviewed:
         description: I reviewed this exact tree and authorize execution on the disposable local worker
         type: boolean
@@ -41,6 +49,7 @@ jobs:
       BASE_SHA: ${{ inputs.base_sha }}
       MERGE_SHA: ${{ inputs.merge_sha }}
       PR_NUMBER: ${{ inputs.pr_number }}
+      ISOLATION_MODE: ${{ inputs.isolation_mode }}
       ONE_JOB_LABEL: ${{ inputs.one_job_label }}
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -58,6 +67,13 @@ jobs:
           assert re.fullmatch(r"(0|[1-9][0-9]*)", os.environ["PR_NUMBER"])
           assert os.environ["GITHUB_REPOSITORY"].lower() == "herrives/math-screensaver"
           number = int(os.environ["PR_NUMBER"])
+          mode = os.environ["ISOLATION_MODE"]
+          assert mode in ("externally_isolated", "historical_main_trial")
+          if mode == "historical_main_trial":
+              assert number == 0
+              assert os.environ["BASE_SHA"] == "30b1280ef1b977751ee00e87aea5c31faaed661c"
+              assert os.environ["MERGE_SHA"] == "9d0084b81c607d8f8f366fa85e6fa3487bd26c74"
+              print("One-time owner decision: exact historical main tree only; bounded Docker isolation")
           if number:
               req = urllib.request.Request(
                   f"https://api.github.com/repos/HerrIves/math-screensaver/pulls/{number}",
