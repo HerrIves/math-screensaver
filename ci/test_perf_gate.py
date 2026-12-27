@@ -30,6 +30,10 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(r["metrics"]["x/gpu_p95_ms"], 1.0)
         self.assertEqual(r["metrics"]["x/submitted_vertices"], 360)
 
+    def test_adapter_can_follow_libtest_prefix(self):
+        text = 'test gpu::gate ... ' + log()
+        self.assertIn('llvmpipe', parse_scene(text, ['x'], frames=30)['adapter'])
+
     def test_missing_and_duplicate_case(self):
         for text, cases in ((log(), ["x", "y"]), (log(("x", "x")), ["x"])):
             with self.assertRaises(ValueError):
