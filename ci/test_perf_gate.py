@@ -87,10 +87,40 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(result["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
 
     def test_positive_pooled_median_and_upward_majority_is_inconclusive(self):
-        up = block([1, 100], [100, 1000])
-        same = block([1, 100], [1, 100])
-        self.assertEqual(compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]["verdict"],
-                         "inconclusive_regression")
+        up = block([100, 200], [190, 190])
+        same = block([100, 100], [100, 100])
+        r = compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]
+        self.assertEqual(r["disjoint_higher_blocks"], 0)
+        self.assertGreater(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "inconclusive_regression")
+
+    def test_overlapping_rss_upward_majority_within_observed_variation_is_noise(self):
+        up = block([124000, 124008], [124004, 124008])
+        same = block([124000, 124008], [124000, 124008])
+        r = compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]
+        self.assertGreater(r["median_delta"], 0)
+        self.assertEqual(r["upward_blocks"], 3)
+        self.assertLessEqual(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "not_confirmed_noise")
+
+    def test_three_disjoint_blocks_are_inconclusive_even_with_large_variability(self):
+        rows = [block([100,101],[102,103]), block([200,201],[202,203]),
+                block([300,301],[302,303]), block([10,1000],[10,1000]),
+                block([20,2000],[20,2000])]
+        r = compare_blocks(rows)["x/gpu_p95_ms"]
+        self.assertEqual(r["disjoint_higher_blocks"], 3)
+        self.assertLessEqual(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "inconclusive_regression")
+
+    def test_two_disjoint_small_changes_are_noise_when_wider_distribution_overlaps(self):
+        rows = [block([100,102],[103,104]), block([100,102],[103,104]),
+                block([95,105],[98,106]), block([90,110],[90,110]),
+                block([90,110],[90,110])]
+        r = compare_blocks(rows)["x/gpu_p95_ms"]
+        self.assertEqual(r["disjoint_higher_blocks"], 2)
+        self.assertGreater(r["median_delta"], 0)
+        self.assertLessEqual(r["median_delta"], r["robust_variation"])
+        self.assertEqual(r["verdict"], "not_confirmed_noise")
 
     def test_exact_geometry_increase_fails_immediately(self):
         verdict = compare_blocks([block([10, 10], [9, 9], 100, 101)])["x/submitted_segments"]
