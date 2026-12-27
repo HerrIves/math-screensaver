@@ -4,7 +4,9 @@
 param(
     [Parameter(Mandatory=$true)][ValidateRange(1,2147483647)][int]$TargetPid,
     [Parameter(Mandatory=$true)][ValidateSet('baseline','candidate')][string]$Variant,
-    [Parameter(Mandatory=$true)][ValidateSet('Orbit','Center16','Chase16')][string]$Scene,
+    [Parameter(Mandatory=$true)][ValidateSet('Orbit','Center','Chase')][string]$Scene,
+    # The zoom that is on screen: Center opens at the maximum of the build (16 or 64), Chase at 3.
+    [Parameter(Mandatory=$true)][ValidateRange(0.25,64)][double]$Zoom,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9]{3,5}x[0-9]{3,5}$')][string]$Resolution,
     [ValidateRange(10,120)][int]$Seconds = 30,
     [string]$Output = ('MathSaver-gpu-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
@@ -86,7 +88,7 @@ $maxSamples = @(foreach ($sample in $samples) {
     }
 })
 $result = [PSCustomObject]@{
-    variant=$Variant; sha256=$hash; scene_reported=$Scene; resolution_reported=$Resolution
+    variant=$Variant; sha256=$hash; scene_reported=$Scene; zoom_reported=$Zoom; resolution_reported=$Resolution
     requested_seconds=$Seconds; observed_seconds=$clock.Elapsed.TotalSeconds; logical_processors=$logical
     gpu_counter_error=$counterError
     max_observed_engine_percent=(Summary $maxSamples)
@@ -94,7 +96,7 @@ $result = [PSCustomObject]@{
     cpu_percent=(Summary @($samples | ForEach-Object { $_.normalized_cpu_percent }))
     working_set_bytes=(Summary @($samples | ForEach-Object { $_.working_set_bytes }))
     samples=$samples
-    methodology='Local process-only samples; highest observed engine is not aggregate adapter utilization. Missing engine samples are unknown, not zero. CPU normalized to all logical processors. Scene/resolution labels supplied by the operator; no FPS measurement or verification of actual zoom.'
+    methodology='Local process-only samples; highest observed engine is not aggregate adapter utilization. Missing engine samples are unknown, not zero. CPU normalized to all logical processors. Scene, zoom and resolution labels supplied by the operator; no FPS measurement or verification of actual zoom.'
 }
 $result | ConvertTo-Json -Depth 7 | Set-Content -Encoding UTF8 -LiteralPath $Output
 Write-Host "Saved $Output"
