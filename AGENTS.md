@@ -29,11 +29,14 @@ receipts describe past experiments, not today's acceptance threshold.
   or display FPS is inferred from these numbers.
 - Each pair is ABBA; start with two blocks. If any timing rises, repeat through
   five blocks, retaining every raw result. A timing increase is confirmed when
-  all five paired-block medians rise and at least three blocks have both
-  candidate measurements above both baseline measurements. This is a conservative
-  operational confirmation rule, not a statistical guarantee or a fixed
-  percentage tolerance. Mixed results are explicitly reported as unconfirmed
-  noise; do not claim a proven improvement from them. For deterministic absolute
+  at least four of five paired-block medians rise, at least three blocks have
+  both candidate measurements above both baseline measurements, and the pooled
+  median rises. One outlier cannot conceal a repeatable increase. This is a
+  conservative operational confirmation rule, not a statistical guarantee or
+  a fixed percentage tolerance. A positive pooled median and weaker upward
+  majority (three or more of five) is inconclusive and blocks acceptance pending
+  a fresh paired run. Isolated inconsistent timing is explicitly reported as
+  unconfirmed noise; do not claim a proven improvement from it. For deterministic absolute
   submitted work counts, an increase fails directly. Missing, invalid, changed
   backend, nondeterministic geometry, unsupported GPU timestamps, unavailable
   baseline, or missing workloads fail closed. No skipped required test is a pass.
@@ -47,7 +50,13 @@ receipts describe past experiments, not today's acceptance threshold.
 - The one-time first Rust PR into a `main` that contains no Rust renderer uses
   the owner-approved R44 commit
   `07ab82ee8f86e2d89fc010ad631cec3177177b55` as its explicit bootstrap
-  comparison. A target with Rust must always be measured, not bypassed. For a new
+  comparison. A second explicit one-time migration is only for the target branch
+  `experiment/rust-wgpu` at the exact reviewed pre-module pilot commit
+  `0e6ac2956a453f2942a3994f3ec855ec6060e824`: its single-file renderer lacks the
+  shared camera and GPU APIs needed by the parity harness. Use the same pinned
+  R44 comparator and require R44 to be an ancestor of the actual integration
+  tree in both migrations. No other old or incompatible Rust target can
+  silently substitute a baseline. Subsequent targets must be measured. For a new
   32×/64×/Christmas Star workload missing on an older target, additionally
   compare that same workload with R44. If no comparable approved baseline
   exists, stop and establish one through review. Subsequent ordinary PRs compare
