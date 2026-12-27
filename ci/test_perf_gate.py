@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from perf_gate import parse_scene, compare_blocks
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA
 
 
 def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
@@ -50,6 +50,19 @@ class ParseTests(unittest.TestCase):
             parse_scene('GATE_ADAPTER Vulkan "llvmpipe"\n', ["x"], frames=30)
 
 
+class BaselineSelectionTests(unittest.TestCase):
+    def test_exact_pilot_migration_only(self):
+        self.assertEqual(baseline_kind(PILOT_REF, PILOT_SHA, True), "exact_pilot_migration")
+        self.assertEqual(baseline_kind("other", PILOT_SHA, True), "actual_target")
+        self.assertEqual(baseline_kind(PILOT_REF, "f" * 40, True), "actual_target")
+
+    def test_first_main_only_without_rust(self):
+        self.assertEqual(baseline_kind("main", "a" * 40, False), "first_main")
+        self.assertEqual(baseline_kind("main", "a" * 40, True), "actual_target")
+        with self.assertRaises(ValueError):
+            baseline_kind(PILOT_REF, PILOT_SHA, False)
+
+
 class CompareTests(unittest.TestCase):
     def test_improvement(self):
         result = compare_blocks([block([10, 11], [8, 9])] * 2)
@@ -66,6 +79,18 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare_blocks([a, b])["x/gpu_p95_ms"]["verdict"], "repeat_required")
         self.assertEqual(compare_blocks([a, b, b, b, b])["x/gpu_p95_ms"]["verdict"],
                          "not_confirmed_noise")
+
+    def test_four_disjoint_regressions_and_one_baseline_outlier_fail(self):
+        bad = block([10, 10], [100, 100])
+        noise = block([1000, 1000], [100, 100])
+        result = compare_blocks([bad, bad, bad, bad, noise])
+        self.assertEqual(result["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
+
+    def test_positive_pooled_median_and_upward_majority_is_inconclusive(self):
+        up = block([1, 100], [100, 1000])
+        same = block([1, 100], [1, 100])
+        self.assertEqual(compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]["verdict"],
+                         "inconclusive_regression")
 
     def test_exact_geometry_increase_fails_immediately(self):
         verdict = compare_blocks([block([10, 10], [9, 9], 100, 101)])["x/submitted_segments"]
