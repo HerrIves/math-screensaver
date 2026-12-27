@@ -95,3 +95,16 @@ Some working notes are in Russian.
 ## License
 
 [MIT](LICENSE). The libraries and fonts it uses keep their own licenses.
+
+
+### Experimental profile isolation (1.1 fractal builds)
+
+The experimental build stores collection, selection, settings, recovery files, locks and diagnostics in `profile-v1.1/` inside the normal MathSaver local data directory. On first use it may read the previous profile into memory, but it never writes to the original 1.0 file. A later explicit save or settings change saves only to the isolated directory. Existing experimental data takes priority; invalid data is reported without replacing it. The optional `--profile DIRECTORY` argument is for a separate, intentionally isolated directory; the live 1.0 path and its canonical aliases are rejected.
+
+If an earlier experimental version already saved a fractal into the original profile, keep the full original directory and all recovery files as a backup. This build can read the prior data into its isolated profile. To produce a 1.0-compatible copy, explicitly run:
+
+```text
+MathSaver --export-stable-profile PATH/TO/OLD/curves.json PATH/TO/SEPARATE_FOLDER/compatible.json
+```
+
+On Windows use the existing EXE with that argument from PowerShell (quote both paths). Use a new destination file in a separate existing folder. The export validates the source, retains compatible formulas and settings, omits only fractal formulas from the exported copy, and clears a selected fractal so 1.0 can choose a supported curve. It never writes over the source, an existing destination, or a live default profile. Preserve the complete original bytes and isolated 1.1 copy. Review the export and its source/recovery versions before making any separate, explicit restoration of your 1.0 profile. Do not copy a fractal-bearing file into 1.0.
