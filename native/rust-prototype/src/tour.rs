@@ -22,7 +22,7 @@ pub const STEPS: [(&str, &str); 4] = [
     ),
     (
         "Two quick controls",
-        "Follow the moving point (G) or hide the interface (F).",
+        "Follow the moving point (G). Fade cycles Auto, Hide, Always; F toggles figure-only.",
     ),
     (
         "The rest is in Settings",

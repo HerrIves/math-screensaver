@@ -33,6 +33,7 @@ pub struct Options {
     pub capture_palette: bool,
     pub capture_size: Option<[u32; 2]>,
     pub capture_frames: u32,
+    pub capture_idle: Option<f64>,
     pub garland: bool,
     pub curve: Option<String>,
     pub chase: bool,
@@ -55,6 +56,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_palette: false,
         capture_size: None,
         capture_frames: 1,
+        capture_idle: None,
         garland: false,
         curve: None,
         chase: false,
@@ -120,6 +122,18 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 }
                 opt.capture_size = Some([w, h]);
             }
+            "--capture-idle-seconds" => {
+                i += 1;
+                let seconds = args
+                    .get(i)
+                    .ok_or("Missing capture idle seconds")?
+                    .parse::<f64>()
+                    .map_err(|_| "Invalid capture idle seconds")?;
+                if !seconds.is_finite() || !(0. ..=60.).contains(&seconds) {
+                    return Err("Capture idle seconds must be 0..60".into());
+                }
+                opt.capture_idle = Some(seconds);
+            }
             "--capture-zoom" => {
                 i += 1;
                 let zoom = args
@@ -184,6 +198,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         && opt.capture.is_none()
     {
         return Err("Capture diagnostics/size requires --capture".into());
+    }
+    if opt.capture_idle.is_some() && opt.capture.is_none() {
+        return Err("Capture idle seconds requires --capture".into());
     }
     if opt.capture_zoom.is_some() && opt.capture.is_none() {
         return Err("Capture zoom requires --capture".into());
@@ -867,6 +884,21 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_capture_requires_capture_and_finite_bounded_time() {
+        let parse =
+            |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            parse(&["--capture", "frame.ppm", "--capture-idle-seconds", "4"])
+                .unwrap()
+                .capture_idle,
+            Some(4.)
+        );
+        assert!(parse(&["--capture-idle-seconds", "4"]).is_err());
+        for v in ["NaN", "inf", "-1", "61"] {
+            assert!(parse(&["--capture", "frame.ppm", "--capture-idle-seconds", v]).is_err());
+        }
+    }
     #[test]
     fn capture_explicit_side_and_zoom_64_bounds() {
         use crate::camera::View;
