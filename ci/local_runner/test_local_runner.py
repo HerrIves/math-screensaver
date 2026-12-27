@@ -1,0 +1,51 @@
+import copy
+import unittest
+from run_once import REQUIRED, REPO, WORKFLOW, validate_queued
+from proxy import is_allowed_host, is_public_ipv4, parse_connect_target
+
+
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        self.label = "math-screensaver-perf-" + "a"*32
+        self.repo = {"full_name": REPO, "private": True}
+        self.run = {"event": "workflow_dispatch", "head_branch": "main", "path": WORKFLOW,
+                    "actor": {"login": "HerrIves"}, "triggering_actor": {"login": "HerrIves"}}
+        self.job = {"id": 123, "name": "Rust paired resource qualification (local)",
+                    "status": "queued", "labels": list(REQUIRED | {self.label})}
+
+    def test_exact_owner_job(self):
+        self.assertEqual(validate_queued(self.repo, self.run, [self.job], self.label),123)
+
+    def test_reject_wrong_repository_public_or_wrong_event(self):
+        for field, value in [("private", False), ("full_name", "HerrIves/Heimdall")]:
+            repo = {**self.repo, field: value}
+            with self.assertRaises(ValueError):
+                validate_queued(repo,self.run,[self.job],self.label)
+        for field,value in [("event","pull_request"),("head_branch","other"),
+                            ("path",".github/workflows/other.yml"),
+                            ("actor",{"login":"someone"}),("triggering_actor",{"login":"other"})]:
+            run = {**self.run,field:value}
+            with self.assertRaises(ValueError):
+                validate_queued(self.repo,run,[self.job],self.label)
+
+    def test_reject_other_label_unqueued_and_ambiguous(self):
+        for job in [{**self.job,"labels":list(REQUIRED)}, {**self.job,"status":"in_progress"}]:
+            with self.assertRaises(ValueError):
+                validate_queued(self.repo,self.run,[job],self.label)
+        with self.assertRaises(ValueError):
+            validate_queued(self.repo,self.run,[self.job,self.job],self.label)
+
+    def test_egress_uses_only_needed_hosts(self):
+        for h in ("api.github.com","index.crates.io","static.crates.io"):
+            self.assertTrue(is_allowed_host(h))
+            self.assertEqual(parse_connect_target(h+":443"),(h,443))
+        for h in ("host.docker.internal","127.0.0.1","100.64.0.1","pypi.org","registry.npmjs.org"):
+            self.assertFalse(is_allowed_host(h))
+            with self.assertRaises(PermissionError):
+                parse_connect_target(h+":443")
+        for ip in ("127.0.0.1","192.168.1.1","100.64.0.1","169.254.1.1"):
+            self.assertFalse(is_public_ipv4(ip))
+
+
+if __name__ == "__main__":
+    unittest.main()
