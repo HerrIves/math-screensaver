@@ -5,6 +5,23 @@ reference. Do not silently relax the owner's acceptance criteria, add a
 dependency that requires installation at runtime, change security/lock-screen
 behavior, or publish private files.
 
+## At a glance
+
+| Topic | Rule | Details |
+|---|---|---|
+| Product | One shared Rust renderer and UI for Windows, macOS and Linux, all first-class | [Product scope](#product-scope-and-legacy-freeze-owner-decision-2026-12-27) |
+| Legacy | `legacy/` and the seven files in the root `collections/` are frozen; their checks keep running | [Product scope](#product-scope-and-legacy-freeze-owner-decision-2026-12-27) |
+| New shapes | Only in `native/rust-prototype/collections/` | [Contributing](CONTRIBUTING.md#add-a-shape) |
+| Resources | Zero confirmed regressions; both required checks must have run and passed | [Resource gate](#resource-regression-gate-mandatory) |
+| Changes to the gate | They cannot certify themselves; separate review and explicit evidence | [Resource gate](#resource-regression-gate-mandatory) |
+| Image | Never lower quality, resolution, frame rate or geometry to save resources | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity) |
+| Evidence | Real matched before/after screenshots and motion; state revisions, modes, tests and system | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity), [Contributing](CONTRIBUTING.md#change-the-program) |
+| Honest status | A build, an offscreen test or software Vulkan is not acceptance on a real computer | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity) |
+| Security | Do not bypass security software, restore quarantined files, or change the system lock | [Graphics changes](#graphics-changes-method-evidence-and-visual-fidelity) |
+| Open tasks | Listed with their acceptance and working rules in one place | [TODO.md](TODO.md) |
+
+Where each document is kept: [documentation map](docs/README.md).
+
 ## Product scope and Legacy freeze (owner decision, 2026-12-27)
 
 - The Legacy web renderer and its Windows, macOS and Linux hosts are frozen at
