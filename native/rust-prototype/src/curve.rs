@@ -171,7 +171,8 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
     // Both traverse exact consecutive edges then retrace (the snowflake's first
     // and last point coincide); no closing chord or smooth interpolation.
     Ok(Curve {
-        arc: points.clone(),
+        // A discrete curve samples points directly; no duplicate arc atlas.
+        arc: Vec::new(),
         points,
         open: true,
         xy_upright: false,
@@ -956,6 +957,7 @@ mod tests {
             let n = kind.edges(kind.max_depth());
             assert!(c.fractal && c.open && c.recurrence_steps == Some(n));
             assert_eq!(c.points.len(), n + 1);
+            assert!(c.arc.is_empty());
             // Exact every edge, including the seam and the retraced open Dragon.
             let step = 720. / n as f64;
             for k in 0..n {
