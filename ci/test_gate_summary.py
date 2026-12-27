@@ -63,6 +63,15 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("Too noisy to judge", text)
         self.assertNotIn("🔴", text)
 
+    def test_unclear_value_that_did_not_grow_is_not_called_growth(self):
+        data = evidence(status="inconclusive_regression")
+        value = data["comparisons"]["base"]["summary"][MEMORY]
+        value.update(verdict="inconclusive_regression", median_delta=-20, delta_percent=-0.01, upward_blocks=4)
+        text = render(data)
+        self.assertIn("The middle value did not grow. Higher in 4 of 5 rounds", text)
+        self.assertIn("1 value(s) are unclear and 0 were too noisy", text)
+        self.assertNotIn("grew", text)
+
     def test_exact_count_needs_no_noise(self):
         text = render(evidence(segments=(100, 101), status="confirmed_regression"))
         self.assertIn("This count is exact", text)

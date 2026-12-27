@@ -15,7 +15,7 @@ UNCLEAR = "inconclusive_regression"
 UNSTABLE = "measurement_unreliable"
 STATUS = {
     GROWTH: "🔴 grew",
-    UNCLEAR: "🟡 maybe grew",
+    UNCLEAR: "🟡 unclear",
     UNSTABLE: "🟡 too noisy to judge",
     "repeat_required": "🟡 not finished",
     "not_detectable_with_current_runner": "🟢 no growth seen",
@@ -72,6 +72,8 @@ def number(value, kind):
 def difference(value, kind):
     if kind == "rss_kib" and abs(value) < 1024:
         return f"{value:+.0f} KiB"
+    if kind.endswith("_seconds") and abs(value) < 0.1:
+        return f"{value * 1000:+.1f} ms"
     sign = "-" if value < 0 else "+"
     return sign + number(abs(value), kind)
 
@@ -131,7 +133,8 @@ def reason(value, kind):
                 f"{value['disjoint_higher_blocks']} of them both runs of this PR were above both runs of main. "
                 f"The same program measured twice differs by up to {noise}, so this is more than noise.")
     if value["verdict"] == UNCLEAR:
-        return (f"{change}. Higher in {value['upward_blocks']} of {blocks} rounds; the noise is {noise}. "
+        middle = "" if value["median_delta"] > 0 else "The middle value did not grow. "
+        return (f"{change}. {middle}Higher in {value['upward_blocks']} of {blocks} rounds; the noise is {noise}. "
                 "Not enough to confirm growth and not enough to rule it out.")
     return (f"{change}, but the same program measured twice already differs by up to {noise}. "
             "This runner could not measure it well enough; it says nothing about the code.")
@@ -172,7 +175,7 @@ def compare_section(name, summary):
     by = {v: [m for m in summary if summary[m]["verdict"] == v] for v in BLOCKING}
     lines = [] if name == "base" else [f"## Extra comparison: {name}", ""]
     lines += problem_section("🔴 Confirmed growth", summary, by[GROWTH])
-    lines += problem_section("🟡 Unclear growth", summary, by[UNCLEAR])
+    lines += problem_section("🟡 Unclear: some rounds higher, some not", summary, by[UNCLEAR])
     # Noise is a property of the runner: one line each is enough.
     if by[UNSTABLE]:
         lines += ["### 🟡 Too noisy to judge", ""]
@@ -213,7 +216,8 @@ def render(evidence):
         why = f"{counts[GROWTH]} value(s) grew for certain. The rule is zero confirmed growth."
     elif status == UNCLEAR:
         head = "🟡 stopped, no clear answer"
-        why = "No growth is confirmed, but some values could not be judged. Measure again before a merge."
+        why = (f"No growth is confirmed. {counts[UNCLEAR]} value(s) are unclear and {counts[UNSTABLE]} were too noisy "
+               "to judge. This also happens when the program did not change. The gate asks to measure again before a merge.")
     else:
         head = "🟢 passed"
         why = "No value grew more than this runner can measure."
