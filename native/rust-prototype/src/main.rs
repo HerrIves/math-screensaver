@@ -5,6 +5,8 @@ mod camera;
 mod curve;
 mod gpu;
 mod host;
+mod load;
+mod load_panel;
 mod math_layout;
 mod storage;
 mod tour;
@@ -304,6 +306,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         app.start_tour();
     }
     app.preview = matches!(options.mode, Mode::Preview(_));
+    app.measure_load = true;
     let mut builder = EventLoopBuilder::new();
     #[cfg(target_os = "linux")]
     if matches!(options.mode, Mode::Preview(_)) {
@@ -557,6 +560,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if now.duration_since(last_parent_check) >= Duration::from_millis(500) {
                     last_parent_check = now;
+                    if app.diagnostics_enabled() {
+                        if let Some(mhz) = window
+                            .current_monitor()
+                            .and_then(|m| m.refresh_rate_millihertz())
+                        {
+                            app.refresh_hz = mhz as f32 / 1000.;
+                        }
+                    }
                     // If any monitor is added, removed, moved, or changes DPI,
                     // close this session instead of leaving a stale black window
                     // on the wrong screen. The next launch selects the new topology.
@@ -581,7 +592,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     next = now;
                     target
                         .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
-                } else if app.camera.zoom >= 1.5 || app.camera.follow != Follow::Orbit {
+                } else if app.full_rate() {
                     // FIFO presentation already paces to the actual display cadence.
                     // A second fixed 60 Hz timer races vblank and can miss alternating intervals.
                     window.request_redraw();
