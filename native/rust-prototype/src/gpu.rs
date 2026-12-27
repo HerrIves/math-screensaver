@@ -2312,7 +2312,11 @@ mod tests {
         assert!(core.iter().all(|c| *c >= 245), "{core:?}");
         assert!(halo[2] >= 8 && halo[2] > halo[0], "{halo:?}");
         assert!(ray[2] > halo[2], "{ray:?} vs {halo:?}");
-        assert_eq!(sample(186, 120), [0, 0, 0], "compact ordinary-star halo boundary");
+        assert_eq!(
+            sample(186, 120),
+            [0, 0, 0],
+            "compact ordinary-star halo boundary"
+        );
         eprintln!("Actual isolated Star readback: core {core:?}, blue halo {halo:?}, diffraction ray {ray:?}");
         let mut lengths = Vec::new();
         let mut previous_ray = None;

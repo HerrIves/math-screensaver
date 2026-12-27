@@ -21,5 +21,28 @@ Coverage: all eight built-ins at Orbit1 and Center64 (640×360); Trefoil/Gold 30
 ## Tests
 Actual focused GPU readback: ring append exactly equal (76,800 RGBA pixels), ordinary Star white core [255,255,255], blue halo [7,8,14], diffraction ray [9,11,19]; compact halo boundary checked. Christmas Star preserved smooth endpoint motion ≤1px/frame at 60Hz; packed/indexed ribbon equality. Full locked Rust release suite: **97 passed, 0 failed, 1 ignored explicit performance benchmark**. The first test run correctly caught an old far-ray sample quantization at the authorized smaller radius; adjusted only the sample location to the visible compact ray and reran.
 
-## Resource qualification
-Dedicated baseline and candidate fixed current gate scene binaries built. Actual calibrated targeted scene results pending exclusive shared-cloud timing. No resource gate pass claimed. Mandatory full hosted gate and physical device acceptance remain separate; no fixed percent growth allowance or reduced quality to pass.
+## Resource qualification (targeted; INCONCLUSIVE)
+
+Dedicated scene binaries built with the exact current stable harness/driver and Rust 1.101.0 locked release. Same llvmpipe Vulkan adapter, 2 CPU affinity, same 48 measured frames + 8 warmups, frame/scene resolution, three counterbalanced A/A blocks and five A/B blocks. Tested all five ordinary-Star fixed workloads and two unchanged controls; no first-image whole-app metrics in this targeted run. GNU time was absent on the cloud, so the equivalent POSIX wait4 CPU time and per-process peak RSS were recorded; existing calibration/classifier unchanged. Exclusive cloud slot, other agent compiles/captures finished before measuring.
+
+| Workload | GPU p50 before → after (ms) | GPU p50 delta | A/A resolution | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| map Chase16 | 12.2100 → 11.8883 | −2.63% | 14.57% | unreliable |
+| tree Orbit wide | 21.1976 → 20.1882 | −4.76% | 22.49% | unreliable |
+| tree Chase3 wide | 44.1923 → 45.6041 | +3.19% | 8.18% | not detectable |
+| tree Chase64 | 2.0664 → 2.0490 | −0.84% | 23.53% | unreliable |
+| tree Chase64 wide | 4.8087 → 5.2092 | +8.33% | 30.04% | unreliable |
+| tree Center16 (Comet) | 22.3668 → 23.0286 | +2.96% | 11.11% | unreliable |
+| tree Christmas64 (Christmas Star) | 4.8190 → 4.7686 | −1.05% | 33.30% | unreliable |
+
+| Process metric | Before → after | Delta | A/A resolution | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| scene CPU seconds | 11.8710 → 11.9499 | +0.66% | 4.65% | not detectable |
+| scene wall seconds | 7.2387 → 7.3516 | +1.56% | 4.84% | not detectable |
+| peak RSS KiB | 226928 → 242688 | +6.94% | 7.63% | unreliable |
+
+66 metrics: 0 confirmed increases, 25 measurement-unreliable, 6 not-detectable, 21 prepare diagnostics, all 14 deterministic geometry metrics identical. The RSS change is not qualified because A/A variance already exceeds the required 2% resolution; many software GPU measurements similarly exceed 10% uncertainty. No fixed tolerance or rerun fishing. **This is not a resource-gate pass**, not proof of zero growth, and not a physical GPU measurement. Full hosted gate and physical acceptance remain separate.
+
+Raw targeted receipt (all per-frame timestamp samples, A/A and A/B, exact scene binary/harness hashes) retained privately, gzip SHA256 `f06ef755b9d3069682e795160a9d4098582c316a8c9e1d1350cc03bce1069007`. Raw visual RGB-hash manifest retained privately, gzip SHA256 `c73bcbf2fad3bc7068f254a3af2c6ae1e3df49696aced9b08f717d64eb9dabff`. No private access links in repository.
+
+Rustfmt-only test assertion formatting applied after the passing full suite; `cargo fmt --check` passed. Production source and tested binary behavior unchanged.
