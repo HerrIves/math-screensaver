@@ -30,11 +30,20 @@ enum Selection {
 struct Entry {
     formula: Formula,
     curve: std::cell::OnceCell<Arc<Curve>>,
+    fractal_thumbnail: Option<Box<std::cell::RefCell<FractalThumbnail>>>,
 }
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
         let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
-        Ok(Self { formula, curve })
+        let fractal_thumbnail = formula
+            .fractal
+            .is_some()
+            .then(|| Box::new(std::cell::RefCell::new(FractalThumbnail::default())));
+        Ok(Self {
+            formula,
+            curve,
+            fractal_thumbnail,
+        })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
         if formula.fractal.is_some() {
@@ -42,6 +51,9 @@ impl Entry {
             Ok(Self {
                 formula,
                 curve: std::cell::OnceCell::new(),
+                fractal_thumbnail: Some(Box::new(std::cell::RefCell::new(
+                    FractalThumbnail::default(),
+                ))),
             })
         } else {
             Self::new(formula)
@@ -1945,6 +1957,126 @@ fn projected_curve_shape(
         .collect();
     egui::Shape::line(pts, Stroke::new(1.0_f32, color))
 }
+// Only static miniature paths use this screen-error-bounded LOD; the main
+// scene keeps every recursive vertex and its precise segment interpolation.
+fn simplify_fractal_preview(points: &[Pos2], tolerance: f32) -> Vec<Pos2> {
+    if points.len() <= 2 {
+        return points.to_vec();
+    }
+    let mut keep = vec![false; points.len()];
+    let last = points.len() - 1;
+    keep[0] = true;
+    keep[last] = true;
+    let mut ranges = vec![(0, last)];
+    let threshold = tolerance * tolerance;
+    while let Some((a, b)) = ranges.pop() {
+        let start = points[a];
+        let span = points[b] - start;
+        let len = span.length_sq();
+        let mut worst = threshold;
+        let mut split = None;
+        for i in a + 1..b {
+            let offset = points[i] - start;
+            let u = if len > 0. {
+                (offset.dot(span) / len).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let error = (offset - span * u).length_sq();
+            if error > worst {
+                worst = error;
+                split = Some(i);
+            }
+        }
+        if let Some(i) = split {
+            keep[i] = true;
+            ranges.push((a, i));
+            ranges.push((i, b));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(p, keep)| keep.then_some(*p))
+        .collect()
+}
+fn miniature_curve_shape(
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    step: usize,
+    dpi: f32,
+) -> egui::Shape {
+    if !curve.fractal {
+        return projected_curve_shape(r, curve, view, color, step);
+    }
+    let center = r.center();
+    let scale = r.width().min(r.height()) / 7.6;
+    let points: Vec<_> = curve
+        .points
+        .iter()
+        .map(|p| {
+            let v = view.project_for_curve(*p, curve);
+            center + Vec2::new(v.x, -v.y) * scale
+        })
+        .collect();
+    // At most a quarter of a physical pixel deviation on the miniature path.
+    // Endpoints and every resolvable corner remain in the original order.
+    egui::Shape::line(
+        simplify_fractal_preview(&points, 0.25 / dpi.max(0.01)),
+        Stroke::new(1.0_f32, color),
+    )
+}
+#[derive(Clone, Copy, PartialEq)]
+struct FractalThumbnailKey {
+    size: Vec2,
+    dpi: f32,
+    options: egui::epaint::TessellationOptions,
+}
+#[derive(Clone, Default)]
+struct FractalThumbnail(Option<(FractalThumbnailKey, egui::Mesh)>);
+impl FractalThumbnail {
+    fn paint(&mut self, painter: &egui::Painter, r: Rect, curve: &Curve) {
+        let key = FractalThumbnailKey {
+            size: r.size(),
+            dpi: painter.ctx().pixels_per_point(),
+            options: painter.ctx().tessellation_options(|o| *o),
+        };
+        let color = Color32::from_rgb(215, 169, 99);
+        if key.options.debug_paint_clip_rects || key.options.debug_ignore_clip_rects {
+            painter.add(miniature_curve_shape(r, curve, View::Xy, color, 4, key.dpi));
+            return;
+        }
+        if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+            let local = Rect::from_min_size(Pos2::ZERO, key.size);
+            let shape = miniature_curve_shape(local, curve, View::Xy, color, 4, key.dpi);
+            let mut tessellator = egui::epaint::tessellator::Tessellator::new(
+                key.dpi,
+                key.options,
+                [1, 1],
+                Vec::new(),
+            );
+            let mut output = Vec::new();
+            tessellator.tessellate_clipped_shape(
+                egui::epaint::ClippedShape {
+                    clip_rect: local,
+                    shape,
+                },
+                &mut output,
+            );
+            let mesh = match output.pop().map(|p| p.primitive) {
+                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                _ => egui::Mesh::default(),
+            };
+            self.0 = Some((key, mesh));
+        }
+        // Local coordinates, independent of gallery scrolling and current scissor.
+        let mut mesh = self.0.as_ref().unwrap().1.clone();
+        mesh.translate(r.min.to_vec2());
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
 fn draw_curve(
     painter: &egui::Painter,
     r: Rect,
@@ -1967,7 +2099,7 @@ struct ProjectionKey {
     dpi: f32,
     options: egui::epaint::TessellationOptions,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ProjectionCache(Option<(ProjectionKey, egui::Mesh)>);
 impl ProjectionCache {
     fn paint(
@@ -1991,7 +2123,19 @@ impl ProjectionCache {
             || options.debug_ignore_clip_rects
         {
             self.0 = None;
-            draw_curve(painter, r, curve, view, color, axes, 2);
+            if curve.fractal {
+                draw_axes(painter, r, view, axes);
+                painter.add(miniature_curve_shape(
+                    r,
+                    curve,
+                    view,
+                    color,
+                    2,
+                    ui.ctx().pixels_per_point(),
+                ));
+            } else {
+                draw_curve(painter, r, curve, view, color, axes, 2);
+            }
             return;
         }
         draw_axes(painter, r, view, axes);
@@ -2007,7 +2151,7 @@ impl ProjectionCache {
         if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
             // Same egui tessellator, stroke, positions, clip, AA options and order;
             // path uses only WHITE_UV, not font atlas dimensions or prepared discs.
-            let shape = projected_curve_shape(r, curve, view, color, 2);
+            let shape = miniature_curve_shape(r, curve, view, color, 2, key.dpi);
             let mut tessellator =
                 egui::epaint::tessellator::Tessellator::new(key.dpi, options, [1, 1], Vec::new());
             let mut output = Vec::new();
@@ -2095,19 +2239,30 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         ),
     );
     let plot = Rect::from_min_max(r.min + Vec2::new(4., 4.), r.max - Vec2::new(4., 23.));
-    draw_curve(
-        &paint,
-        plot,
-        entry.curve(),
-        if entry.formula.fractal.is_some() {
-            View::Xy
+    if let Some(cache) = &entry.fractal_thumbnail {
+        if ui.is_enabled() {
+            cache.borrow_mut().paint(&paint, plot, entry.curve());
         } else {
-            View::Iso
-        },
-        Color32::from_rgb(215, 169, 99),
-        false,
-        4,
-    );
+            paint.add(miniature_curve_shape(
+                plot,
+                entry.curve(),
+                View::Xy,
+                Color32::from_rgb(215, 169, 99),
+                4,
+                ui.ctx().pixels_per_point(),
+            ));
+        }
+    } else {
+        draw_curve(
+            &paint,
+            plot,
+            entry.curve(),
+            View::Iso,
+            Color32::from_rgb(215, 169, 99),
+            false,
+            4,
+        );
+    }
     paint.text(
         r.center_bottom() - Vec2::new(0., 5.),
         egui::Align2::CENTER_BOTTOM,
@@ -2130,6 +2285,52 @@ mod tests {
             .replace(['(', ')'], ""),
         );
         App::new(Some(path), false).unwrap()
+    }
+    #[test]
+    fn fractal_miniature_lod_is_bounded_and_keeps_resolvable_corners() {
+        let forms = crate::curve::builtin_formulas().unwrap();
+        for f in forms.iter().filter(|f| f.fractal.is_some()) {
+            let mut f = f.clone();
+            let fractal = f.fractal.as_mut().unwrap();
+            fractal.depth = fractal.kind.max_depth().to_string();
+            let c = crate::curve::compile(&f).unwrap();
+            for size in [70., 260.] {
+                for dpi in [1., 2.] {
+                    for view in [View::Xy, View::Xz, View::Yz, View::Iso] {
+                        let points: Vec<_> = c
+                            .points
+                            .iter()
+                            .map(|p| {
+                                let v = view.project_for_curve(*p, &c);
+                                Pos2::new(v.x, -v.y) * (size / 7.6)
+                            })
+                            .collect();
+                        let simplified = simplify_fractal_preview(&points, 0.25 / dpi);
+                        assert_eq!(simplified.first(), points.first());
+                        assert_eq!(simplified.last(), points.last());
+                        for p in &points {
+                            let closest = simplified
+                                .windows(2)
+                                .map(|pair| {
+                                    let span = pair[1] - pair[0];
+                                    let len = span.length_sq();
+                                    let d = *p - pair[0];
+                                    let u = if len > 0. {
+                                        (d.dot(span) / len).clamp(0., 1.)
+                                    } else {
+                                        0.
+                                    };
+                                    (d - span * u).length_sq()
+                                })
+                                .fold(f32::INFINITY, f32::min);
+                            assert!(closest.sqrt() <= 0.251 / dpi);
+                        }
+                    }
+                }
+            }
+        }
+        let corner = [Pos2::new(0., 0.), Pos2::new(1., 1.), Pos2::new(2., 0.)];
+        assert_eq!(simplify_fractal_preview(&corner, 0.25), corner);
     }
     #[test]
     fn active_curve_shares_catalog_geometry_and_preview_is_independent() {
