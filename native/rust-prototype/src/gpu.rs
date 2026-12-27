@@ -319,9 +319,11 @@ pub enum Palette {
     Neon,
     Silver,
     Stardust,
+    StardustNebula,
+    StardustTrail,
 }
 impl Palette {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -331,6 +333,8 @@ impl Palette {
         Self::Neon,
         Self::Silver,
         Self::Stardust,
+        Self::StardustNebula,
+        Self::StardustTrail,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -343,6 +347,8 @@ impl Palette {
             Self::Neon => "Neon",
             Self::Silver => "Silver",
             Self::Stardust => "Stardust",
+            Self::StardustNebula => "Stardust Nebula",
+            Self::StardustTrail => "Stardust Trail",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -359,8 +365,17 @@ impl Palette {
             Self::Neon => [160, 255, 36],
             Self::Silver => [203, 224, 240],
             Self::Stardust => [165, 150, 199],
+            Self::StardustNebula => [179, 160, 240],
+            Self::StardustTrail => [205, 184, 231],
         };
         egui::Color32::from_rgb(r, g, b)
+    }
+    fn material_id(self) -> f32 {
+        match self {
+            Self::StardustNebula => 7.,
+            Self::StardustTrail => 8.,
+            _ => 0.,
+        }
     }
     fn rgb(self) -> [f32; 4] {
         let c = self.color();
@@ -1344,7 +1359,7 @@ impl SceneGpu {
                 } else {
                     1.
                 },
-                0.,
+                palette.material_id(),
             ],
             star_positions,
             star_origins,
@@ -1640,6 +1655,7 @@ mod tests {
         ];
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
             assert_eq!(Palette::ALL[i], palette);
+            assert_eq!(palette.material_id(), 0.);
             assert_eq!(palette.label(), label);
             assert_eq!(palette.color(), egui::Color32::from_rgb(r, g, b));
             assert_eq!(
@@ -1652,6 +1668,25 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn stardust_materials_have_distinct_ids_and_never_set_garland_flag() {
+        use super::Palette;
+        let nebula = Palette::ALL
+            .iter()
+            .position(|p| *p == Palette::StardustNebula)
+            .unwrap();
+        let trail = Palette::ALL
+            .iter()
+            .position(|p| *p == Palette::StardustTrail)
+            .unwrap();
+        assert!(nebula >= 9);
+        assert_eq!(trail, nebula + 1);
+        assert_eq!(Palette::StardustNebula.material_id(), 7.);
+        assert_eq!(Palette::StardustTrail.material_id(), 8.);
+        assert_eq!(Palette::StardustNebula.rgb()[3], 0.);
+        assert_eq!(Palette::StardustTrail.rgb()[3], 0.);
     }
 
     #[test]
@@ -2512,6 +2547,70 @@ mod tests {
                 "render changed at zoom/follow transition {follow:?} {zoom}"
             );
         }
+        // R71 materials only shade the existing submitted ribbon. Isolate
+        // that ribbon from moving head/ambient effects to test the material
+        // itself, then compare the optimized and full direct draw paths.
+        for (follow, zoom) in [(Follow::Orbit, 1.), (Follow::Chase, 32.)] {
+            cam.set_follow(follow);
+            cam.capture_zoom(zoom);
+            cam.phase = 320.;
+            let mut images = Vec::new();
+            let mut counts = None;
+            for palette in [
+                Palette::Stardust,
+                Palette::StardustNebula,
+                Palette::StardustTrail,
+                Palette::Stardust,
+            ] {
+                fresh.prepare(
+                    &queue,
+                    &curve,
+                    1,
+                    &mut cam,
+                    palette,
+                    PointEffect::Comet,
+                    vp,
+                    2.,
+                );
+                let current = (
+                    fresh.cache.segments,
+                    fresh.head_count,
+                    fresh.ambient_count,
+                    fresh.packed_count,
+                    fresh.ranges.clone(),
+                );
+                if let Some(ref expected) = counts {
+                    assert_eq!(expected, &current);
+                }
+                counts = Some(current);
+                fresh.head_count = 0;
+                fresh.ambient_count = 0;
+                let optimized = render(&fresh);
+                fresh.packed_enabled = false;
+                fresh.indexed_enabled = false;
+                fresh.ranges = vec![0..fresh.cache.segments + 1];
+                assert_eq!(optimized, render(&fresh));
+                assert!(optimized.chunks_exact(4).any(|p| p[2] > 8));
+                images.push(optimized);
+            }
+            assert_eq!(
+                images[0], images[3],
+                "base Stardust raster changes after switching materials"
+            );
+            assert_ne!(
+                images[0], images[1],
+                "Nebula must shade the ribbon differently"
+            );
+            assert_ne!(
+                images[0], images[2],
+                "Trail must shade the ribbon differently"
+            );
+            assert_ne!(
+                images[1], images[2],
+                "Variants must be independently distinguishable"
+            );
+        }
+        eprintln!("R71 actual Stardust ribbon readback: distinct materials, unchanged submitted geometry, old material restored and exact culling parity");
     }
     #[test]
     fn projected_smooth_chord_receipt() {
