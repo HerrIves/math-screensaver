@@ -1,8 +1,30 @@
 # Development rules
 
-These rules apply to Legacy and native Rust changes. Do not silently relax the
-owner's acceptance criteria, add a dependency that requires installation at
-runtime, change security/lock-screen behavior, or publish private files.
+These rules apply to the active native Rust product and the preserved Legacy
+reference. Do not silently relax the owner's acceptance criteria, add a
+dependency that requires installation at runtime, change security/lock-screen
+behavior, or publish private files.
+
+## Product scope and Legacy freeze (owner decision, 2026-12-27)
+
+- The Legacy web renderer and its Windows, macOS and Linux hosts are frozen at
+  `9d0084b81c607d8f8f366fa85e6fa3487bd26c74`. Keep their source, reproducible preview, seven
+  collection entries, build scripts, tests and history intact as an archived
+  read-only development reference and fallback; no new Legacy features or
+  porting work. Any exception requires an explicit new owner decision.
+- Active development uses one shared native Rust renderer and UI for Windows,
+  macOS and Linux, all first-class targets, with each platform's own system
+  integration. Build the new macOS version on Rust, not the frozen WebKit host;
+  use the existing native Rust Linux viewer/host as the Linux product path.
+  An offscreen build/test does not establish physical desktop or lock acceptance.
+- Leave root `collections/`, `scene.html`, `preview.html`, `curves.js`,
+  `editor.js`, `engine.js`, `build.py`, `donation-url.txt` and the old
+  `native/windows/`, `native/macos/`, `native/linux/` runtime paths frozen.
+  New shape contributions belong in `native/rust-prototype/collections/`;
+  the Rust build already reads both that directory and the frozen root shapes.
+- Keep existing Legacy validation and CI gates running; the freeze is not an
+  approval to weaken checks, alter authentication/security, or remove fallback
+  functionality.
 
 ## Resource regression gate (mandatory)
 
