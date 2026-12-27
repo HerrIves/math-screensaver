@@ -13,7 +13,7 @@ struct Params {
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
     spark_ages: array<vec4<f32>,4>,
-    geometry: vec4<f32>, // curve warp, packed path, point head light, reserved
+    geometry: vec4<f32>, // curve warp, packed path, point head light, material id
     star_positions: array<vec4<f32>,32>,
     star_origins: array<vec4<f32>,32>,
     ambient_field: array<vec4<f32>,64>,
@@ -299,7 +299,14 @@ fn vertex(i:u32)->VertexOut{
     let width=max(12.0*f,1.2*f+2.4)*bevel;
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
-    out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
+    // Existing ribbon uv.y is otherwise unused. A signed screen-normal
+    // projection approximates a distant studio key reflected by the tube;
+    // as the camera turns, the highlight follows the projected orientation.
+    var reflected_key=0.0;
+    if p.geometry.w==3.0 || p.geometry.w==4.0 {
+        reflected_key=dot(normal,vec2<f32>(0.66,-0.75));
+    }
+    out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
     return out;
 }
@@ -313,6 +320,32 @@ fn lights(q:f32)->vec3<f32>{
     let bulb=clamp(abs(k-floor(k/vec3<f32>(6.0))*vec3<f32>(6.0)-vec3<f32>(3.0))-vec3<f32>(1.0),vec3<f32>(0.0),vec3<f32>(1.0));
     let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
     return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
+}
+// Optical conductor study, not a full PBR BRDF. Retain the existing
+// energy-preserving ribbon footprint; broad satin and concentrated polished
+// reflection lobes change intrinsic metal light, not geometry or texture.
+fn shade_gold_material(v:VertexOut,distance:f32,footprint:f32,outer:f32,middle:f32,core:f32,value:f32)->vec3<f32>{
+    let alignment=abs(v.uv.y);
+    let transverse=clamp(distance/footprint,-1.0,1.0);
+    // Smooth, bounded cross-section lighting rather than a new subpixel line.
+    // Reversing the ribbon's normal and side together preserves this term.
+    let bevel=1.0+0.17*transverse*v.uv.y;
+    if p.geometry.w==3.0 {
+        let broad=smoothstep(0.10,0.88,alignment);
+        let body=mix(vec3<f32>(0.44,0.205,0.048),vec3<f32>(0.99,0.66,0.28),broad);
+        let satin_reflection=vec3<f32>(1.0,0.85,0.58)*(0.39*broad*bevel);
+        let bronze_halo=mix(vec3<f32>(0.36,0.16,0.032),vec3<f32>(0.98,0.56,0.14),broad);
+        return value*(core*(body+satin_reflection)+(0.48*outer+0.72*middle)*bronze_halo);
+    }
+    let broad=smoothstep(0.12,0.82,alignment);
+    let narrow=smoothstep(0.86,0.993,alignment);
+    let body=mix(vec3<f32>(0.26,0.105,0.023),vec3<f32>(0.66,0.35,0.080),broad);
+    // The tight polished lobe reflects a champagne-white key rather than
+    // adding yet more amber over the warm body. The remainder stays bronze.
+    let champagne=vec3<f32>(1.0,0.96,0.85)*(1.72*bevel);
+    let polished=mix(body,champagne,narrow);
+    let rim=mix(vec3<f32>(0.32,0.12,0.025),vec3<f32>(0.82,0.44,0.11),broad);
+    return value*(core*polished+(0.27*outer+0.54*middle)*rim);
 }
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
@@ -409,7 +442,12 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let middle=0.18*exp(-d2/(mid_width*mid_width)*4.0)*(mid0/mid_width);
     let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
     let strength=outer+middle+core;
+    // Preserve the exact R44 visible-fragment mask and oldest-history cull
+    // proof. New optical color can never revive a discarded fragment.
     if strength*value<0.002{discard;}
+    if p.geometry.w==3.0 || p.geometry.w==4.0 {
+        return vec4<f32>(shade_gold_material(v,distance,footprint,outer,middle,core,value),1.0);
+    }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
 }

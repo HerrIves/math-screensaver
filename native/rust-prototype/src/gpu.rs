@@ -319,9 +319,11 @@ pub enum Palette {
     Neon,
     Silver,
     Stardust,
+    GoldSatin,
+    GoldMirror,
 }
 impl Palette {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -331,6 +333,8 @@ impl Palette {
         Self::Neon,
         Self::Silver,
         Self::Stardust,
+        Self::GoldSatin,
+        Self::GoldMirror,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -343,6 +347,8 @@ impl Palette {
             Self::Neon => "Neon",
             Self::Silver => "Silver",
             Self::Stardust => "Stardust",
+            Self::GoldSatin => "Gold Satin",
+            Self::GoldMirror => "Gold Mirror",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -359,8 +365,17 @@ impl Palette {
             Self::Neon => [160, 255, 36],
             Self::Silver => [203, 224, 240],
             Self::Stardust => [165, 150, 199],
+            Self::GoldSatin => [219, 164, 83],
+            Self::GoldMirror => [250, 216, 152],
         };
         egui::Color32::from_rgb(r, g, b)
+    }
+    fn material_id(self) -> f32 {
+        match self {
+            Self::GoldSatin => 3.,
+            Self::GoldMirror => 4.,
+            _ => 0.,
+        }
     }
     fn rgb(self) -> [f32; 4] {
         let c = self.color();
@@ -1344,7 +1359,7 @@ impl SceneGpu {
                 } else {
                     1.
                 },
-                0.,
+                palette.material_id(),
             ],
             star_positions,
             star_origins,
@@ -1624,6 +1639,22 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn gold_materials_append_distinct_ids_without_changing_original_palette_abi() {
+        use super::Palette;
+        assert_eq!(Palette::ALL[9..], [Palette::GoldSatin, Palette::GoldMirror]);
+        assert!(Palette::ALL[..9].iter().all(|p| p.material_id() == 0.));
+        for (p, label, material_id) in [
+            (Palette::GoldSatin, "Gold Satin", 3.),
+            (Palette::GoldMirror, "Gold Mirror", 4.),
+        ] {
+            assert_eq!(p.label(), label);
+            assert_eq!(p.material_id(), material_id);
+            assert_eq!(p.rgb()[3], 0.); // Garland remains the sole flag owner.
+            assert_ne!(p.color(), Palette::Gold.color());
+        }
+        assert_ne!(Palette::GoldSatin.color(), Palette::GoldMirror.color());
+    }
     #[test]
     fn extended_palettes_keep_original_rgb_and_shader_abi() {
         use super::Palette;
