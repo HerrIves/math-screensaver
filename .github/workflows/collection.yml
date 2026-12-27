@@ -36,9 +36,16 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
           rustup toolchain install 1.101.0 --profile minimal --component rustfmt
+      - name: Select native lavapipe ICD
+        shell: bash
+        run: |
+          set -euo pipefail
+          icd=$(PYTHONPATH=../../ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          echo "Selected native lavapipe ICD: $icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
       - run: cargo +1.101.0 fmt --check
       # Includes both formula collections, real headless rendering and profile tests.
       - run: cargo +1.101.0 test --locked -- --test-threads=1
         env:
           WGPU_BACKEND: vulkan
-          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json

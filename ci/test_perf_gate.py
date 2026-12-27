@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, discover_lavapipe_icd
 
 
 def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
@@ -61,6 +63,55 @@ class BaselineSelectionTests(unittest.TestCase):
         self.assertEqual(baseline_kind("main", "a" * 40, True), "actual_target")
         with self.assertRaises(ValueError):
             baseline_kind(PILOT_REF, PILOT_SHA, False)
+
+
+class LavapipeDiscoveryTests(unittest.TestCase):
+    def manifest(self, directory, name, library="libvulkan_lvp.so", arch="64"):
+        path = directory / name
+        path.write_text(json.dumps({"ICD": {"library_path": library,
+                                           "library_arch": arch}}))
+        return path
+
+    def test_both_distro_names_single_native_install(self):
+        for name in ("lvp_icd.json", "lvp_icd.x86_64.json"):
+            with tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                self.manifest(directory, "lvp_icd.i686.json", arch="32")
+                self.manifest(directory, "radeon_icd.x86_64.json", library="libvulkan_radeon.so")
+                path = self.manifest(directory, name)
+                self.assertEqual(discover_lavapipe_icd(directory, "x86_64"), path.resolve())
+
+    def test_missing_or_hardware_only_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            self.manifest(directory, "intel_icd.x86_64.json", library="libvulkan_intel.so")
+            with self.assertRaises(ValueError):
+                discover_lavapipe_icd(directory, "x86_64")
+
+    def test_ambiguous_distinct_native_manifests_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            self.manifest(directory, "lvp_icd.json")
+            self.manifest(directory, "lvp_icd.x86_64.json")
+            with self.assertRaises(ValueError):
+                discover_lavapipe_icd(directory, "x86_64")
+
+    def test_symlink_alias_is_one_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            target = self.manifest(directory, "lvp_icd.json")
+            (directory / "lvp_icd.x86_64.json").symlink_to(target)
+            self.assertEqual(discover_lavapipe_icd(directory, "amd64"), target.resolve())
+
+    def test_non_lvp_and_wrong_arch_fail(self):
+        for lib, arch, machine in (("libvulkan_intel.so", "64", "x86_64"),
+                                   ("libvulkan_lvp.so", "32", "x86_64"),
+                                   ("libvulkan_lvp.so", "64", "arm64")):
+            with tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                self.manifest(directory, "lvp_icd.json", lib, arch)
+                with self.assertRaises(ValueError):
+                    discover_lavapipe_icd(directory, machine)
 
 
 class CompareTests(unittest.TestCase):

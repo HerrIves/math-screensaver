@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -82,6 +83,46 @@ def baseline_kind(base_ref, base_sha, rust_present):
     if base_ref == PILOT_REF and base_sha == PILOT_SHA:
         return "exact_pilot_migration"
     return "actual_target"
+
+
+def discover_lavapipe_icd(directory=Path("/usr/share/vulkan/icd.d"), machine=None):
+    """Recognize Mesa's native x64 Lavapipe manifests without any hardware fallback."""
+    machine = (machine or platform.machine()).lower()
+    if machine not in ("x86_64", "amd64"):
+        raise ValueError(f"unsupported gate architecture: {machine}")
+    directory = Path(directory)
+    # Ubuntu/Debian package naming changed from architecture-qualified to
+    # generic. Ignore explicitly non-native names; refuse ambiguous installs.
+    names = ("lvp_icd.x86_64.json", "lvp_icd.json")
+    candidates = []
+    for name in names:
+        path = directory / name
+        if not path.is_file():
+            continue
+        manifest = json.loads(path.read_text())
+        driver = manifest.get("ICD")
+        if not isinstance(driver, dict):
+            raise ValueError(f"invalid lavapipe ICD manifest: {path}")
+        library = driver.get("library_path")
+        if not isinstance(library, str) or not re.fullmatch(
+                r"libvulkan_lvp\.so(?:\.\d+)*", Path(library).name):
+            raise ValueError(f"ICD manifest does not declare lavapipe: {path}")
+        # A generic manifest can explicitly declare the wrong library
+        # architecture. Reject that, and obvious foreign multiarch paths.
+        if str(driver.get("library_arch", "64")) != "64" or any(
+                arch in library for arch in ("i386-linux-gnu", "i686-linux-gnu",
+                                             "aarch64-linux-gnu", "arm-linux-gnueabihf")):
+            raise ValueError(f"ICD manifest does not declare native x64 lavapipe: {path}")
+        if Path(library).is_absolute() and not Path(library).is_file():
+            raise ValueError(f"lavapipe library not installed: {library}")
+        # Same symlink/manifest is one install. Do not select arbitrarily
+        # between multiple distinct native manifests.
+        if path.resolve() not in candidates:
+            candidates.append(path.resolve())
+    if len(candidates) != 1:
+        raise ValueError(f"expected exactly one native x64 lavapipe ICD in {directory}; "
+                         f"found {candidates}")
+    return candidates[0]
 
 
 def capabilities(repo, ref):
@@ -427,13 +468,19 @@ def main():
     if not affinity:
         raise ValueError("CPU affinity unavailable")
     os.sched_setaffinity(0, set(affinity))
-    icd = Path("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")
-    if not icd.is_file():
-        raise ValueError("required lavapipe ICD missing")
     receipt = {"target_base": original_base, "base": base, "head": head,
                "bootstrap": bootstrap, "baseline_kind": migration, "toolchain": TOOLCHAIN, "affinity": affinity,
                "frames": FRAMES, "warmup": 8, "harness_sha256": hashlib.sha256(fixed.encode()).hexdigest(),
                "comparisons": {}, "status": "running"}
+    try:
+        icd = discover_lavapipe_icd()
+        receipt["lavapipe_icd"] = str(icd)
+        print(f"Selected native lavapipe ICD: {icd}", flush=True)
+    except Exception as exc:
+        receipt["status"] = "incomplete"
+        receipt["error"] = str(exc)
+        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
+        raise
     (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
     builds = {}
     with tempfile.TemporaryDirectory(prefix="rust-resource-gate-") as tmp:
