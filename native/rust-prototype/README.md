@@ -157,9 +157,13 @@ Comet and Star use compact natural pixel-space lighting: graduated warm core/hal
 
 R21 clear-only secondaries also verified 512 opaque RGBA pixels in actual GPU readback. 52 native release tests passed; Linux release and Windows cross-release built. No physical Windows multi-monitor execution or antivirus clearance is claimed.
 
+### First-run tour
+
+Full-screen and `--window` launches show a four-step card (`src/tour.rs`) that points at the real controls while the scene keeps running. It repeats on each launch until **Don't show again** is ticked; the choice is saved at once, because Esc ends the program. It is an empty `tour-seen` file next to the profile, so builds without the tour still read `curves.json`. Settings → **Show tour** replays it. A tour that started by itself closes after 45 seconds without input. It never appears in the system preview, over the collection editor, with `--focus`, or in captures unless `--capture-tour 1-4` asks for a step.
+
 ### Settings menu layout
 
-Settings opens directly below its gear button and, like Collection, replaces the formula while it is open. Top to bottom: save problem (only when there is one), Point effect, Movement speed, Advanced (collapsed: Show on and Show diagnostics), GitHub and Donate via PayPal as quiet links with Donate last. A save problem says what failed and that changes will be lost on closing; **Try again** repeats the same save, and the system error, file path and **Save to a new file** are under Details. A new file is still written only on that explicit click.
+Settings opens directly below its gear button and, like Collection, replaces the formula while it is open. Top to bottom: save problem (only when there is one), Point effect, Movement speed, Advanced (collapsed: Show on and Show diagnostics), Show tour, GitHub and Donate via PayPal as quiet links with Donate last. A save problem says what failed and that changes will be lost on closing; **Try again** repeats the same save, and the system error, file path and **Save to a new file** are under Details. A new file is still written only on that explicit click.
 
 ### Fullscreen screen selection (R27)
 

@@ -27,6 +27,7 @@ pub struct Options {
     pub capture_phase: Option<f32>,
     pub capture_settings: bool,
     pub capture_view: Option<crate::camera::View>,
+    pub capture_tour: Option<usize>,
     pub capture_zoom: Option<f32>,
     pub capture_diagnostics: bool,
     pub capture_palette: bool,
@@ -48,6 +49,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_phase: None,
         capture_settings: false,
         capture_view: None,
+        capture_tour: None,
         capture_zoom: None,
         capture_diagnostics: false,
         capture_palette: false,
@@ -93,6 +95,15 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             "--capture-xy" => opt.capture_view = Some(crate::camera::View::Xy),
             "--capture-xz" => opt.capture_view = Some(crate::camera::View::Xz),
             "--capture-yz" => opt.capture_view = Some(crate::camera::View::Yz),
+            "--capture-tour" => {
+                i += 1;
+                let step = args
+                    .get(i)
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|n| (1..=crate::tour::STEPS.len()).contains(n))
+                    .ok_or("Tour step must be 1 to 4")?;
+                opt.capture_tour = Some(step);
+            }
             "--capture-diagnostics" => opt.capture_diagnostics = true,
             "--capture-palette" => opt.capture_palette = true,
             "--capture-size" => {
