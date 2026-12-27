@@ -84,14 +84,14 @@ struct VertexOut {
     @location(6) camera_z:f32,
 }
 @vertex
-fn vs(@builtin(vertex_index) i:u32)->VertexOut{
+fn vs(@builtin(vertex_index) i:u32,@builtin(instance_index) part:u32)->VertexOut{
     let segments=u32(p.eye.w);
     let mesh=(segments+1u)*6u;
     let edge=i%6u;
-    let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
-    let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
     var out:VertexOut;
     if i>=3u*mesh{
+        let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
+        let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
         let spark=(i-3u*mesh)/6u;
         // Ambient glints are a separate screen-space layer, never attached
@@ -186,15 +186,25 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
         return out;
     }
-    let kind=i/mesh;
-    let seg=(i%mesh)/6u;
-    let step=step_size();
+    // A curve draw covers samples base, base+stride, ... Only the chords get
+    // longer; positions and normals still come from the same exact samples.
+    let kind=0u;
+    // Knots mode: neighbouring quads share both vertices of a knot, two per
+    // chord. Otherwise each quad has four corners of its own, because the
+    // tail, the head and chords cut by the near plane move their endpoints.
+    let stride=1u<<(part&7u);
+    let knots_mode=(part&8u)!=0u;
+    let corner=i%4u;
+    let seg=(part>>4u)+select(i/4u,i/2u,knots_mode)*stride;
+    let endpoint=select(select(0.0,1.0,corner==1u||corner==2u),0.0,knots_mode);
+    let side=select(select(-1.0,1.0,corner>=2u),select(-1.0,1.0,i%2u==1u),knots_mode);
+    let step=step_size()*f32(stride);
     let anchor=anchor_phase();
-    var q0=anchor-history_span()+f32(seg)*step;
+    var q0=anchor-history_span()+f32(seg)*step_size();
     var q1=q0+step;
     let a_sample=sample_value(i32(seg));
-    let b_sample=sample_value(i32(seg)+1);
-    var a=a_sample.xyz;var b=b_sample.xyz;
+    let b_sample=sample_value(i32(seg+stride));
+    var a=a_sample.xyz;var b=select(b_sample.xyz,a,knots_mode);
     if p.geometry.x>0.5 {
         q0=unwrap_phase(a_sample.w,q0);q1=unwrap_phase(b_sample.w,q1);
     }
@@ -204,7 +214,7 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
         a=mix(a,b,clamp((p.scene.x-history_span()-q0)/max(q1-q0,0.000001),0.0,1.0));
         q0=p.scene.x-history_span();
     }
-    if seg==segments {
+    if seg==segments && !knots_mode {
         q0=anchor;q1=p.scene.x;b=p.head.xyz;
     }
     var va=camera(a);var vb=camera(b);
@@ -233,11 +243,16 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     // Exact cache indices make adjacent endpoints share a deterministic
     // normal. A bounded bevel at a genuine projected reversal reduces the
     // ribbon footprint rather than flipping one adjacent triangle.
-    let knots=i32(seg)+i32(endpoint);
+    let knots=i32(seg)+i32(endpoint)*i32(stride);
     let before=camera(sample_at(knots-1));
     let after=camera(sample_at(knots+1));
     var chord=(vb-va).xy;
     if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
+    if knots_mode {
+        // Only one neighbour can be behind the near plane.
+        if p.camera.z>1.5 && before.z>=CLEAR_NEAR {chord=v.xy/v.z-before.xy/before.z;}
+        else if p.camera.z>1.5 {chord=after.xy/max(after.z,CLEAR_NEAR)-v.xy/v.z;}
+    }
     var t=chord;
     var bevel=1.0;
     let shared_endpoint=!(seg==0u && endpoint==0.0) && !(seg==segments && endpoint==1.0) && !clipped;
@@ -265,12 +280,30 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     }
     let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
     let f=pow(clamp(freshness,0.0,1.0),1.5);
-    let width=max(12.0*f,1.2*f+2.4)*bevel;
+    // Upper bound of the brightness in the fragment shader, with some room
+    // for its change along one chord.
+    let near_light=clamp(0.70+0.26*direction(point).z,0.14,1.1);
+    let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.z+0.05),p.camera.z>1.5);
+    let value=1.1*(f*near_light*1.43+0.55*exp(-max(1.0-freshness-0.0005,0.0)*420.0))*near_visibility;
+    let width=min(max(12.0*f,1.2*f+2.4)*bevel,visible_width(f,value)+0.5);
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
     out.uv=vec2<f32>(side,0.0);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
     return out;
+}
+// Distance from the centre line where a layer falls below a third of the
+// fragment cutoff: past the widest of the three every pixel is discarded.
+fn reach(peak:f32,width:f32,falloff:f32)->f32{return width*sqrt(max(log(peak*1500.0),0.0)/falloff);}
+fn visible_width(fade:f32,value:f32)->f32{
+    let glow0=max(12.0*fade,0.00001);
+    let mid0=max(7.0*fade,0.00001);
+    let r=max(1.2*fade,0.00001);
+    let glow=sqrt(glow0*glow0+1.44);
+    let mid=sqrt(mid0*mid0+1.44);
+    let aa=mix(1.2,0.52,smoothstep(0.35,0.8,fade));
+    let core=sqrt(r*r+aa*aa);
+    return max(max(reach(0.035*value*glow0/glow,glow,4.0),reach(0.18*value*mid0/mid,mid,4.0)),reach(1.15*value*r/core,core,2.7));
 }
 fn lights(q:f32)->vec3<f32>{
     let u=mod_positive(q,1440.0);

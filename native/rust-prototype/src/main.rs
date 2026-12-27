@@ -203,7 +203,15 @@ fn capture(
     Ok(())
 }
 
-fn next_orbit_deadline(deadline: Instant, now: Instant, interval: Duration) -> Instant {
+/// About 30 frames per second, as a whole number of display refreshes so that
+/// every frame stays on screen equally long. Each frame also makes the desktop
+/// compositor redraw the whole screen, on an integrated GPU often at a higher
+/// cost than the scene itself, so every camera mode uses this rate.
+fn frame_interval(refresh_millihertz: Option<u32>) -> Duration {
+    let refresh = f64::from(refresh_millihertz.filter(|&r| r > 0).unwrap_or(60_000)) / 1000.;
+    Duration::from_secs_f64((refresh / 30.).round().max(1.) / refresh)
+}
+fn next_frame_deadline(deadline: Instant, now: Instant, interval: Duration) -> Instant {
     if now < deadline {
         return deadline;
     }
@@ -214,19 +222,35 @@ fn next_orbit_deadline(deadline: Instant, now: Instant, interval: Duration) -> I
 mod pacing_tests {
     use super::*;
     #[test]
-    fn orbit_deadline_does_not_drift_and_skips_missed_intervals() {
+    fn frame_rate_is_about_thirty_on_every_display() {
+        for (millihertz, refreshes) in [
+            (Some(59_940), 2.),
+            (Some(60_000), 2.),
+            (Some(75_000), 3.),
+            (Some(144_000), 5.),
+            (None, 2.),
+            (Some(0), 2.),
+        ] {
+            let hz = f64::from(millihertz.filter(|&m| m > 0).unwrap_or(60_000)) / 1000.;
+            let interval = frame_interval(millihertz).as_secs_f64();
+            assert!((interval * hz - refreshes).abs() < 1e-3);
+            assert!(interval > 1. / 38.);
+        }
+    }
+    #[test]
+    fn frame_deadline_does_not_drift_and_skips_missed_intervals() {
         let start = Instant::now();
         let interval = Duration::from_millis(33);
         assert_eq!(
-            next_orbit_deadline(start, start + Duration::from_millis(2), interval),
+            next_frame_deadline(start, start + Duration::from_millis(2), interval),
             start + interval
         );
         assert_eq!(
-            next_orbit_deadline(start, start + Duration::from_millis(100), interval),
+            next_frame_deadline(start, start + Duration::from_millis(100), interval),
             start + interval * 4
         );
         assert_eq!(
-            next_orbit_deadline(start + interval, start, interval),
+            next_frame_deadline(start + interval, start, interval),
             start + interval
         );
     }
@@ -355,6 +379,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut last = start;
     let mut next = start;
     let mut last_parent_check = start;
+    let refresh = |window: &winit::window::Window| {
+        window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+    };
+    let mut interval = frame_interval(refresh(&window));
     let mut frames = 0u64;
     let mut occluded = false;
     let mut drawable = true;
@@ -557,6 +587,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if now.duration_since(last_parent_check) >= Duration::from_millis(500) {
                     last_parent_check = now;
+                    // The window may have moved to another monitor.
+                    interval = frame_interval(refresh(&window));
                     // If any monitor is added, removed, moved, or changes DPI,
                     // close this session instead of leaving a stale black window
                     // on the wrong screen. The next launch selects the new topology.
@@ -581,16 +613,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     next = now;
                     target
                         .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
-                } else if app.camera.zoom >= 1.5 || app.camera.follow != Follow::Orbit {
-                    // FIFO presentation already paces to the actual display cadence.
-                    // A second fixed 60 Hz timer races vblank and can miss alternating intervals.
-                    window.request_redraw();
-                    next = now;
-                    target.set_control_flow(ControlFlow::Poll);
                 } else {
                     if now >= next {
                         window.request_redraw();
-                        next = next_orbit_deadline(next, now, Duration::from_secs_f64(1. / 30.));
+                        next = next_frame_deadline(next, now, interval);
                     }
                     target.set_control_flow(ControlFlow::WaitUntil(next));
                 }

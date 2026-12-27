@@ -3,7 +3,7 @@ use crate::{
     curve::Curve,
 };
 use glam::Vec3;
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
@@ -27,9 +27,96 @@ struct PathCache {
     segments: u32,
     revision: Option<u64>,
     bounds: BTreeMap<i64, BlockBounds>,
+    errors: BTreeMap<i64, [f32; LEVELS]>,
+    /// Samples of the newest block until it is complete.
+    open_block: Vec<Vec3>,
+    last_step: Option<Vec3>,
+    corner: bool,
 }
-const BLOCK: i64 = 256;
+const BLOCK: i64 = 64;
+/// Chords may be merged up to 2^6 = 64 samples.
+const LEVELS: usize = 7;
+/// Largest distance on screen, in pixels, between a merged chord and the exact path.
+const CHORD_TOLERANCE: f32 = 0.05;
 
+/// `count` chords of `2^level` samples each, starting at sample `first`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Draw {
+    first: u32,
+    count: u32,
+    level: u32,
+    /// Neighbouring chords use the same two vertices at their common sample.
+    shared: bool,
+}
+impl Draw {
+    fn new(first: u32, end: u32, level: u32, shared: bool) -> Self {
+        Self {
+            first,
+            count: (end - first) >> level,
+            level,
+            shared,
+        }
+    }
+    /// The whole curve at full detail. The tail and the head have their own ends.
+    fn whole(segments: u32) -> Vec<Self> {
+        vec![
+            Self::new(0, 1, 0, false),
+            Self::new(1, segments, 0, true),
+            Self::new(segments, segments + 1, 0, false),
+        ]
+    }
+    #[cfg(test)]
+    fn vertices(self) -> u32 {
+        if self.shared {
+            self.count * 2 + 2
+        } else {
+            self.count * 4
+        }
+    }
+    fn end(self) -> u32 {
+        self.first + (self.count << self.level)
+    }
+}
+fn turns(a: Vec3, b: Vec3) -> bool {
+    // More than about five degrees.
+    let lengths = a.length_squared() * b.length_squared();
+    lengths > 0. && (a.dot(b) <= 0. || a.dot(b).powi(2) < 0.9924 * lengths)
+}
+/// Largest distance of the skipped samples from their chord, per chord length.
+/// Infinite where a merged chord would swallow a corner: the ribbon narrows at
+/// a corner, and a long chord would spread that over its whole length.
+fn chord_errors(p: &[Vec3]) -> [f32; LEVELS] {
+    let mut errors = [0f32; LEVELS];
+    for level in 1..LEVELS {
+        for chord in p.windows((1 << level) + 1).step_by(1 << level) {
+            let (a, b) = (chord[0], chord[chord.len() - 1]);
+            let along = b - a;
+            let scale = 1. / along.length_squared().max(1e-20);
+            if turns(chord[1] - a, along) || turns(b - chord[chord.len() - 2], along) {
+                errors[level] = f32::INFINITY;
+                break;
+            }
+            for &q in &chord[1..chord.len() - 1] {
+                let t = ((q - a).dot(along) * scale).clamp(0., 1.);
+                errors[level] = errors[level].max(q.distance_squared(a + along * t));
+            }
+        }
+    }
+    errors.map(f32::sqrt)
+}
+/// Quads in one indexed draw: 16-bit indices, four corners each at most.
+const QUADS: u32 = 16_383;
+fn quad_indices(shared: bool) -> Vec<u16> {
+    // Corners in order: start left, end left, end right, start right.
+    let (step, corners) = if shared {
+        (2, [0, 2, 3, 1])
+    } else {
+        (4, [0, 1, 2, 3])
+    };
+    (0..QUADS)
+        .flat_map(|q| [0, 1, 2, 0, 2, 3].map(|c| (q * step + corners[c]) as u16))
+        .collect()
+}
 // Bounds enclose exact cached line endpoints; never approximate the path.
 #[derive(Clone, Copy)]
 struct BlockBounds {
@@ -98,6 +185,25 @@ impl Frustum {
         }
     }
 }
+impl Frustum {
+    /// Smallest depth of the block in front of the camera.
+    fn near(self, b: BlockBounds) -> f32 {
+        let center = (b.min + b.max) * 0.5 - self.origin;
+        self.forward.dot(center) - self.forward.abs().dot((b.max - b.min) * 0.5)
+    }
+    /// Longest chords of this block that stay within the tolerance.
+    fn level(self, b: BlockBounds, errors: &[f32; LEVELS], pixels: f32, tolerance: f32) -> u32 {
+        let per_unit = if self.perspective {
+            pixels / self.near(b).max(0.2)
+        } else {
+            pixels
+        };
+        (1..LEVELS)
+            .rev()
+            .find(|&l| errors[l] * per_unit <= tolerance)
+            .unwrap_or(0) as u32
+    }
+}
 const CACHE_PREFETCH: i64 = 64;
 impl PathCache {
     fn capacity(segments: u32) -> u32 {
@@ -125,6 +231,10 @@ impl PathCache {
             || needed_end > self.end + cap / 2;
         let (first, count) = if full {
             self.bounds.clear();
+            self.errors.clear();
+            self.open_block.clear();
+            self.last_step = None;
+            self.corner = false;
             self.origin = needed_start;
             self.segments = segments;
             self.revision = Some(revision);
@@ -176,50 +286,88 @@ impl PathCache {
                 .or_insert(bounds);
             i = end;
         }
+        if segments >= 16_384 {
+            for (i, p) in points.iter().enumerate() {
+                let at = first + i as i64;
+                if self.open_block.is_empty() && at.rem_euclid(BLOCK) != 0 {
+                    continue;
+                }
+                let p = Vec3::new(p[0], p[1], p[2]);
+                let corner = self.open_block.len() == 1
+                    && self
+                        .last_step
+                        .is_some_and(|s| turns(s, p - self.open_block[0]));
+                if corner {
+                    // A corner exactly between two blocks belongs to both.
+                    self.corner = true;
+                    if let Some(e) = self.errors.get_mut(&(at.div_euclid(BLOCK) - 1)) {
+                        e[1..].fill(f32::INFINITY);
+                    }
+                }
+                self.last_step = self.open_block.last().map(|&last| p - last);
+                self.open_block.push(p);
+                if self.open_block.len() as i64 == BLOCK + 1 {
+                    let mut errors = chord_errors(&self.open_block);
+                    if std::mem::take(&mut self.corner) {
+                        errors[1..].fill(f32::INFINITY);
+                    }
+                    self.errors.insert(at.div_euclid(BLOCK) - 1, errors);
+                    self.open_block.clear();
+                    self.open_block.push(p);
+                }
+            }
+        }
         if segments >= 16_384 && !points.is_empty() {
             let oldest = self.end - cap + 1;
             self.bounds.retain(|&key, _| (key + 1) * BLOCK >= oldest);
+            self.errors.retain(|&key, _| (key + 1) * BLOCK >= oldest);
         }
         (self.slot(grid - i64::from(segments)), slot, points, full)
     }
-    fn visible_ranges(&self, grid: i64, frustum: Frustum) -> Vec<Range<u32>> {
+    fn visible_draws(&self, grid: i64, frustum: Frustum, pixels: f32, tolerance: f32) -> Vec<Draw> {
         let start = grid - i64::from(self.segments);
-        let mut ranges: Vec<Range<u32>> = Vec::new();
+        let mut draws: Vec<Draw> = Vec::new();
         let mut pos = start;
         while pos < grid {
             let block = pos.div_euclid(BLOCK);
             let end = ((block + 1) * BLOCK).min(grid);
-            if !self.bounds.get(&block).is_some_and(|&b| frustum.outside(b)) {
-                let r = (pos - start) as u32..(end - start) as u32;
-                // Coalesce short rejected gaps to avoid excessive draw calls.
-                if let Some(last) = ranges
-                    .last_mut()
-                    .filter(|last| last.end + BLOCK as u32 >= r.start)
-                {
-                    last.end = r.end;
-                } else {
-                    ranges.push(r);
+            let bounds = self.bounds.get(&block).copied();
+            if !bounds.is_some_and(|b| frustum.outside(b)) {
+                // The blocks cut by the tail and by the head keep every sample.
+                let (level, shared) = match (bounds, self.errors.get(&block)) {
+                    (Some(b), Some(errors)) if end - pos == BLOCK && pos > start => (
+                        frustum.level(b, errors, pixels, tolerance),
+                        !frustum.perspective || frustum.near(b) > 0.21,
+                    ),
+                    _ => (0, false),
+                };
+                let draw = Draw::new((pos - start) as u32, (end - start) as u32, level, shared);
+                match draws.last_mut() {
+                    Some(last)
+                        if last.end() == draw.first
+                            && (last.level, last.shared) == (level, shared) =>
+                    {
+                        last.count += draw.count
+                    }
+                    _ => draws.push(draw),
                 }
             }
             pos = end;
         }
-        // Exact moving head is not a cache endpoint. Always draw it.
-        if let Some(last) = ranges
-            .last_mut()
-            .filter(|last| last.end + BLOCK as u32 >= self.segments)
-        {
-            last.end = self.segments + 1;
-        } else {
-            ranges.push(self.segments..self.segments + 1);
-        }
         // Bound CPU draw submission overhead; merging only adds geometry.
-        while ranges.len() > 64 {
-            ranges = ranges
+        while draws.len() > 512 {
+            draws = draws
                 .chunks(2)
-                .map(|p| p[0].start..p.last().unwrap().end)
+                .map(|p| {
+                    let level = p.iter().map(|d| d.level).min().unwrap_or(0);
+                    let shared = p.iter().all(|d| d.shared);
+                    Draw::new(p[0].first, p[p.len() - 1].end(), level, shared)
+                })
                 .collect();
         }
-        ranges
+        // Exact moving head is not a cache endpoint. Always draw it.
+        draws.push(Draw::new(self.segments, self.segments + 1, 0, false));
+        draws
     }
 }
 fn segments_for_zoom(zoom: f32) -> u32 {
@@ -774,7 +922,9 @@ pub struct SceneGpu {
     bind: wgpu::BindGroup,
     cache: PathCache,
     mesh: u32,
-    ranges: Vec<Range<u32>>,
+    draws: Vec<Draw>,
+    indices: [wgpu::Buffer; 2],
+    tolerance: f32,
     comet: Comet,
     sparkler: Sparkler,
     head_count: u32,
@@ -900,6 +1050,13 @@ impl SceneGpu {
                 multiview: None,
             })
         };
+        let indices = [false, true].map(|shared| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Ribbon quads"),
+                contents: bytemuck::cast_slice(&quad_indices(shared)),
+                usage: wgpu::BufferUsages::INDEX,
+            })
+        });
         let core = make(
             "Continuously composited luminous core",
             false,
@@ -920,7 +1077,9 @@ impl SceneGpu {
             bind,
             cache: PathCache::default(),
             mesh: (BASE_SEGMENTS + 1) * 6,
-            ranges: vec![0..BASE_SEGMENTS + 1],
+            draws: Draw::whole(BASE_SEGMENTS),
+            indices,
+            tolerance: CHORD_TOLERANCE,
             comet: Comet::default(),
             sparkler: Sparkler::default(),
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
@@ -1031,7 +1190,9 @@ impl SceneGpu {
                 span / viewport.w * camera.zoom / 3.65,
                 span / viewport.h * camera.zoom / 3.65,
             ];
-            self.ranges = self.cache.visible_ranges(
+            let half_screen = viewport.w.max(viewport.h) * 0.5;
+            let pixels = span * camera.zoom / 7.3;
+            self.draws = self.cache.visible_draws(
                 grid,
                 Frustum {
                     origin,
@@ -1042,11 +1203,16 @@ impl SceneGpu {
                     margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
                     perspective: camera.follow == Follow::Chase,
                 },
+                if camera.follow == Follow::Chase {
+                    pixels.hypot(half_screen)
+                } else {
+                    pixels
+                },
+                self.tolerance,
             );
         } else {
             // Ordinary view keeps exactly the original vertex and shader path.
-            self.ranges.clear();
-            self.ranges.push(0..segments + 1);
+            self.draws = Draw::whole(segments);
         }
         let sparks = self.comet.update(
             curve,
@@ -1169,8 +1335,19 @@ impl SceneGpu {
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
         pass.set_pipeline(&self.core);
-        for range in &self.ranges {
-            pass.draw(range.start * 6..range.end * 6, 0..1);
+        for draw in &self.draws {
+            pass.set_index_buffer(
+                self.indices[usize::from(draw.shared)].slice(..),
+                wgpu::IndexFormat::Uint16,
+            );
+            let mut done = 0;
+            while done < draw.count {
+                let count = (draw.count - done).min(QUADS);
+                let first = draw.first + (done << draw.level);
+                let part = first << 4 | u32::from(draw.shared) << 3 | draw.level;
+                pass.draw_indexed(0..count * 6, 0, part..part + 1);
+                done += count;
+            }
         }
         pass.set_pipeline(&self.head);
         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
@@ -1465,8 +1642,11 @@ mod tests {
     // Use identical harness on baseline with its original depth attachment.
     #[test]
     #[ignore = "explicit render performance measurement"]
-    fn paired_render_work_benchmark() {
+    fn follow_modes_gpu_benchmark() {
+        // Real GPU time of the scene pass, exact chords against merged ones, in
+        // one process and alternating, so clock changes affect both the same way.
         use super::*;
+        const PASSES: u32 = 8;
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: None,
@@ -1474,63 +1654,236 @@ mod tests {
             force_fallback_adapter: false,
         }))
         .expect("benchmark needs a GPU adapter");
-        let timestamp = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
-                label: Some("paired render benchmark"),
-                required_features: if timestamp {
-                    wgpu::Features::TIMESTAMP_QUERY
-                } else {
-                    wgpu::Features::empty()
-                },
+                label: Some("GPU benchmark"),
+                required_features: wgpu::Features::TIMESTAMP_QUERY,
                 required_limits:
                     wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             },
             None,
         ))
-        .unwrap();
-        let queries = timestamp.then(|| {
-            device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: None,
-                ty: wgpu::QueryType::Timestamp,
-                count: 2,
-            })
-        });
-        let query_buffer = timestamp.then(|| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: 16,
-                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            })
-        });
-        let query_read = timestamp.then(|| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: 16,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            })
-        });
-        let frames = std::env::var("MATHSAVER_BENCH_FRAMES")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(60)
-            .clamp(10, 300);
-        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        .expect("benchmark needs GPU timestamps");
+        let env = |name: &str, default: u32| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let frames = env("MATHSAVER_BENCH_FRAMES", 40).clamp(4, 600);
+        let (w, h) = (
+            env("MATHSAVER_BENCH_WIDTH", 3440),
+            env("MATHSAVER_BENCH_HEIGHT", 1440),
+        );
+        let row = (w * 4).div_ceil(256) * 256;
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let percentile = |samples: &mut Vec<f64>, q: f64| -> f64 {
-            samples.sort_by(f64::total_cmp);
-            samples[((samples.len() - 1) as f64 * q).ceil() as usize]
+        let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::Timestamp,
+            count: 2,
+        });
+        let buffer = |size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as Use;
+        let resolve = buffer(16, Use::QUERY_RESOLVE | Use::COPY_SRC);
+        let times = buffer(16, Use::COPY_DST | Use::MAP_READ);
+        let pixels = buffer(u64::from(row * h), Use::COPY_DST | Use::MAP_READ);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let depth = depth_texture(&device, w, h);
+        let vp = Viewport::for_scene(w, h, false, false, 1.);
+        let read = |buffer: &wgpu::Buffer| -> Vec<u8> {
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+            device.poll(wgpu::Maintain::Wait);
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            bytes
+        };
+        let render = |scene: &SceneGpu, copy: bool| -> f64 {
+            let mut enc = device.create_command_encoder(&Default::default());
+            // Several passes per submit keep the GPU busy enough for a steady clock.
+            for n in 0..PASSES {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: Some(wgpu::RenderPassTimestampWrites {
+                        query_set: &queries,
+                        beginning_of_pass_write_index: (n == 0).then_some(0),
+                        end_of_pass_write_index: (n + 1 == PASSES).then_some(1),
+                    })
+                    .filter(|_| n == 0 || n + 1 == PASSES),
+                    occlusion_query_set: None,
+                });
+                scene.paint(&mut pass, vp);
+            }
+            enc.resolve_query_set(&queries, 0..2, &resolve, 0);
+            enc.copy_buffer_to_buffer(&resolve, 0, &times, 0, 16);
+            if copy {
+                enc.copy_texture_to_buffer(
+                    texture.as_image_copy(),
+                    wgpu::ImageCopyBuffer {
+                        buffer: &pixels,
+                        layout: wgpu::ImageDataLayout {
+                            offset: 0,
+                            bytes_per_row: Some(row),
+                            rows_per_image: None,
+                        },
+                    },
+                    texture.size(),
+                );
+            }
+            queue.submit(Some(enc.finish()));
+            let t = read(&times);
+            let at = |i: usize| u64::from_ne_bytes(t[i..i + 8].try_into().unwrap());
+            at(8).saturating_sub(at(0)) as f64 * f64::from(queue.get_timestamp_period())
+                / 1e6
+                / f64::from(PASSES)
         };
         eprintln!(
-            "benchmark adapter={:?}, timestamp_query={timestamp}, frames={frames}",
-            adapter.get_info()
+            "BENCH {w}x{h}, {frames} frames, {}",
+            adapter.get_info().name
         );
-        for [w, h] in [[640, 360], [1920, 1080]] {
-            let vp = Viewport::for_scene(w, h, false, true, 1.);
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("benchmark color"),
+        for formula in crate::curve::builtin_formulas().unwrap() {
+            if !["Trefoil", "Christmas tree", "Sin-Cos Map"].contains(&formula.name.as_str()) {
+                continue;
+            }
+            let curve = crate::curve::compile(&formula).unwrap();
+            for (mode, follow, zoom) in [
+                ("orbit 1x", Follow::Orbit, 1.),
+                ("chase 3x", Follow::Chase, 3.),
+                ("chase 16x", Follow::Chase, 16.),
+                ("center 16x", Follow::Center, 16.),
+                ("center 64x", Follow::Center, 64.),
+            ] {
+                let mut cam = Camera::default();
+                cam.set_follow(follow);
+                cam.zoom = zoom;
+                let mut scenes = [0., CHORD_TOLERANCE].map(|tolerance| {
+                    let mut scene = SceneGpu::new(&device, format);
+                    scene.tolerance = tolerance;
+                    scene
+                });
+                let mut gpu = [Vec::new(), Vec::new()];
+                let mut cpu = [Vec::new(), Vec::new()];
+                let mut chords = [0u64; 2];
+                let mut images = [Vec::new(), Vec::new()];
+                for i in 0..frames + 6 {
+                    cam.advance(1. / 60., true);
+                    for k in if i % 2 == 0 { [0, 1] } else { [1, 0] } {
+                        let begin = std::time::Instant::now();
+                        scenes[k].prepare(
+                            &queue,
+                            &curve,
+                            1,
+                            &mut cam,
+                            Palette::Garland,
+                            PointEffect::Star,
+                            vp,
+                            i as f32 / 60.,
+                        );
+                        let prepare = begin.elapsed().as_secs_f64() * 1000.;
+                        let last = i == frames + 5;
+                        let ms = render(&scenes[k], last);
+                        if i >= 6 {
+                            gpu[k].push(ms);
+                            cpu[k].push(prepare);
+                            chords[k] += scenes[k]
+                                .draws
+                                .iter()
+                                .map(|d| u64::from(d.vertices()))
+                                .sum::<u64>();
+                        }
+                        if last {
+                            images[k] = read(&pixels);
+                        }
+                    }
+                }
+                let median = |v: &mut Vec<f64>| {
+                    v.sort_by(f64::total_cmp);
+                    v[v.len() / 2]
+                };
+                if let Ok(dir) = std::env::var("MATHSAVER_BENCH_DUMP") {
+                    for (name, data) in ["exact", "merged"].iter().zip(&images) {
+                        std::fs::write(format!("{dir}/{} {mode} {name}.rgba", formula.name), data)
+                            .unwrap();
+                    }
+                }
+                let diffs: Vec<u8> = images[0]
+                    .iter()
+                    .zip(&images[1])
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .collect();
+                eprintln!(
+                    "BENCH {:<14} {mode:<10} gpu ms {:6.2} -> {:5.2} | prepare ms {:.2} -> {:.2} | vertices {:6} -> {:6} | draws {:3} | image max {} over8 {}",
+                    formula.name,
+                    median(&mut gpu[0]),
+                    median(&mut gpu[1]),
+                    median(&mut cpu[0]),
+                    median(&mut cpu[1]),
+                    chords[0] / u64::from(frames),
+                    chords[1] / u64::from(frames),
+                    scenes[1].draws.len(),
+                    diffs.iter().max().unwrap(),
+                    diffs.iter().filter(|d| **d > 8).count(),
+                );
+            }
+        }
+    }
+    #[test]
+    #[ignore = "holds a steady frame rate so that a GPU load counter can be read"]
+    fn paced_full_frames() {
+        use super::*;
+        let text = |name: &str| std::env::var(name).unwrap_or_default();
+        let number = |name: &str, default: f32| text(name).parse().unwrap_or(default);
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: None,
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+        }))
+        .expect("needs a GPU adapter");
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let (w, h) = (number("W", 3440.) as u32, number("H", 1440.) as u32);
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: None,
                 size: wgpu::Extent3d {
                     width: w,
                     height: h,
@@ -1542,45 +1895,197 @@ mod tests {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
-            });
-            let view = texture.create_view(&Default::default());
-            let depth = depth_texture(&device, w, h);
-            for follow in [Follow::Orbit, Follow::Chase] {
+            })
+            .create_view(&Default::default());
+        let depth = depth_texture(&device, w, h);
+        let profile = std::env::temp_dir().join(format!("mathsaver-paced-{}", std::process::id()));
+        let mut app = crate::app::App::new(Some(profile), false).unwrap();
+        app.palette = Palette::Garland;
+        app.point_effect = PointEffect::Star;
+        let name = Some(text("CURVE")).filter(|n| !n.is_empty());
+        app.choose_named(name.as_deref().unwrap_or("Christmas tree"))
+            .unwrap();
+        app.focus = text("UI") == "0";
+        app.camera.set_follow(match text("MODE").as_str() {
+            "center" => Follow::Center,
+            "orbit" => Follow::Orbit,
+            _ => Follow::Chase,
+        });
+        app.camera.zoom = number("ZOOM", app.camera.zoom);
+        let mut scene = SceneGpu::new(&device, format);
+        scene.tolerance = number("TOL", CHORD_TOLERANCE);
+        if text("SCENE") == "0" {
+            scene.draws.clear();
+        }
+        let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
+        let ctx = egui::Context::default();
+        crate::app::App::apply_style(&ctx);
+        let fps = f64::from(number("FPS", 60.));
+        let start = std::time::Instant::now();
+        let mut frame = 0u32;
+        while start.elapsed().as_secs_f32() < number("SECONDS", 6.) {
+            let due = std::time::Duration::from_secs_f64(f64::from(frame) / fps);
+            if let Some(wait) = due.checked_sub(start.elapsed()) {
+                std::thread::sleep(wait);
+            }
+            frame += 1;
+            app.camera.advance(1. / fps as f32, true);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::Vec2::new(w as f32, h as f32),
+                    )),
+                    time: Some(start.elapsed().as_secs_f64()),
+                    ..Default::default()
+                },
+                |ctx| app.ui(ctx),
+            );
+            let vp = Viewport::for_scene(w, h, false, app.focus, 1.);
+            scene.prepare(
+                &queue,
+                &app.curve,
+                app.revision,
+                &mut app.camera,
+                app.palette,
+                app.point_effect,
+                vp,
+                start.elapsed().as_secs_f32(),
+            );
+            if text("SCENE") == "0" {
+                scene.draws.clear();
+            }
+            encode_frame(
+                &device,
+                &queue,
+                &scene,
+                &mut ui,
+                &view,
+                &depth,
+                vp,
+                &ctx,
+                output,
+                [w, h],
+            );
+            device.poll(wgpu::Maintain::Wait);
+        }
+        eprintln!(
+            "PACED {:.1} fps",
+            f64::from(frame) / start.elapsed().as_secs_f64()
+        );
+    }
+    /// Vertices and pixels the GPU really shades per frame, for every formula in
+    /// every camera mode. Counts do not depend on the speed of the machine, so
+    /// this also works on a software GPU in CI (it is required there, see
+    /// `MATHSAVER_REQUIRE_GPU`). If a limit fails, make the frame cheaper; raise
+    /// the limit only together with a measurement on a real GPU.
+    #[test]
+    fn frame_work_stays_within_budget() {
+        use super::*;
+        // Thousands per frame, worst formula: vertices, pixels. About 20% above
+        // Mesa llvmpipe, which counts whole 2x2 pixel blocks (a real GPU reports less).
+        const LIMITS: [(&str, Follow, f32, u64, u64); 5] = [
+            ("orbit 1x", Follow::Orbit, 1., 20, 3_000),
+            ("chase 3x", Follow::Chase, 3., 92, 5_200),
+            ("chase 16x", Follow::Chase, 16., 20, 1_550),
+            ("center 16x", Follow::Center, 16., 12, 1_500),
+            ("center 64x", Follow::Center, 64., 4, 500),
+        ];
+        let required = std::env::var_os("MATHSAVER_REQUIRE_GPU").is_some();
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: None,
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+        }))
+        .filter(|a| {
+            a.features()
+                .contains(wgpu::Features::PIPELINE_STATISTICS_QUERY)
+        });
+        let Some(adapter) = adapter else {
+            assert!(!required, "no GPU adapter with pipeline statistics");
+            eprintln!("skipped: no GPU adapter with pipeline statistics");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: None,
+                required_features: wgpu::Features::PIPELINE_STATISTICS_QUERY,
+                required_limits:
+                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            },
+            None,
+        ))
+        .unwrap();
+        let (w, h) = (1920, 1080);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let depth = depth_texture(&device, w, h);
+        let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::PipelineStatistics(
+                wgpu::PipelineStatisticsTypes::VERTEX_SHADER_INVOCATIONS
+                    | wgpu::PipelineStatisticsTypes::FRAGMENT_SHADER_INVOCATIONS,
+            ),
+            count: 1,
+        });
+        let buffer = |usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 16,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as Use;
+        let resolve = buffer(Use::QUERY_RESOLVE | Use::COPY_SRC);
+        let counts = buffer(Use::COPY_DST | Use::MAP_READ);
+        let vp = Viewport::for_scene(w, h, false, false, 1.);
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let mut failures = Vec::new();
+        for (mode, follow, zoom, max_vertices, max_pixels) in LIMITS {
+            let mut worst = [(0, ""); 2];
+            for formula in &formulas {
+                let curve = crate::curve::compile(formula).unwrap();
+                let mut scene = SceneGpu::new(&device, format);
                 let mut cam = Camera::default();
                 cam.set_follow(follow);
-                if follow == Follow::Chase {
-                    cam.zoom = crate::camera::MAX_ZOOM;
-                }
-                let mut scene = SceneGpu::new(&device, format);
-                let mut prepare = Vec::new();
-                let mut wall = Vec::new();
-                let mut gpu = Vec::new();
-                let mut submitted = 0u64;
-                let mut total = 0u64;
-                let mut cold_ms = 0.;
-                for i in 0..frames + 8 {
-                    if i > 0 {
-                        cam.advance(1. / 60., true);
-                    }
-                    let begin = std::time::Instant::now();
+                cam.zoom = zoom;
+                let mut sums = [0; 2];
+                const FRAMES: u32 = 4;
+                for i in 0..FRAMES {
+                    // Spread the frames over the path, not over one place.
+                    cam.phase += 97.;
+                    cam.advance(1. / 60., true);
                     scene.prepare(
                         &queue,
                         &curve,
                         1,
                         &mut cam,
                         Palette::Garland,
-                        PointEffect::Comet,
+                        PointEffect::Star,
                         vp,
                         i as f32 / 60.,
                     );
-                    let prep_ms = begin.elapsed().as_secs_f64() * 1000.;
-                    if i == 0 {
-                        cold_ms = prep_ms;
-                    }
                     let mut enc = device.create_command_encoder(&Default::default());
                     {
                         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("benchmark scene"),
+                            label: None,
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                 view: &view,
                                 resolve_target: None,
@@ -1599,70 +2104,47 @@ mod tests {
                                     stencil_ops: None,
                                 },
                             ),
-                            timestamp_writes: queries.as_ref().map(|query_set| {
-                                wgpu::RenderPassTimestampWrites {
-                                    query_set,
-                                    beginning_of_pass_write_index: Some(0),
-                                    end_of_pass_write_index: Some(1),
-                                }
-                            }),
+                            timestamp_writes: None,
                             occlusion_query_set: None,
                         });
+                        pass.begin_pipeline_statistics_query(&queries, 0);
                         scene.paint(&mut pass, vp);
+                        pass.end_pipeline_statistics_query();
                     }
-                    if let (Some(q), Some(b), Some(r)) = (&queries, &query_buffer, &query_read) {
-                        enc.resolve_query_set(q, 0..2, b, 0);
-                        enc.copy_buffer_to_buffer(b, 0, r, 0, 16);
-                    }
+                    enc.resolve_query_set(&queries, 0..1, &resolve, 0);
+                    enc.copy_buffer_to_buffer(&resolve, 0, &counts, 0, 16);
                     queue.submit(Some(enc.finish()));
+                    counts
+                        .slice(..)
+                        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
                     device.poll(wgpu::Maintain::Wait);
-                    let wall_ms = begin.elapsed().as_secs_f64() * 1000.;
-                    let mut gpu_ms = None;
-                    if let Some(r) = &query_read {
-                        let (tx, rx) = std::sync::mpsc::channel();
-                        r.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-                            let _ = tx.send(r);
-                        });
-                        device.poll(wgpu::Maintain::Wait);
-                        rx.recv().unwrap().unwrap();
-                        let mapped = r.slice(..).get_mapped_range();
-                        let a = u64::from_ne_bytes(mapped[0..8].try_into().unwrap());
-                        let b = u64::from_ne_bytes(mapped[8..16].try_into().unwrap());
-                        drop(mapped);
-                        r.unmap();
-                        gpu_ms = Some(
-                            b.saturating_sub(a) as f64 * f64::from(queue.get_timestamp_period())
-                                / 1e6,
-                        );
-                    }
-                    if i >= 8 {
-                        prepare.push(prep_ms);
-                        wall.push(wall_ms);
-                        if let Some(ms) = gpu_ms {
-                            gpu.push(ms);
+                    {
+                        let mapped = counts.slice(..).get_mapped_range();
+                        for (sum, bytes) in sums.iter_mut().zip(mapped.chunks_exact(8)) {
+                            *sum += u64::from_ne_bytes(bytes.try_into().unwrap());
                         }
-                        submitted += scene
-                            .ranges
-                            .iter()
-                            .map(|r| u64::from(r.end - r.start))
-                            .sum::<u64>();
-                        total += u64::from(scene.cache.segments) + 1;
                     }
+                    counts.unmap();
                 }
-                let gpu_report = if gpu.is_empty() {
-                    "unavailable".into()
-                } else {
-                    format!(
-                        "{:.3}/{:.3}",
-                        percentile(&mut gpu, 0.5),
-                        percentile(&mut gpu, 0.95)
-                    )
-                };
-                eprintln!("BENCH {w}x{h} {follow:?} cold_prepare_ms={cold_ms:.3} prepare_p50/p95={:.3}/{:.3} serialized_p50/p95={:.3}/{:.3} gpu_ms_p50/p95={} submitted_segments_pct={:.2}",
-                    percentile(&mut prepare,0.5),percentile(&mut prepare,0.95),
-                    percentile(&mut wall,0.5),percentile(&mut wall,0.95),gpu_report,100.*submitted as f64/total as f64);
+                for (worst, sum) in worst.iter_mut().zip(sums) {
+                    *worst = (*worst).max((sum / u64::from(FRAMES) / 1000, &formula.name));
+                }
+            }
+            let [vertices, pixels] = worst;
+            let line = format!(
+                "{mode}: vertices {}k of {max_vertices}k ({}), pixels {}k of {max_pixels}k ({})",
+                vertices.0, vertices.1, pixels.0, pixels.1
+            );
+            eprintln!("WORK {line}");
+            if vertices.0 > max_vertices || pixels.0 > max_pixels {
+                failures.push(line);
             }
         }
+        assert!(
+            failures.is_empty(),
+            "the frame became more expensive for the GPU:\n{}",
+            failures.join("\n")
+        );
     }
     #[test]
     fn block_culling_only_removes_complete_outside_geometry() {
@@ -1699,7 +2181,7 @@ mod tests {
             segments: 1024,
             ..Default::default()
         };
-        for k in -4..0 {
+        for k in -16..0 {
             cache
                 .bounds
                 .insert(k, bounds(Vec3::splat(20.), Vec3::splat(21.)));
@@ -1709,11 +2191,13 @@ mod tests {
             perspective: false,
             ..f
         };
-        assert_eq!(cache.visible_ranges(0, ortho), vec![1024..1025]);
-        cache.bounds.remove(&-2);
-        let ranges = cache.visible_ranges(0, ortho);
-        assert!(ranges.iter().any(|r| r.contains(&512)));
-        assert!(ranges.iter().any(|r| r.contains(&1024)));
+        let head = Draw::new(1024, 1025, 0, false);
+        assert_eq!(cache.visible_draws(0, ortho, 100., 0.1), vec![head]);
+        cache.bounds.remove(&-8);
+        assert_eq!(
+            cache.visible_draws(0, ortho, 100., 0.1),
+            vec![Draw::new(512, 576, 0, false), head]
+        );
     }
     #[test]
     fn ring_cache_updates_small_batches_without_periodic_rebuilds() {
@@ -1893,6 +2377,7 @@ mod tests {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut rolling = SceneGpu::new(&device, format);
         let mut fresh = SceneGpu::new(&device, format);
+        rolling.tolerance = 0.;
         let mut cam = Camera::default();
         cam.set_follow(Follow::Center);
         let mut full = 0;
@@ -1932,7 +2417,7 @@ mod tests {
             1.5,
         );
         // Reference draw submits every ribbon (no CPU block culling).
-        fresh.ranges = vec![0..fresh.cache.segments + 1];
+        fresh.draws = Draw::whole(fresh.cache.segments);
         // Compare only geometry and luminous nucleus: the live sparkler
         // has independent emission history, intentionally not fresh-cache identical.
         rolling.head_count = 1;
@@ -2024,6 +2509,29 @@ mod tests {
             a, b,
             "ring update must equal fresh scene for identical phase and camera"
         );
+        // Merged chords must not be visible either.
+        rolling.tolerance = CHORD_TOLERANCE;
+        rolling.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut cam,
+            Palette::Gold,
+            PointEffect::Star,
+            vp,
+            1.5,
+        );
+        rolling.head_count = 1;
+        assert!(rolling.draws.iter().any(|d| d.level > 0));
+        let merged = render(&rolling);
+        let changed = merged
+            .chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(m, e)| m.iter().zip(*e).any(|(m, e)| m.abs_diff(*e) > 8))
+            .count();
+        let largest = merged.iter().zip(&b).map(|(m, e)| m.abs_diff(*e)).max();
+        eprintln!("Merged chords: {changed} pixels differ by more than 8, at most {largest:?}");
+        assert!(changed * 1000 < b.len() / 4, "{changed} pixels changed");
         eprintln!(
             "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
             a.len() / 4
