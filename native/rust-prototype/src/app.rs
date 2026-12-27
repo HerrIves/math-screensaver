@@ -2921,6 +2921,44 @@ mod tests {
     }
 
     #[test]
+    fn gold_material_swatches_select_and_persist_without_changing_curve_or_point() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-gold-material-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let formula = a.current_formula.clone();
+        let effect = a.point_effect;
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        for palette in [Palette::GoldSatin, Palette::GoldMirror, Palette::Gold] {
+            let out = settle(&mut a, &ctx, &mut time);
+            let center = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 10.
+                            && c.fill == palette.color()
+                            && s.clip_rect.contains(c.center) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("visible Gold material swatch");
+            click(&mut a, &ctx, &mut time, center);
+            assert_eq!(a.palette, palette);
+            let reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, palette);
+            assert_eq!(reopened.current_formula, formula);
+            assert_eq!(reopened.point_effect, effect);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
     fn narrow_settings_scroll_reaches_every_palette_swatch() {
         let mut a = app();
         a.settings = true;
