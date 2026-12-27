@@ -3,7 +3,9 @@ use crate::{
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
-    storage::{open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION},
+    storage::{
+        merge_curves, open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION,
+    },
     tour::{Targets, Tour},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -165,8 +167,8 @@ impl App {
             });
         let builtins = builtin_formulas()?
             .into_iter()
-            .map(Entry::new)
-            .collect::<Result<Vec<_>, _>>()?;
+            .filter_map(|f| Entry::new(f).ok())
+            .collect::<Vec<_>>();
         if builtins.is_empty() {
             return Err("Built-in collection missing".into());
         }
@@ -247,6 +249,35 @@ impl App {
         match id {
             Selection::Builtin(i) => &self.builtins[i],
             Selection::Local(i) => &self.local[i],
+        }
+    }
+    fn find_formula(&self, formula: &Formula) -> Option<Selection> {
+        let at = |list: &[Entry]| list.iter().position(|e| &e.formula == formula);
+        at(&self.builtins)
+            .map(Selection::Builtin)
+            .or_else(|| at(&self.local).map(Selection::Local))
+    }
+    /// Shows the saved list, which may contain formulas from another window.
+    fn adopt_saved(&mut self, curves: Vec<Formula>) {
+        if self.local.iter().map(|e| &e.formula).eq(&curves) {
+            return;
+        }
+        let selected = self.entry(self.selected).formula.clone();
+        let mut old = std::mem::take(&mut self.local);
+        self.local = curves
+            .into_iter()
+            .filter_map(|f| match old.iter().position(|e| e.formula == f) {
+                Some(i) => Some(old.swap_remove(i)),
+                None => Entry::new(f).ok(), // already validated by the store
+            })
+            .collect();
+        if let Selection::Local(_) = self.selected {
+            self.selected = self
+                .local
+                .iter()
+                .position(|e| e.formula == selected)
+                .map(Selection::Local)
+                .unwrap_or(Selection::Builtin(0));
         }
     }
     fn update_curve(&mut self, formula: Formula, curve: Curve) {
@@ -330,9 +361,21 @@ impl App {
                     if !self.can_save_new && !self.retry_new_file {
                         // Not a blocked file (for example, the collection is full):
                         // still remember the settings, without the waiting formula.
-                        if let Err(e) = self.store.save(&data) {
-                            self.can_save_new = e.can_recover();
-                            self.save_error = e.to_string();
+                        match self.store.save(&data) {
+                            Ok(saved) => {
+                                // Keep the waiting edits in step with the new list.
+                                pending.curves = merge_curves(
+                                    &data.curves,
+                                    &saved.curves,
+                                    &pending.curves,
+                                    pending.selected.as_ref(),
+                                );
+                                self.adopt_saved(saved.curves);
+                            }
+                            Err(e) => {
+                                self.can_save_new = e.can_recover();
+                                self.save_error = e.to_string();
+                            }
                         }
                     }
                     self.message = if pending_formula {
@@ -345,7 +388,8 @@ impl App {
                 }
             }
             self.message = match self.store.save(&data) {
-                Ok(()) => {
+                Ok(saved) => {
+                    self.adopt_saved(saved.curves);
                     self.save_succeeded(false);
                     String::new()
                 }
@@ -384,47 +428,27 @@ impl App {
             return;
         };
         self.retry_new_file = new_file;
-        // Build/validate the candidate before writing, without discarding the
-        // live collection or the protected original if any later step fails.
-        let local = match data
-            .curves
-            .iter()
-            .cloned()
-            .map(Entry::new)
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(local) => local,
-            Err(_) => {
-                self.message = "Could not validate the settings; nothing was written.".into();
-                self.retry_failed = true;
-                return;
-            }
-        };
-        let selection = data
-            .selected
-            .as_ref()
-            .and_then(|f| {
-                self.builtins
-                    .iter()
-                    .position(|e| &e.formula == f)
-                    .map(Selection::Builtin)
-                    .or_else(|| {
-                        local
-                            .iter()
-                            .position(|e| &e.formula == f)
-                            .map(Selection::Local)
-                    })
-            })
-            .unwrap_or(Selection::Builtin(0));
+        // Validate the candidate before writing, without discarding the live
+        // collection or the protected original if any later step fails.
+        if data.curves.iter().any(|f| Entry::new(f.clone()).is_err()) {
+            self.message = "Could not validate the settings; nothing was written.".into();
+            self.retry_failed = true;
+            return;
+        }
         let result = if new_file {
             self.store.save_to_new_profile(&data)
         } else {
             self.store.save(&data)
         };
         match result {
-            Ok(()) => {
-                self.local = local;
-                self.selected = selection;
+            Ok(saved) => {
+                self.adopt_saved(saved.curves);
+                self.selected = data
+                    .selected
+                    .as_ref()
+                    .and_then(|f| self.find_formula(f))
+                    .unwrap_or(Selection::Builtin(0));
+                let selection = self.selected;
                 let entry = self.entry(selection).clone();
                 self.draft = entry.formula.clone();
                 if self.current_formula != entry.formula {
@@ -625,26 +649,31 @@ impl App {
             }
         };
         let mut data = self.data();
-        let i = if let Selection::Local(i) = self.selected {
+        let saved_count = data.curves.len();
+        if let Some(pending) = &self.pending_profile {
+            // Formulas whose save failed earlier go along with this one.
+            data.curves = pending.curves.clone();
+        }
+        if let Selection::Local(i) = self.selected {
             data.curves[i] = f.clone();
-            i
-        } else {
+        } else if !data.curves[saved_count..].contains(&f) {
             data.curves.push(f.clone());
-            data.curves.len() - 1
-        };
+        }
         data.selected = Some(f.clone());
-        if let Err(e) = self.store.save(&data) {
-            self.save_failed(data, &e);
-            self.message = e.to_string();
-            return;
-        }
-        if i == self.local.len() {
-            self.local.push(entry.clone())
-        } else {
-            self.local[i] = entry.clone()
-        }
+        let saved = match self.store.save(&data) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.save_failed(data, &e);
+                self.message = e.to_string();
+                return;
+            }
+        };
+        self.adopt_saved(saved.curves);
         self.save_succeeded(false);
-        self.selected = Selection::Local(i);
+        // Prefer the user's own copy over an equal built-in one.
+        if let Some(i) = self.local.iter().rposition(|e| e.formula == f) {
+            self.selected = Selection::Local(i);
+        }
         self.update_curve(entry.formula, entry.curve);
         self.message = "Saved on this device.".into();
         self.export_json = None;
@@ -2311,6 +2340,56 @@ mod tests {
             frame(a, ctx, t, vec![]);
         }
         frame(a, ctx, t, vec![])
+    }
+    #[test]
+    fn second_window_keeps_formulas_saved_by_the_first() {
+        let path = blocked_test_path("two-windows");
+        let open = || App::new(Some(path.clone()), false).unwrap();
+        let add = |a: &mut App, name: &str| {
+            a.choose(Selection::Builtin(0), false);
+            a.draft.name = name.into();
+            a.save();
+            assert!(a.save_error.is_empty(), "{}", a.save_error);
+        };
+        let mut first = open();
+        add(&mut first, "Old");
+        let (mut first, mut second) = (open(), open());
+        add(&mut first, "From first");
+        // The second window still has the old list in memory.
+        second.palette = Palette::Pink;
+        second.remember_settings("color");
+        assert_eq!(local_names(&second), ["Old", "From first"]);
+        assert_eq!(second.entry(second.selected).formula.name, "Old");
+        add(&mut second, "From second");
+        // The first one edits its own formula without losing the new one.
+        first.draft.name = "From first, edited".into();
+        first.save();
+        let expected = ["Old", "From first, edited", "From second"];
+        assert_eq!(local_names(&first), expected);
+        assert_eq!(first.entry(first.selected).formula.name, expected[1]);
+        assert_eq!(local_names(&open()), expected);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn saving_another_formula_keeps_the_one_that_failed() {
+        let path = blocked_test_path("two-formulas");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.open_collection();
+        block(&path);
+        a.draft.name = "A".into();
+        a.save();
+        a.save(); // pressed again: still one A
+        a.draft.name = "B".into();
+        a.save();
+        unblock(&path);
+        a.draft.name = "C".into();
+        a.save();
+        assert!(a.pending_profile.is_none() && a.save_error.is_empty());
+        assert_eq!(local_names(&a), ["A", "B", "C"]);
+        assert_eq!(a.entry(a.selected).formula.name, "C");
+        let a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(local_names(&a), ["A", "B", "C"]);
+        let _ = std::fs::remove_dir_all(path);
     }
     #[test]
     fn unsaved_formula_survives_later_setting_changes_until_retry() {
