@@ -2,7 +2,7 @@ use crate::{
     camera::{Camera, Follow},
     curve::Curve,
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
@@ -428,7 +428,7 @@ const STAR_SPARKS: usize = 32;
 const STAR_INTERVAL: f64 = 0.027;
 const STAR_MAX_LIFETIME: f64 = 0.82;
 const AMBIENT_MAX: usize = 64;
-fn hash32(mut x: u32) -> u32 {
+const fn hash32(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb352d);
     x ^= x >> 15;
@@ -436,39 +436,124 @@ fn hash32(mut x: u32) -> u32 {
     x ^= x >> 16;
     x
 }
-fn rand01(seed: u32) -> f32 {
+const fn rand01(seed: u32) -> f32 {
     (hash32(seed) >> 8) as f32 * (1. / 16777216.)
 }
 fn smooth01(x: f32) -> f32 {
     let t = x.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
-// Independent, deterministic distant glints. Each slot is dark at a cycle
-// boundary so a new position is never visible as a jump. No curve or camera
-// coordinates are used; the field therefore survives switching the formula.
-fn ambient_field(elapsed: f32, viewport: Viewport) -> ([[f32; 4]; AMBIENT_MAX], u32) {
+#[derive(Clone, Copy)]
+struct DistantStar {
+    xy: [f32; 2],
+    peak: f32,
+    size: f32,
+    inverse_period: f64,
+    phase: f64,
+    flare_center: f32,
+    parallax: f32,
+}
+// Stable, deterministic sky anchors. Compute the seeded constants at compile
+// time; no per-frame hashing, random relocation, allocation or buffer growth.
+const fn distant_stars() -> [DistantStar; AMBIENT_MAX] {
+    let mut stars = [DistantStar {
+        xy: [0.; 2],
+        peak: 0.,
+        size: 0.,
+        inverse_period: 0.,
+        phase: 0.,
+        flare_center: 0.,
+        parallax: 0.,
+    }; AMBIENT_MAX];
+    let mut i = 0;
+    while i < AMBIENT_MAX {
+        let seed = (i as u32 + 1).wrapping_mul(0x9e3779b9);
+        stars[i] = DistantStar {
+            xy: [
+                rand01(seed ^ 0x91c3) * 1.88 - 0.94,
+                rand01(seed ^ 0x5e21) * 1.88 - 0.94,
+            ],
+            peak: 0.17 + 0.26 * rand01(seed ^ 0x7a35),
+            size: 2.6 + 2.6 * rand01(seed ^ 0x9d1c),
+            inverse_period: 1. / (8. + 9. * rand01(seed ^ 0x2c37)) as f64,
+            phase: rand01(seed ^ 0x52bc) as f64,
+            flare_center: 0.30 + 0.40 * rand01(seed ^ 0x64cd),
+            parallax: 0.45 + 0.55 * rand01(seed ^ 0x7ed2),
+        };
+        i += 1;
+    }
+    stars
+}
+const DISTANT_STARS: [DistantStar; AMBIENT_MAX] = distant_stars();
+#[derive(Default)]
+struct DistantDrift {
+    current: Vec2,
+    elapsed: Option<f32>,
+}
+impl DistantDrift {
+    fn update(&mut self, elapsed: f32, target: Vec2) -> Vec2 {
+        // A slow bounded displacement rather than zooming or teleporting the
+        // sky; an explicit camera-mode reframe also eases the sky itself.
+        if let Some(previous) = self.elapsed {
+            let dt = (elapsed - previous).clamp(0., 0.1);
+            self.current = self.current.lerp(target, dt / (0.65 + dt));
+        } else {
+            self.current = target;
+        }
+        self.elapsed = Some(elapsed);
+        self.current
+    }
+}
+fn distant_shift(
+    camera: &Camera,
+    curve: &Curve,
+    head: Vec3,
+    eye: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+) -> Vec2 {
+    let (turn, origin) = if camera.follow == Follow::Chase {
+        (
+            Vec2::new(forward.x, forward.y),
+            Vec2::new(eye.dot(right), eye.dot(up)),
+        )
+    } else {
+        let origin = if camera.follow == Follow::Center {
+            camera.view.project_for_curve(head, curve)
+        } else {
+            Vec3::ZERO
+        };
+        (
+            Vec2::new(camera.yaw.sin(), camera.pitch.sin()),
+            origin.truncate(),
+        )
+    };
+    // These are very distant light sources. Ignore magnification and use a
+    // bounded low-amplitude translation, independent of formula scale.
+    let bounded = origin / (Vec2::splat(2.) + origin.abs());
+    -0.048 * turn - 0.027 * bounded
+}
+fn ambient_field(elapsed: f32, viewport: Viewport, drift: Vec2) -> ([[f32; 4]; AMBIENT_MAX], u32) {
     let mut field = [[0.; 4]; AMBIENT_MAX];
     if !viewport.ambient {
         return (field, 0);
     }
     let n =
         ((viewport.w * viewport.h / (1280. * 720.) * 42.).round() as usize).clamp(12, AMBIENT_MAX);
-    for (i, p) in field.iter_mut().enumerate().take(n) {
-        let seed = (i as u32 + 1).wrapping_mul(0x9e3779b9);
-        let period = 8. + 9. * rand01(seed ^ 0x2c37);
-        let time = f64::from(elapsed.max(0.)) + f64::from(period * rand01(seed ^ 0x52bc));
-        let cycle = (time / f64::from(period)).floor() as u32;
-        let frac = (time / f64::from(period)).fract() as f32;
-        let age = frac / 0.75;
+    let t = f64::from(elapsed.max(0.));
+    for (p, star) in field.iter_mut().zip(DISTANT_STARS.iter()).take(n) {
+        let age = ((t * star.inverse_period + star.phase).fract() / 0.75) as f32;
+        // Same active duty cycle and footprint as the prior ambient pass;
+        // low starlight with a brief, gently eased, independently timed flare.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
-        let e = seed.wrapping_add(cycle.wrapping_mul(0x85ebca6b));
-        let tint = 0.17 + 0.26 * rand01(e ^ 0x7a35);
-        let size = 2.6 + 2.6 * rand01(e ^ 0x9d1c);
+        let flare = smooth01(1. - (age - star.flare_center).abs() / 0.12);
+        let light = star.peak * envelope * (0.32 + 0.68 * flare);
         *p = [
-            rand01(e ^ 0x91c3) * 1.94 - 0.97,
-            rand01(e ^ 0x5e21) * 1.94 - 0.97,
-            tint * envelope,
-            size,
+            star.xy[0] + drift.x * star.parallax,
+            star.xy[1] + drift.y * star.parallax,
+            light,
+            star.size,
         ];
     }
     (field, n as u32)
@@ -858,6 +943,7 @@ pub struct SceneGpu {
     sparkler: Sparkler,
     head_count: u32,
     ambient_count: u32,
+    distant_drift: DistantDrift,
     cache_event: Option<(u32, f32, bool)>,
 }
 impl SceneGpu {
@@ -1051,6 +1137,7 @@ impl SceneGpu {
             sparkler: Sparkler::default(),
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
+            distant_drift: DistantDrift::default(),
             cache_event: None,
         }
     }
@@ -1274,7 +1361,15 @@ impl SceneGpu {
             point_effect,
             camera.speed(),
         );
-        let (ambient_field, ambient_count) = ambient_field(elapsed, viewport);
+        let drift = if viewport.ambient {
+            self.distant_drift.update(
+                elapsed,
+                distant_shift(camera, curve, head, eye, right, vertical, forward),
+            )
+        } else {
+            Vec2::ZERO
+        };
+        let (ambient_field, ambient_count) = ambient_field(elapsed, viewport, drift);
         self.ambient_count = ambient_count;
         self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
@@ -2467,6 +2562,71 @@ mod tests {
                 "render changed at zoom/follow transition {follow:?} {zoom}"
             );
         }
+        // R63 actual GPU readback: isolate the EXISTING ambient pass,
+        // compare the same time with fixed and rotating camera, and verify
+        // that figure-only mode still produces no ambient pixels.
+        let ambient_vp = Viewport::for_scene(size[0], size[1], false, false, 1.);
+        let mut fixed = SceneGpu::new(&device, format);
+        let mut turned = SceneGpu::new(&device, format);
+        let mut fixed_cam = Camera::default();
+        let mut turned_cam = Camera::default();
+        for frame in 0..=120 {
+            turned_cam.yaw = frame as f32 * 0.012;
+            for (scene, camera) in [(&mut fixed, &mut fixed_cam), (&mut turned, &mut turned_cam)] {
+                scene.prepare(
+                    &queue,
+                    &curve,
+                    1,
+                    camera,
+                    Palette::Gold,
+                    PointEffect::Comet,
+                    ambient_vp,
+                    frame as f32 / 60.,
+                );
+                queue.submit(std::iter::empty());
+            }
+        }
+        for scene in [&mut fixed, &mut turned] {
+            assert_eq!(scene.ambient_count, 12);
+            scene.ranges.clear();
+            scene.packed_enabled = false;
+            scene.indexed_enabled = false;
+            scene.head_count = 0;
+        }
+        let a = render(&fixed);
+        let b = render(&turned);
+        let lit = |pixels: &[u8]| {
+            pixels
+                .chunks_exact(4)
+                .filter(|p| p[..3].iter().any(|&v| v > 4))
+                .count()
+        };
+        assert!(lit(&a) > 20 && lit(&b) > 20);
+        assert_ne!(
+            a, b,
+            "camera motion must gently shift the background itself"
+        );
+        turned.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut turned_cam,
+            Palette::Gold,
+            PointEffect::Comet,
+            vp,
+            2.,
+        );
+        turned.ranges.clear();
+        turned.packed_enabled = false;
+        turned.indexed_enabled = false;
+        turned.head_count = 0;
+        assert_eq!(turned.ambient_count, 0);
+        assert_eq!(lit(&render(&turned)), 0);
+        eprintln!(
+            "R63 native isolated ambient readback: fixed {} lit pixels, rotated {}, focus 0",
+            lit(&a),
+            lit(&b)
+        );
     }
     #[test]
     fn projected_smooth_chord_receipt() {
@@ -2625,27 +2785,83 @@ mod tests {
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
-        use super::{ambient_field, Viewport, AMBIENT_MAX};
+        use super::{ambient_field, Vec2, Viewport, AMBIENT_MAX};
         let vp = Viewport::for_scene(1280, 720, false, false, 1.);
-        let (a, n) = ambient_field(3., vp);
-        assert_eq!((a, n), ambient_field(3., vp));
-        assert!(n > 10 && n <= AMBIENT_MAX as u32);
+        let (a, n) = ambient_field(3., vp, Vec2::ZERO);
+        assert_eq!((a, n), ambient_field(3., vp, Vec2::ZERO));
+        assert_eq!(n, 42);
+        assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
             .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.44));
-        for i in 0..720 {
-            let (a, _) = ambient_field(i as f32 / 60., vp);
-            let (b, _) = ambient_field((i + 1) as f32 / 60., vp);
-            for (a, b) in a.iter().zip(b.iter()) {
-                if a[0] != b[0] || a[1] != b[1] {
-                    assert!(a[2] < 0.002 && b[2] < 0.002);
-                } else {
-                    assert!((a[2] - b[2]).abs() < 0.015);
+        let mut previous = ambient_field(0., vp, Vec2::ZERO).0;
+        let mut flare_counts = [0; AMBIENT_MAX];
+        for i in 1..=2400 {
+            let next = ambient_field(i as f32 / 60., vp, Vec2::ZERO).0;
+            for (j, (a, b)) in previous.iter().zip(next.iter()).enumerate() {
+                // No random teleport, even at the exact cycle wrap.
+                assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
+                assert!((a[2] - b[2]).abs() < 0.015);
+                if b[2] > 0.20 {
+                    flare_counts[j] += 1;
                 }
             }
+            assert!(next.iter().filter(|p| p[2] > 0.20).count() < 12);
+            previous = next;
         }
+        assert!(
+            flare_counts
+                .iter()
+                .take(n as usize)
+                .filter(|&&c| c > 0)
+                .count()
+                > 25
+        );
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
-        assert_eq!(ambient_field(3., clean).1, 0);
+        assert_eq!(ambient_field(3., clean, Vec2::ZERO).1, 0);
+    }
+    #[test]
+    fn distant_glints_drift_continuously_with_small_depth_difference() {
+        use super::{
+            ambient_field, distant_shift, Camera, DistantDrift, Follow, Vec2, Vec3, Viewport,
+        };
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let curve = crate::curve::compile(&formulas[0]).unwrap();
+        let mut camera = Camera::default();
+        let mut state = DistantDrift::default();
+        let mut previous = state.update(0., Vec2::ZERO);
+        for i in 1..=1200 {
+            if i == 401 {
+                camera.set_follow(Follow::Center);
+            }
+            if i == 801 {
+                camera.set_follow(Follow::Chase);
+            }
+            camera.advance(1. / 60., true);
+            let head = curve.track(camera.phase);
+            let (eye, right, up, forward) = if camera.follow == Follow::Chase {
+                let b = camera.basis(&curve);
+                (b.eye, b.right, b.vertical, b.forward)
+            } else {
+                (Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z)
+            };
+            let target = distant_shift(&camera, &curve, head, eye, right, up, forward);
+            assert!(target.abs().max_element() <= 0.0751);
+            let drift = state.update(i as f32 / 60., target);
+            assert!((drift - previous).abs().max_element() < 0.004);
+            previous = drift;
+        }
+        let base = ambient_field(3., vp, Vec2::ZERO).0;
+        let moved = ambient_field(3., vp, Vec2::new(0.071, -0.071)).0;
+        let delta0 = moved[0][0] - base[0][0];
+        let delta1 = moved[1][0] - base[1][0];
+        assert!((delta0 - delta1).abs() > 0.0001);
+        for (a, b) in base.iter().zip(moved.iter()).take(42) {
+            assert!(b[0].abs() < 1. && b[1].abs() < 1.);
+            assert!(b[0] > a[0] && b[1] < a[1]);
+            assert_eq!((a[2], a[3]), (b[2], b[3]));
+        }
     }
     #[test]
     fn comet_sparks_keep_independent_longer_narrow_emissions() {
