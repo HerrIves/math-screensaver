@@ -465,7 +465,11 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
     // Dense source evaluation only where measured parameter-space chord
     // deviation warrants it; regular curves already meet the source error
     // threshold. The adaptive render mesh is independent of this decision.
-    if coarse.recurrence_steps.is_none() && coarse.source_error > 0.000035 {
+    if coarse.recurrence_steps.is_none() && coarse.source_error > 0.0005 {
+        // Extremely tight mathematical features (e.g. the tree star) need
+        // additional source fidelity at 64×; GPU ring bound is unchanged.
+        compile_resolution(formula, ARC_STEPS * 2)
+    } else if coarse.recurrence_steps.is_none() && coarse.source_error > 0.000035 {
         compile_resolution(formula, ARC_STEPS)
     } else {
         Ok(coarse)
@@ -586,15 +590,33 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
     Ok(curve)
 }
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
+/// One unusable file must not keep the program from starting, so it is left out
+/// here; `collection_files_are_valid` rejects it before a release.
 pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
-    BUILTIN_JSON
+    Ok(BUILTIN_JSON
         .iter()
-        .map(|s| serde_json::from_str::<Formula>(s).map_err(|e| e.to_string()))
-        .collect()
+        .filter_map(|s| serde_json::from_str::<Formula>(s).ok())
+        .collect())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Both collections with the parser that the program uses; CI runs this too.
+    #[test]
+    fn collection_files_are_valid() {
+        let mut names = std::collections::HashSet::new();
+        for json in BUILTIN_JSON {
+            let formula: Formula =
+                serde_json::from_str(json).unwrap_or_else(|e| panic!("{e}: {json}"));
+            compile(&formula).unwrap_or_else(|e| panic!("{}: {e}", formula.name));
+            assert!(
+                names.insert(formula.name.trim().to_lowercase()),
+                "Duplicate name: {}",
+                formula.name
+            );
+        }
+        assert!(!names.is_empty());
+    }
     #[test]
     fn exact_simultaneous_map_and_bounded_recurrence() {
         let map = builtin_formulas()
@@ -712,9 +734,13 @@ mod tests {
             if c.recurrence_steps.is_some() {
                 continue;
             }
-            assert!(c.arc.len() == ARC_STEPS + 1 || c.arc.len() == super::BASE_ARC_STEPS + 1);
+            assert!(
+                c.arc.len() == ARC_STEPS + 1
+                    || c.arc.len() == ARC_STEPS * 2 + 1
+                    || c.arc.len() == super::BASE_ARC_STEPS + 1
+            );
             if formula.name == "Christmas tree" {
-                assert_eq!(c.arc.len(), ARC_STEPS + 1);
+                assert_eq!(c.arc.len(), ARC_STEPS * 2 + 1);
             }
             let eps = 0.001;
             // Relative angular change at exact dense atlas knots and wrap/reflection seams.

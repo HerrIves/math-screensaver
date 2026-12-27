@@ -9,6 +9,7 @@ use std::{
 };
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_CURVES: usize = 256;
+const TOUR_FILE: &str = "tour-seen";
 pub const PROJECT_URL: &str = "https://github.com/HerrIves/math-screensaver";
 pub const APPROVED_DONATION: &str = "https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -42,6 +43,10 @@ pub struct LocalData {
         skip_serializing_if = "Option::is_none"
     )]
     pub display: Option<String>,
+    /// Written by early test builds of the tour; accepted, ignored and dropped by
+    /// the next save. The choice is a separate file now, see `Store::tour_seen`.
+    #[serde(default, skip_serializing, rename = "tour_seen")]
+    pub old_tour_seen: serde::de::IgnoredAny,
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -57,8 +62,10 @@ fn read_display<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>
 fn read_speed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
         .as_f64()
-        .filter(|v| v.is_finite() && (0.25..=2.0).contains(v))
-        .map(|v| v as f32))
+        .map(|v| v as f32)
+        .filter(|v| {
+            v.is_finite() && (crate::camera::MIN_SPEED..=crate::camera::MAX_SPEED).contains(v)
+        }))
 }
 fn save_error(stage: &str, e: &std::io::Error) -> String {
     format!(
@@ -134,6 +141,40 @@ fn read_profile(path: &Path, strict: bool) -> Result<LocalData, String> {
     }
     Ok(data)
 }
+/// Applies the changes made in this window (`base` -> `ours`) to the newest
+/// `disk` list, so that formulas saved by another window are kept. Edits keep
+/// their index in `ours`; new formulas are appended to it.
+pub fn merge_curves(
+    base: &[Formula],
+    disk: &[Formula],
+    ours: &[Formula],
+    selected: Option<&Formula>,
+) -> Vec<Formula> {
+    if disk == base {
+        return ours.to_vec();
+    }
+    let mut merged = disk.to_vec();
+    for (i, formula) in ours.iter().enumerate() {
+        match base.get(i) {
+            Some(old) if old == formula => {
+                // Edited in another window: its version wins, but the formula
+                // that is open here must not disappear.
+                if selected == Some(formula) && !merged.contains(formula) {
+                    merged.push(formula.clone());
+                }
+            }
+            // The editor never reorders or deletes collection entries.
+            // Replace the exact unchanged slot only; do not overwrite a
+            // different equal formula on a concurrent edit or external reorder.
+            Some(old) if merged.get(i) == Some(old) => merged[i] = formula.clone(),
+            Some(_) if merged.contains(formula) => {}
+            Some(_) => merged.push(formula.clone()),
+            None if merged.contains(formula) => {}
+            None => merged.push(formula.clone()),
+        }
+    }
+    merged
+}
 fn generation_key(name: &str) -> Option<(u128, u32, u16)> {
     let core = name.strip_prefix("curves-v1-")?.strip_suffix(".json")?;
     let mut parts = core.split('-');
@@ -194,6 +235,8 @@ fn publish_new(temp: &Path, dest: &Path) -> std::io::Result<()> {
 pub struct Store {
     dir: PathBuf,
     active_path: std::cell::RefCell<Option<PathBuf>>,
+    /// Formulas as last read or written here; the starting point for merging.
+    base: std::cell::RefCell<Vec<Formula>>,
 }
 impl Store {
     pub fn new(override_dir: Option<PathBuf>) -> Result<Self, String> {
@@ -206,50 +249,110 @@ impl Store {
         Ok(Self {
             dir,
             active_path: std::cell::RefCell::new(None),
+            base: Default::default(),
         })
     }
     pub fn load(&self) -> Result<LocalData, String> {
+        let Some((data, path)) = self.read_newest()? else {
+            return Ok(LocalData::default());
+        };
+        *self.active_path.borrow_mut() = Some(path);
+        *self.base.borrow_mut() = data.curves.clone();
+        Ok(data)
+    }
+    fn read_newest(&self) -> Result<Option<(LocalData, PathBuf)>, String> {
         let versions = generations(&self.dir);
         for (_, path) in &versions {
             if let Ok(data) = read_profile(path, true) {
-                *self.active_path.borrow_mut() = Some(path.clone());
-                return Ok(data);
+                return Ok(Some((data, path.clone())));
             }
         }
         let original = self.dir.join("curves.json");
         match fs::symlink_metadata(&original) {
             Ok(_) => {
                 let data = read_profile(&original, false)?;
-                *self.active_path.borrow_mut() = Some(original);
-                Ok(data)
+                Ok(Some((data, original)))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && versions.is_empty() => {
-                Ok(LocalData::default())
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && versions.is_empty() => Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 Err("No valid recovery profile; existing versions kept.".into())
             }
             Err(e) => Err(e.to_string()),
         }
     }
-    pub fn save(&self, data: &LocalData) -> Result<(), SaveFailure> {
-        self.save_impl(
-            data,
-            false,
-            cfg!(windows),
-            |a, b| fs::rename(a, b),
-            |a, b| publish_new(a, b),
-        )
+    /// Returns what was written: `data` plus formulas saved by another window.
+    pub fn save(&self, data: &LocalData) -> Result<LocalData, SaveFailure> {
+        self.save_merged(data, false)
     }
     // Called only from an explicit user recovery action after failed replacement.
-    pub fn save_to_new_profile(&self, data: &LocalData) -> Result<(), SaveFailure> {
+    pub fn save_to_new_profile(&self, data: &LocalData) -> Result<LocalData, SaveFailure> {
+        self.save_merged(data, true)
+    }
+    fn save_merged(&self, data: &LocalData, explicit_new: bool) -> Result<LocalData, SaveFailure> {
+        fs::create_dir_all(&self.dir).map_err(|e| SaveFailure::io("Create profile folder", &e))?;
+        // Held until the new file is in place; released by the system on a crash.
+        let _lock = self.lock()?;
+        let mut data = data.clone();
+        let newest = match self.read_newest() {
+            // Another program may hold the file for a moment.
+            Err(_) if !explicit_new => {
+                let original = self.dir.join("curves.json");
+                retry_replace(
+                    || fs::File::open(&original).map(drop),
+                    cfg!(windows),
+                    |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+                )
+                .map_err(|e| SaveFailure {
+                    message: save_error("Read profile before saving", &e),
+                    recoverable: cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)),
+                })?;
+                self.read_newest().map_err(SaveFailure::plain)?
+            }
+            // The user asked for a new file because the old one is not usable.
+            newest => newest.unwrap_or(None),
+        };
+        if let Some((disk, _)) = newest {
+            data.curves = merge_curves(
+                &self.base.borrow(),
+                &disk.curves,
+                &data.curves,
+                data.selected.as_ref(),
+            );
+        }
         self.save_impl(
-            data,
-            true,
+            &data,
+            explicit_new,
             cfg!(windows),
             |a, b| fs::rename(a, b),
             |a, b| publish_new(a, b),
-        )
+        )?;
+        *self.base.borrow_mut() = data.curves.clone();
+        Ok(data)
+    }
+    /// Keeps two windows from reading and replacing the profile at the same time.
+    fn lock(&self) -> Result<fs::File, SaveFailure> {
+        // A failed lock cannot authorize an unlocked read/merge/write:
+        // another window may already be updating the same profile.
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(".curves.lock"))
+            .map_err(|e| SaveFailure::io("Open profile lock", &e))?;
+        for _ in 0..25 {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                }
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(SaveFailure::io("Acquire profile lock", &e));
+                }
+            }
+        }
+        Err(SaveFailure::plain(
+            "Another MathSaver window is saving. No existing file was changed.",
+        ))
     }
     fn save_impl(
         &self,
@@ -360,6 +463,22 @@ impl Store {
             .borrow()
             .clone()
             .unwrap_or_else(|| self.dir.join("curves.json"))
+    }
+    /// Kept outside curves.json: builds without the tour reject unknown fields
+    /// there, and going back to one must not lose access to the profile.
+    pub fn tour_seen(&self) -> bool {
+        self.dir.join(TOUR_FILE).is_file()
+    }
+    pub fn set_tour_seen(&self, seen: bool) -> std::io::Result<()> {
+        let file = self.dir.join(TOUR_FILE);
+        if seen {
+            fs::create_dir_all(&self.dir)?;
+            return fs::write(file, b"");
+        }
+        match fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
     pub fn write_diagnostics(&self, sanitized: &str) -> Result<(), String> {
         if sanitized.len() > 8192 {
@@ -532,6 +651,28 @@ mod tests {
     use super::*;
     use crate::curve::builtin_formulas;
     #[test]
+    fn speed_point_one_round_trips_and_invalid_values_are_rejected() {
+        use super::{LocalData, Store};
+        let path = std::env::temp_dir().join(format!("mathsaver-speed-min-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let store = Store::new(Some(path.clone())).unwrap();
+        let mut d = LocalData::default();
+        d.speed = Some(0.1);
+        store.save(&d).unwrap();
+        assert_eq!(store.load().unwrap().speed, Some(0.1));
+        for (raw, expected) in [
+            ("0.1", Some(0.1)),
+            ("0.09", None),
+            ("2.01", None),
+            ("2.0", Some(2.0)),
+        ] {
+            let text = format!(r#"{{"curves":[],"speed":{raw}}}"#);
+            let d: LocalData = serde_json::from_str(&text).unwrap();
+            assert_eq!(d.speed, expected);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
     fn recurrence_export_keeps_typed_equations_and_parameters() {
         let dir = std::env::temp_dir().join(format!(
             "mathsaver-map-export-{}-{}",
@@ -574,6 +715,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
+            old_tour_seen: Default::default(),
         };
         store.save(&local).unwrap();
         assert_eq!(store.load().unwrap().curves, vec![f.clone()]);
@@ -593,6 +735,106 @@ mod tests {
         let b = export_to(&dir, &f, &bytes).unwrap();
         assert_ne!(a, b);
         assert_eq!(fs::read(a).unwrap(), bytes);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn tour_choice_never_enters_the_shared_profile() {
+        let dir = std::env::temp_dir().join(format!("mathsaver-tour-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(Some(dir.clone())).unwrap();
+        assert!(!store.tour_seen());
+        store.set_tour_seen(true).unwrap();
+        assert!(store.tour_seen());
+        // A profile from an early test build still opens and loses the field.
+        fs::write(dir.join("curves.json"), br#"{"tour_seen":true}"#).unwrap();
+        let data = store.load().unwrap();
+        store.save(&data).unwrap();
+        let saved = fs::read_to_string(dir.join("curves.json")).unwrap();
+        assert!(!saved.contains("tour"));
+        store.set_tour_seen(false).unwrap();
+        store.set_tour_seen(false).unwrap();
+        assert!(!store.tour_seen());
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn merge_applies_only_the_changes_made_in_this_window() {
+        let f = |name: &str| Formula {
+            name: name.into(),
+            ..crate::curve::builtin_formulas().unwrap().remove(0)
+        };
+        let names = |base: &[&str], disk: &[&str], ours: &[&str], selected: &str| {
+            let all = |n: &[&str]| n.iter().map(|n| f(n)).collect::<Vec<_>>();
+            merge_curves(&all(base), &all(disk), &all(ours), Some(&f(selected)))
+                .iter()
+                .map(|f| f.name.clone())
+                .collect::<Vec<_>>()
+        };
+        // Nothing changed elsewhere, or only elsewhere.
+        assert_eq!(names(&["a"], &["a"], &["a", "b"], "b"), ["a", "b"]);
+        assert_eq!(names(&["a"], &["a", "x"], &["a"], ""), ["a", "x"]);
+        // New here and elsewhere; edited here; edited elsewhere; edited in both.
+        assert_eq!(
+            names(&["a"], &["a", "x"], &["a", "b"], "b"),
+            ["a", "x", "b"]
+        );
+        assert_eq!(names(&["a"], &["a", "x"], &["a2"], "a2"), ["a2", "x"]);
+        assert_eq!(names(&["a"], &["a2"], &["a"], ""), ["a2"]);
+        assert_eq!(names(&["a"], &["a2"], &["a"], "a"), ["a2", "a"]);
+        assert_eq!(names(&["a"], &["a3"], &["a2"], "a2"), ["a3", "a2"]);
+        // A concurrent edit of one duplicate must not replace the other duplicate.
+        assert_eq!(
+            names(&["a", "a"], &["b", "a"], &["c", "a"], "c"),
+            ["b", "a", "c"]
+        );
+        // The same formula saved in both windows is not doubled.
+        assert_eq!(names(&[], &["b"], &["b"], "b"), ["b"]);
+    }
+    #[test]
+    fn save_waits_for_another_window_and_never_replaces_an_unreadable_profile() {
+        let dir = std::env::temp_dir().join(format!("mathsaver-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(Some(dir.clone())).unwrap();
+        store.save(&LocalData::default()).unwrap();
+        let held = store.lock().unwrap();
+        let error = store.save(&LocalData::default()).unwrap_err();
+        assert!(error.to_string().contains("Another MathSaver window"));
+        drop(held);
+        store.save(&LocalData::default()).unwrap();
+        // For example, written by a newer version while this one was running.
+        let newer = br#"{"curves":[],"future":1}"#;
+        fs::write(dir.join("curves.json"), newer).unwrap();
+        assert!(store.save(&LocalData::default()).is_err());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), newer);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn unavailable_profile_lock_never_authorizes_an_unlocked_save() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathsaver-lock-failure-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::new(Some(dir.clone())).unwrap();
+        store.save(&LocalData::default()).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        fs::remove_file(dir.join(".curves.lock")).unwrap();
+        fs::create_dir(dir.join(".curves.lock")).unwrap();
+        let data = LocalData {
+            palette: Some("Blue".into()),
+            ..Default::default()
+        };
+        for error in [
+            store.save(&data).unwrap_err(),
+            store.save_to_new_profile(&data).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("profile lock"));
+            assert!(!error.can_recover());
+        }
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        assert!(generations(&dir).is_empty());
+        fs::remove_dir(dir.join(".curves.lock")).unwrap();
+        store.save(&data).unwrap();
+        assert_eq!(store.load().unwrap().palette.as_deref(), Some("Blue"));
         let _ = fs::remove_dir_all(dir);
     }
     #[test]
@@ -664,6 +906,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
+            old_tour_seen: Default::default(),
         };
         store.save(&data).unwrap();
         let original = fs::read(dir.join("curves.json")).unwrap();

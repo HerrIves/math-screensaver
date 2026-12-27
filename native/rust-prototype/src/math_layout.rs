@@ -2,7 +2,7 @@
 //! remain unchanged. No external markup, script engine, or downloaded font.
 use crate::curve::{expression, Expr, Formula};
 use egui::{Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 enum Mark {
     Glyph(Vec2, Arc<egui::Galley>),
@@ -39,14 +39,14 @@ impl MathBox {
         }
         self.marks.append(&mut other.marks);
     }
-    fn paint(self, painter: &Painter, baseline: Pos2, color: Color32) {
-        for mark in self.marks {
+    fn paint(&self, painter: &Painter, baseline: Pos2, color: Color32) {
+        for mark in &self.marks {
             match mark {
                 Mark::Glyph(p, galley) => {
-                    painter.galley(baseline + p, galley, color);
+                    painter.galley(baseline + *p, galley.clone(), color);
                 }
                 Mark::Line(a, b, w) => {
-                    painter.line_segment([baseline + a, baseline + b], Stroke::new(w, color));
+                    painter.line_segment([baseline + *a, baseline + *b], Stroke::new(*w, color));
                 }
             };
         }
@@ -440,40 +440,120 @@ fn fit(layout: &Layout<'_>, formula: &Formula, size: f32, max: Vec2) -> (Vec<Mat
     let dim = dimensions(&rows, gap);
     (rows, gap, dim)
 }
-pub(crate) fn formula_widget(
-    ui: &mut Ui,
-    formula: &Formula,
+type Atlas = egui::epaint::mutex::Mutex<egui::epaint::TextureAtlas>;
+struct CachedLayout {
+    formula: Formula,
     max: Vec2,
     color: Color32,
-) -> egui::Response {
-    let layout = Layout {
-        painter: ui.painter(),
-        color,
-    };
-    let size = (max.x * 0.052).clamp(10., 17.);
-    let (rows, gap, dim) = fit(&layout, formula, size, max);
-    let (rect, response) = ui.allocate_exact_size(dim, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            "Open collection — mathematical formula",
-        )
-    });
-    let p = ui
-        .painter()
-        .with_clip_rect(Rect::from_min_size(rect.min, max));
-    let mut y = rect.top();
-    for row in rows {
-        let h = row.height();
-        let base = row.above;
-        row.paint(&p, Pos2::new(rect.left(), y + base), color);
-        y += h + gap;
+    atlas: Weak<Atlas>,
+    rows: Vec<MathBox>,
+    gap: f32,
+    dim: Vec2,
+}
+/// One bounded layout for the currently visible formula. Galleys are reused
+/// only while their original font atlas is alive; egui replaces that atlas on
+/// DPI, font or texture-limit changes. No stored absolute screen coordinates.
+#[derive(Default)]
+pub(crate) struct FormulaLayoutCache(Option<CachedLayout>);
+impl FormulaLayoutCache {
+    fn layout(&mut self, ui: &Ui, formula: &Formula, max: Vec2, color: Color32) -> &CachedLayout {
+        let atlas = ui.fonts(|f| f.texture_atlas());
+        let atlas = Arc::downgrade(&atlas);
+        if !self.0.as_ref().is_some_and(|c| {
+            c.formula == *formula && c.max == max && c.color == color && c.atlas.ptr_eq(&atlas)
+        }) {
+            let layout = Layout {
+                painter: ui.painter(),
+                color,
+            };
+            let size = (max.x * 0.052).clamp(10., 17.);
+            let (rows, gap, dim) = fit(&layout, formula, size, max);
+            self.0 = Some(CachedLayout {
+                formula: formula.clone(),
+                max,
+                color,
+                atlas,
+                rows,
+                gap,
+                dim,
+            });
+        }
+        self.0.as_ref().unwrap()
     }
-    response.on_hover_text("Open collection")
+    pub(crate) fn widget(
+        &mut self,
+        ui: &mut Ui,
+        formula: &Formula,
+        max: Vec2,
+        color: Color32,
+    ) -> egui::Response {
+        let layout = self.layout(ui, formula, max, color);
+        let (rect, response) = ui.allocate_exact_size(layout.dim, Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                "Open collection — mathematical formula",
+            )
+        });
+        let p = ui
+            .painter()
+            .with_clip_rect(Rect::from_min_size(rect.min, max));
+        let mut y = rect.top();
+        for row in &layout.rows {
+            row.paint(&p, Pos2::new(rect.left(), y + row.above), color);
+            y += row.height() + layout.gap;
+        }
+        response.on_hover_text("Open collection")
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn formula_layout_cache_reuses_only_exact_layout_and_live_atlas() {
+        let forms = crate::curve::builtin_formulas().unwrap();
+        let ctx = egui::Context::default();
+        let mut cache = FormulaLayoutCache::default();
+        let max = Vec2::new(248., 194.);
+        let mut previous_atlas: Option<Weak<Atlas>> = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let a = cache.layout(ui, &forms[0], max, Color32::WHITE);
+                let rows = a.rows.as_ptr();
+                let dim = a.dim;
+                previous_atlas = Some(a.atlas.clone());
+                assert_eq!(
+                    cache
+                        .layout(ui, &forms[0], max, Color32::WHITE)
+                        .rows
+                        .as_ptr(),
+                    rows
+                );
+                assert_eq!(cache.layout(ui, &forms[0], max, Color32::WHITE).dim, dim);
+                assert_eq!(
+                    cache.layout(ui, &forms[0], max, Color32::GREEN).color,
+                    Color32::GREEN
+                );
+                let small = Vec2::new(130., 112.);
+                assert_eq!(
+                    cache.layout(ui, &forms[0], small, Color32::GREEN).max,
+                    small
+                );
+                let next = cache.layout(ui, &forms[1], max, Color32::WHITE);
+                assert_eq!(next.formula, forms[1]);
+            });
+        });
+        let new_ctx = egui::Context::default();
+        let _ = new_ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let next = cache.layout(ui, &forms[1], max, Color32::WHITE);
+                assert!(!next.atlas.ptr_eq(previous_atlas.as_ref().unwrap()));
+                assert!(next
+                    .atlas
+                    .ptr_eq(&Arc::downgrade(&ui.fonts(|f| f.texture_atlas()))));
+            });
+        });
+    }
     #[test]
     fn equation_columns_and_continuations_are_aligned() {
         let ctx = egui::Context::default();

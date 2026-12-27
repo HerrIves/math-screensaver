@@ -72,7 +72,9 @@ pub struct Camera {
     speed: f32,
     chase: Option<(f64, Basis)>,
 }
-pub const MAX_ZOOM: f32 = 16.;
+pub const MAX_ZOOM: f32 = 64.;
+pub const MIN_SPEED: f32 = 0.1;
+pub const MAX_SPEED: f32 = 2.;
 pub const DEFAULT_SPEED: f32 = 0.6;
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if v.length_squared() > 1e-12 {
@@ -148,6 +150,14 @@ impl Camera {
     pub fn change_zoom(&mut self, factor: f32) {
         self.zoom = (self.zoom * factor).clamp(0.25, MAX_ZOOM);
     }
+    // Explicit offscreen Center16 retains the previous initial phase rate for
+    // exact baseline comparison; actual runtime wheel still eases naturally.
+    pub fn capture_zoom(&mut self, zoom: f32) {
+        self.zoom = zoom.clamp(0.25, MAX_ZOOM);
+        if self.follow == Follow::Center {
+            self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+        }
+    }
     pub fn drag(&mut self, dx: f32, dy: f32) {
         self.yaw += dx * 0.008;
         self.pitch += dy * 0.008;
@@ -160,10 +170,14 @@ impl Camera {
     }
     pub fn set_speed(&mut self, speed: f32) {
         self.speed = if speed.is_finite() {
-            speed.clamp(0.25, 2.)
+            speed.clamp(MIN_SPEED, MAX_SPEED)
         } else {
             DEFAULT_SPEED
         };
+    }
+    pub fn initialize_speed(&mut self, speed: f32) {
+        self.set_speed(speed);
+        self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
     }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
         let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
@@ -392,9 +406,9 @@ mod tests {
         a.set_speed(f32::NAN);
         assert_eq!(a.speed(), DEFAULT_SPEED);
         a.set_speed(0.1);
-        assert_eq!(a.speed(), 0.25);
+        assert_eq!(a.speed(), MIN_SPEED);
         a.set_follow(Follow::Center);
-        assert!((a.phase_rate - 36. * 0.25 / MAX_ZOOM.sqrt()).abs() < 0.001);
+        assert!((a.phase_rate - 36. * MIN_SPEED / MAX_ZOOM.sqrt()).abs() < 0.001);
     }
     #[test]
     fn camera_cycle_and_projection() {
@@ -516,10 +530,10 @@ mod tests {
                 for start in [0., 719., 1439., 10_000_000.] {
                     c.phase = start;
                     c.curve_changed();
-                    for i in 0..96 {
+                    for i in 0..112 {
                         c.change_zoom(if i % 2 == 0 { 1.15 } else { 1. / 1.15 });
                         if i % 16 == 0 {
-                            c.zoom = [0.25, 1., 3., 8., 12., MAX_ZOOM][i / 16];
+                            c.zoom = [0.25, 1., 3., 8., 16., 32., MAX_ZOOM][i / 16];
                         }
                         c.advance(1. / 60., false);
                         let head = curve.track(c.phase);

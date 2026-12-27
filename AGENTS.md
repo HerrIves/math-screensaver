@@ -1,0 +1,147 @@
+# Development rules
+
+These rules apply to Legacy and native Rust changes. Do not silently relax the
+owner's acceptance criteria, add a dependency that requires installation at
+runtime, change security/lock-screen behavior, or publish private files.
+
+## Resource regression gate (mandatory)
+
+The owner requires **zero confirmed resource regressions on every iteration**.
+This supersedes the former R25 +20% allowance in historical receipts. Those
+receipts describe past experiments, not today's acceptance threshold.
+
+- Before starting significant work, identify the exact target revision,
+  affected scenes, resource measurements, and expected visible behavior.
+- Before accepting a Rust-affecting PR, run `Check collection` (Legacy build,
+  parser, and browser behavior plus Rust locked tests) and `Rust resource
+  regression / Rust paired resource gate`. Set these as required checks in
+  repository rules; a draft or an absent/timed-out check is not a pass.
+- The paired gate uses the previously tested exact release compiler; the declared
+  crate MSRV 1.89 remains a separate compatibility claim, not verified here.
+- The paired gate compares the exact PR merge tree with the exact target SHA
+  on the same runner, using the same Rust 1.101.0 release build, fixed CPU
+  affinity, Mesa lavapipe Vulkan ICD, frame count, 8 warmups, curves/palettes,
+  camera/phase trajectory, and 1920×1080/3440×1440 workloads. It uses
+  GPU pass timestamps (mandatory), synchronous end-to-end rendering p50/p95
+  (scene pass), CPU prepare metrics, process CPU, peak RSS, absolute submitted
+  ribbon/vertex counts, and separate whole-application first-image captures.
+  The latter include initialization, UI, readback and file IO. No GPU percentage
+  or display FPS is inferred from these numbers.
+- Scene measurement uses a dedicated ephemeral release binary importing only
+  camera, curve and GPU modules with the same fixed harness; no app or libtest
+  code layout. Full-app first-image measurements remain separate.
+- Before grading A/B, measure the exact same baseline executable against itself
+  (A/A), using three fixed alternating ABBA/BAAB blocks for **every** required
+  workload and metric, including first-image and process measurements. For each
+  metric, the maximum absolute observed paired median log-ratio and pooled
+  log-ratio is the empirical two-sided measurement-resolution envelope. This
+  is scale-free and symmetric on swapping the labels; no fixed allowed percent
+  and no claim of a statistical confidence interval. Raw ratios, percent
+  resolution and candidate differences remain in the evidence and log.
+- Use alternating ABBA/BAAB; start A/B with two blocks. If any timing rises,
+  repeat through five blocks, retaining every raw result. A timing increase is
+  confirmed when the pooled median ratio exceeds the same metric's observed
+  A/A envelope, at least four of five paired-block medians rise, at least three
+  blocks have both candidate measurements above both baseline measurements,
+  and at least three paired-block median ratios exceed that envelope.
+  One outlier cannot conceal a repeatable increase. Above-resolution but
+  insufficiently supported positive effects are inconclusive and block.
+  Increases indistinguishable from measured A/A variation are reported as
+  `not_detectable_with_current_runner`, **not** proof of zero change, and the
+  actual resolution must be visible. If measured uncertainty exceeds 10% for
+  total CPU/GPU/wall time or 2% for RSS, mark that metric
+  `measurement_unreliable` and block: these are maximum measurement uncertainty
+  targets, **not** authorized increases. Internal prepare timings are retained
+  as diagnostics rather than separately gated, because preparation may trade
+  work for lower total load; total CPU/GPU/wall/RSS and first-image metrics
+  remain gated. Physical-machine testing remains necessary.
+  Deterministic submitted work counts cannot increase at all. Missing A/A/A/B
+  metrics, changed adapter, nondeterministic geometry, unsupported GPU
+  timestamps, unavailable baseline, or missing workloads fail closed.
+- The gate takes its driver/harness from the target commit when present and
+  executes it on both temporary trees. A PR's modification to gate logic does
+  not certify itself; gate changes require separate review and explicit evidence.
+  Do not tamper with the harness, select favorable phases, reduce resolution/FPS,
+  omit effects, or lower image fidelity to get a green result. Keep raw receipts
+  in GitHub Actions for three days; the log records the summary even if artifacts
+  cannot be downloaded. No secret credentials are needed.
+- The one-time first Rust PR into a `main` that contains no Rust renderer uses
+  the owner-approved R44 commit
+  `07ab82ee8f86e2d89fc010ad631cec3177177b55` as its explicit bootstrap
+  comparison. A second explicit one-time migration is only for the target branch
+  `experiment/rust-wgpu` at the exact reviewed pre-module pilot commit
+  `0e6ac2956a453f2942a3994f3ec855ec6060e824`: its single-file renderer lacks the
+  shared camera and GPU APIs needed by the parity harness. A third, exact,
+  one-time integration is only for `feat/rust-full-parity` at commit
+  `0e190c334021a21de5a153cfb98664beb99da805`: it precedes the already
+  owner-approved R37–R44 optimization history. The old-target hosted gate
+  genuinely failed; see [integration receipt](ci/INTEGRATION-BASELINE.md) for
+  both timing improvements and confirmed increases. The owner introduced the
+  zero-confirmed-growth rule prospectively after accepting R44. Compare this
+  integration's **entire workload** with the same exact R44 snapshot, not with
+  the superseded renderer. All three explicitly identified migrations require
+  the exact original target and R44 to be ancestors of the actual integration
+  tree. The parity migration additionally proves its original target is an
+  ancestor of the approved R44 snapshot. No other old or incompatible Rust
+  target can silently substitute a baseline. Subsequent targets must be
+  measured without this exception. For a new
+  32×/64×/Christmas Star workload missing on an older target, additionally
+  compare that same workload with R44. If no comparable approved baseline
+  exists, stop and establish one through review. Subsequent ordinary PRs compare
+  to their actual target. The target's exact baseline and bootstrap choice are
+  written in the receipt.
+- Tests of the parser/decision rule are `python3 ci/test_perf_gate.py`.
+  Run the same real gate locally on comparable Linux with official Mesa and
+  Rust installed, from the repository root:
+
+  ```sh
+  python3 ci/perf_gate.py --base BASE_COMMIT --head CANDIDATE_COMMIT \
+    --base-ref feat/rust-full-parity --out /tmp/mathsaver-perf-receipt
+  ```
+
+  Replace the refs with exact accepted and candidate commits; CI additionally
+  checks that the head is the PR merge result. The driver uses detached
+  temporary worktrees, locked release builds, and does not change your checkout.
+
+## Graphics changes: method, evidence, and visual fidelity
+
+1. Measure first. Identify if frame time is dominated by CPU submission, shader
+   execution, vertex/fragment overdraw, bandwidth, memory transfers, or presentation.
+   Use actual GPU timestamp queries when supported. Measure the same physical
+   adapter/backend/driver and modes on Windows for acceptance; the software
+   Vulkan gate is a reproducible regression proxy, not the user's Intel Iris Xe.
+2. Avoid unnecessary work: proven-conservative padded frustum/near-plane culling
+   of invisible chord groups; coalesce draw ranges; use indexed original
+   triangle lists when appropriate. Keep partial/head blocks and additive
+   triangle order. Compare actual rendered images to an unculled reference.
+   Preserve R37/R44 conservative culling and avoid reintroducing instancing that
+   regressed ordinary rendering. Use error-bounded adaptive tessellation and
+   source-curve refinement; do not reduce mathematical geometry to save time.
+3. Preserve continuity: shared endpoint normals, energy-preserving subpixel
+   coverage, bounded append-only cache updates, deterministic bounded particle
+   motion. Verify true cusps and recurrence edges remain exact. Keep stable
+   camera centering, near-plane clipping, screen scaling, F behavior and
+   secondary blackouts.
+4. Profile shader variants individually; avoid needless computation, unused
+   attributes, excessive draw calls and data uploads. Compare real timings
+   before accepting any replacement; fewer theoretical vertices or instructions
+   alone do not prove improvement. Keep discarded variants and their data.
+5. For every graphics iteration, compare actual matched screenshots plus motion
+   through turns and seams, all eight built-ins and relevant effects/palettes,
+   normal and high zoom (including 32×/64×), and projections. If changing the
+   renderer only, require pixel identity where expected; if the visible change
+   is intentional, provide before/after and inspect it. Never pass by reducing
+   visible quality, frame rate or resolution. Document the modes, dimensions,
+   phase, frame count and resource evidence; use real screenshots, not mockups.
+6. Windows acceptance: use the same physical GPU, driver/backend, monitor(s),
+   resolution, mode, profile/curve/palette, speed and capture period. Use the
+   local attach-only `native/rust-prototype/Benchmark-Gpu.ps1` for the process
+   GPU engine counters and CPU/RSS; don't substitute Task Manager's system-wide
+   percentage for this process. Verify actual monitors, .scr host behavior and
+   security software. Do not restore quarantined binaries or bypass security
+   controls. No upload or monitor/system setting change without permission.
+
+Reference: Intel's official
+[Xe-LP API Developer and Optimization Guide](https://www.intel.com/content/www/us/en/developer/articles/guide/lp-api-developer-optimization-guide.html)
+and [Graphics Performance Analyzers shader profiling](https://www.intel.com/content/www/us/en/docs/gpa/user-guide/2025-1/optimize-shaders.html).
+These inform measurement and optimization; actual application evidence is authoritative.

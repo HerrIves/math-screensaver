@@ -3,15 +3,20 @@ use crate::{
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
-    storage::{open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION},
+    storage::{
+        merge_curves, open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION,
+    },
+    tour::{Targets, Tour},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf};
-const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
 const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
 const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
-const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
+/// Size of the two top-left icons; their centers and 30-point click areas stay.
+const MENU_ICON: f32 = 0.85;
+pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Selection {
@@ -107,6 +112,8 @@ pub struct App {
     selected: Selection,
     draft: Formula,
     pub current_formula: Formula,
+    formula_layout: crate::math_layout::FormulaLayoutCache,
+    projection_cache: [ProjectionCache; 3],
     pub curve: Curve,
     pub revision: u64,
     pub camera: Camera,
@@ -116,6 +123,10 @@ pub struct App {
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
     pub palette_open: bool,
+    pub tour: Option<Tour>,
+    tour_seen: bool,
+    /// The small system preview: too small for the tour, however it is asked for.
+    pub preview: bool,
     pub focus: bool,
     pub editor: bool,
     pub typing: bool,
@@ -147,7 +158,7 @@ impl App {
             && persistence_ok;
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let mut camera = Camera::default();
-        camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+        camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
         let palette = Palette::ALL
             .into_iter()
             .find(|color| Some(color.label()) == data.palette.as_deref())
@@ -158,8 +169,8 @@ impl App {
             });
         let builtins = builtin_formulas()?
             .into_iter()
-            .map(Entry::new)
-            .collect::<Result<Vec<_>, _>>()?;
+            .filter_map(|f| Entry::new(f).ok())
+            .collect::<Vec<_>>();
         if builtins.is_empty() {
             return Err("Built-in collection missing".into());
         }
@@ -202,6 +213,8 @@ impl App {
         }
         Ok(Self {
             current_formula: entry.formula.clone(),
+            formula_layout: Default::default(),
+            projection_cache: Default::default(),
             draft: entry.formula.clone(),
             curve: entry.curve.clone(),
             builtins,
@@ -215,6 +228,9 @@ impl App {
             display_choices: Vec::new(),
             settings: false,
             palette_open: false,
+            tour: None,
+            tour_seen: store.tour_seen(),
+            preview: false,
             focus: false,
             editor: configure,
             typing: false,
@@ -239,6 +255,35 @@ impl App {
             Selection::Local(i) => &self.local[i],
         }
     }
+    fn find_formula(&self, formula: &Formula) -> Option<Selection> {
+        let at = |list: &[Entry]| list.iter().position(|e| &e.formula == formula);
+        at(&self.builtins)
+            .map(Selection::Builtin)
+            .or_else(|| at(&self.local).map(Selection::Local))
+    }
+    /// Shows the saved list, which may contain formulas from another window.
+    fn adopt_saved(&mut self, curves: Vec<Formula>) {
+        if self.local.iter().map(|e| &e.formula).eq(&curves) {
+            return;
+        }
+        let selected = self.entry(self.selected).formula.clone();
+        let mut old = std::mem::take(&mut self.local);
+        self.local = curves
+            .into_iter()
+            .filter_map(|f| match old.iter().position(|e| e.formula == f) {
+                Some(i) => Some(old.swap_remove(i)),
+                None => Entry::new(f).ok(), // already validated by the store
+            })
+            .collect();
+        if let Selection::Local(_) = self.selected {
+            self.selected = self
+                .local
+                .iter()
+                .position(|e| e.formula == selected)
+                .map(Selection::Local)
+                .unwrap_or(Selection::Builtin(0));
+        }
+    }
     fn update_curve(&mut self, formula: Formula, curve: Curve) {
         if formula.recurrence.is_some()
             && self.current_formula.recurrence.is_none()
@@ -261,6 +306,7 @@ impl App {
             point_effect: Some(self.point_effect.label().into()),
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
+            old_tour_seen: Default::default(),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -273,6 +319,26 @@ impl App {
             self.remember_settings("choice");
         } else if self.persistence_ok {
             self.message.clear();
+        }
+    }
+    /// First launches only; not repeated once "Don't show again" is ticked, nor
+    /// when the profile is unreadable and that choice could not be remembered.
+    pub fn start_tour(&mut self) {
+        if !self.tour_seen && self.persistence_ok {
+            self.tour = Some(Tour::new(true, false));
+        }
+    }
+    fn tour_ui(&mut self, ctx: &egui::Context, targets: &Targets) {
+        let Some(tour) = &mut self.tour else { return };
+        let out = tour.show(ctx, targets, &self.curve, self.palette.color());
+        if out.close {
+            self.tour = None;
+        }
+        if let Some(seen) = out.remember {
+            self.tour_seen = seen;
+            if self.store.set_tour_seen(seen).is_err() {
+                self.message = "Could not remember the tour choice.".into();
+            }
         }
     }
     fn choose_display(&mut self, display: Option<String>) {
@@ -299,9 +365,21 @@ impl App {
                     if !self.can_save_new && !self.retry_new_file {
                         // Not a blocked file (for example, the collection is full):
                         // still remember the settings, without the waiting formula.
-                        if let Err(e) = self.store.save(&data) {
-                            self.can_save_new = e.can_recover();
-                            self.save_error = e.to_string();
+                        match self.store.save(&data) {
+                            Ok(saved) => {
+                                // Keep the waiting edits in step with the new list.
+                                pending.curves = merge_curves(
+                                    &data.curves,
+                                    &saved.curves,
+                                    &pending.curves,
+                                    pending.selected.as_ref(),
+                                );
+                                self.adopt_saved(saved.curves);
+                            }
+                            Err(e) => {
+                                self.can_save_new = e.can_recover();
+                                self.save_error = e.to_string();
+                            }
                         }
                     }
                     self.message = if pending_formula {
@@ -314,7 +392,8 @@ impl App {
                 }
             }
             self.message = match self.store.save(&data) {
-                Ok(()) => {
+                Ok(saved) => {
+                    self.adopt_saved(saved.curves);
                     self.save_succeeded(false);
                     String::new()
                 }
@@ -353,47 +432,27 @@ impl App {
             return;
         };
         self.retry_new_file = new_file;
-        // Build/validate the candidate before writing, without discarding the
-        // live collection or the protected original if any later step fails.
-        let local = match data
-            .curves
-            .iter()
-            .cloned()
-            .map(Entry::new)
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(local) => local,
-            Err(_) => {
-                self.message = "Could not validate the settings; nothing was written.".into();
-                self.retry_failed = true;
-                return;
-            }
-        };
-        let selection = data
-            .selected
-            .as_ref()
-            .and_then(|f| {
-                self.builtins
-                    .iter()
-                    .position(|e| &e.formula == f)
-                    .map(Selection::Builtin)
-                    .or_else(|| {
-                        local
-                            .iter()
-                            .position(|e| &e.formula == f)
-                            .map(Selection::Local)
-                    })
-            })
-            .unwrap_or(Selection::Builtin(0));
+        // Validate the candidate before writing, without discarding the live
+        // collection or the protected original if any later step fails.
+        if data.curves.iter().any(|f| Entry::new(f.clone()).is_err()) {
+            self.message = "Could not validate the settings; nothing was written.".into();
+            self.retry_failed = true;
+            return;
+        }
         let result = if new_file {
             self.store.save_to_new_profile(&data)
         } else {
             self.store.save(&data)
         };
         match result {
-            Ok(()) => {
-                self.local = local;
-                self.selected = selection;
+            Ok(saved) => {
+                self.adopt_saved(saved.curves);
+                self.selected = data
+                    .selected
+                    .as_ref()
+                    .and_then(|f| self.find_formula(f))
+                    .unwrap_or(Selection::Builtin(0));
+                let selection = self.selected;
                 let entry = self.entry(selection).clone();
                 self.draft = entry.formula.clone();
                 if self.current_formula != entry.formula {
@@ -594,28 +653,48 @@ impl App {
             }
         };
         let mut data = self.data();
-        let i = if let Selection::Local(i) = self.selected {
+        let saved_count = data.curves.len();
+        if let Some(pending) = &self.pending_profile {
+            // Formulas whose save failed earlier go along with this one.
+            data.curves = pending.curves.clone();
+        }
+        if let Selection::Local(i) = self.selected {
             data.curves[i] = f.clone();
-            i
-        } else {
+        } else if !data.curves[saved_count..].contains(&f) {
             data.curves.push(f.clone());
-            data.curves.len() - 1
-        };
+        }
         data.selected = Some(f.clone());
-        if let Err(e) = self.store.save(&data) {
-            self.save_failed(data, &e);
-            self.message = e.to_string();
-            return;
-        }
-        if i == self.local.len() {
-            self.local.push(entry.clone())
+        // An explicitly selected new-file recovery remains authoritative
+        // until it succeeds, even when Save locally adds another formula.
+        let new_file = self.retry_new_file;
+        let result = if new_file {
+            self.store.save_to_new_profile(&data)
         } else {
-            self.local[i] = entry.clone()
+            self.store.save(&data)
+        };
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.save_failed(data, &e);
+                self.retry_new_file = new_file;
+                self.can_save_new |= new_file;
+                self.message = e.to_string();
+                return;
+            }
+        };
+        self.adopt_saved(saved.curves);
+        self.save_succeeded(new_file);
+        // Prefer the user's own copy over an equal built-in one.
+        if let Some(i) = self.local.iter().rposition(|e| e.formula == f) {
+            self.selected = Selection::Local(i);
         }
-        self.save_succeeded(false);
-        self.selected = Selection::Local(i);
         self.update_curve(entry.formula, entry.curve);
-        self.message = "Saved on this device.".into();
+        self.message = if new_file {
+            "Saved to a new file on this device."
+        } else {
+            "Saved on this device."
+        }
+        .into();
         self.export_json = None;
     }
     pub fn choose_named(&mut self, name: &str) -> Result<(), String> {
@@ -698,26 +777,38 @@ impl App {
             self.fade_control(ctx, bottom.fade);
             return;
         }
+        if self.settings && !self.editor && height < 360. {
+            // The compact overlay uses the full height; do not paint other
+            // controls through its readable, translucent settings controls.
+            self.settings_ui(ctx, screen, bottom.menu_bottom);
+            return;
+        }
         if self.editor {
             self.collection_ui(ctx, screen, bottom.collection_bottom);
         } else {
-            if !self.settings {
-                egui::Area::new(egui::Id::new("formula"))
-                    .fixed_pos(Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.)))
+            // Formula and menu icons share the curve color; Garland uses the same
+            // representative green as the projections.
+            let overlay = self.palette.color();
+            // The formula makes room for the menu, and for the tour card that
+            // opens in the same place to introduce it.
+            let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
+            let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
+            let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
+            if !self.settings && !tour_at_settings {
+                let area = egui::Area::new(egui::Id::new("formula"))
+                    .fixed_pos(formula_at)
                     .show(ctx, |ui| {
                         let max =
                             Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
-                        if crate::math_layout::formula_widget(
-                            ui,
-                            &self.current_formula,
-                            max,
-                            TEXT.gamma_multiply(0.82),
-                        )
-                        .clicked()
+                        if self
+                            .formula_layout
+                            .widget(ui, &self.current_formula, max, overlay)
+                            .clicked()
                         {
                             self.open_collection();
                         }
                     });
+                formula_rect = area.response.rect;
             }
             egui::Area::new(egui::Id::new("collection-toggle"))
                 .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
@@ -733,24 +824,20 @@ impl App {
                         if response.hovered() || response.has_focus() {
                             TEXT
                         } else {
-                            Color32::from_rgb(170, 154, 127)
+                            overlay
                         },
                     );
-                    paint.rect_stroke(
-                        Rect::from_center_size(c + Vec2::new(3., -3.), Vec2::new(16., 12.)),
-                        2.,
-                        stroke,
-                    );
+                    // The two overlapping sheets are centered half a point off `c`.
+                    let middle = c + Vec2::new(0.5, -0.5);
+                    let shift = Vec2::new(2.5, -2.5) * MENU_ICON;
+                    let sheet = Vec2::new(16., 12.) * MENU_ICON;
+                    paint.rect_stroke(Rect::from_center_size(middle + shift, sheet), 2., stroke);
                     paint.rect_filled(
-                        Rect::from_center_size(c + Vec2::new(-2., 2.), Vec2::new(16., 12.)),
+                        Rect::from_center_size(middle - shift, sheet),
                         2.,
                         Color32::BLACK,
                     );
-                    paint.rect_stroke(
-                        Rect::from_center_size(c + Vec2::new(-2., 2.), Vec2::new(16., 12.)),
-                        2.,
-                        stroke,
-                    );
+                    paint.rect_stroke(Rect::from_center_size(middle - shift, sheet), 2., stroke);
                     if response.on_hover_text("Open collection").clicked() {
                         self.open_collection()
                     }
@@ -765,20 +852,18 @@ impl App {
                     let c = r.center();
                     let stroke = Stroke::new(
                         1.3_f32,
-                        if self.settings {
-                            ACCENT
-                        } else if response.hovered() || response.has_focus() {
+                        if self.settings || response.hovered() || response.has_focus() {
                             TEXT
                         } else {
-                            Color32::from_rgb(170, 154, 127)
+                            overlay
                         },
                     );
                     let paint = ui.painter();
-                    paint.circle_stroke(c, 8., stroke);
-                    paint.circle_stroke(c, 3., stroke);
+                    paint.circle_stroke(c, 8. * MENU_ICON, stroke);
+                    paint.circle_stroke(c, 3. * MENU_ICON, stroke);
                     for i in 0..8 {
                         let angle = i as f32 * std::f32::consts::TAU / 8.;
-                        let d = Vec2::new(angle.cos(), angle.sin());
+                        let d = Vec2::new(angle.cos(), angle.sin()) * MENU_ICON;
                         paint.line_segment([c + d * 8., c + d * 12.], stroke);
                     }
                     if response.on_hover_text("Open settings").clicked() {
@@ -842,15 +927,37 @@ impl App {
             if self.focus {
                 return;
             }
+            if self.tour.is_some() && !self.editor && !self.settings {
+                let targets = Targets {
+                    formula: formula_rect,
+                    controls: bottom.track.union(bottom.fade).union(bottom.palette),
+                    controls_top: bottom.palette_options.y,
+                    settings: Rect::from_min_size(
+                        Pos2::new(width * 0.04 + 34., height * 0.02),
+                        Vec2::splat(30.),
+                    ),
+                };
+                self.tour_ui(ctx, &targets);
+            }
         }
         egui::Area::new(egui::Id::new("projections"))
             .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
             .show(ctx, |ui| {
                 let w = (width * 0.15).max(42.);
                 let h = (height * 0.27).max(30.);
-                for side in View::SIDES {
+                for (i, side) in View::SIDES.into_iter().enumerate() {
                     let view = self.camera.side_view(side);
-                    if projection(ui, &self.curve, view, w, h, self.palette.color(), true) {
+                    if projection(
+                        ui,
+                        &self.curve,
+                        view,
+                        w,
+                        h,
+                        self.palette.color(),
+                        true,
+                        &mut self.projection_cache[i],
+                        self.revision,
+                    ) {
                         self.camera.choose_projection(side);
                     }
                 }
@@ -953,8 +1060,20 @@ impl App {
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
         let w = 248.0_f32.min((screen.width() - 24.).max(60.));
-        // Directly below the 30-point gear button that opens it.
-        let y = (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom);
+        // Below the gear in ordinary windows. In a short preview, use the
+        // full height of the overlay so the three effect choices remain
+        // directly visible and the remainder is reachable by scrolling.
+        let compact = screen.height() < 360.;
+        let menu_bottom = if compact {
+            screen.bottom() - 4.
+        } else {
+            menu_bottom
+        };
+        let y = if compact {
+            screen.top() + 4.
+        } else {
+            (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom)
+        };
         let mut close = false;
         let mut chosen = None;
         let mut speed = self.camera.speed();
@@ -963,6 +1082,7 @@ impl App {
         let mut display = self.display.clone();
         let mut donate = false;
         let mut project = false;
+        let mut tour = false;
         let mut retry = None;
         let frame = egui::Frame::none()
             .fill(PANEL)
@@ -970,6 +1090,11 @@ impl App {
             .rounding(12.)
             .inner_margin(12.);
         egui::Area::new(egui::Id::new("point-settings-panel"))
+            .order(if compact {
+                egui::Order::Foreground
+            } else {
+                egui::Order::Middle
+            })
             .fixed_pos(Pos2::new(screen.width() * 0.02, y))
             .show(ctx, |ui| {
                 frame.show(ui, |ui| {
@@ -998,13 +1123,22 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.;
                                 let size = Vec2::new((w - 6.) / 2., 36.);
-                                for effect in PointEffect::ALL {
+                                for effect in PointEffect::ALL[..2].iter().copied() {
                                     let checked = self.point_effect == effect;
                                     if effect_segment(ui, effect, checked, size) {
                                         chosen = Some(effect);
                                     }
                                 }
                             });
+                            let christmas = PointEffect::ChristmasStar;
+                            if effect_segment(
+                                ui,
+                                christmas,
+                                self.point_effect == christmas,
+                                Vec2::new(w, 36.),
+                            ) {
+                                chosen = Some(christmas);
+                            }
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Movement speed");
@@ -1018,10 +1152,13 @@ impl App {
                                 ui.spacing_mut().item_spacing.y = 0.;
                                 ui.visuals_mut().selection.bg_fill = ACCENT;
                                 let slider = ui.add(
-                                    egui::Slider::new(&mut speed, 0.25..=2.0)
-                                        .step_by(0.05)
-                                        .show_value(false)
-                                        .trailing_fill(true),
+                                    egui::Slider::new(
+                                        &mut speed,
+                                        crate::camera::MIN_SPEED..=crate::camera::MAX_SPEED,
+                                    )
+                                    .step_by(0.05)
+                                    .show_value(false)
+                                    .trailing_fill(true),
                                 );
                                 // The visible label is a separate widget, so name the slider.
                                 slider.widget_info(|| {
@@ -1094,6 +1231,7 @@ impl App {
                                         .frame(false)
                                         .min_size(Vec2::new(0., 26.))
                                 };
+                                tour = !self.preview && ui.add(link("Show tour")).clicked();
                                 project = ui
                                     .add(link("GitHub"))
                                     .on_hover_text("Opens your browser")
@@ -1134,7 +1272,10 @@ impl App {
                 self.message = e;
             }
         }
-        if close {
+        if tour {
+            self.tour = Some(Tour::new(false, self.tour_seen));
+        }
+        if close || tour {
             self.settings = false;
         }
     }
@@ -1353,9 +1494,14 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
                 );
             }
         }
-        PointEffect::Star => {
+        PointEffect::Star | PointEffect::ChristmasStar => {
             for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
                 painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
+            }
+            if effect == PointEffect::ChristmasStar {
+                for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
+                    painter.line_segment([c - d, c + d], Stroke::new(0.7_f32, ACCENT));
+                }
             }
         }
     }
@@ -1366,7 +1512,12 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         egui::FontId::proportional(14.),
         if checked { ACCENT } else { TEXT },
     );
-    response.clicked()
+    if response.clicked() {
+        response.request_focus();
+        true
+    } else {
+        false
+    }
 }
 fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(26.), Sense::click());
@@ -1395,15 +1546,7 @@ fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> b
     }
     response.on_hover_text(label).clicked()
 }
-fn draw_curve(
-    painter: &egui::Painter,
-    r: Rect,
-    curve: &Curve,
-    view: View,
-    color: Color32,
-    axes: bool,
-    step: usize,
-) {
+fn draw_axes(painter: &egui::Painter, r: Rect, view: View, axes: bool) {
     let c = r.center();
     let scale = r.width().min(r.height()) / 7.6;
     if axes && view != View::Iso {
@@ -1417,6 +1560,16 @@ fn draw_curve(
             stroke,
         );
     }
+}
+fn projected_curve_shape(
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    step: usize,
+) -> egui::Shape {
+    let c = r.center();
+    let scale = r.width().min(r.height()) / 7.6;
     let pts = curve
         .points
         .iter()
@@ -1430,7 +1583,89 @@ fn draw_curve(
             c + Vec2::new(v.x, -v.y) * scale
         })
         .collect();
-    painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, color)));
+    egui::Shape::line(pts, Stroke::new(1.0_f32, color))
+}
+fn draw_curve(
+    painter: &egui::Painter,
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    axes: bool,
+    step: usize,
+) {
+    draw_axes(painter, r, view, axes);
+    painter.add(projected_curve_shape(r, curve, view, color, step));
+}
+#[derive(Clone, Copy, PartialEq)]
+struct ProjectionKey {
+    revision: u64,
+    view: View,
+    rect: Rect,
+    clip: Rect,
+    color: Color32,
+    dpi: f32,
+    options: egui::epaint::TessellationOptions,
+}
+#[derive(Default)]
+struct ProjectionCache(Option<(ProjectionKey, egui::Mesh)>);
+impl ProjectionCache {
+    fn paint(
+        &mut self,
+        ui: &egui::Ui,
+        r: Rect,
+        curve: &Curve,
+        view: View,
+        color: Color32,
+        axes: bool,
+        revision: u64,
+    ) {
+        let painter = ui.painter();
+        // Area setup can temporarily hide/disable the Painter; keep the exact
+        // original path for these cases, debug clipping, or larger recurrence maps.
+        let options = ui.ctx().tessellation_options(|o| *o);
+        if !ui.is_visible()
+            || !ui.is_enabled()
+            || curve.recurrence_steps.is_some()
+            || options.debug_paint_clip_rects
+            || options.debug_ignore_clip_rects
+        {
+            self.0 = None;
+            draw_curve(painter, r, curve, view, color, axes, 2);
+            return;
+        }
+        draw_axes(painter, r, view, axes);
+        let key = ProjectionKey {
+            revision,
+            view,
+            rect: r,
+            clip: painter.clip_rect(),
+            color,
+            dpi: ui.ctx().pixels_per_point(),
+            options,
+        };
+        if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+            // Same egui tessellator, stroke, positions, clip, AA options and order;
+            // path uses only WHITE_UV, not font atlas dimensions or prepared discs.
+            let shape = projected_curve_shape(r, curve, view, color, 2);
+            let mut tessellator =
+                egui::epaint::tessellator::Tessellator::new(key.dpi, options, [1, 1], Vec::new());
+            let mut output = Vec::new();
+            tessellator.tessellate_clipped_shape(
+                egui::epaint::ClippedShape {
+                    clip_rect: key.clip,
+                    shape,
+                },
+                &mut output,
+            );
+            let mesh = match output.pop().map(|p| p.primitive) {
+                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                _ => egui::Mesh::default(),
+            };
+            self.0 = Some((key, mesh));
+        }
+        painter.add(egui::Shape::mesh(self.0.as_ref().unwrap().1.clone()));
+    }
 }
 fn projection(
     ui: &mut egui::Ui,
@@ -1440,6 +1675,8 @@ fn projection(
     h: f32,
     color: Color32,
     axes: bool,
+    cache: &mut ProjectionCache,
+    revision: u64,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let p = ui.painter();
@@ -1456,7 +1693,7 @@ fn projection(
     );
     let r = Rect::from_min_max(rect.min + Vec2::new(0., font * 1.5), rect.max);
     if r.height() > 0. {
-        draw_curve(p, r, curve, view, color, axes, 2);
+        cache.paint(ui, r, curve, view, color, axes, revision);
     }
     if response.hovered() || response.has_focus() {
         p.rect_stroke(rect, 4., Stroke::new(0.8_f32, TEXT));
@@ -1519,6 +1756,64 @@ mod tests {
             .replace(['(', ')'], ""),
         );
         App::new(Some(path), false).unwrap()
+    }
+    #[test]
+    fn static_projection_cache_is_exact_and_invalidates() {
+        let forms = crate::curve::builtin_formulas().unwrap();
+        let curve =
+            crate::curve::compile(&forms.iter().find(|f| f.name == "Christmas tree").unwrap())
+                .unwrap();
+        let map = crate::curve::compile(&forms.iter().find(|f| f.name == "Sin-Cos Map").unwrap())
+            .unwrap();
+        let ctx = egui::Context::default();
+        let mut cache = ProjectionCache::default();
+        let r = Rect::from_min_size(Pos2::new(30., 40.), Vec2::new(135., 98.));
+        let mut dpi = 1.;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                cache.paint(ui, r, &curve, View::Xy, Color32::GREEN, true, 1);
+                let (key, mesh) = cache.0.as_ref().unwrap();
+                let vertices = mesh.vertices.as_ptr();
+                dpi = key.dpi;
+                let actual = ctx.tessellate(
+                    vec![egui::epaint::ClippedShape {
+                        clip_rect: key.clip,
+                        shape: projected_curve_shape(r, &curve, View::Xy, Color32::GREEN, 2),
+                    }],
+                    key.dpi,
+                );
+                let egui::epaint::Primitive::Mesh(expected) = &actual[0].primitive else {
+                    panic!("expected a mesh")
+                };
+                assert_eq!(expected, mesh);
+                cache.paint(ui, r, &curve, View::Xy, Color32::GREEN, true, 1);
+                assert_eq!(cache.0.as_ref().unwrap().1.vertices.as_ptr(), vertices);
+                cache.paint(ui, r, &curve, View::Xz, Color32::GOLD, true, 2);
+                let key = cache.0.as_ref().unwrap().0;
+                assert_eq!(key.revision, 2);
+                assert_eq!(key.view, View::Xz);
+                assert_eq!(key.color, Color32::GOLD);
+                cache.paint(
+                    ui,
+                    r.translate(Vec2::new(5., 0.)),
+                    &curve,
+                    View::Xz,
+                    Color32::GOLD,
+                    true,
+                    2,
+                );
+                assert_ne!(cache.0.as_ref().unwrap().0.rect, key.rect);
+            });
+        });
+        ctx.set_pixels_per_point(dpi * 1.5);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                cache.paint(ui, r, &curve, View::Xy, Color32::GREEN, true, 1);
+                assert_ne!(cache.0.as_ref().unwrap().0.dpi, dpi);
+                cache.paint(ui, r, &map, View::Xy, Color32::GREEN, true, 3);
+                assert!(cache.0.is_none());
+            });
+        });
     }
     #[test]
     fn recurrence_selection_edit_and_save_reload_preserves_type() {
@@ -2116,6 +2411,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn formula_and_menu_icons_follow_the_curve_color() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        for palette in Palette::ALL {
+            a.palette = palette;
+            let out = settle(&mut a, &ctx, &mut t);
+            let color = palette.color();
+            let (mut texts, mut icons) = (0, 0);
+            for s in &out.shapes {
+                let r = s.shape.visual_bounding_rect();
+                if !r.is_positive() || r.right() > 330. || r.top() > 300. {
+                    continue;
+                }
+                match &s.shape {
+                    egui::Shape::Text(text) => {
+                        texts += 1;
+                        let own = text.galley.job.sections.iter().map(|s| s.format.color);
+                        for c in own {
+                            let c = text.override_text_color.unwrap_or(c);
+                            let c = if c == Color32::PLACEHOLDER {
+                                text.fallback_color
+                            } else {
+                                c
+                            };
+                            assert_eq!(c, color, "{palette:?}: {}", text.galley.text());
+                        }
+                    }
+                    egui::Shape::Circle(c) => {
+                        icons += 1;
+                        assert_eq!(c.stroke.color, color, "{palette:?}: gear");
+                    }
+                    egui::Shape::Rect(b) if b.stroke.width > 0. => {
+                        icons += 1;
+                        assert_eq!(b.stroke.color, color, "{palette:?}: collection");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(texts > 3 && icons == 4, "{texts} texts, {icons} icon parts");
+        }
+    }
+    #[test]
     fn settings_opens_below_its_button_and_keeps_diagnostics_under_advanced() {
         let mut a = app();
         let ctx = egui::Context::default();
@@ -2215,6 +2554,56 @@ mod tests {
         frame(a, ctx, t, vec![])
     }
     #[test]
+    fn second_window_keeps_formulas_saved_by_the_first() {
+        let path = blocked_test_path("two-windows");
+        let open = || App::new(Some(path.clone()), false).unwrap();
+        let add = |a: &mut App, name: &str| {
+            a.choose(Selection::Builtin(0), false);
+            a.draft.name = name.into();
+            a.save();
+            assert!(a.save_error.is_empty(), "{}", a.save_error);
+        };
+        let mut first = open();
+        add(&mut first, "Old");
+        let (mut first, mut second) = (open(), open());
+        add(&mut first, "From first");
+        // The second window still has the old list in memory.
+        second.palette = Palette::Pink;
+        second.remember_settings("color");
+        assert_eq!(local_names(&second), ["Old", "From first"]);
+        assert_eq!(second.entry(second.selected).formula.name, "Old");
+        add(&mut second, "From second");
+        // The first one edits its own formula without losing the new one.
+        first.draft.name = "From first, edited".into();
+        first.save();
+        let expected = ["Old", "From first, edited", "From second"];
+        assert_eq!(local_names(&first), expected);
+        assert_eq!(first.entry(first.selected).formula.name, expected[1]);
+        assert_eq!(local_names(&open()), expected);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn saving_another_formula_keeps_the_one_that_failed() {
+        let path = blocked_test_path("two-formulas");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.open_collection();
+        block(&path);
+        a.draft.name = "A".into();
+        a.save();
+        a.save(); // pressed again: still one A
+        a.draft.name = "B".into();
+        a.save();
+        unblock(&path);
+        a.draft.name = "C".into();
+        a.save();
+        assert!(a.pending_profile.is_none() && a.save_error.is_empty());
+        assert_eq!(local_names(&a), ["A", "B", "C"]);
+        assert_eq!(a.entry(a.selected).formula.name, "C");
+        let a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(local_names(&a), ["A", "B", "C"]);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
     fn unsaved_formula_survives_later_setting_changes_until_retry() {
         let path = blocked_test_path("pending-formula");
         let mut a = App::new(Some(path.clone()), false).unwrap();
@@ -2275,6 +2664,34 @@ mod tests {
         let reopened = App::new(Some(path.clone()), false).unwrap();
         assert_eq!(reopened.palette, Palette::Blue);
         assert_eq!(reopened.point_effect, PointEffect::Star);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn save_locally_after_failed_new_file_does_not_replace_protected_original() {
+        let path = blocked_test_path("save-editor-after-new-file-failure");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.store.save(&a.data()).unwrap();
+        let original = std::fs::read(path.join("curves.json")).unwrap();
+        let mut pending = a.data();
+        let mut first = a.draft.clone();
+        first.name = "Pending formula".into();
+        pending.curves.push(first);
+        a.pending_profile = Some(pending);
+        a.can_save_new = true;
+        block(&path);
+        a.retry_save(true);
+        assert!(a.retry_failed && a.retry_new_file);
+        unblock(&path);
+        a.open_collection();
+        a.draft.name = "Another formula".into();
+        a.save();
+        assert!(a.recovery_notice && a.save_error.is_empty());
+        assert_eq!(std::fs::read(path.join("curves.json")).unwrap(), original);
+        let reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(
+            local_names(&reopened),
+            ["Pending formula", "Another formula"]
+        );
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
@@ -2349,6 +2766,77 @@ mod tests {
         assert!(!a.save_error.is_empty() && !a.retry_failed);
         unblock(&path);
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn tour_repeats_until_ticked_and_can_be_shown_again_from_settings() {
+        let path = blocked_test_path("tour");
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        for (i, (title, _)) in crate::tour::STEPS.iter().enumerate() {
+            let out = settle(&mut a, &ctx, &mut t);
+            label_position(&out, title);
+            let last = i + 1 == crate::tour::STEPS.len();
+            let next = label_position(&out, if last { "Done" } else { "Next" });
+            click(&mut a, &ctx, &mut t, next);
+        }
+        assert!(a.tour.is_none());
+        // Finished but not ticked: the next launch shows it again.
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        let out = settle(&mut a, &ctx, &mut t);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Don't show again"),
+        );
+        // Remembered at once: Esc may end the program right here.
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.start_tour();
+        assert!(a.tour.is_none());
+        a.settings = true;
+        let out = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Show tour"));
+        assert!(!a.settings);
+        let out = settle(&mut a, &ctx, &mut t);
+        label_position(&out, crate::tour::STEPS[0].0);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Skip"));
+        assert!(a.tour.is_none());
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert!(a.tour_seen);
+        // The tiny system preview does not offer it at all.
+        a.preview = true;
+        a.settings = true;
+        assert!(!has_label(&settle(&mut a, &ctx, &mut t), "Show tour"));
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn tour_hides_with_the_interface_and_leaves_an_unattended_screen() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        a.tour_seen = false;
+        a.start_tour();
+        settle(&mut a, &ctx, &mut t);
+        a.shortcut(egui::Key::F);
+        settle(&mut a, &ctx, &mut t);
+        let hidden = frame(&mut a, &ctx, &mut t, vec![]);
+        assert_only_fade(&hidden);
+        a.shortcut(egui::Key::F);
+        let title = crate::tour::STEPS[0].0;
+        assert!(has_label(&settle(&mut a, &ctx, &mut t), title));
+        t += 60.;
+        frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(a.tour.is_none() && !a.tour_seen);
+        // Asked for from Settings, it waits as long as needed.
+        a.tour = Some(Tour::new(false, false));
+        settle(&mut a, &ctx, &mut t);
+        t += 60.;
+        assert!(has_label(&settle(&mut a, &ctx, &mut t), title));
     }
     #[test]
     fn screen_choice_persists_and_auto_resets() {
@@ -2430,6 +2918,15 @@ mod tests {
         let star = label_position(&out, "Star");
         click(&mut a, &ctx, &mut time, star);
         assert_eq!(a.point_effect, PointEffect::Star);
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().point_effect,
+            PointEffect::Star
+        );
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        let christmas = label_position(&out, "Christmas Star");
+        assert!(christmas.x > 0. && christmas.y > 0.);
+        click(&mut a, &ctx, &mut time, christmas);
+        assert_eq!(a.point_effect, PointEffect::ChristmasStar);
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
@@ -2439,7 +2936,7 @@ mod tests {
         assert!(a.editor && !a.settings);
         assert_eq!(
             App::new(Some(path.clone()), true).unwrap().point_effect,
-            PointEffect::Star
+            PointEffect::ChristmasStar
         );
         let mut data = a.data();
         data.point_effect = Some("unknown".into());
@@ -2449,6 +2946,76 @@ mod tests {
             PointEffect::Comet
         );
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn christmas_star_compact_settings_keyboard() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut output = draw(&mut a, vec![]);
+        for _ in 0..3 {
+            output = draw(&mut a, vec![]);
+        }
+        for label in ["Comet", "Star", "Christmas Star"] {
+            let at = label_position(&output, label);
+            assert!(
+                at.x >= 0. && at.x <= 320. && at.y >= 0. && at.y <= 240.,
+                "{label}: {at:?}"
+            );
+            let visible = output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)
+                    && s.clip_rect.contains(at)
+            });
+            assert!(visible, "{label} is clipped");
+        }
+        let star = label_position(&output, "Star");
+        draw(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(star),
+                egui::Event::PointerButton {
+                    pos: star,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        draw(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos: star,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(a.point_effect, PointEffect::Star);
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        draw(&mut a, vec![key(egui::Key::Tab, true)]);
+        draw(&mut a, vec![key(egui::Key::Tab, false)]);
+        draw(&mut a, vec![key(egui::Key::Space, true)]);
+        assert_eq!(a.point_effect, PointEffect::ChristmasStar);
     }
     #[test]
     fn invalid_draft_retains_previous_valid_scene() {
