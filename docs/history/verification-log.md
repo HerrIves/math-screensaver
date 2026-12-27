@@ -1,6 +1,6 @@
 # Verification log of the native Rust version, R01–R45
 
-Dated test results and implementation notes from December 2026, moved from the native README with only the headings adjusted. Each section describes the revision of its time; later sections replace earlier ones where they differ. The +20% resource budget was replaced on 2026-12-27 by the rule in [AGENTS.md](../../AGENTS.md). The `PERFORMANCE-*.json` files are in `native/rust-prototype/`; the matching tasks are in the [worklist R01–R45](worklist-r01-r45.md), and "WORKLIST" below means that file. For the current design see [architecture](../architecture.md).
+Dated test results and implementation notes from December 2026, moved from the native README with only the headings adjusted. Each section describes the revision of its time; later sections replace earlier ones where they differ. The +20% resource budget was replaced on 2026-12-27 by the rule in [AGENTS.md](../../AGENTS.md). The `PERFORMANCE-*` files were removed from the tree and remain in the [Git history](https://github.com/HerrIves/math-screensaver/tree/8cf96eea261fd32f6e99601c833870150a7d3144/native/rust-prototype); the matching tasks are in the [worklist R01–R45](worklist-r01-r45.md), and "WORKLIST" below means that file. For the current design see [architecture](../architecture.md).
 
 ### Validation boundary
 

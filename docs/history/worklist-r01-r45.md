@@ -1,6 +1,6 @@
 # Rust MathSaver: worklist from the owner's feedback, R01–R45 (started 2026-12-26)
 
-> Closed work log, kept as a record. Items that are still open are listed in [TODO.md](../../TODO.md). The `PERFORMANCE-*.json` files named here are in `native/rust-prototype/`. The +20% resource limit of R25 was replaced on 2026-12-27 by the rule in [AGENTS.md](../../AGENTS.md).
+> Closed work log, kept as a record. Items that are still open are listed in [TODO.md](../../TODO.md). The `PERFORMANCE-*` files named here were removed from the tree and remain in the [Git history](https://github.com/HerrIves/math-screensaver/tree/8cf96eea261fd32f6e99601c833870150a7d3144/native/rust-prototype). The +20% resource limit of R25 was replaced on 2026-12-27 by the rule in [AGENTS.md](../../AGENTS.md).
 
 Original build checked by the owner: PR #9, `f558b183`. Work in the Rust branch; do not change Legacy, the pilot or the system lock. Report "done" to the owner for each item only after it is actually implemented and checked; record status and evidence in this document. Do not count a build for Windows as an actual run on Windows.
 

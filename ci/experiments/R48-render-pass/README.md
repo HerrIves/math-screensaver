@@ -58,7 +58,7 @@ V2 removes depth allocation and improves some sampled metrics, but fails image p
 
 ## Reproduction files and hashes
 
-The two rejected patches are in this directory. The raw compressed JSON includes per-frame values, startup samples, A/A envelope and block statistics, complete hash/pixel-difference matrix. The Library evidence ZIP additionally contains the temporary benchmark harness/driver text and actual repeated PPMs for V1 tour-2 and V2 Rose16. The harness is not integrated into CI. No screenshot/binary in Git.
+The two rejected patches and the raw compressed JSON were removed from the tree on 2026-12-27 and remain in the [Git history](https://github.com/HerrIves/math-screensaver/tree/8cf96eea261fd32f6e99601c833870150a7d3144/ci/experiments/R48-render-pass). The raw JSON includes per-frame values, startup samples, A/A envelope and block statistics, complete hash/pixel-difference matrix. The Library evidence ZIP additionally contains the temporary benchmark harness/driver text and actual repeated PPMs for V1 tour-2 and V2 Rose16. The harness is not integrated into CI. No screenshot/binary in Git.
 
 Exact application binary SHA256:
 

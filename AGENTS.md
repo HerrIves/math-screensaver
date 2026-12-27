@@ -37,11 +37,15 @@ Where each document is kept: [documentation map](docs/README.md).
 - Owner-authorized path-only relocation (R66): the archived browser source,
   preview, scripts, checks, installation/verification records and old system
   hosts now live under `legacy/`, including `legacy/native/{windows,macos,linux,windows-tests}/`.
-  This is the sole exception to the frozen paths; only necessary path wiring
+  This is the sole exception to the frozen paths, apart from the removal below;
+  only necessary path wiring
   may change, not Legacy functionality or validation. The seven canonical
   files in root `collections/` remain frozen and shared by Legacy and Rust.
   New shape contributions belong in `native/rust-prototype/collections/`;
   the Rust build reads both that directory and the frozen root shapes.
+- Owner-authorized removal (2026-12-27): the unused `trefoil.svg`,
+  `trefoil.png`, `sketch.py` and `benchmark.py` were deleted from `legacy/`.
+  No Legacy build, check or runtime file used them.
 - Keep existing Legacy validation and CI gates running; the freeze is not an
   approval to weaken checks, alter authentication/security, or remove fallback
   functionality.
@@ -168,6 +172,8 @@ receipts describe past experiments, not today's acceptance threshold.
    attributes, excessive draw calls and data uploads. Compare real timings
    before accepting any replacement; fewer theoretical vertices or instructions
    alone do not prove improvement. Keep discarded variants and their data.
+   Owner exception (2026-12-27): the raw R20–R45 and R48 data and patches were
+   removed from the tree; they remain in the Git history.
 5. For every graphics iteration, compare actual matched screenshots plus motion
    through turns and seams, all eight built-ins and relevant effects/palettes,
    normal and high zoom (including 32×/64×), and projections. If changing the
