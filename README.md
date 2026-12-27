@@ -10,7 +10,7 @@ It is a small native program written in Rust. It needs no browser, account or in
 
 - **Eight built-in shapes**, from a trefoil knot to a Christmas tree, each with its formula and three flat projections.
 - **Your own formulas.** Type x(t), y(t) and z(t) and see the shape at once.
-- **Nine colors**, including Garland, whose lights change like those on a tree.
+- **Eleven colors**, including Garland, whose lights change like those on a tree.
 - **A moving point** with a Comet, Star, or Christmas Star effect with gently changing diffraction rays. The camera can follow it or fly along the curve.
 - **A short tour** on the first start. You can show it again from Settings.
 

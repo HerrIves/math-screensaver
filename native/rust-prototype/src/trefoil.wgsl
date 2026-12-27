@@ -13,7 +13,7 @@ struct Params {
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
     spark_ages: array<vec4<f32>,4>,
-    geometry: vec4<f32>, // curve warp, packed path, point head light, reserved
+    geometry: vec4<f32>, // curve warp, packed path, point head light, material ID
     star_positions: array<vec4<f32>,32>,
     star_origins: array<vec4<f32>,32>,
     ambient_field: array<vec4<f32>,64>,
@@ -314,6 +314,23 @@ fn lights(q:f32)->vec3<f32>{
     let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
     return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
 }
+// Emissive cross sections reuse the same energy-preserving profiles. The
+// tube reads as orange-red discharge around an overexposed warm core, and
+// the arc has a cool filament with a broad violet sheath that flows slowly
+// along the path. The historical visibility envelope is applied first.
+fn shade_neon_material(id:f32, outer:f32, middle:f32, core:f32, q:f32, value:f32)->vec3<f32>{
+    if id<1.5 {
+        let sheath=vec3<f32>(1.0,0.045,0.006)*outer*5.2;
+        let discharge=vec3<f32>(1.0,0.18,0.028)*middle*3.2;
+        let hot=vec3<f32>(1.0,0.82,0.54)*core*2.15;
+        return (sheath+discharge+hot)*value;
+    }
+    let wave=0.5+0.5*cos(q*0.05235988-p.right.w*0.65);
+    let sheath=vec3<f32>(0.50,0.025,1.0)*outer*(4.4+1.6*wave);
+    let plasma=mix(vec3<f32>(0.6,0.08,1.0),vec3<f32>(0.10,0.55,1.0),wave)*middle*(2.3+1.1*wave);
+    let filament=mix(vec3<f32>(0.79,0.83,1.0),vec3<f32>(0.61,1.0,1.0),wave)*core*1.95;
+    return (sheath+plasma+filament)*value;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if v.kind==3u{
@@ -410,6 +427,13 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
     let strength=outer+middle+core;
     if strength*value<0.002{discard;}
+    if p.geometry.w>0.5 && p.geometry.w<2.5 {
+        // Preserve the exact R44 discard mask; its conservative culling
+        // proof depends on the original strength*value threshold. Smoothly
+        // taper amplified colours at that boundary rather than exposing a cut.
+        let edge=smoothstep(0.002,0.012,strength*value);
+        return vec4<f32>(shade_neon_material(p.geometry.w,outer,middle,core,v.spot,value)*edge,1.0);
+    }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
 }

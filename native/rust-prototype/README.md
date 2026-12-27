@@ -27,7 +27,7 @@ macOS: общий renderer/UI предназначен также для winit/M
 |---|---|---|
 | Золотые тонкие нити, яркая головка, 14 витков, затухание толщины/света, перекрытие по глубине | GPU-генерация ленты, depth buffer, три слоя свечения, полоса затухает по степени 1.5; буфер кривой обновляется только при изменении | WGSL/Naga тест; реальные offscreen снимки orbit, follow, chase через Vulkan/lavapipe. Не пиксельная копия Legacy, шрифты egui и число GPU сегментов отличаются. |
 | Полноэкранная прозрачная формула, три реальные проекции, обмен с центральным видом | Нативные egui-элементы поверх сцены, прозрачный фон, проекции считаются из той же кривой; клик меняет вид | Реальный offscreen orbit/editor, тест фактического egui pointer input, модель переходов проекций. |
-| Палитра Gold/Teal/Blue/Violet/Pink/Garland/Neon/Silver/Stardust | Нативные swatches; Garland — зелёная нить, цвет ламп цикл 20 с, пульсация 4 с, на любой кривой | Реальный снимок Christmas tree/Garland; WGSL validation. |
+| Палитра Gold/Teal/Blue/Violet/Pink/Garland/Neon/Silver/Stardust/Neon Tube/Neon Arc | Нативные swatches; Garland — зелёная нить, цвет ламп цикл 20 с, пульсация 4 с, на любой кривой | Реальный снимок Christmas tree/Garland; WGSL validation. |
 | Auto orbit, ручной поворот и zoom, reset, центрированное слежение max 8, гладкая chase камера | Те же режимы и правила, равномерная дуговая длина, сглаживание разворота незамкнутой кривой, parallel transport для chase | Unit tests для camera/arc length; реальные offscreen follow/chase; ввод на целевой ОС ещё не проверен. |
 | F скрывает все overlays, G меняет камеру, Esc выход | Нативная сцена без egui shapes в режиме F; хранится состояние и ID предыдущего фокуса, F/G защищены при вводе в поля, повторе и Ctrl/Alt/Win; Esc обрабатывается отдельно | Тест фактического egui ввода и скрытия UI, модель состояния; доставка клавиш Windows/Linux/macOS host и OS screen-reader access ещё не проверены (нет заявления о полной системной accessibility). |
 | Семь общих JSON формул | build.rs включает канонические `collections/*.json`, в галерее Christmas tree первая, далее остальные фигуры в исходном порядке; канонические индексы формул сохранены | Все семь прошли parser/compile test; tree offscreen. |
@@ -67,6 +67,12 @@ Use the correct target/binary path. Optional `--evidence-dir <actual-captures>` 
 
 
 ### Visual polish and startup behavior
+
+- **Neon Tube:** warm near-white core, orange-red discharge and a deeper red optical sheath. Pure neon's characteristic orange/red comes from multiple visible lines documented by [NIST](https://physics.nist.gov/PhysRefData/Handbook/Tables/neontable2.htm).
+- **Neon Arc:** blue-white electric filament, violet luminous sheath and a softly travelling cyan/violet envelope. [NASA auroral emission](https://science.nasa.gov/sun/auroras/) informed the artistic palette; this is stylized plasma, not a pure neon spectrum.
+
+Both variants reuse the unchanged path, antialias radii, visibility cutoff, geometry, point particles and additive pass. The original nine presets retain their labels and RGB; the new material discriminator occupies the reserved geometry uniform component, not the Garland flag. No texture, pipeline, cache or particle allocation is added. Resource qualification requires paired testing of the actual new materials, not merely the original presets.
+
 
 Fresh profiles start with Christmas tree and Garland. Existing saved formula and palette selections remain authoritative; an older profile with a formula but no valid palette uses Gold. The original Gold retains its warm amber metallic thread and bright champagne highlights. Neon adds electric lime with the existing dark restrained halo; Silver adds a cool platinum-blue metallic thread; Stardust adds muted lilac-pearl light and existing fine particles. These are colour presets using the same fixed RGB uniform, shader, geometry, point effects, particle count and frame rate. New swatches follow the existing keyboard accessible Settings list; no duplicate Gold or change to Garland/default. GitHub and Donate via PayPal are the final actions in Settings, not Collection; Donate is last.
 
