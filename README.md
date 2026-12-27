@@ -83,3 +83,7 @@ In the program, **Propose to collection** and then **Export JSON** create this f
 | [`requirements.md`](requirements.md) | Requirements |
 
 Some working notes are in Russian.
+
+## License
+
+[MIT](LICENSE). The libraries and fonts it uses keep their own licenses.

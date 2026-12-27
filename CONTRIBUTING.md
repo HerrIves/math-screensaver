@@ -1,6 +1,6 @@
 # Contributing
 
-New shapes, bug reports and fixes are welcome.
+New shapes, bug reports and fixes are welcome. What you contribute is published under the [MIT license](LICENSE) of this project.
 
 ## Add a shape
 

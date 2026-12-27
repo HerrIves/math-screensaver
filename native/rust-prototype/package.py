@@ -50,6 +50,7 @@ def main():
             add(archive, name, binary, executable=True)
         for file in ("README.md", "Cargo.lock", "PERFORMANCE-R23-R28.json", "PERFORMANCE-R31-R33.json", "PERFORMANCE-R34-R35.json", "PERFORMANCE-R36.json", "PERFORMANCE-PR20.json", *(( "Benchmark-Native.ps1",) if windows else ())):
             add(archive, file, (HERE / file).read_bytes())
+        add(archive, "LICENSE.txt", (HERE.parents[1] / "LICENSE").read_bytes())
         add(archive, "BUILD-INFO.json", (json.dumps(manifest, indent=2) + "\n").encode())
         notices = []
         for crate in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
