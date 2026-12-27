@@ -15,6 +15,10 @@ import time
 
 # Explicit owner-approved first Rust release baseline, never a floating branch.
 BOOTSTRAP = "07ab82ee8f86e2d89fc010ad631cec3177177b55"
+# Exact pre-module pilot, reviewed separately. It has Cargo but cannot run the
+# parity harness (no camera.rs/gpu.rs). This is not a general fallback.
+PILOT_REF = "experiment/rust-wgpu"
+PILOT_SHA = "0e6ac2956a453f2942a3994f3ec855ec6060e824"
 RUST = "native/rust-prototype"
 TOOLCHAIN = "1.101.0"
 COMMON = [
@@ -68,6 +72,16 @@ def rust_affected(repo, base, head):
             )
         )
     return any(map(relevant, paths))
+
+
+def baseline_kind(base_ref, base_sha, rust_present):
+    if not rust_present:
+        if base_ref != "main":
+            raise ValueError("missing Rust baseline outside explicit first-main bootstrap")
+        return "first_main"
+    if base_ref == PILOT_REF and base_sha == PILOT_SHA:
+        return "exact_pilot_migration"
+    return "actual_target"
 
 
 def capabilities(repo, ref):
@@ -256,9 +270,12 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
 
 def compare_blocks(blocks):
     """Fixed ABBA blocks; zero threshold, not a percent allowance.
-    Confirmation: every paired block median is higher, with disjoint raw
-    A/B run ranges in at least 3 of 5 blocks. Inconsistent timing is noise,
-    not proof of no increase. Geometry is an exact deterministic guard.
+    Confirmation: a robust majority (at least 4/5 paired block medians)
+    is higher, at least 3/5 raw A/B ranges are disjoint in that direction,
+    and the pooled median is higher. One outlier cannot hide a regression.
+    Positive pooled median with a weaker upward majority is inconclusive,
+    not accepted. Isolated inconsistent timing is unconfirmed noise.
+    Geometry is an exact deterministic guard.
     """
     if not blocks:
         raise ValueError("no measurements")
@@ -295,10 +312,12 @@ def compare_blocks(blocks):
             if len(set(all_base)) != 1 or len(set(all_cand)) != 1:
                 raise ValueError(f"{metric}: fixed geometry is not deterministic")
             verdict = "confirmed_regression" if c > b else "not_increased"
-        elif len(blocks) >= 5 and all(t["higher"] for t in timings) and sum(
+        elif len(blocks) >= 5 and c > b and sum(t["higher"] for t in timings) >= 4 and sum(
                 t["disjoint_higher"] for t in timings) >= 3:
             verdict = "confirmed_regression"
-        elif any(t["higher"] for t in timings):
+        elif len(blocks) >= 5 and c > b and sum(t["higher"] for t in timings) >= 3:
+            verdict = "inconclusive_regression"
+        elif any(t["higher"] for t in timings) or c > b:
             verdict = "repeat_required" if len(blocks) < 5 else "not_confirmed_noise"
         else:
             verdict = "not_increased"
@@ -324,8 +343,12 @@ def run_comparison(builds, cases, root, env, output, name, first, receipt):
         (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
         if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):
             break
-    failed = [metric for metric, value in summary.items()
-              if value["verdict"] == "confirmed_regression"]
+    failed = {
+        "confirmed": [metric for metric, value in summary.items()
+                      if value["verdict"] == "confirmed_regression"],
+        "inconclusive": [metric for metric, value in summary.items()
+                         if value["verdict"] == "inconclusive_regression"],
+    }
     for metric, value in summary.items():
         print(f"{name} {metric}: {value['baseline']:.4f} -> {value['candidate']:.4f} "
               f"({value['delta_percent']:+.2f}%) {value['verdict']}")
@@ -361,14 +384,16 @@ def main():
             {"base":base,"head":head,"status":"no_rust_either_tree"}, indent=2))
         return
     original_base = base
-    bootstrap = not exists(repo, base, RUST+"/Cargo.toml")
+    migration = baseline_kind(args.base_ref, base, exists(repo, base, RUST+"/Cargo.toml"))
+    bootstrap = migration != "actual_target"
     if bootstrap:
-        if args.base_ref != "main":
-            raise ValueError("missing Rust baseline outside explicit first-main bootstrap")
         base = git(repo, "rev-parse", BOOTSTRAP+"^{commit}")
         if base != BOOTSTRAP:
             raise ValueError("approved pinned bootstrap unavailable")
-        print("First Rust main bootstrap: exact approved R44 baseline", base)
+        # These one-time migrations must carry the approved renderer in their
+        # actual integration ancestry, not merely resemble an old target.
+        command(["git", "merge-base", "--is-ancestor", base, head], repo)
+        print(f"{migration}: exact approved R44 baseline", base)
     required = capabilities(repo, base)
     candidate_cases = capabilities(repo, head)
     if not set(required).issubset(candidate_cases):
@@ -393,7 +418,7 @@ def main():
     if not icd.is_file():
         raise ValueError("required lavapipe ICD missing")
     receipt = {"target_base": original_base, "base": base, "head": head,
-               "bootstrap": bootstrap, "toolchain": TOOLCHAIN, "affinity": affinity,
+               "bootstrap": bootstrap, "baseline_kind": migration, "toolchain": TOOLCHAIN, "affinity": affinity,
                "frames": FRAMES, "warmup": 8, "harness_sha256": hashlib.sha256(fixed.encode()).hexdigest(),
                "comparisons": {}, "status": "running"}
     (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
@@ -407,16 +432,22 @@ def main():
                "VK_ICD_FILENAMES": str(icd), "LP_NUM_THREADS": str(len(affinity)),
                "XDG_RUNTIME_DIR": str(runtime), "LC_ALL": "C"}
         failures = []
+        inconclusive = []
         try:
             for ref in dict.fromkeys([head] + [ref for _, ref, _, _ in comparisons]):
                 builds[ref] = build(repo, ref, root, fixed, env)
             for name, ref, cases, first in comparisons:
                 receipt["comparisons"][name] = {"base": ref, "cases": cases, "first_images": first}
-                failures.extend(f"{name}:{m}" for m in run_comparison(
+                result = run_comparison(
                     {"base": builds[ref], "candidate": builds[head]},
-                    cases, root, env, output, name, first, receipt))
-            receipt["status"] = "confirmed_regression" if failures else "no_confirmed_regression"
+                    cases, root, env, output, name, first, receipt)
+                failures.extend(f"{name}:{m}" for m in result["confirmed"])
+                inconclusive.extend(f"{name}:{m}" for m in result["inconclusive"])
+            receipt["status"] = ("confirmed_regression" if failures else
+                                 "inconclusive_regression" if inconclusive else
+                                 "no_confirmed_regression")
             receipt["failures"] = failures
+            receipt["inconclusive"] = inconclusive
         except Exception as exc:
             receipt["status"] = "incomplete"
             receipt["error"] = str(exc)
@@ -427,8 +458,14 @@ def main():
                 tree = root / ref[:12]
                 if (tree / '.git').exists():
                     git(repo, "worktree", "remove", "--force", str(tree))
-    if failures:
-        raise SystemExit("Confirmed resource increase: " + ", ".join(failures))
+    if failures or inconclusive:
+        problems = []
+        if failures:
+            problems.append("Confirmed resource increase: " + ", ".join(failures))
+        if inconclusive:
+            problems.append("Inconclusive upward resource signal; rerun before acceptance: "
+                            + ", ".join(inconclusive))
+        raise SystemExit("\n".join(problems))
 
 
 if __name__ == "__main__":
