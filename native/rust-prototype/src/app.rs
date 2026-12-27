@@ -3,16 +3,19 @@ use crate::{
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
+    load::Sampler,
+    load_panel::{self, History, Reading},
     storage::{
-        merge_curves, open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION,
+        merge_curves, open_donation, open_project, CollectionProposal, LocalData, SaveFailure,
+        Store, APPROVED_DONATION,
     },
     tour::{Targets, Tour},
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
 pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
-const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
-const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
+pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
+pub(crate) const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
 const MENU_ICON: f32 = 0.85;
@@ -38,6 +41,8 @@ impl Entry {
 struct Diagnostics {
     enabled: bool,
     adapter: String,
+    /// Whether the chip's power meter covers this adapter.
+    chip_graphics: bool,
     last_present: Option<f64>,
     last_sample: f64,
     intervals: u32,
@@ -50,6 +55,9 @@ struct Diagnostics {
     cache_samples: u64,
     cache_full: u32,
     cache_max_ms: f32,
+    history: History,
+    /// Runs only while diagnostics is on.
+    sampler: Option<Sampler>,
 }
 fn safe_adapter(text: &str) -> String {
     text.lines()
@@ -71,10 +79,13 @@ struct BottomLayout {
     #[cfg(test)]
     lower_anchor: Rect,
     diagnostics: Rect,
+    /// Room for the graphs; otherwise the same readings are short text lines.
+    graphs: bool,
     menu_bottom: f32,
     collection_bottom: f32,
 }
-fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
+/// `wanted` is the height of the diagnostics graphs while diagnostics is on.
+fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
     let h = screen.height();
     let w = screen.width();
     let x = screen.left() + w * 0.04 + 27.;
@@ -93,18 +104,31 @@ fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
         .min(screen.left() + w * 0.78)
         .min(screen.right() - 8.)
         .max(left + 1.);
-    let diagnostics = Rect::from_min_max(
+    let mut diagnostics = Rect::from_min_max(
         Pos2::new(left, track.center().y - TRACK_RING),
         Pos2::new(right, lower_anchor.center().y + PALETTE_RING),
     );
+    // The graphs grow upwards, but leave the upper half to the menus.
+    let graphs_top = wanted
+        .map(|height| diagnostics.bottom() - height)
+        .filter(|top| diagnostics.width() >= 400. && *top >= screen.top() + h * 0.5);
+    if let Some(top) = graphs_top {
+        diagnostics.min.y = top;
+    }
+    let controls_top = if graphs_top.is_some() {
+        diagnostics.top().min(track.top())
+    } else {
+        track.top()
+    };
     BottomLayout {
         track,
         fade,
         #[cfg(test)]
         lower_anchor,
         diagnostics,
-        menu_bottom: (track.top() - 8.).max(screen.top() + 48.),
-        collection_bottom: if enabled {
+        graphs: graphs_top.is_some(),
+        menu_bottom: (controls_top - 8.).max(screen.top() + 48.),
+        collection_bottom: if wanted.is_some() {
             (diagnostics.top() - 8.).max(screen.top() + 48.)
         } else {
             screen.bottom()
@@ -144,6 +168,7 @@ fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bo
 }
 pub struct App {
     builtins: Vec<Entry>,
+    christmas_tree_index: Option<usize>,
     local: Vec<Entry>,
     selected: Selection,
     draft: Formula,
@@ -169,8 +194,12 @@ pub struct App {
     pub typing: bool,
     search: String,
     message: String,
-    export_json: Option<String>,
+    export_json: Option<CollectionProposal>,
     diagnostics: Diagnostics,
+    /// Interactive runs only: captures and tests must not depend on the computer's load.
+    pub measure_load: bool,
+    /// Refresh rate of the current display, for the FPS target.
+    pub refresh_hz: f32,
     save_error: String,
     pending_profile: Option<LocalData>,
     can_save_new: bool,
@@ -211,6 +240,10 @@ impl App {
         if builtins.is_empty() {
             return Err("Built-in collection missing".into());
         }
+        // Keep canonical formula indices stable for the renderer and existing profile fallback.
+        let christmas_tree_index = builtins
+            .iter()
+            .position(|e| e.formula.name == "Christmas tree");
         let local = data
             .curves
             .into_iter()
@@ -233,10 +266,7 @@ impl App {
             })
             .unwrap_or_else(|| {
                 Selection::Builtin(if fresh {
-                    builtins
-                        .iter()
-                        .position(|e| e.formula.name == "Christmas tree")
-                        .unwrap_or(0)
+                    christmas_tree_index.unwrap_or(0)
                 } else {
                     0
                 })
@@ -255,6 +285,7 @@ impl App {
             draft: entry.formula.clone(),
             curve: entry.curve.clone(),
             builtins,
+            christmas_tree_index,
             local,
             selected,
             revision: 1,
@@ -276,6 +307,8 @@ impl App {
             message,
             export_json: None,
             diagnostics: Diagnostics::default(),
+            measure_load: false,
+            refresh_hz: 60.,
             save_error: String::new(),
             pending_profile: None,
             can_save_new: false,
@@ -523,8 +556,9 @@ impl App {
             }
         }
     }
-    pub fn set_adapter(&mut self, name: &str) {
+    pub fn set_adapter(&mut self, name: &str, chip_graphics: bool) {
         self.diagnostics.adapter = safe_adapter(name);
+        self.diagnostics.chip_graphics = chip_graphics;
     }
     pub fn surface_error(&mut self, label: &'static str) {
         if self.diagnostics.enabled {
@@ -549,7 +583,19 @@ impl App {
             }
         }
     }
+    /// Close or tracking views present at the display's rate, the ordinary orbit at 30 Hz.
+    pub fn full_rate(&self) -> bool {
+        self.camera.zoom >= 1.5 || self.camera.follow != Follow::Orbit
+    }
+    pub fn diagnostics_enabled(&self) -> bool {
+        self.diagnostics.enabled
+    }
     pub fn record_present(&mut self, elapsed: f64) {
+        let target = if self.full_rate() {
+            self.refresh_hz
+        } else {
+            30.
+        };
         let d = &mut self.diagnostics;
         if !d.enabled {
             return;
@@ -598,6 +644,26 @@ impl App {
         d.cache_samples = 0;
         d.cache_max_ms = 0.;
         d.cache_full = 0;
+        let mut load = d
+            .sampler
+            .as_ref()
+            .and_then(Sampler::latest)
+            .unwrap_or_default();
+        if !d.chip_graphics {
+            load.gpu_watts = None;
+        }
+        let readings = load.describe();
+        if !readings.is_empty() {
+            d.latest.push_str(" | ");
+            d.latest.push_str(&readings);
+        }
+        d.history.push(Reading {
+            fps: (1. / mean) as f32,
+            target,
+            p95_ms: p95 as f32,
+            gaps,
+            load,
+        });
         // Log only a fixed metric schema, allowlisted adapter characters and safe save stages.
         let line = format!(
             "t={:.1}s {} | GPU {} | surface {} | save {}",
@@ -652,6 +718,23 @@ impl App {
         d.cache_samples = 0;
         d.cache_max_ms = 0.;
         d.cache_full = 0;
+        d.history = History::default();
+        d.sampler = (enabled && self.measure_load)
+            .then(Sampler::start)
+            .flatten();
+    }
+    /// Problems that the panel must show.
+    fn diagnostic_notes(&self) -> Vec<&str> {
+        let d = &self.diagnostics;
+        let recovered = if self.recovery_notice {
+            "New profile saved; original kept."
+        } else {
+            ""
+        };
+        [d.render_error, &self.save_error, recovered, &d.disk_error]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect()
     }
     fn choose_palette(&mut self, color: Palette) {
         if self.palette != color {
@@ -850,7 +933,12 @@ impl App {
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
-        let bottom = bottom_layout(screen, self.diagnostics.enabled);
+        let wanted = self.diagnostics.enabled.then(|| {
+            self.diagnostics
+                .history
+                .height(self.diagnostic_notes().len())
+        });
+        let bottom = bottom_layout(screen, wanted);
         if self.focus {
             // The one dimmed, clickable Fade control always remains available.
             self.fade_control(ctx, bottom.fade, opacity);
@@ -1048,7 +1136,35 @@ impl App {
                     }
                 }
             });
-        if self.diagnostics.enabled {
+        if self.diagnostics.enabled && bottom.graphs {
+            let rect = bottom.diagnostics;
+            let size = screen.size() * ctx.pixels_per_point();
+            let line = format!(
+                "{:?} | zoom {:.2}x | speed {:.2}x | {} | {:.0}x{:.0}",
+                self.camera.follow,
+                self.camera.zoom,
+                self.camera.speed(),
+                self.diagnostics.adapter.replace("(R)", ""),
+                size.x,
+                size.y
+            );
+            egui::Area::new(egui::Id::new("diagnostics-overlay"))
+                .fixed_pos(rect.min)
+                .show(ctx, |ui| {
+                    if opacity < 1. {
+                        ui.set_opacity(opacity);
+                    }
+                    load_panel::draw(
+                        ui,
+                        rect,
+                        &self.diagnostics.history,
+                        self.palette.color(),
+                        &line,
+                        &self.diagnostic_notes(),
+                        opacity == 1.,
+                    );
+                });
+        } else if self.diagnostics.enabled {
             let d = &self.diagnostics;
             let rect = bottom.diagnostics;
             egui::Area::new(egui::Id::new("diagnostics-overlay"))
@@ -1080,17 +1196,8 @@ impl App {
                                     },
                                 );
                                 label(ui, &format!("GPU: {}", d.adapter));
-                                if !d.render_error.is_empty() {
-                                    label(ui, &format!("Surface: {}", d.render_error));
-                                }
-                                if !self.save_error.is_empty() {
-                                    label(ui, &self.save_error);
-                                }
-                                if self.recovery_notice {
-                                    label(ui, "New profile saved; original kept.");
-                                }
-                                if !d.disk_error.is_empty() {
-                                    label(ui, &d.disk_error);
+                                for note in self.diagnostic_notes() {
+                                    label(ui, note);
                                 }
                             });
                     });
@@ -1486,6 +1593,20 @@ impl App {
             });
         action
     }
+    fn reviewed_proposal(&self) -> Option<&CollectionProposal> {
+        self.export_json
+            .as_ref()
+            .filter(|p| p.matches_formula(&self.draft))
+    }
+    fn open_reviewed_issue_with(
+        &self,
+        open: impl FnOnce(&CollectionProposal) -> Result<(), String>,
+    ) -> Result<(), String> {
+        open(
+            self.reviewed_proposal()
+                .ok_or("Review the current formula before opening GitHub.")?,
+        )
+    }
     fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect, collection_bottom: f32) {
         let width = (screen.width() * 0.24)
             .clamp(280., 390.)
@@ -1497,6 +1618,9 @@ impl App {
         let mut save = false;
         let mut prepare = false;
         let mut export = false;
+        let mut open_issue = false;
+        let mut copy_body = false;
+        let mut cancel_proposal = false;
         let mut recover = false;
         let frame = egui::Frame::none()
             .fill(PANEL)
@@ -1511,7 +1635,9 @@ impl App {
                     let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
                     self.typing|=r.has_focus();
                     let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
-                    let entries=self.builtins.iter().enumerate().map(|(i,e)|(Selection::Builtin(i),e))
+                    let tree=self.christmas_tree_index;
+                    let entries=tree.into_iter().map(|i|(Selection::Builtin(i),&self.builtins[i]))
+                        .chain(self.builtins.iter().enumerate().filter(|(i,_)|Some(*i)!=tree).map(|(i,e)|(Selection::Builtin(i),e)))
                         .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)));
                     let mut visible=0;
                     egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
@@ -1524,6 +1650,7 @@ impl App {
                         if visible==0{ui.label("No matches");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
+                    formula_help(ui, self.draft.recurrence.is_some());
                     if self.draft.recurrence.is_some(){
                         ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
                         ui.small("y[n+1] = cos(2·x[n]·y[n] + b), z = 0");
@@ -1547,11 +1674,24 @@ impl App {
                     if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
                     if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
-                    if let Some(json)=&self.export_json{
-                        ui.separator();ui.label("Review the JSON before exporting:");
-                        ui.label(RichText::new(json).monospace().small());
-                        if ui.button("Export JSON").clicked(){export=true}
-                        ui.small(if self.draft.recurrence.is_some() {"Add the exported file under native/rust-prototype/collections/ in a pull request. Nothing is sent automatically."} else {"Add the exported file under collections/ in a pull request. Nothing is sent automatically."});
+                    if let Some(proposal)=&self.export_json{
+                        ui.separator();
+                        ui.label("Review the public GitHub issue");
+                        ui.label("HerrIves/math-screensaver");
+                        ui.label(proposal.title());
+                        ui.label(RichText::new(proposal.json()).monospace());
+                        if proposal.can_prefill() {
+                            ui.label("Only this formula goes to GitHub in the browser URL, which may remain in history. Sign in if needed; review and submit there. Nothing is posted automatically.");
+                            if ui.add_sized([ui.available_width(),28.],egui::Button::new("Open filled issue form")).clicked(){open_issue=true}
+                        } else {
+                            ui.label("The full formula is too long for a filled URL. Only the title will be sent. Copy the issue body or export JSON, then paste or attach it in GitHub. Submit there.");
+                            if ui.add_sized([ui.available_width(),28.],egui::Button::new("Open issue form (title only)")).clicked(){open_issue=true}
+                        }
+                        if ui.button("Copy issue body").clicked(){copy_body=true}
+                        ui.horizontal(|ui|{
+                            if ui.button("Export JSON").clicked(){export=true}
+                            if ui.button("Cancel").clicked(){cancel_proposal=true}
+                        });
                     }
                 });
             });
@@ -1566,20 +1706,39 @@ impl App {
             self.save()
         }
         if prepare {
-            match compile(&self.draft)
-                .and_then(|_| serde_json::to_string_pretty(&self.draft).map_err(|e| e.to_string()))
-            {
-                Ok(s) => {
-                    self.export_json = Some(s);
+            match CollectionProposal::from_formula(&self.draft) {
+                Ok(proposal) => {
+                    self.export_json = Some(proposal);
                     self.message.clear()
                 }
                 Err(e) => self.message = e,
             }
         }
-        if export {
-            match self.store.export(&self.draft) {
-                Ok(path) => self.message = format!("Exported: {}", path.display()),
-                Err(e) => self.message = e,
+        // Selection, draft edits and saves invalidate the review snapshot above.
+        // Never open or export a freshly edited, unreviewed formula.
+        if cancel_proposal || close {
+            self.export_json = None;
+        }
+        if !changed && selected.is_none() && !save && !prepare && !close {
+            if open_issue {
+                self.message = match self.open_reviewed_issue_with(CollectionProposal::open_form) {
+                    Ok(()) => "Requested browser open. Review and submit on GitHub.".into(),
+                    Err(e) => format!("{e} Copy the issue body or export JSON."),
+                };
+            }
+            if copy_body || export {
+                if let Some(proposal) = self.reviewed_proposal() {
+                    if copy_body {
+                        ctx.output_mut(|output| output.copied_text = proposal.body().to_owned());
+                        self.message = "Issue body copied. Paste it into GitHub.".into();
+                    }
+                    if export {
+                        match self.store.export(&self.draft) {
+                            Ok(path) => self.message = format!("Exported: {}", path.display()),
+                            Err(e) => self.message = e,
+                        }
+                    }
+                }
             }
         }
         if recover {
@@ -1588,6 +1747,36 @@ impl App {
         if close {
             self.close_collection()
         }
+    }
+}
+const FORMULA_EXAMPLE: &str = "x(t): cos(t)\ny(t): sin(t)\nz(t): t/4\nFrom: 0\nTo: 4*pi";
+fn formula_help(ui: &mut egui::Ui, recurrence: bool) {
+    let response = egui::CollapsingHeader::new(if recurrence {
+        "Parameter help"
+    } else {
+        "Formula syntax"
+    })
+    .id_source("formula-help")
+    .default_open(false)
+    .show_background(true)
+    .show(ui, |ui| {
+        if recurrence {
+            ui.label("a and b: finite decimals from -100 to 100.");
+            ui.label("Initial x and y: finite decimals from -10 to 10.");
+            ui.label("Iterations: integers from 32 to 2048.");
+            ui.label("This map accepts numbers, not expressions or integrals.");
+        } else {
+            ui.label("Use t in x(t), y(t), z(t). From and To are constants.");
+            ui.label("Decimal numbers, pi (π), + - * / ^ and ( ). Write 2*t, not 2t.");
+            ui.label("Functions: sin(t), cos(t), abs(t), sqrt(4). Angles are in radians.");
+            ui.label("Helix example (enter only the expressions):");
+            let body_size = egui::TextStyle::Body.resolve(ui.style()).size;
+            ui.label(RichText::new(FORMULA_EXAMPLE).monospace().size(body_size));
+            ui.label("Integrals and derivatives are not supported.");
+        }
+    });
+    if response.header_response.clicked() {
+        response.header_response.request_focus();
     }
 }
 fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: Vec2) -> bool {
@@ -2185,16 +2374,32 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("Missing UI label {label}"))
     }
+    // Collection card labels precede the matching value in the editor's Name field.
+    fn first_label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap_or_else(|| panic!("Missing UI label {label}"))
+    }
     fn has_label(output: &egui::FullOutput, label: &str) -> bool {
         output
             .shapes
             .iter()
             .any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label))
     }
+    /// Height of the complete panel, with both power readings.
+    const WANTED: Option<f32> = Some(256.);
     fn assert_only_fade(output: &egui::FullOutput) {
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            true,
+            WANTED,
         );
         let mut visible = 0;
         for shape in &output.shapes {
@@ -2219,7 +2424,7 @@ mod tests {
         let mut time = 0.;
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            true,
+            WANTED,
         );
         for _ in 0..4 {
             frame(&mut a, &ctx, &mut time, vec![]);
@@ -2260,7 +2465,7 @@ mod tests {
         let mut time = 0.;
         let fade = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            false,
+            None,
         )
         .fade;
         let ring = |out: &egui::FullOutput| {
@@ -2403,7 +2608,7 @@ mod tests {
             sample(&mut a, time, vec![]);
         }
         let full = sample(&mut a, 0.3, vec![]);
-        let fade = bottom_layout(screen, true).fade;
+        let fade = bottom_layout(screen, WANTED).fade;
         let alpha = |out: &egui::FullOutput| {
             out.shapes
                 .iter()
@@ -2523,12 +2728,82 @@ mod tests {
         assert!(a
             .export_json
             .as_ref()
-            .is_some_and(|s| s.contains("Test native save")));
+            .is_some_and(|s| s.json().contains("Test native save")));
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
         a.shortcut(egui::Key::F);
         assert!(a.editor && a.export_json.is_some());
+    }
+    #[test]
+    fn proposal_review_is_explicit_and_edit_invalidates_snapshot() {
+        let mut a = app();
+        a.open_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        assert!(!has_label(&out, "Open filled issue form"));
+        assert!(a
+            .open_reviewed_issue_with(|_| panic!("No reviewed proposal"))
+            .is_err());
+        let pos = label_position(&out, "Propose to collection");
+        click(&mut a, &ctx, &mut t, pos);
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(has_label(&out, "Review the public GitHub issue"));
+        assert!(has_label(&out, "HerrIves/math-screensaver"));
+        // The FHD panel fits the proposal; shorter viewports must scroll to
+        // reach all the actions instead of clipping the confirmation.
+        for _ in 0..5 {
+            out = frame(
+                &mut a,
+                &ctx,
+                &mut t,
+                vec![
+                    egui::Event::PointerMoved(Pos2::new(120., 600.)),
+                    egui::Event::Scroll(Vec2::new(0., -330.)),
+                ],
+            );
+        }
+        assert!(has_label(&out, "Open filled issue form"));
+        assert!(has_label(&out, "Export JSON"));
+        assert!(has_label(&out, "Copy issue body"));
+        assert!(a.export_json.is_some());
+        let mut launches = 0;
+        a.open_reviewed_issue_with(|p| {
+            assert_eq!(serde_json::from_str::<Formula>(p.json()).unwrap(), a.draft);
+            launches += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(launches, 1);
+        // Even a direct stale/invalid draft mutation cannot get past the guard.
+        a.draft.name = "Changed formula".into();
+        assert!(a
+            .open_reviewed_issue_with(|_| panic!("Stale proposal"))
+            .is_err());
+        let old_x = a.draft.x.clone();
+        a.draft.x = "unsupported()".into();
+        assert!(a
+            .open_reviewed_issue_with(|_| panic!("Invalid formula"))
+            .is_err());
+        a.draft.x = old_x;
+        // A normal edit also clears the prior review.
+        a.preview();
+        assert!(a.export_json.is_none());
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(!has_label(&out, "Open filled issue form"));
+        let pos = label_position(&out, "Propose to collection");
+        click(&mut a, &ctx, &mut t, pos);
+        assert!(a
+            .export_json
+            .as_ref()
+            .is_some_and(|p| p.json().contains("Changed formula")));
+        a.close_collection();
+        assert!(a.export_json.is_none());
     }
     #[test]
     fn palette_click_survives_restart_and_preserves_selection() {
@@ -2648,6 +2923,12 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
+        let tree = first_label_position(&out, "Christmas tree");
+        let trefoil = first_label_position(&out, "Trefoil");
+        assert!(
+            tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.,
+            "Tree card {tree:?} must precede Trefoil card {trefoil:?}"
+        );
         assert!(!out.shapes.iter().any(
             |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Donate via PayPal")
         ));
@@ -2666,16 +2947,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn christmas_first_gallery_does_not_reset_saved_curve_or_palette() {
+        let path = blocked_test_path("christmas-gallery-saved");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let trefoil = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.name == "Trefoil")
+            .unwrap();
+        a.choose(Selection::Builtin(trefoil), true);
+        a.choose_palette(Palette::Blue);
+        let saved_formula = a.current_formula.clone();
+        let saved_bytes = std::fs::read(path.join("curves.json")).unwrap();
+        drop(a);
+
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.current_formula, saved_formula);
+        assert_eq!(a.palette, Palette::Blue);
+        assert_eq!(
+            std::fs::read(path.join("curves.json")).unwrap(),
+            saved_bytes
+        );
+        a.open_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let out = settle(&mut a, &ctx, &mut time);
+        let tree = first_label_position(&out, "Christmas tree");
+        let trefoil = first_label_position(&out, "Trefoil");
+        assert!(
+            tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.,
+            "Tree card {tree:?} must precede Trefoil card {trefoil:?}"
+        );
+        assert_eq!(a.current_formula, saved_formula);
+        assert_eq!(a.palette, Palette::Blue);
+
+        // A filtered Christmas search must not duplicate the promoted card.
+        a.search = "Christmas".into();
+        let out = settle(&mut a, &ctx, &mut time);
+        assert_eq!(
+            out.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Christmas tree"))
+                .count(),
+            1
+        );
+        // Trefoil remains in the editor's Name field, but not among the filtered cards.
+        let tree = first_label_position(&out, "Christmas tree");
+        let trefoil = first_label_position(&out, "Trefoil");
+        assert!(
+            trefoil.y > tree.y + 5.,
+            "Filtered gallery card {tree:?}, saved editor name {trefoil:?}"
+        );
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
     fn diagnostic_layout_aligns_with_control_rings_at_small_sizes() {
         for (w, h) in [(1280., 720.), (640., 360.), (320., 240.)] {
             let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
-            let b = bottom_layout(screen, true);
+            let b = bottom_layout(screen, WANTED);
             assert_eq!(
                 b.fade.center(),
                 b.track.center().lerp(b.lower_anchor.center(), 0.5)
             );
             assert!(!b.track.intersects(b.fade) && !b.fade.intersects(b.lower_anchor));
-            assert!((b.diagnostics.top() - (b.track.center().y - TRACK_RING)).abs() < 0.001);
+            // The graphs need height; the short text stays between the anchors.
+            let top = if h > 700. {
+                b.diagnostics.bottom() - 256.
+            } else {
+                b.track.center().y - TRACK_RING
+            };
+            assert_eq!(b.graphs, h > 700.);
+            assert!((b.diagnostics.top() - top).abs() < 0.001);
+            assert!(b.menu_bottom < b.diagnostics.top());
             assert!(
                 (b.diagnostics.bottom() - (b.lower_anchor.center().y + PALETTE_RING)).abs() < 0.001
             );
@@ -2696,13 +3040,94 @@ mod tests {
         let label = label_position(&out, "Measuring frame intervals…");
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            true,
+            WANTED,
         );
         assert!(b.diagnostics.contains(label));
         assert!(label_position(&out, "Settings").y < label.y);
+        // Open settings and its Advanced part end above the graphs.
+        let shown = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            Some(a.diagnostics.history.height(0)),
+        );
+        assert!(shown.graphs && shown.menu_bottom < shown.diagnostics.top());
+        assert!(has_label(&out, "GPU") && has_label(&out, "CPU") && has_label(&out, "FPS"));
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
+    }
+    #[test]
+    fn diagnostic_graphs_respect_auto_idle_and_wake_with_history() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        assert!(
+            a.diagnostics.sampler.is_none(),
+            "test/capture never samples hardware"
+        );
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let empty = settle(&mut a, &ctx, &mut time);
+        assert!(has_label(&empty, "GPU") && has_label(&empty, "n/a"));
+
+        // An explicitly synthetic fixture, not a measured power or GPU reading.
+        a.diagnostics.history.push(Reading {
+            fps: 30.,
+            target: 30.,
+            p95_ms: 33.3,
+            gaps: 0,
+            load: crate::load::Load {
+                gpu: Some(crate::load::GpuLoad {
+                    total: 25.,
+                    saver: 13.,
+                    windows: 5.,
+                }),
+                cpu: Some(2.),
+                memory_mb: Some(180.),
+                gpu_watts: Some(5.2),
+                chip_watts: Some(12.),
+            },
+        });
+        let visible = settle(&mut a, &ctx, &mut time);
+        assert!(has_label(&visible, "GPU") && has_label(&visible, "power"));
+        assert!(has_label(&visible, "5.2 W") && has_label(&visible, "FPS"));
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let b = bottom_layout(screen, Some(a.diagnostics.history.height(0)));
+        assert!(b.graphs);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(
+                b.diagnostics.left_top() + Vec2::new(100., 40.),
+            )],
+        );
+        time += AUTO_FADE_DELAY + AUTO_FADE_DURATION + 1.;
+        for _ in 0..2 {
+            let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+            assert!(hidden
+                .shapes
+                .iter()
+                .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        }
+        assert!(
+            !ctx.is_pointer_over_area(),
+            "Auto idle leaves no graph hit target"
+        );
+        assert!(a.diagnostics.enabled && !a.focus);
+        assert!(
+            a.diagnostics.history.latest().is_some(),
+            "hiding keeps diagnostic history"
+        );
+        let awake = frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(600., 300.))],
+        );
+        assert!(has_label(&awake, "5.2 W") && has_label(&awake, "FPS"));
+        a.shortcut(egui::Key::F);
+        let manual = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&manual);
     }
     #[test]
     fn settings_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
@@ -2713,7 +3138,7 @@ mod tests {
         App::apply_style(&ctx);
         for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
             let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
-            let b = bottom_layout(screen, true);
+            let b = bottom_layout(screen, WANTED);
             let mut out = egui::FullOutput::default();
             for i in 0..4 {
                 out = ctx.run(
@@ -2814,21 +3239,66 @@ mod tests {
     #[test]
     fn diagnostic_width_is_one_and_half_times_prior_width_when_room_exists() {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
-        let b = bottom_layout(bounds, true);
+        let b = bottom_layout(bounds, WANTED);
         assert!((b.diagnostics.width() - 547.5).abs() < 0.01);
         let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
-        let b = bottom_layout(small, true);
+        let b = bottom_layout(small, WANTED);
         assert!(small.contains_rect(b.diagnostics));
         assert!(b.diagnostics.width() < 547.5);
     }
     #[test]
     fn controls_shift_down_and_right_and_increase_log_gap() {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
-        let b = bottom_layout(bounds, true);
+        let b = bottom_layout(bounds, WANTED);
         assert!(b.track.center().x > 66.);
         assert!(b.lower_anchor.center().y > 654.);
         assert!(b.diagnostics.left() - b.lower_anchor.center().x - PALETTE_RING >= 22.);
         assert!(bounds.contains_rect(b.diagnostics));
+    }
+    #[test]
+    fn every_problem_is_visible_on_the_graph_panel() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        a.surface_error("Surface timeout");
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.diagnostics.disk_error = "Create diagnostics folder: denied".into();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        for problem in [
+            "Surface timeout",
+            "Replace profile: PermissionDenied, OS error 5",
+            "Create diagnostics folder: denied",
+        ] {
+            assert!(has_label(&out, problem), "{problem}");
+        }
+    }
+    #[test]
+    fn fps_target_follows_the_presentation_rate() {
+        let mut a = app();
+        a.refresh_hz = 144.;
+        a.toggle_diagnostics(true);
+        let run = |a: &mut App, start: f64| {
+            a.reset_present_clock();
+            for i in 0..80 {
+                a.record_present(start + f64::from(i) / 60.);
+            }
+            a.diagnostics.history.latest().unwrap().target
+        };
+        assert_eq!(run(&mut a, 1.), 30.);
+        a.camera.set_follow(Follow::Chase);
+        assert_eq!(run(&mut a, 10.), 144.);
+        a.toggle_diagnostics(false);
+        a.toggle_diagnostics(true);
+        assert!(a.diagnostics.history.latest().is_none());
+        assert!(
+            a.diagnostics.sampler.is_none(),
+            "tests and captures do not measure"
+        );
     }
     #[test]
     fn diagnostic_interval_percentile_and_gap_are_observed_not_display_fps() {
@@ -2859,7 +3329,7 @@ mod tests {
             App::new(Some(path.clone()), true).unwrap().camera.speed(),
             1.25
         );
-        a.set_adapter("Intel(R) Graphics\n/private/path");
+        a.set_adapter("Intel(R) Graphics\n/private/path", true);
         a.record_present(2.);
         assert!(!path.join("diagnostics.log").exists());
         a.toggle_diagnostics(true);
@@ -2978,7 +3448,7 @@ mod tests {
         let mut t = 0.;
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            false,
+            None,
         );
         let ring_color = |output: &egui::FullOutput, at: Rect| {
             output
@@ -3071,7 +3541,7 @@ mod tests {
         let mut t = 0.;
         let track = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            false,
+            None,
         )
         .track;
         for follow in [Follow::Orbit, Follow::Center, Follow::Chase] {
@@ -3651,6 +4121,213 @@ mod tests {
         draw(&mut a, vec![key(egui::Key::Tab, false)]);
         draw(&mut a, vec![key(egui::Key::Space, true)]);
         assert_eq!(a.point_effect, PointEffect::ChristmasStar);
+    }
+    #[test]
+    fn formula_help_examples_match_parser() {
+        let [x, y, z, from, to]: [&str; 5] = FORMULA_EXAMPLE
+            .lines()
+            .map(|line| line.split_once(": ").unwrap().1)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let example = Formula {
+            name: "Help example".into(),
+            x: x.into(),
+            y: y.into(),
+            z: z.into(),
+            from: from.into(),
+            to: to.into(),
+            recurrence: None,
+        };
+        assert!(compile(&example).is_ok());
+        for expr in [
+            "t", "pi", "π", "2*t", "1.5", "(t+1)^2", "abs(t)", "sqrt(4)", "sin(t)", "cos(t)",
+        ] {
+            assert!(crate::curve::expression(expr, true).is_ok(), "{expr}");
+        }
+        assert!(crate::curve::expression("t", false).is_err());
+        assert!(crate::curve::expression("4*pi", false).is_ok());
+        for expr in ["2t", "integral(sin(t))", "derivative(t^2)"] {
+            assert!(crate::curve::expression(expr, true).is_err(), "{expr}");
+        }
+    }
+    #[test]
+    fn formula_help_is_collapsed_and_keyboard_accessible_without_changing_draft() {
+        let mut a = app();
+        a.open_collection();
+        let initial = a.draft.clone();
+        let revision = a.revision;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let unsupported = "Integrals and derivatives are not supported.";
+        assert!(!has_label(&out, unsupported));
+        let syntax = label_position(&out, "Formula syntax");
+        click(&mut a, &ctx, &mut time, syntax);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(has_label(&out, unsupported));
+        assert!(has_label(
+            &out,
+            "Helix example (enter only the expressions):"
+        ));
+        assert_eq!(a.draft, initial);
+        assert_eq!(a.revision, revision);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::Key {
+                key: egui::Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!has_label(&out, unsupported));
+        assert_eq!(a.draft, initial);
+        assert_eq!(a.revision, revision);
+
+        a.choose_named("Sin-Cos Map").unwrap();
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let parameter_help = label_position(&out, "Parameter help");
+        click(&mut a, &ctx, &mut time, parameter_help);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(has_label(&out, "Iterations: integers from 32 to 2048."));
+        assert!(!has_label(&out, unsupported));
+    }
+    #[test]
+    fn formula_help_matches_body_text_and_scrolls_on_narrow_screen() {
+        let mut a = app();
+        a.open_collection();
+        let initial = a.draft.clone();
+        let revision = a.revision;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let body_size = ctx.style().text_styles[&egui::TextStyle::Body].size;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 480.));
+        let mut time = 0.;
+        let mut draw = |events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut out = draw(vec![]);
+        for _ in 0..4 {
+            out = draw(vec![]);
+        }
+        let visible = |out: &egui::FullOutput, label: &str| {
+            out.shapes.iter().any(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let center = t.pos + t.galley.size() * 0.5;
+                    t.galley.text() == label
+                        && screen.contains(center)
+                        && s.clip_rect.contains(center)
+                } else {
+                    false
+                }
+            })
+        };
+        assert!(visible(&out, "Formula syntax"));
+        let pos = label_position(&out, "Formula syntax");
+        draw(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+        ]);
+        draw(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        }]);
+        for _ in 0..4 {
+            out = draw(vec![]);
+        }
+        let labels = [
+            "Use t in x(t), y(t), z(t). From and To are constants.",
+            "Decimal numbers, pi (π), + - * / ^ and ( ). Write 2*t, not 2t.",
+            "Functions: sin(t), cos(t), abs(t), sqrt(4). Angles are in radians.",
+            "Helix example (enter only the expressions):",
+            FORMULA_EXAMPLE,
+            "Integrals and derivatives are not supported.",
+        ];
+        let mut inspected = std::collections::HashSet::new();
+        let scroll = |amount| {
+            vec![
+                egui::Event::PointerMoved(Pos2::new(pos.x, pos.y + 35.)),
+                egui::Event::Scroll(Vec2::new(0., amount)),
+            ]
+        };
+        for _ in 0..10 {
+            for s in &out.shapes {
+                let egui::Shape::Text(t) = &s.shape else {
+                    continue;
+                };
+                let label = t.galley.text();
+                if let Some(expected) = labels.iter().find(|&&text| text == label) {
+                    if !s
+                        .clip_rect
+                        .intersects(Rect::from_min_size(t.pos, t.galley.size()))
+                    {
+                        continue;
+                    }
+                    inspected.insert(*expected);
+                    assert!(
+                        t.galley
+                            .job
+                            .sections
+                            .iter()
+                            .all(|section| { section.format.font_id.size >= body_size }),
+                        "help uses text smaller than Body: {label}"
+                    );
+                    assert!(
+                        t.pos.x >= screen.left()
+                            && t.pos.x + t.galley.size().x <= s.clip_rect.right() + 1.,
+                        "help does not wrap: {label}"
+                    );
+                }
+            }
+            if inspected.len() == labels.len()
+                && visible(&out, "Save locally")
+                && visible(&out, "Propose to collection")
+            {
+                break;
+            }
+            out = draw(scroll(-100.));
+        }
+        assert_eq!(
+            inspected.len(),
+            labels.len(),
+            "all help text must be reachable"
+        );
+        assert!(visible(&out, "Save locally"));
+        assert!(visible(&out, "Propose to collection"));
+        drop(draw);
+        assert_eq!(a.draft, initial);
+        assert_eq!(a.revision, revision);
     }
     #[test]
     fn invalid_draft_retains_previous_valid_scene() {

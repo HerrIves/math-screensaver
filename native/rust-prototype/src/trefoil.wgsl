@@ -4,7 +4,7 @@ struct Params {
     focus: vec4<f32>,       // centered target, open flag
     tint: vec4<f32>,        // RGB, garland flag
     right: vec4<f32>,       // chase right, elapsed seconds
-    vertical: vec4<f32>, // chase vertical xyz; w point effect (0 comet, 1 star)
+    vertical: vec4<f32>, // chase vertical xyz; w point effect (0 comet, 1 Christmas Star, 2 ordinary Star)
     forward: vec4<f32>, // xyz chase forward, w phase remainder in grid cell
     eye: vec4<f32>, // xyz chase eye, w segment count
     head: vec4<f32>, // CPU path center, w offset into cached world samples
@@ -13,7 +13,7 @@ struct Params {
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
     spark_ages: array<vec4<f32>,4>,
-    geometry: vec4<f32>,
+    geometry: vec4<f32>, // curve warp, packed path, point head light, reserved
     star_positions: array<vec4<f32>,32>,
     star_origins: array<vec4<f32>,32>,
     ambient_field: array<vec4<f32>,64>,
@@ -132,7 +132,10 @@ fn vertex(i:u32)->VertexOut{
         let head=camera(p.head.xyz);
         if spark == 0u {
             let star=p.vertical.w>0.5;
-            out.pos=clip(head,uv*select(22.0*p.appearance.x,STAR_RADIUS*star_screen_scale(),star)*pixel());
+            // Keep the seasonal diffraction pattern untouched. The ordinary
+            // Star is an optical-size sparkler, close to the Comet's nucleus.
+            let star_size=STAR_RADIUS*star_screen_scale()*select(1.0,0.42,p.vertical.w>1.5);
+            out.pos=clip(head,uv*select(22.0*p.appearance.x,star_size,star)*pixel());
             out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
             return out;
         }
@@ -144,17 +147,18 @@ fn vertex(i:u32)->VertexOut{
             // Radial motion retains its own world direction. Compress only
             // diffraction extent and birth-to-current approach so the visual
             // reads as a sparkler, not a directional comet wake.
-            let extent=max(0.1,(22.0+48.0*a)*screen_scale);
+            let compact_scale=select(1.0,0.65,p.vertical.w>1.5);
+            let extent=max(0.1,(22.0+48.0*a)*screen_scale*compact_scale);
             let drift=radial*inverseSqrt(1.0+dot(radial,radial)/(extent*extent));
-            let carry_extent=max(0.1,10.0*screen_scale);
+            let carry_extent=max(0.1,10.0*screen_scale*compact_scale);
             let carry=translation*inverseSqrt(1.0+dot(translation,translation)/(carry_extent*carry_extent));
             let axis=select(vec2<f32>(1.0,0.0),radial/max(length(radial),0.0001),length(radial)>0.0001);
             let normal=vec2<f32>(-axis.y,axis.x);
-            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale;
+            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale*select(1.0,0.84,p.vertical.w>1.5);
             let stretch=1.8+1.1*sqrt(parcel.w);
             out.pos=clip(head,(carry+drift+axis*uv.x*width*stretch+normal*uv.y*width)*pixel());
             if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || origin.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=parcel.w;out.depth=a;out.spot=f32(k%3u)/2.0;out.kind=6u;out.radius=width;out.camera_z=v.z;return out;
+            out.uv=uv;out.freshness=parcel.w*select(1.0,0.55,p.vertical.w>1.5);out.depth=a;out.spot=f32(k%3u)/2.0;out.kind=6u;out.radius=width;out.camera_z=v.z;return out;
         }
         if spark>16u {
             let k=spark-17u;
@@ -334,7 +338,10 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let raysoft=exp(-xy.x/(26.0*p.appearance.x)-xy.y*xy.y/5.6)+exp(-xy.y/(32.0*p.appearance.y)-xy.x*xy.x/5.6);
             let raydiag=exp(-diag.x/(22.0*p.appearance.z)-diag.y*diag.y/1.15)+exp(-diag.y/(22.0*p.appearance.w)-diag.x*diag.x/1.15);
             let rays=white*(rayx*0.49+rayy*0.56+raydiag*0.26)+inner_color*raysoft*0.14;
-            let edge=1.0-smoothstep(70.0,STAR_RADIUS,sqrt(r2));
+            // The compact ordinary Star should read like the Comet's
+            // luminous nucleus, not a second bright seasonal diffraction head.
+            // Keep the entire Christmas Star optical profile exactly intact.
+            let edge=(1.0-smoothstep(70.0,STAR_RADIUS,sqrt(r2)))*p.geometry.z;
             return vec4<f32>((outer+inner+core+rays)*edge,1.0);
         }
         // A compact hot nucleus and a soft spherical coma. The tail has its

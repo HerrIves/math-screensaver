@@ -5,9 +5,10 @@ New shapes, bug reports and fixes are welcome for the active Rust product on Win
 ## Add a shape
 
 1. Try your formula in the program: click the formula, edit it and watch the result.
-2. Choose **Propose to collection**, then **Export JSON**. The file is saved in your Downloads folder.
-3. Put the file in `native/rust-prototype/collections/` with a short lowercase name, such as `my-shape.json`. Do not modify the seven frozen root collection files, even if an older export message suggests the root path.
-4. Open a pull request with a picture of the shape.
+2. Choose **Propose to collection** and review the formula JSON and destination. Use **Open filled issue form** to open a public issue draft in your browser. Sign into GitHub if needed, review the title and body, then click Submit new issue yourself. The app does not post an issue or access your GitHub credentials. If the formula is too large for the URL or no form opens, copy the full issue body or export JSON instead.
+3. Alternatively, **Export JSON** saves the formula in your Downloads folder for a pull request.
+4. Put the file in `native/rust-prototype/collections/` with a short lowercase name, such as `my-shape.json`. Do not modify the seven frozen root collection files, even if an older export message suggests the root path.
+5. Open a pull request with a picture of the shape.
 
 Formulas can use `t`, `pi`, numbers, `+ - * / ^`, brackets, `sin`, `cos`, `abs` and `sqrt`.
 

@@ -813,6 +813,11 @@ fn comet_appearance(zoom: f32, points: &[glam::Vec2]) -> [f32; 4] {
     let extent = 1. - 0.18 * tight;
     [core, width, energy, extent]
 }
+// Match the Comet's normal-to-close optical brightness smoothly. The
+// geometry and radial spark energy stay unchanged.
+fn ordinary_star_head_gain(zoom: f32) -> f32 {
+    0.40 + 0.28 * smooth01((zoom - 1.) / 7.)
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
@@ -1302,7 +1307,11 @@ impl SceneGpu {
                 vertical.x,
                 vertical.y,
                 vertical.z,
-                if point_effect.is_star() { 1. } else { 0. },
+                match point_effect {
+                    PointEffect::Comet => 0.,
+                    PointEffect::ChristmasStar => 1.,
+                    PointEffect::Star => 2.,
+                },
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
@@ -1315,7 +1324,11 @@ impl SceneGpu {
             geometry: [
                 if curve.has_mesh_warp() { 1. } else { 0. },
                 if self.packed_enabled { 1. } else { 0. },
-                0.,
+                if point_effect == PointEffect::Star {
+                    ordinary_star_head_gain(camera.zoom)
+                } else {
+                    1.
+                },
                 0.,
             ],
             star_positions,
@@ -2301,12 +2314,18 @@ mod tests {
         let glow = render(&fresh);
         let sample = |x: usize, y: usize| &glow[(y * size[0] as usize + x) * 4..][..3];
         let core = sample(160, 120);
-        let halo = sample(185, 131);
-        let ray = sample(160, 155);
+        // The ordinary Star now uses a compact optical footprint; its
+        // blue halo and diffraction rays are still visible near the nucleus.
+        let halo = sample(170, 124);
+        let ray = sample(160, 132);
         assert!(core.iter().all(|c| *c >= 245), "{core:?}");
         assert!(halo[2] >= 8 && halo[2] > halo[0], "{halo:?}");
         assert!(ray[2] > halo[2], "{ray:?} vs {halo:?}");
-        assert_eq!(sample(222, 120), [0, 0, 0], "no hard halo boundary");
+        assert_eq!(
+            sample(186, 120),
+            [0, 0, 0],
+            "compact ordinary-star halo boundary"
+        );
         eprintln!("Actual isolated Star readback: core {core:?}, blue halo {halo:?}, diffraction ray {ray:?}");
         let mut lengths = Vec::new();
         let mut previous_ray = None;
@@ -2649,6 +2668,20 @@ mod tests {
             assert!(spark.sample(0.5)[3] > 0.);
         }
         assert!(comet.sparks.iter().all(|p| p.sample(1.)[3] == 0.));
+    }
+    #[test]
+    fn ordinary_star_head_light_matches_normal_to_close_smoothly() {
+        let gain = super::ordinary_star_head_gain;
+        assert_eq!(gain(0.25), 0.40);
+        assert_eq!(gain(1.), 0.40);
+        assert!((gain(8.) - 0.68).abs() < 0.00001);
+        assert_eq!(gain(8.), gain(64.));
+        let mut previous = gain(1.);
+        for i in 1..=700 {
+            let next = gain(1. + i as f32 * 0.01);
+            assert!(next >= previous && next - previous < 0.001);
+            previous = next;
+        }
     }
     #[test]
     fn comet_compacts_smoothly_at_folded_projected_turns() {
