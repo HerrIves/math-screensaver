@@ -3255,8 +3255,10 @@ mod tests {
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
             out.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Circle(c)
-                    if c.radius == 10. && c.fill == palette.color()
-                        && screen.contains(c.center) && s.clip_rect.contains(c.center) =>
+                    if c.radius == 10.
+                        && c.fill == palette.color()
+                        && screen.contains(c.center)
+                        && s.clip_rect.contains(c.center) =>
                 {
                     Some(c.center)
                 }
@@ -3309,7 +3311,10 @@ mod tests {
             "not every palette reachable: {found:?}"
         );
         drop(frame);
-        assert!(clicked, "last swatch must be selectable and show its selected ring");
+        assert!(
+            clicked,
+            "last swatch must be selectable and show its selected ring"
+        );
         assert_eq!(a.palette, last);
     }
     #[test]
@@ -3589,16 +3594,24 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
-                    egui::Shape::Circle(c) if c.radius == 10. => Some(c.center),
+                    egui::Shape::Circle(c) if c.radius == 10. => {
+                        // ScrollArea lays out every swatch, including offscreen ones.
+                        // Only the clipped painted region can overlap another panel.
+                        let painted = Rect::from_center_size(c.center, Vec2::splat(22.))
+                            .intersect(s.clip_rect);
+                        painted.is_positive().then_some(painted)
+                    }
                     _ => None,
                 })
                 .collect();
-            assert_eq!(circles.len(), Palette::ALL.len());
-            assert!(circles.iter().all(|c| screen.contains(*c)));
+            assert!(!circles.is_empty(), "at least one palette is visible");
+            assert!(circles.iter().all(|r| screen.contains_rect(*r)));
             if dimensions.y >= 360. {
-                assert!(circles.iter().all(|c| !b
-                    .diagnostics
-                    .intersects(Rect::from_center_size(*c, Vec2::splat(22.)))));
+                assert!(
+                    circles.iter().all(|r| !b.diagnostics.intersects(*r)),
+                    "painted swatch {circles:?} overlaps diagnostics {:?}",
+                    b.diagnostics
+                );
             }
         }
     }

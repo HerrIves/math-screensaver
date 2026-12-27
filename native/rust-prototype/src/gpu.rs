@@ -1773,7 +1773,10 @@ mod tests {
     #[test]
     fn gold_materials_append_distinct_ids_without_changing_original_palette_abi() {
         use super::Palette;
-        assert_eq!(Palette::ALL[11..13], [Palette::GoldSatin, Palette::GoldMirror]);
+        assert_eq!(
+            Palette::ALL[11..13],
+            [Palette::GoldSatin, Palette::GoldMirror]
+        );
         assert!(Palette::ALL[..9].iter().all(|p| p.material_id() == 0.));
         for (p, label, material_id) in [
             (Palette::GoldSatin, "Gold Satin", 3.),
@@ -1811,10 +1814,7 @@ mod tests {
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
             assert_eq!(Palette::ALL[i], palette);
-            assert_eq!(
-                palette.material_id(),
-                i.saturating_sub(8) as f32
-            );
+            assert_eq!(palette.material_id(), i.saturating_sub(8) as f32);
             assert_eq!(palette.label(), label);
             assert_eq!(palette.color(), egui::Color32::from_rgb(r, g, b));
             assert_eq!(
@@ -1832,7 +1832,10 @@ mod tests {
     #[test]
     fn neon_materials_submit_the_same_geometry_and_particles() {
         use super::*;
-        let instance = wgpu::Instance::default();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
+            ..Default::default()
+        });
         let Some(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
