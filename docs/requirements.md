@@ -1,79 +1,79 @@
-# Требования Math Screensaver
+# Math Screensaver requirements
 
-## Решение владельца от 27.12.2026: заморозка Legacy
+## Owner decision of 2026-12-27: Legacy freeze
 
-Версия Legacy зафиксирована на коммите `9d0084b81c607d8f8f366fa85e6fa3487bd26c74`: исходный WebGL/Canvas, семь исходных формул, HTML-предпросмотр, прежние системные хосты, сборка, проверки и история сохраняются как архивный эталон и запасной вариант. Новые функции Legacy не разрабатываются; его код и данные не меняются без отдельного решения владельца. Существующие проверки Legacy не отключаются. R66: по решению владельца архивный браузерный код, прежние хосты, сборка, проверки и исторические инструкции перенесены в `legacy/`; изменение только путей и связей между файлами, без изменения поведения. Семь канонических файлов в корневой `collections/` остаются общими и замороженными для Legacy и Rust.
+The Legacy version is fixed at commit `9d0084b81c607d8f8f366fa85e6fa3487bd26c74`: the original WebGL/Canvas source, the seven original formulas, the HTML preview, the former system hosts, the build, the checks and the history are kept as an archived reference and fallback. No new Legacy features are developed; its code and data do not change without a separate owner decision. Existing Legacy checks are not switched off. R66: by owner decision the archived browser code, former hosts, build, checks and historical instructions were moved to `legacy/`; only paths and links between files changed, not behavior. The seven canonical files in the root `collections/` stay shared by Legacy and Rust and frozen.
 
-Активный продукт — единый нативный Rust-движок и UI для **Windows, macOS и Linux** (все три платформы равноправны), с отдельной системной интеграцией для каждой ОС. Новая версия macOS создаётся на Rust, а не на прежнем WebKit-хосте. Linux остаётся активной целевой платформой. Новые фигуры добавлять только в `native/rust-prototype/collections/`, семь исходных файлов в корневой `collections/` остаются замороженными. Требования к реальному запуску, системной блокировке, безопасности, визуальному качеству и отсутствию подтверждённых ресурсных регрессий сохраняются; сборка и offscreen-тесты не заменяют проверки на целевой ОС. [Правила разработки](AGENTS.md) обязательны.
+The active product is one native Rust engine and UI for **Windows, macOS and Linux** (all three platforms are equal), with separate system integration for each OS. The new macOS version is built on Rust, not on the former WebKit host. Linux remains an active target platform. Add new shapes only to `native/rust-prototype/collections/`; the seven original files in the root `collections/` stay frozen. The requirements for real launches, system locking, security, visual quality and the absence of confirmed resource regressions remain; a build and offscreen tests do not replace checks on the target OS. The [development rules](../AGENTS.md) are mandatory.
 
-## Историческая спецификация / исходный эталон Legacy
+## Historical specification / original Legacy reference
 
-Разделы ниже сохранены как история продуктовых требований и визуальный ориентир; упоминания конкретных Legacy технологий, интерфейса и каталогов не означают продолжение разработки Legacy. Утверждённые более поздние решения Rust имеют приоритет.
+The sections below are kept as the history of the product requirements and as a visual reference; mentions of specific Legacy technologies, interface and folders do not mean that Legacy development continues. Later approved Rust decisions take precedence.
 
-### Первая сцена • Трилистник
+### First scene: trefoil
 
-Заставка для Windows, macOS и Linux показывает объёмные графики математических формул. Первая кривая замкнута.
+A screensaver for Windows, macOS and Linux shows three-dimensional graphs of mathematical formulas. The first curve is closed.
 
     x(t) = sin(t) + 2 sin(2t)
     y(t) = cos(t) − 2 cos(2t)
     z(t) = −sin(3t)
     0 ≤ t ≤ 2π
 
-- Сцена занимает весь экран, включая пространство под формулой и проекциями. Формула и проекции расположены на прозрачных слоях поверх сцены, без непрозрачных панелей.
-- В центре на чёрном фоне светящаяся точка движется по узлу и оставляет след из тонких золотых нитей. Камера плавно облетает узел. Ближние витки перекрывают дальние.
-- Слева сверху компактно показать формулу и диапазон параметра. Размер шрифта около двух третей от первого варианта с формулой.
-- Справа сверху вниз расположить три тонкие проекции XY, XZ и YZ на слабых осях. Уменьшить их примерно на 20% относительно первого варианта с проекциями. Каждая использует соответствующую пару координат одной кривой.
-- Слева снизу виден только круг текущего цвета. По нажатию вправо выезжает палитра. Выбор меняет цветовую гамму сцены. Варианты из эскиза — золотой, бирюзовый, голубой, фиолетовый и розовый. Последний вариант — гирлянда: зелёная линия с огоньками, которые плавно меняют цвет и яркость в основном виде WebGL и резервном Canvas 2D; миниатюры-проекции сохраняют зелёную линию. Выбранный цвет сохраняется между запусками.
+- The scene fills the whole screen, including the space under the formula and the projections. The formula and the projections are on transparent layers above the scene, without opaque panels.
+- In the center, on a black background, a glowing point moves along the knot and leaves a trail of thin golden threads. The camera flies smoothly around the knot. Near turns cover far ones.
+- Show the formula and the parameter range compactly at the top left. The font size is about two thirds of the first variant with a formula.
+- At the right, from top to bottom, place three thin projections XY, XZ and YZ on faint axes. Make them about 20% smaller than in the first variant with projections. Each one uses the matching pair of coordinates of the same curve.
+- At the bottom left only a circle in the current color is visible. On a click the palette slides out to the right. The choice changes the colors of the scene. The variants from the sketch are gold, turquoise, light blue, violet and pink. The last variant is the garland: a green line with lights that smoothly change color and brightness in the main WebGL view and in the fallback Canvas 2D; the miniature projections keep the green line. The chosen color is kept between launches.
 
-## Проверка
-Каждый новый виток плавно смещается относительно предыдущего. Толщина и яркость центрального следа плавно уменьшаются от 100% у текущей точки до нуля у старейшей части; центральный след состоит из затухающих нитей, точка приглушена и окружена мягким ореолом. Формула и миниатюры описывают базовую кривую. Подписи и проекции не перекрывают узел. Нажатие на кнопку палитры позволяет выбрать цвет без закрытия сцены.
+## Check
+Each new turn is shifted smoothly relative to the previous one. The thickness and brightness of the central trail decrease smoothly from 100% at the current point to zero at the oldest part; the central trail consists of fading threads, and the point is muted and surrounded by a soft halo. The formula and the miniatures describe the base curve. Labels and projections do not cover the knot. A click on the palette button allows choosing a color without closing the scene.
 
-## Открытые вопросы
-Как совместить управление мышью с выходом из заставки на каждой платформе? Какие формулы добавить следующими? Обсуждался аттрактор Лоренца.
+## Open questions
+How can mouse control be combined with leaving the screensaver on each platform? Which formulas should be added next? The Lorenz attractor was discussed.
 
-## Переключение видов
-По умолчанию в центре объёмный вид. Нажатие на XY, XZ или YZ выводит выбранную проекцию в центр. В её ячейке появляется кликабельная изометрия. При выборе другой плоскости прежняя миниатюра возвращается на своё место, а изометрия перемещается в ячейку новой плоскости. Нажатие на изометрию возвращает объёмный вид. Цвет сохраняется.
+## Switching views
+By default the three-dimensional view is in the center. A click on XY, XZ or YZ brings the chosen projection to the center. A clickable isometric view appears in its cell. When another plane is chosen, the previous miniature returns to its place and the isometric view moves to the cell of the new plane. A click on the isometric view brings back the three-dimensional view. The color is kept.
 
-Ориентир оформления — присланный автором кадр с мягкими золотыми бликами, тонкими переплетёнными нитями и яркой точкой со шлейфом искр. Старый статический рисунок используется только для проверки геометрии.
+The design reference is the frame sent by the author, with soft golden highlights, thin interwoven threads and a bright point with a trail of sparks. The old static drawing is used only to check the geometry.
 
-## Камера центрального вида
-- Колесо мыши меняет масштаб, движение с зажатой правой кнопкой поворачивает фигуру. Миниатюры сохраняют исходные ракурсы.
-- Кнопка ◎ над палитрой или G циклически переключает обычную камеру, слежение с максимальным увеличением и камеру за движущейся точкой, направленную вдоль траектории. Третий клик возвращает обычную камеру и предыдущий масштаб. В режиме слежения точка остаётся в центре при смене масштаба, повороте и выборе проекции; автоматический поворот прекращается, выбранный ракурс сохраняется до ручного изменения. Включение сразу устанавливает максимальный масштаб. Движение по траектории происходит с равномерным шагом по длине кривой; у концов незамкнутых кривых разворот плавно замедляется. Камера за точкой непрерывно меняет направление без резкой смены вертикальной оси. Камера за точкой использует объёмный вид; выбор плоскости завершает этот режим.
-- F скрывает все элементы интерфейса (формулы, проекции, палитру, кнопки и открытый редактор), оставляя анимированную центральную фигуру на весь экран. Повторное F возвращает прежний интерфейс, сохраняя цвет, проекцию, режим камеры и состояние редактора. F и G не действуют при вводе текста; Esc завершает заставку и в этом режиме.
-- В макете двойной щелчок возвращает исходный ракурс и масштаб. Смена вида сбрасывает поворот.
+## Camera of the central view
+- The mouse wheel changes the scale; moving with the right button held turns the figure. The miniatures keep their original angles.
+- The ◎ button above the palette, or G, cycles through the ordinary camera, tracking at maximum magnification, and a camera behind the moving point that looks along the trajectory. The third click returns to the ordinary camera and the previous scale. In tracking mode the point stays in the center while the scale, rotation or projection changes; automatic rotation stops, and the chosen angle is kept until it is changed by hand. Switching it on sets the maximum scale at once. The point moves along the trajectory with an even step along the curve length; at the ends of open curves the turnaround slows down smoothly. The camera behind the point changes direction continuously, without a sudden change of the vertical axis. The camera behind the point uses the three-dimensional view; choosing a plane ends this mode.
+- F hides all interface elements (formulas, projections, palette, buttons and an open editor) and leaves the animated central figure on the full screen. F again restores the former interface and keeps the color, projection, camera mode and editor state. F and G do nothing while text is being entered; Esc ends the screensaver in this mode too.
+- In the mockup a double click restores the original angle and scale. Changing the view resets the rotation.
 
-## Целевые платформы
-Windows, macOS и Linux равноправны. На всех трёх системах нужны одни и те же сцены, формулы, проекции, палитра и управление камерой. Архивный браузерный макет демонстрирует эталон взаимодействия; активная реализация этих требований — общий нативный Rust-движок. Для готовой версии требуется интеграция с каждой системой.
+## Target platforms
+Windows, macOS and Linux are equal. All three systems need the same scenes, formulas, projections, palette and camera control. The archived browser mockup demonstrates the reference interaction; the active implementation of these requirements is the shared native Rust engine. A finished version needs integration with each system.
 
-Windows: при полноэкранном запуске `/s` или без аргументов отображать заставку только на самом большом мониторе. Если для всех подключённых экранов однозначно доступны корректные физические размеры EDID, выбирать наибольшую диагональ; иначе выбирать наибольшее число пикселей. При равенстве — основной монитор. Настройки `/c`, и встроенный предварительный просмотр `/p` сохраняют обычное размещение. Не изменять другие мониторы, настройки рабочего стола и системную блокировку.
+Windows: in a full-screen launch with `/s` or without arguments, show the screensaver only on the largest monitor. If correct physical EDID sizes are unambiguously available for all connected screens, choose the largest diagonal; otherwise choose the largest number of pixels. On a tie, choose the primary monitor. The `/c` settings and the embedded `/p` preview keep their usual placement. Do not change other monitors, desktop settings or the system lock.
 
-| Проверка перед выпуском | Windows | macOS | Linux |
+| Check before release | Windows | macOS | Linux |
 |---|---|---|---|
-| Установка и выбор заставки | Не проверено | Не проверено | Не проверено |
-| Запуск при простое и выход с сохранением системной блокировки | Не проверено | Не проверено | Не проверено |
-| Проекции, палитра, масштаб, поворот и слежение | Не проверено | Не проверено | Не проверено |
+| Installing and choosing the screensaver | Not verified | Not verified | Not verified |
+| Starting when idle and leaving with the system lock kept | Not verified | Not verified | Not verified |
+| Projections, palette, scale, rotation and tracking | Not verified | Not verified | Not verified |
 
-Уточнить минимальные версии ОС и поддерживаемые окружения рабочего стола Linux. Проверить, какие действия мыши доступны в системном режиме и в интерактивном просмотре.
+Clarify the minimum OS versions and the supported Linux desktop environments. Check which mouse actions are available in system mode and in the interactive view.
 
-## Выход
-В Windows, macOS и Linux одно нажатие Esc завершает заставку из любого вида, включая слежение и открытую палитру. Системная блокировка сохраняется.
+## Leaving
+On Windows, macOS and Linux one press of Esc ends the screensaver from any view, including tracking and an open palette. The system lock is kept.
 
-## Движок и энергопотребление
-Основной сцене нужен полноценный 3D-движок. Приоритет — минимальная нагрузка на процессор, видеокарту и память. Для браузерного прототипа предложен WebGL 2. Предстоит реализовать загрузку геометрии один раз, повторное использование буферов и остановку рендеринга в скрытом окне. Сравнить потребление ресурсов в покое, при слежении и вращении на всех целевых ОС. В версии 8 основная сцена использует WebGL 2, а миниатюры и резервный режим используют Canvas 2D.
+## Engine and power use
+The main scene needs a full 3D engine. The priority is the lowest load on the processor, graphics card and memory. WebGL 2 was proposed for the browser prototype. Still to do: load the geometry once, reuse buffers, and stop rendering in a hidden window. Compare resource use at rest, while tracking and while rotating on all target systems. In version 8 the main scene uses WebGL 2, and the miniatures and the fallback mode use Canvas 2D.
 
-## Спецификация выпуска
-Сцена плавно облетает узел в объёмном режиме. В плоских видах камера сохраняет выбранную проекцию до ручного поворота. Чёрный фон, тонкие нити с разной яркостью по глубине и бликами на переднем плане. Формула соответствует базовой кривой, смещения следа служат визуальным эффектом. Проверить кадр рядом с авторским образцом, включая размеры боковых элементов, различимость переплетений и отсутствие пересвета головки.
+## Release specification
+The scene flies smoothly around the knot in the three-dimensional mode. In the flat views the camera keeps the chosen projection until it is turned by hand. Black background, thin threads with brightness that varies with depth and highlights in the foreground. The formula matches the base curve; the shifts of the trail are a visual effect. Check a frame next to the author's sample, including the sizes of the side elements, whether the interweaving can be made out, and that the head is not overexposed.
 
-## Авторские формулы
-Небольшая кнопка коллекции в верхней части сцены различима на прозрачном фоне и открывает тот же редактор по клику или с клавиатуры. Нажатие на формулу открывает коллекцию и редактор во всех интерактивных режимах, включая полноэкранный запуск и предварительный просмотр Windows, если системная оболочка передаёт ввод. Системная блокировка и аутентификация остаются без изменений. Любой пользователь может назвать кривую, задать три выражения от t и интервал, посмотреть предварительный результат, сохранить, выбрать и предложить формулу в общий Git-репозиторий. Перед отправкой показывать содержимое. Автоматической публикации нет. Передавать только данные математических выражений, исключить произвольный код. Применять одни правила проверки в редакторе и при приёме вкладов. При ошибке сохранить предыдущую сцену. Смена формулы обновляет проекции и сохраняет палитру и слежение.
+## User formulas
+A small collection button in the upper part of the scene is visible on the transparent background and opens the same editor by click or from the keyboard. A click on the formula opens the collection and the editor in all interactive modes, including the full-screen launch and the Windows preview, if the system shell passes input on. The system lock and authentication stay unchanged. Any user can name a curve, set three expressions of t and an interval, see a preview, save, choose the formula and propose it to the shared Git repository. Show the content before it is sent. There is no automatic publication. Pass on only the data of the mathematical expressions; exclude arbitrary code. Apply the same validation rules in the editor and when accepting contributions. On an error keep the previous scene. Changing the formula updates the projections and keeps the palette and the tracking.
 
-Предлагаемый процесс — по одному JSON на формулу и проверка изменений через pull request. Коллекция располагается в папке collections общего репозитория проекта. Адрес проекта, автосмена и состав встроенной галереи ещё не согласованы.
+The proposed process is one JSON file per formula and a review of changes through a pull request. The collection is in the collections folder of the shared project repository. The project address, automatic switching and the content of the built-in gallery are not agreed yet.
 
-## Условия выпуска
-Передать историю Git, инструкции сборки, установки и удаления, пакеты для каждой ОС и отчёт с фактической конфигурацией стендов. Проверить работу при простое, блокировке, пробуждении, выходе по Esc. Измерить нагрузку и память на одинаковых сценах при разных разрешениях, отдельно отметить отсутствие измерительных данных. Не считать браузерный макет подтверждением готовности системных пакетов.
+## Release conditions
+Hand over the Git history, the instructions for building, installing and removing, packages for each OS, and a report with the actual configuration of the test machines. Check the behavior when idle, locked, waking up, and leaving with Esc. Measure load and memory on identical scenes at different resolutions, and state separately where measurement data is missing. Do not treat the browser mockup as proof that the system packages are ready.
 
-## Добровольная поддержка
-В редакторе под Save locally находится Donate via PayPal. Кнопка активна только при явно настроенной ссылке владельца `legacy/donation-url.txt` (в установленном пакете — `donation-url.txt`); пустая настройка отключает её. Клик открывает точную HTTPS-ссылку в браузере (Windows — системный браузер), без автоматического платежа или перехода на неизвестный аккаунт. Системная блокировка не меняется.
+## Voluntary support
+Donate via PayPal is in the editor under Save locally. The button is active only when the owner's link is set explicitly in `legacy/donation-url.txt` (`donation-url.txt` in the installed package); an empty setting disables it. A click opens the exact HTTPS link in the browser (on Windows, the system browser), without an automatic payment or a jump to an unknown account. The system lock does not change.
 
-## Редактор и масштабирование коллекции
-Интерфейс на английском. Название редактируется в Name. Поиск по имени, две колонки и вертикальная прокрутка внутри галереи сохраняют место для редактора. Личная коллекция хранится локально. Для общего проекта подготовить JSON, проверить изменения и предложить их через GitHub.
+## Editor and scaling of the collection
+The interface is in English. The name is edited in Name. Search by name, two columns and vertical scrolling inside the gallery keep room for the editor. The personal collection is stored locally. For the shared project, prepare a JSON file, check the changes and propose them through GitHub.
