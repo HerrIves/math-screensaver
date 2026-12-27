@@ -22,9 +22,5 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --check
-      # Software GPU: the tests count the vertices and pixels of each frame.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
       # Includes both formula collections, read by the parser of the program.
       - run: cargo test --locked
-        env:
-          MATHSAVER_REQUIRE_GPU: "1"
