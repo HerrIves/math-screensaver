@@ -21,12 +21,12 @@ pub const STEPS: [(&str, &str); 4] = [
         "Hold the right mouse button and drag to turn the shape. Scroll to zoom, double-click to go back.",
     ),
     (
-        "Three quick controls",
-        "From top to bottom: follow the moving point (G), hide the menus (F), change the color.",
+        "Two quick controls",
+        "Follow the moving point (G) or hide the interface (F).",
     ),
     (
         "The rest is in Settings",
-        "Speed, effects and this tour. Press Esc whenever you want to leave.",
+        "Palette, speed, effects and this tour. Press Esc whenever you want to leave.",
     ),
 ];
 
@@ -34,7 +34,7 @@ pub const STEPS: [(&str, &str); 4] = [
 pub struct Targets {
     pub formula: Rect,
     pub controls: Rect,
-    /// The card stays above this line in the controls step, clear of the swatches.
+    /// The card stays above this line in the controls step, clear of the controls.
     pub controls_top: f32,
     pub settings: Rect,
 }

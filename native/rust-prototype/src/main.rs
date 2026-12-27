@@ -273,9 +273,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             app.palette = gpu::Palette::Garland;
         }
         if options.capture_palette {
-            app.palette_open = true;
             app.editor = false;
-            app.settings = false;
+            app.settings = true;
             app.focus = false;
         }
         if let Some(step) = options.capture_tour {
