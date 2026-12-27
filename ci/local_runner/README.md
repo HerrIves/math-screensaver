@@ -14,7 +14,7 @@ From a clean checkout of this repository, with Linux x64 containers and host `gh
 
 ```powershell
 gh auth status
-python -m unittest discover -s ci/local_runner -p 'test_*.py'
+py -3 -B -m unittest discover -s ci/local_runner -p 'test_*.py'
 docker build --pull=false -f ci/local_runner/Dockerfile -t math-screensaver-perf-runner:v1 ci/local_runner
 docker build --pull=false -f ci/local_runner/Dockerfile.proxy -t math-screensaver-perf-proxy:v1 ci/local_runner
 ```
@@ -43,7 +43,7 @@ gh run list --repo HerrIves/math-screensaver --workflow rust-resource-local.yml 
 Use the newly queued run's ID, not an earlier run. For an approved open PR set its number instead of 0; workflow verifies exact current PR base and merge commit, same head repository and main target before checking out. If any revision changes, dispatch a new reviewed exact tree. The host launcher validates private owner-dispatched main workflow, one exact unique queued label and job, refuses active Heimdall workers, starts a separate internal and proxy network, verifies isolation, requests a short-lived repository registration token via host `gh`, and passes it via stdin (never logs it or asks the owner to send it). It destroys its named worker and networks after the run. The job checks exact merge first parent and trusted gate source and runs the same policy with no package installation during measurement.
 
 ```powershell
-python ci/local_runner/run_once.py --run-id <new-run-id> --label $label --cpuset 2,3 --exclusive-host
+py -3 -B ci/local_runner/run_once.py --run-id <new-run-id> --label $label --cpuset 2,3 --exclusive-host
 gh run view <new-run-id> --repo HerrIves/math-screensaver
 ```
 
@@ -51,4 +51,4 @@ Replace the example 2,3 with the verified dedicated CPU IDs. Register promptly a
 
 ## Evidence and limits
 
-A local result is a separate manual qualification, not an automatic bypass of the required hosted result. Record workflow/job link, exact base and merge, A/A calibration resolution per metric, A/B medians, deterministic submitted work, all raw data and cleanup. The gate uses Mesa **software** Vulkan on the Docker VM, not the physical Windows Iris Xe GPU. It may still be unable to resolve the required resource changes; keep `measurement_unreliable` and inconclusive results blocked. For actual Windows GPU usage run the existing same-device benchmark separately. No live host qualification has yet been performed for this route.
+A local result is a separate manual qualification, not an automatic bypass of the required hosted result. Record workflow/job link, exact base and merge, A/A calibration resolution per metric, A/B medians, deterministic submitted work, all raw data and cleanup. The gate uses Mesa **software** Vulkan on the Docker VM, not the physical Windows Iris Xe GPU. It may still be unable to resolve the required resource changes; keep `measurement_unreliable` and inconclusive results blocked. For actual Windows GPU usage run the existing same-device benchmark separately. Live host preflight on 2026-12-27: actual Docker Desktop 29.9.2, 8 VM logical CPUs, 16.6 GB VM memory. Both images built from exact PR #30 revision `a4ee04958522884c92d45642d19b44b1d2104236` (runner `sha256:eb3fc9574b18a2d3fbe9a03b94a1aae9405061e3d16b2f66e6578737533f425f`, proxy `sha256:f802538d84fa287c5ab3b8d06be9d350d0b0a23d8015b3e203af01a800bf42a5`). Windows checkout CRLF entrypoint defect was found, repaired with a narrow LF attribute and build normalization, and retested. Real unprivileged container probes passed: internal network true/IPv6 false, no default IPv4 route, direct public test blocked, known host/internal gateway listeners 135/445 unreachable, proxy rejected host/private targets and allowed GitHub/Cargo; no daemon socket. Entrypoint without a token exited with explicit error and code 2. Rust 1.101.0 and Mesa 25.2.8 verified; 4/4 synthetic tests passed under Windows Python launcher (`py -3`, Python 3.14.7; `python` alias was unavailable). Dedicated probe containers/networks removed. Heimdall queue and in-progress runs were zero at checks, controller retained running unchanged. WSL Hyper-V firewall was enabled but default outbound Allow and loopback enabled; bounded probes do not establish external host/LAN enforcement. No live registration, performance measurement or complete isolation qualification has been performed. An owner-approved exclusive host window and confirmed external isolation/trust boundary are still required.
