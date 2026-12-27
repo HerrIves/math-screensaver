@@ -57,8 +57,10 @@ fn read_display<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>
 fn read_speed<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
         .as_f64()
-        .filter(|v| v.is_finite() && (0.25..=2.0).contains(v))
-        .map(|v| v as f32))
+        .map(|v| v as f32)
+        .filter(|v| {
+            v.is_finite() && (crate::camera::MIN_SPEED..=crate::camera::MAX_SPEED).contains(v)
+        }))
 }
 fn save_error(stage: &str, e: &std::io::Error) -> String {
     format!(
@@ -531,6 +533,28 @@ pub fn open_donation(url: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::curve::builtin_formulas;
+    #[test]
+    fn speed_point_one_round_trips_and_invalid_values_are_rejected() {
+        use super::{LocalData, Store};
+        let path = std::env::temp_dir().join(format!("mathsaver-speed-min-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let store = Store::new(Some(path.clone())).unwrap();
+        let mut d = LocalData::default();
+        d.speed = Some(0.1);
+        store.save(&d).unwrap();
+        assert_eq!(store.load().unwrap().speed, Some(0.1));
+        for (raw, expected) in [
+            ("0.1", Some(0.1)),
+            ("0.09", None),
+            ("2.01", None),
+            ("2.0", Some(2.0)),
+        ] {
+            let text = format!(r#"{{"curves":[],"speed":{raw}}}"#);
+            let d: LocalData = serde_json::from_str(&text).unwrap();
+            assert_eq!(d.speed, expected);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
     #[test]
     fn recurrence_export_keeps_typed_equations_and_parameters() {
         let dir = std::env::temp_dir().join(format!(

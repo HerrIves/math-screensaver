@@ -465,7 +465,11 @@ pub fn compile(formula: &Formula) -> Result<Curve, String> {
     // Dense source evaluation only where measured parameter-space chord
     // deviation warrants it; regular curves already meet the source error
     // threshold. The adaptive render mesh is independent of this decision.
-    if coarse.recurrence_steps.is_none() && coarse.source_error > 0.000035 {
+    if coarse.recurrence_steps.is_none() && coarse.source_error > 0.0005 {
+        // Extremely tight mathematical features (e.g. the tree star) need
+        // additional source fidelity at 64×; GPU ring bound is unchanged.
+        compile_resolution(formula, ARC_STEPS * 2)
+    } else if coarse.recurrence_steps.is_none() && coarse.source_error > 0.000035 {
         compile_resolution(formula, ARC_STEPS)
     } else {
         Ok(coarse)
@@ -712,9 +716,13 @@ mod tests {
             if c.recurrence_steps.is_some() {
                 continue;
             }
-            assert!(c.arc.len() == ARC_STEPS + 1 || c.arc.len() == super::BASE_ARC_STEPS + 1);
+            assert!(
+                c.arc.len() == ARC_STEPS + 1
+                    || c.arc.len() == ARC_STEPS * 2 + 1
+                    || c.arc.len() == super::BASE_ARC_STEPS + 1
+            );
             if formula.name == "Christmas tree" {
-                assert_eq!(c.arc.len(), ARC_STEPS + 1);
+                assert_eq!(c.arc.len(), ARC_STEPS * 2 + 1);
             }
             let eps = 0.001;
             // Relative angular change at exact dense atlas knots and wrap/reflection seams.

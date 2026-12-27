@@ -14,6 +14,9 @@ struct Params {
     appearance: vec4<f32>, // coma size, dust width, dust energy, extent
     spark_ages: array<vec4<f32>,4>,
     geometry: vec4<f32>,
+    star_positions: array<vec4<f32>,32>,
+    star_origins: array<vec4<f32>,32>,
+    ambient_field: array<vec4<f32>,64>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
@@ -91,12 +94,40 @@ fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     if i>=3u*mesh{
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
         let spark=(i-3u*mesh)/6u;
+        // Ambient glints are a separate screen-space layer, never attached
+        // to the curve or subjected to camera culling.
+        if spark>=47u {
+            let k=spark-47u;let star=p.ambient_field[k];
+            out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
+            if star.z<=0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=star.z;out.depth=f32(k%3u)/2.0;out.spot=0.0;out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
+        }
         let head=camera(p.head.xyz);
         if spark == 0u {
             let star=p.vertical.w>0.5;
             out.pos=clip(head,uv*select(22.0*p.appearance.x,19.0,star)*pixel());
             out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
             return out;
+        }
+        if p.vertical.w>0.5 {
+            let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
+            let v=camera(parcel.xyz);let origin=camera(birth.xyz);
+            let radial=screen_delta(v,origin);let translation=screen_delta(origin,head);
+            let a=birth.w;let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.65,1.4);
+            // Radial motion retains its own world direction. Compress only
+            // diffraction extent and birth-to-current approach so the visual
+            // reads as a sparkler, not a directional comet wake.
+            let extent=max(0.1,(22.0+48.0*a)*screen_scale);
+            let drift=radial*inverseSqrt(1.0+dot(radial,radial)/(extent*extent));
+            let carry_extent=max(0.1,10.0*screen_scale);
+            let carry=translation*inverseSqrt(1.0+dot(translation,translation)/(carry_extent*carry_extent));
+            let axis=select(vec2<f32>(1.0,0.0),radial/max(length(radial),0.0001),length(radial)>0.0001);
+            let normal=vec2<f32>(-axis.y,axis.x);
+            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale;
+            let stretch=1.8+1.1*sqrt(parcel.w);
+            out.pos=clip(head,(carry+drift+axis*uv.x*width*stretch+normal*uv.y*width)*pixel());
+            if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || origin.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=parcel.w;out.depth=a;out.spot=f32(k%3u)/2.0;out.kind=6u;out.radius=width;out.camera_z=v.z;return out;
         }
         if spark>16u {
             let k=spark-17u;
@@ -263,13 +294,13 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let px=v.uv*19.0;
             let r2=dot(px,px);
             let xy=abs(px);
-            let halo=tint*(0.10*exp(-r2/48.0)+0.36*exp(-r2/12.0));
-            let core=warm*1.12*exp(-r2/3.2);
+            let halo=tint*(0.16*exp(-r2/70.0)+0.43*exp(-r2/20.0));
+            let core=warm*1.43*exp(-r2/5.3);
             let h=0.68+0.20*exp(-xy.x*0.12);
             let w=0.68+0.20*exp(-xy.y*0.12);
             let rayx=exp(-xy.x*0.28-xy.y*xy.y/(h*h));
             let rayy=exp(-xy.y*0.22-xy.x*xy.x/(w*w));
-            let rays=tint*(rayx*0.30+rayy*0.37);
+            let rays=tint*(rayx*0.24+rayy*0.29);
             return vec4<f32>(halo+core+rays,1.0);
         }
         // A compact hot nucleus and a soft spherical coma. The tail has its
@@ -280,6 +311,19 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let halo=ink*(0.19*exp(-r2/105.0)+0.60*exp(-r2/23.0));
         let core=warm*1.35*exp(-r2/8.2);
         return vec4<f32>(halo+core,1.0);
+    }
+    if v.kind==7u {
+        let d=dot(v.uv,v.uv);
+        let color=mix(vec3<f32>(0.66,0.80,1.0),vec3<f32>(1.0,0.87,0.64),v.depth);
+        let light=(0.18*exp(-d*2.8)+0.82*exp(-d*7.0))*v.freshness;
+        return vec4<f32>(color*light,1.0);
+    }
+    if v.kind==6u {
+        let d=dot(v.uv,v.uv);
+        let warm=mix(vec3<f32>(1.0,0.90,0.70),vec3<f32>(0.70,0.87,1.0),v.spot*0.65);
+        let ink=mix(p.tint.xyz,warm,0.70);
+        let light=(0.33*exp(-d*2.8)+1.08*exp(-d*6.0))*v.freshness;
+        return vec4<f32>(ink*light,1.0);
     }
     if v.kind==5u{
         let d=dot(v.uv,v.uv);

@@ -26,7 +26,7 @@ pub struct Options {
     pub capture: Option<std::path::PathBuf>,
     pub capture_phase: Option<f32>,
     pub capture_settings: bool,
-    pub capture_xy: bool,
+    pub capture_view: Option<crate::camera::View>,
     pub capture_zoom: Option<f32>,
     pub capture_diagnostics: bool,
     pub capture_palette: bool,
@@ -47,7 +47,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture: None,
         capture_phase: None,
         capture_settings: false,
-        capture_xy: false,
+        capture_view: None,
         capture_zoom: None,
         capture_diagnostics: false,
         capture_palette: false,
@@ -90,7 +90,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 opt.capture = Some(args.get(i).ok_or("Missing capture path")?.into());
             }
             "--capture-settings" => opt.capture_settings = true,
-            "--capture-xy" => opt.capture_xy = true,
+            "--capture-xy" => opt.capture_view = Some(crate::camera::View::Xy),
+            "--capture-xz" => opt.capture_view = Some(crate::camera::View::Xz),
+            "--capture-yz" => opt.capture_view = Some(crate::camera::View::Yz),
             "--capture-diagnostics" => opt.capture_diagnostics = true,
             "--capture-palette" => opt.capture_palette = true,
             "--capture-size" => {
@@ -175,8 +177,8 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     if opt.capture_zoom.is_some() && opt.capture.is_none() {
         return Err("Capture zoom requires --capture".into());
     }
-    if opt.capture_xy && opt.capture.is_none() {
-        return Err("Capture XY requires --capture".into());
+    if opt.capture_view.is_some() && opt.capture.is_none() {
+        return Err("Capture projection requires --capture".into());
     }
     if opt.capture_settings && opt.capture.is_none() {
         return Err("Capture settings requires --capture".into());
@@ -854,6 +856,24 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capture_explicit_side_and_zoom_64_bounds() {
+        use crate::camera::View;
+        let parse = |args: &[&str]| {
+            super::parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        };
+        for (flag, view) in [
+            ("--capture-xy", View::Xy),
+            ("--capture-xz", View::Xz),
+            ("--capture-yz", View::Yz),
+        ] {
+            let opt = parse(&["--capture", "sample.ppm", flag, "--capture-zoom", "64"]).unwrap();
+            assert_eq!(opt.capture_view, Some(view));
+            assert_eq!(opt.capture_zoom, Some(64.));
+            assert!(parse(&[flag]).is_err());
+        }
+        assert!(parse(&["--capture", "sample.ppm", "--capture-zoom", "64.1"]).is_err());
+    }
     #[test]
     fn args_and_parent_are_validated() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
