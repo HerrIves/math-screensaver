@@ -186,7 +186,19 @@ def install_harness(tree, fixed):
                          r"\bChristmasStar\b", original) else ""
     (src / "perf_gate_harness.rs").write_text(fixed.replace("__GEOMETRY__", geometry)
                                              .replace("__CHRISTMAS_CASE__", christmas))
-    gpu.write_text(original + '\n#[cfg(test)]\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n')
+    gpu.write_text(original + '\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n'
+                   'pub(crate) fn resource_gate_entry() { perf_gate_harness::performance_gate_render(); }\n')
+    # Cargo auto-discovers this ephemeral binary. No libtest, application,
+    # storage, tour, or UI modules are linked into the timed scene process.
+    entry = src / "bin" / "math-saver-resource-gate.rs"
+    if entry.exists():
+        raise ValueError("unexpected checked-in gate binary")
+    entry.parent.mkdir(exist_ok=True)
+    entry.write_text('#![allow(dead_code)]\n'
+                     '#[path = "../camera.rs"]\nmod camera;\n'
+                     '#[path = "../curve.rs"]\nmod curve;\n'
+                     '#[path = "../gpu.rs"]\nmod gpu;\n'
+                     'fn main() { gpu::resource_gate_entry(); }\n')
 
 
 def finite_positive(value, label):
@@ -259,7 +271,6 @@ def timed(args, cwd, env, log, timeout=300):
 def build(repo, ref, root, fixed, env):
     tree = root / ref[:12]
     git(repo, "worktree", "add", "--detach", str(tree), ref)
-    install_harness(tree, fixed)
     work = tree / RUST
     # Keep one shared dependency cache/target, but copy each exact executable
     # before building another source tree. No compilation time enters metrics.
@@ -272,27 +283,28 @@ def build(repo, ref, root, fixed, env):
             item = json.loads(line)
             if item.get("reason") == "compiler-artifact" and item.get("executable"):
                 t = item["target"]
-                if t["name"] == "math-saver-native" and (
-                        target_kind == "test" and item["profile"].get("test")
-                        or target_kind == "app" and not item["profile"].get("test")):
+                expected_name = ("math-saver-resource-gate" if target_kind == "scene"
+                                 else "math-saver-native")
+                if t["name"] == expected_name and not item["profile"].get("test"):
                     found.append(Path(item["executable"]))
         if len(found) != 1:
             raise ValueError(f"expected exactly one {target_kind} binary, got {found}")
         dest = root / f"{ref[:12]}-{target_kind}"
         shutil.copy2(found[0], dest)
         return dest
-    test = executable(["test", "--no-run"], "test")
-    app = executable(["build"], "app")
-    return {"tree": tree, "test": test, "app": app, "ref": ref}
+    # Build the untouched full app before injecting the isolated scene harness.
+    app = executable(["build", "--bin", "math-saver-native"], "app")
+    install_harness(tree, fixed)
+    scene = executable(["build", "--bin", "math-saver-resource-gate"], "scene")
+    return {"tree": tree, "scene": scene, "app": app, "ref": ref,
+            "scene_sha256": hashlib.sha256(scene.read_bytes()).hexdigest()}
 
 
 def measure(builds, variant, cases, root, env, output, label, with_first=True):
     b = builds[variant]
     scene_env = {**env, "PERF_GATE_CASES": ",".join(cases),
                  "PERF_GATE_FRAMES": str(FRAMES)}
-    text, stats = timed([str(b["test"]), "--exact",
-                         "gpu::perf_gate_harness::performance_gate_render",
-                         "--ignored", "--nocapture", "--test-threads=1"],
+    text, stats = timed([str(b["scene"])],
                         b["tree"] / RUST, scene_env, output / f"{label}-scene.log")
     # Raw per-frame timings survive an Actions artifact quota/upload failure.
     for line in text.splitlines():
@@ -325,8 +337,14 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
     return record
 
 
-def compare_blocks(blocks):
-    """Fixed ABBA blocks; zero threshold, not a percent allowance.
+def block_order(index):
+    # Fixed before measurement: 2 blocks ABBA/BAAB; if extended, 3/2.
+    return ("base", "candidate", "candidate", "base") if index % 2 == 0 else (
+        "candidate", "base", "base", "candidate")
+
+
+def compare_blocks(blocks, start_order=0):
+    """Counterbalanced ABBA/BAAB blocks; zero threshold, no percent allowance.
     Confirmation: a robust majority (at least 4/5 paired block medians)
     is higher, at least 3/5 raw A/B ranges are disjoint in that direction,
     and the pooled median is higher. One outlier cannot hide a regression.
@@ -341,9 +359,9 @@ def compare_blocks(blocks):
     summaries = {}
     expected = None
     adapter = blocks[0][0]["result"]["adapter"]
-    for block in blocks:
-        if [r["variant"] for r in block] != ["base", "candidate", "candidate", "base"]:
-            raise ValueError("expected ABBA order")
+    for index, block in enumerate(blocks):
+        if tuple(r["variant"] for r in block) != block_order(index + start_order):
+            raise ValueError("expected counterbalanced ABBA/BAAB order")
         for run in block:
             result = run["result"]
             if result["adapter"] != adapter:
@@ -394,19 +412,126 @@ def compare_blocks(blocks):
     return summaries
 
 
-def run_comparison(builds, cases, root, env, output, name, first, receipt):
+CALIBRATION_BLOCKS = 3  # same fixed prefix as A/B: ABBA, BAAB, ABBA
+# Maximum measurement uncertainty, NOT permissible resource growth.
+# A runner unable to resolve these changes cannot qualify the candidate.
+MAX_TIMING_RESOLUTION_PERCENT = 10.0
+MAX_RSS_RESOLUTION_PERCENT = 2.0
+DIAGNOSTIC_SUFFIX = ("/cold_prepare_ms", "/prepare_p50_ms", "/prepare_p95_ms")
+
+
+def calibrate_blocks(blocks):
+    """Empirical two-sided log-ratio envelope from identical executable A/A.
+
+    Use max absolute observed paired median log-ratio (and pooled ratio) per
+    metric. A ratio is scale-free and symmetric on swapping the labels; no
+    fixed percent allowance. This is measured resolution, not a confidence
+    interval, and does not guarantee that larger future noise is impossible.
+    Geometry, adapter, metric completeness remain exact guards.
+    """
+    if len(blocks) != CALIBRATION_BLOCKS:
+        raise ValueError("incomplete A/A calibration")
+    summary = compare_blocks(blocks)
+    result = {}
+    for metric, value in summary.items():
+        if metric.endswith(EXACT_SUFFIX) and value["baseline"] != value["candidate"]:
+            raise ValueError(f"{metric}: identical executable geometry changed")
+        ratios = [math.log(statistics.median(t["candidate"]) /
+                           statistics.median(t["base"])) for t in value["blocks"]]
+        pooled = math.log(value["candidate"] / value["baseline"])
+        envelope = max(abs(x) for x in [*ratios, pooled])
+        result[metric] = {"adapter": blocks[0][0]["result"]["adapter"],
+                          "paired_log_ratios": ratios, "pooled_log_ratio": pooled,
+                          "log_envelope": envelope, "resolution_percent": 100*math.expm1(envelope),
+                          "raw_summary": {k: v for k, v in value.items() if k != "verdict"}}
+    return result
+
+
+def compare_calibrated(blocks, calibration):
+    """Apply the same measured workload's A/A resolution to candidate A/B."""
+    summary = compare_blocks(blocks)
+    if set(summary) != set(calibration):
+        raise ValueError("A/A and A/B metric sets differ")
+    for metric, value in summary.items():
+        if calibration[metric]["adapter"] != blocks[0][0]["result"]["adapter"]:
+            raise ValueError(f"{metric}: adapter changed since A/A")
+        noise = calibration[metric]["log_envelope"]
+        if not math.isfinite(noise) or noise < 0:
+            raise ValueError(f"{metric}: invalid A/A calibration")
+        # No uncertainty allowance for deterministic submitted geometry.
+        if metric.endswith(EXACT_SUFFIX):
+            if noise != 0 or value["baseline"] != calibration[metric]["raw_summary"]["baseline"]:
+                raise ValueError(f"{metric}: deterministic A/A calibration changed")
+            continue
+        pooled = math.log(value["candidate"] / value["baseline"])
+        ratios = [math.log(statistics.median(t["candidate"]) /
+                           statistics.median(t["base"])) for t in value["blocks"]]
+        beyond = sum(x > noise for x in ratios)
+        upward = value["upward_blocks"]
+        disjoint = value["disjoint_higher_blocks"]
+        value.update({"aa_log_envelope": noise, "aa_resolution_percent": 100*math.expm1(noise),
+                      "paired_log_ratios": ratios, "pooled_log_ratio": pooled,
+                      "beyond_resolution_blocks": beyond})
+        resolution = value["aa_resolution_percent"]
+        accuracy_limit = (MAX_RSS_RESOLUTION_PERCENT if metric.endswith("/rss_kib")
+                          else MAX_TIMING_RESOLUTION_PERCENT)
+        # Preparation is an internal stage: more work there can legitimately
+        # lower total CPU, GPU and frame time. Retain the timing and resolution.
+        if metric.endswith(DIAGNOSTIC_SUFFIX):
+            verdict = "diagnostic_only"
+        elif resolution > accuracy_limit:
+            verdict = "measurement_unreliable"
+        elif len(blocks) < 5 and (upward or pooled > 0):
+            verdict = "repeat_required"
+        elif pooled > noise and upward >= 4 and disjoint >= 3 and beyond >= 3:
+            verdict = "confirmed_regression"
+        elif pooled > noise or beyond >= 3:
+            # Positive effect outside observed resolution, but not enough
+            # independent support to confirm. Never silently green.
+            verdict = "inconclusive_regression"
+        elif upward or pooled > 0:
+            verdict = "not_detectable_with_current_runner"
+        else:
+            verdict = "not_increased"
+        value["verdict"] = verdict
+    return summary
+
+
+def collect_block(builds, cases, root, env, output, name, first, receipt, blocks):
+    block = []
+    for j, variant in enumerate(block_order(len(blocks))):
+        label = f"{name}-{len(blocks)+1}-{j+1}-{variant}"
+        print(f"Running {label}", flush=True)
+        result = measure(builds, variant, cases, root, env, output, label, first)
+        block.append({"variant": variant, "label": label, "result": result})
+        receipt["comparisons"][name]["runs"] = blocks + [block]
+        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
+    blocks.append(block)
+
+
+def run_calibration(build, cases, root, env, output, name, first, receipt):
+    # Identical binary paths, same worktree, same inputs and runner. A/A
+    # captures empirical resolution for EVERY scenario and metric used by A/B.
+    builds = {"base": build, "candidate": build}
+    blocks = []
+    for _ in range(CALIBRATION_BLOCKS):
+        collect_block(builds, cases, root, env, output, name, first, receipt, blocks)
+    calibration = calibrate_blocks(blocks)
+    receipt["comparisons"][name]["calibration"] = calibration
+    (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
+    for metric, value in calibration.items():
+        print(f"{name} {metric}: observed two-sided resolution "
+              f"{value['resolution_percent']:.4f}%; "
+              f"paired log-ratios={value['paired_log_ratios']}; "
+              f"pooled log-ratio={value['pooled_log_ratio']:.6g}", flush=True)
+    return calibration
+
+
+def run_comparison(builds, cases, root, env, output, name, first, receipt, calibration):
     blocks = []
     for i in range(5):
-        block = []
-        for j, variant in enumerate(("base", "candidate", "candidate", "base")):
-            label = f"{name}-{i+1}-{j+1}-{variant}"
-            print(f"Running {label}", flush=True)
-            result = measure(builds, variant, cases, root, env, output, label, first)
-            block.append({"variant": variant, "label": label, "result": result})
-            receipt["comparisons"][name]["runs"] = blocks + [block]
-            (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
-        blocks.append(block)
-        summary = compare_blocks(blocks)
+        collect_block(builds, cases, root, env, output, name, first, receipt, blocks)
+        summary = compare_calibrated(blocks, calibration)
         receipt["comparisons"][name]["summary"] = summary
         (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
         if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):
@@ -415,13 +540,17 @@ def run_comparison(builds, cases, root, env, output, name, first, receipt):
         "confirmed": [metric for metric, value in summary.items()
                       if value["verdict"] == "confirmed_regression"],
         "inconclusive": [metric for metric, value in summary.items()
-                         if value["verdict"] == "inconclusive_regression"],
+                         if value["verdict"] in ("inconclusive_regression", "measurement_unreliable")],
     }
     for metric, value in summary.items():
+        resolution = (f", observed A/A resolution={value['aa_resolution_percent']:.4f}%, "
+                      f"beyond={value['beyond_resolution_blocks']}" if "aa_resolution_percent" in value
+                      else ", deterministic geometry")
         print(f"{name} {metric}: {value['baseline']:.4f} -> {value['candidate']:.4f} "
               f"({value['delta_percent']:+.2f}%) {value['verdict']}; "
               f"delta={value['median_delta']:.6g}, robust MAD={value['robust_variation']:.6g}, "
-              f"upward={value['upward_blocks']}, disjoint={value['disjoint_higher_blocks']}")
+              f"upward={value['upward_blocks']}, disjoint={value['disjoint_higher_blocks']}"
+              f"{resolution}", flush=True)
     return failed
 
 
@@ -513,10 +642,22 @@ def main():
             for ref in dict.fromkeys([head] + [ref for _, ref, _, _ in comparisons]):
                 builds[ref] = build(repo, ref, root, fixed, env)
             for name, ref, cases, first in comparisons:
-                receipt["comparisons"][name] = {"base": ref, "cases": cases, "first_images": first}
+                calibration_name = name + "_calibration_aa"
+                receipt["comparisons"][calibration_name] = {
+                    "base": ref, "candidate": ref, "cases": cases,
+                    "same_scene_sha256": builds[ref]["scene_sha256"], "first_images": first,
+                }
+                calibration = run_calibration(builds[ref], cases, root, env, output,
+                                              calibration_name, first, receipt)
+                receipt["comparisons"][name] = {
+                    "base": ref, "cases": cases, "first_images": first,
+                    "calibration": calibration_name,
+                    "baseline_scene_sha256": builds[ref]["scene_sha256"],
+                    "candidate_scene_sha256": builds[head]["scene_sha256"],
+                }
                 result = run_comparison(
                     {"base": builds[ref], "candidate": builds[head]},
-                    cases, root, env, output, name, first, receipt)
+                    cases, root, env, output, name, first, receipt, calibration)
                 failures.extend(f"{name}:{m}" for m in result["confirmed"])
                 inconclusive.extend(f"{name}:{m}" for m in result["inconclusive"])
             receipt["status"] = ("confirmed_regression" if failures else

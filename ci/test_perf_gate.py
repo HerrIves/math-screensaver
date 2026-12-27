@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, call
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness
 
 
 def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
@@ -131,33 +131,126 @@ class LavapipeDiscoveryTests(unittest.TestCase):
                     discover_lavapipe_icd(directory, machine)
 
 
+def balanced(blocks):
+    return [b if i % 2 == 0 else [b[1], b[0], b[3], b[2]]
+            for i, b in enumerate(blocks)]
+
+
+class HarnessTests(unittest.TestCase):
+    def test_ephemeral_dedicated_binary_not_libtest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            src = tree / "native/rust-prototype/src"
+            src.mkdir(parents=True)
+            gpu = src / "gpu.rs"
+            gpu.write_text("ranges: Vec<Range<u32>>")
+            install_harness(tree, "__GEOMETRY__ __CHRISTMAS_CASE__")
+            self.assertIn("resource_gate_entry", gpu.read_text())
+            self.assertNotIn("#[cfg(test)]", gpu.read_text())
+            entry = (src / "bin/math-saver-resource-gate.rs").read_text()
+            for module in ("camera", "curve", "gpu"):
+                self.assertIn(f'mod {module};', entry)
+            self.assertNotIn("mod app", entry)
+
+
 class CompareTests(unittest.TestCase):
+    def test_counterbalanced_orders_and_rejection(self):
+        self.assertEqual(block_order(0), ("base", "candidate", "candidate", "base"))
+        self.assertEqual(block_order(1), ("candidate", "base", "base", "candidate"))
+        with self.assertRaises(ValueError):
+            compare_blocks([block([10, 10], [10, 10])] * 2)
+
+    def test_aa_fluctuations_establish_symmetric_scenario_resolution(self):
+        aa = balanced([block([100, 100], [108, 108]),
+                       block([108, 108], [100, 100]),
+                       block([100, 100], [105, 105])])
+        calibration = calibrate_blocks(aa)
+        self.assertAlmostEqual(calibration["x/gpu_p95_ms"]["resolution_percent"], 8)
+        ab = balanced([block([100, 100], [105, 105])] * 5)
+        r = compare_calibrated(ab, calibration)["x/gpu_p95_ms"]
+        self.assertEqual(r["verdict"], "not_detectable_with_current_runner")
+        self.assertEqual(r["beyond_resolution_blocks"], 0)
+
+    def test_calibrated_large_regression_not_hidden_by_one_outlier(self):
+        aa = balanced([block([10, 10], [10.5, 10.5])] * 3)
+        bad = block([10, 10], [100, 100])
+        noise = block([1000, 1000], [100, 100])
+        r = compare_calibrated(balanced([bad,bad,bad,bad,noise]),
+                               calibrate_blocks(aa))["x/gpu_p95_ms"]
+        self.assertEqual(r["verdict"], "confirmed_regression")
+        self.assertEqual(r["beyond_resolution_blocks"], 4)
+
+    def test_above_resolution_weak_signal_is_inconclusive(self):
+        cal = calibrate_blocks(balanced([block([10,10],[10.1,10.1])] * 3))
+        rows = [block([10,10],[11,11])] * 3 + [block([10,10],[10,10])] * 2
+        self.assertEqual(compare_calibrated(balanced(rows),cal)["x/gpu_p95_ms"]["verdict"],
+                         "inconclusive_regression")
+
+    def test_large_noise_blocks_instead_of_granting_large_growth(self):
+        aa = balanced([block([100,100],[120,120])] * 3)
+        cal = calibrate_blocks(aa)
+        r = compare_calibrated(balanced([block([100,100],[90,90])] * 5),cal)
+        self.assertEqual(r["x/gpu_p95_ms"]["verdict"], "measurement_unreliable")
+
+    def test_rss_accuracy_limit_and_prepare_diagnostic_only(self):
+        def rename(blocks, key):
+            for b in blocks:
+                for run in b:
+                    metrics = run["result"]["metrics"]
+                    metrics[key] = metrics.pop("x/gpu_p95_ms")
+            return blocks
+        for key, verdict in (("x/rss_kib", "measurement_unreliable"),
+                             ("x/prepare_p50_ms", "diagnostic_only")):
+            aa = rename(balanced([block([100,100],[103,103]) for _ in range(3)]), key)
+            ab = rename(balanced([block([100,100],[110,110]) for _ in range(5)]), key)
+            r = compare_calibrated(ab, calibrate_blocks(aa))
+            self.assertEqual(r[key]["verdict"], verdict)
+
+    def test_missing_or_changed_calibration_fails_closed(self):
+        aa = balanced([block([10,10],[10,10])] * 3)
+        cal = calibrate_blocks(aa)
+        with self.assertRaises(ValueError):
+            calibrate_blocks(aa[:2])
+        with self.assertRaises(ValueError):
+            compare_calibrated(aa, {})
+        cal["x/gpu_p95_ms"]["adapter"] = "different"
+        with self.assertRaises(ValueError):
+            compare_calibrated(aa, cal)
+
+    def test_aa_geometry_mismatch_fails_and_ab_geometry_has_no_noise(self):
+        with self.assertRaises(ValueError):
+            calibrate_blocks(balanced([block([10,10],[10,10],100,101)]*3))
+        cal = calibrate_blocks(balanced([block([10,10],[11,11])]*3))
+        changed = balanced([block([10,10],[10,10],100,101)]*2)
+        self.assertEqual(compare_calibrated(changed,cal)["x/submitted_segments"]["verdict"],
+                         "confirmed_regression")
+
     def test_improvement(self):
-        result = compare_blocks([block([10, 11], [8, 9])] * 2)
+        result = compare_blocks(balanced([block([10, 11], [8, 9])] * 2))
         self.assertEqual(result["x/gpu_p95_ms"]["verdict"], "not_increased")
 
     def test_small_repeatable_increase_not_a_fixed_tolerance(self):
         runs = [block([10, 10.01], [10.02, 10.03])] * 5
-        self.assertEqual(compare_blocks(runs[:2])["x/gpu_p95_ms"]["verdict"], "repeat_required")
-        self.assertEqual(compare_blocks(runs)["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
+        self.assertEqual(compare_blocks(balanced(runs[:2]))["x/gpu_p95_ms"]["verdict"], "repeat_required")
+        self.assertEqual(compare_blocks(balanced(runs))["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
 
     def test_noisy_spike_goes_to_repeat_not_failure(self):
         a = block([10, 10], [11, 12])
         b = block([10, 10], [9, 10])
-        self.assertEqual(compare_blocks([a, b])["x/gpu_p95_ms"]["verdict"], "repeat_required")
-        self.assertEqual(compare_blocks([a, b, b, b, b])["x/gpu_p95_ms"]["verdict"],
+        self.assertEqual(compare_blocks(balanced([a, b]))["x/gpu_p95_ms"]["verdict"], "repeat_required")
+        self.assertEqual(compare_blocks(balanced([a, b, b, b, b]))["x/gpu_p95_ms"]["verdict"],
                          "not_confirmed_noise")
 
     def test_four_disjoint_regressions_and_one_baseline_outlier_fail(self):
         bad = block([10, 10], [100, 100])
         noise = block([1000, 1000], [100, 100])
-        result = compare_blocks([bad, bad, bad, bad, noise])
+        result = compare_blocks(balanced([bad, bad, bad, bad, noise]))
         self.assertEqual(result["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
 
     def test_positive_pooled_median_and_upward_majority_is_inconclusive(self):
         up = block([100, 200], [190, 190])
         same = block([100, 100], [100, 100])
-        r = compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]
+        r = compare_blocks(balanced([up, up, up, same, same]))["x/gpu_p95_ms"]
         self.assertEqual(r["disjoint_higher_blocks"], 0)
         self.assertGreater(r["median_delta"], r["robust_variation"])
         self.assertEqual(r["verdict"], "inconclusive_regression")
@@ -165,7 +258,7 @@ class CompareTests(unittest.TestCase):
     def test_overlapping_rss_upward_majority_within_observed_variation_is_noise(self):
         up = block([124000, 124008], [124004, 124008])
         same = block([124000, 124008], [124000, 124008])
-        r = compare_blocks([up, up, up, same, same])["x/gpu_p95_ms"]
+        r = compare_blocks(balanced([up, up, up, same, same]))["x/gpu_p95_ms"]
         self.assertGreater(r["median_delta"], 0)
         self.assertEqual(r["upward_blocks"], 3)
         self.assertLessEqual(r["median_delta"], r["robust_variation"])
@@ -175,7 +268,7 @@ class CompareTests(unittest.TestCase):
         rows = [block([100,101],[102,103]), block([200,201],[202,203]),
                 block([300,301],[302,303]), block([10,1000],[10,1000]),
                 block([20,2000],[20,2000])]
-        r = compare_blocks(rows)["x/gpu_p95_ms"]
+        r = compare_blocks(balanced(rows))["x/gpu_p95_ms"]
         self.assertEqual(r["disjoint_higher_blocks"], 3)
         self.assertLessEqual(r["median_delta"], r["robust_variation"])
         self.assertEqual(r["verdict"], "inconclusive_regression")
@@ -184,14 +277,14 @@ class CompareTests(unittest.TestCase):
         rows = [block([100,102],[103,104]), block([100,102],[103,104]),
                 block([95,105],[98,106]), block([90,110],[90,110]),
                 block([90,110],[90,110])]
-        r = compare_blocks(rows)["x/gpu_p95_ms"]
+        r = compare_blocks(balanced(rows))["x/gpu_p95_ms"]
         self.assertEqual(r["disjoint_higher_blocks"], 2)
         self.assertGreater(r["median_delta"], 0)
         self.assertLessEqual(r["median_delta"], r["robust_variation"])
         self.assertEqual(r["verdict"], "not_confirmed_noise")
 
     def test_exact_geometry_increase_fails_immediately(self):
-        verdict = compare_blocks([block([10, 10], [9, 9], 100, 101)])["x/submitted_segments"]
+        verdict = compare_blocks(balanced([block([10, 10], [9, 9], 100, 101)]))["x/submitted_segments"]
         self.assertEqual(verdict["verdict"], "confirmed_regression")
 
     def test_missing_metric_and_changed_adapter(self):
@@ -202,11 +295,11 @@ class CompareTests(unittest.TestCase):
             else:
                 del b[-1]["result"]["metrics"]["x/gpu_p95_ms"]
             with self.assertRaises(ValueError):
-                compare_blocks([b])
+                compare_blocks(balanced([b]))
 
     def test_geometry_counts_are_not_noisy_timing(self):
         with self.assertRaises(ValueError):
-            compare_blocks([block([10,10],[9,9],100,100), block([10,10],[9,9],100,99)])
+            compare_blocks(balanced([block([10,10],[9,9],100,100), block([10,10],[9,9],100,99)]))
 
 
 if __name__ == "__main__":

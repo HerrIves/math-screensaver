@@ -27,24 +27,37 @@ receipts describe past experiments, not today's acceptance threshold.
   ribbon/vertex counts, and separate whole-application first-image captures.
   The latter include initialization, UI, readback and file IO. No GPU percentage
   or display FPS is inferred from these numbers.
-- Each pair is ABBA; start with two blocks. If any timing rises, repeat through
-  five blocks, retaining every raw result. A timing increase is confirmed when
-  at least four of five paired-block medians rise, at least three blocks have
-  both candidate measurements above both baseline measurements, and the pooled
-  median rises. One outlier cannot conceal a repeatable increase. This is a
-  conservative operational confirmation rule, not a statistical guarantee or
-  a fixed percentage tolerance. For a weaker upward majority (at least three of
-  five) and positive pooled median, block as inconclusive pending a fresh paired
-  run only if at least three blocks are disjoint-higher or the positive median
-  delta exceeds the maximum of the two observed median absolute deviations
-  (MAD = median absolute distance from each variant's own pooled median).
-  Microscopic shifts within observed variation with fewer than three disjoint
-  blocks, and isolated inconsistent timing, are explicitly reported as
-  `not_confirmed_noise`, with raw data, median delta, MADs and counts. That is
-  not proof of exactly zero change or improvement. For deterministic absolute
-  submitted work counts, an increase fails directly. Missing, invalid, changed
-  backend, nondeterministic geometry, unsupported GPU timestamps, unavailable
-  baseline, or missing workloads fail closed. No skipped required test is a pass.
+- Scene measurement uses a dedicated ephemeral release binary importing only
+  camera, curve and GPU modules with the same fixed harness; no app or libtest
+  code layout. Full-app first-image measurements remain separate.
+- Before grading A/B, measure the exact same baseline executable against itself
+  (A/A), using three fixed alternating ABBA/BAAB blocks for **every** required
+  workload and metric, including first-image and process measurements. For each
+  metric, the maximum absolute observed paired median log-ratio and pooled
+  log-ratio is the empirical two-sided measurement-resolution envelope. This
+  is scale-free and symmetric on swapping the labels; no fixed allowed percent
+  and no claim of a statistical confidence interval. Raw ratios, percent
+  resolution and candidate differences remain in the evidence and log.
+- Use alternating ABBA/BAAB; start A/B with two blocks. If any timing rises,
+  repeat through five blocks, retaining every raw result. A timing increase is
+  confirmed when the pooled median ratio exceeds the same metric's observed
+  A/A envelope, at least four of five paired-block medians rise, at least three
+  blocks have both candidate measurements above both baseline measurements,
+  and at least three paired-block median ratios exceed that envelope.
+  One outlier cannot conceal a repeatable increase. Above-resolution but
+  insufficiently supported positive effects are inconclusive and block.
+  Increases indistinguishable from measured A/A variation are reported as
+  `not_detectable_with_current_runner`, **not** proof of zero change, and the
+  actual resolution must be visible. If measured uncertainty exceeds 10% for
+  total CPU/GPU/wall time or 2% for RSS, mark that metric
+  `measurement_unreliable` and block: these are maximum measurement uncertainty
+  targets, **not** authorized increases. Internal prepare timings are retained
+  as diagnostics rather than separately gated, because preparation may trade
+  work for lower total load; total CPU/GPU/wall/RSS and first-image metrics
+  remain gated. Physical-machine testing remains necessary.
+  Deterministic submitted work counts cannot increase at all. Missing A/A/A/B
+  metrics, changed adapter, nondeterministic geometry, unsupported GPU
+  timestamps, unavailable baseline, or missing workloads fail closed.
 - The gate takes its driver/harness from the target commit when present and
   executes it on both temporary trees. A PR's modification to gate logic does
   not certify itself; gate changes require separate review and explicit evidence.

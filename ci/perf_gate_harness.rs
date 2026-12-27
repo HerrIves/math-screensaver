@@ -2,9 +2,7 @@
 //! Do not make this benchmark conditional on the implementation being measured.
 use super::*;
 
-#[test]
-#[ignore = "explicit paired performance gate"]
-fn performance_gate_render() {
+pub(super) fn performance_gate_render() {
     let ids = std::env::var("PERF_GATE_CASES").expect("fixed cases");
     let frames: u32 = std::env::var("PERF_GATE_FRAMES").unwrap().parse().unwrap();
     assert!(frames >= 30 && frames <= 120);
