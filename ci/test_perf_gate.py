@@ -1,0 +1,86 @@
+import json
+import unittest
+
+from perf_gate import parse_scene, compare_blocks
+
+
+def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
+    values = json.dumps([gpu] * frames)
+    rows = [f"GATE_RAW {case} cold=2 prepare={values} wall={values} gpu={values} "
+            f"submitted={submitted} vertices={vertices} total=100"
+            for case in cases]
+    return '\n'.join(['GATE_ADAPTER Vulkan "llvmpipe (test)"', *rows])
+
+
+def block(base, candidate, submitted=100, candidate_submitted=None):
+    if candidate_submitted is None:
+        candidate_submitted = submitted
+    return [{"variant": variant, "result": {
+        "adapter": "llvmpipe (test)", "metrics": {
+            "x/gpu_p95_ms": value,
+            "x/submitted_segments": submitted if variant == "base" else candidate_submitted,
+        }}} for variant, value in zip(
+            ("base", "candidate", "candidate", "base"),
+            (base[0], candidate[0], candidate[1], base[1]))]
+
+
+class ParseTests(unittest.TestCase):
+    def test_exact_metrics_and_adapter(self):
+        r = parse_scene(log(), ["x"], frames=30)
+        self.assertEqual(r["metrics"]["x/gpu_p95_ms"], 1.0)
+        self.assertEqual(r["metrics"]["x/submitted_vertices"], 360)
+
+    def test_missing_and_duplicate_case(self):
+        for text, cases in ((log(), ["x", "y"]), (log(("x", "x")), ["x"])):
+            with self.assertRaises(ValueError):
+                parse_scene(text, cases, frames=30)
+
+    def test_missing_metric_and_bad_adapter(self):
+        for bad in (log().replace("llvmpipe", "Iris Xe"), log().replace("gpu=[", "bad=["),
+                    log(gpu=0), log(gpu=float("nan")), log(frames=29), log(vertices=0)):
+            with self.assertRaises(ValueError):
+                parse_scene(bad, ["x"], frames=30)
+
+    def test_missing_timestamp_not_silently_passed(self):
+        with self.assertRaises(ValueError):
+            parse_scene('GATE_ADAPTER Vulkan "llvmpipe"\n', ["x"], frames=30)
+
+
+class CompareTests(unittest.TestCase):
+    def test_improvement(self):
+        result = compare_blocks([block([10, 11], [8, 9])] * 2)
+        self.assertEqual(result["x/gpu_p95_ms"]["verdict"], "not_increased")
+
+    def test_small_repeatable_increase_not_a_fixed_tolerance(self):
+        runs = [block([10, 10.01], [10.02, 10.03])] * 5
+        self.assertEqual(compare_blocks(runs[:2])["x/gpu_p95_ms"]["verdict"], "repeat_required")
+        self.assertEqual(compare_blocks(runs)["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
+
+    def test_noisy_spike_goes_to_repeat_not_failure(self):
+        a = block([10, 10], [11, 12])
+        b = block([10, 10], [9, 10])
+        self.assertEqual(compare_blocks([a, b])["x/gpu_p95_ms"]["verdict"], "repeat_required")
+        self.assertEqual(compare_blocks([a, b, b, b, b])["x/gpu_p95_ms"]["verdict"],
+                         "not_confirmed_noise")
+
+    def test_exact_geometry_increase_fails_immediately(self):
+        verdict = compare_blocks([block([10, 10], [9, 9], 100, 101)])["x/submitted_segments"]
+        self.assertEqual(verdict["verdict"], "confirmed_regression")
+
+    def test_missing_metric_and_changed_adapter(self):
+        for field in ("adapter", "metric"):
+            b = block([10, 10], [9, 9])
+            if field == "adapter":
+                b[-1]["result"]["adapter"] = "different"
+            else:
+                del b[-1]["result"]["metrics"]["x/gpu_p95_ms"]
+            with self.assertRaises(ValueError):
+                compare_blocks([b])
+
+    def test_geometry_counts_are_not_noisy_timing(self):
+        with self.assertRaises(ValueError):
+            compare_blocks([block([10,10],[9,9],100,100), block([10,10],[9,9],100,99)])
+
+
+if __name__ == "__main__":
+    unittest.main()
