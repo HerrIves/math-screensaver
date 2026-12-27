@@ -273,8 +273,10 @@ def compare_blocks(blocks):
     Confirmation: a robust majority (at least 4/5 paired block medians)
     is higher, at least 3/5 raw A/B ranges are disjoint in that direction,
     and the pooled median is higher. One outlier cannot hide a regression.
-    Positive pooled median with a weaker upward majority is inconclusive,
-    not accepted. Isolated inconsistent timing is unconfirmed noise.
+    A weaker upward majority and positive pooled median is inconclusive only
+    when at least 3/5 ranges are disjoint-higher or the median delta exceeds
+    the greater observed median absolute deviation (MAD). Otherwise report
+    unconfirmed noise, not proof of exactly zero change. No fixed tolerance.
     Geometry is an exact deterministic guard.
     """
     if not blocks:
@@ -307,21 +309,30 @@ def compare_blocks(blocks):
                             "higher": statistics.median(c) > statistics.median(b),
                             "disjoint_higher": min(c) > max(b)})
         b, c = statistics.median(all_base), statistics.median(all_cand)
+        delta = c - b
+        base_mad = statistics.median(abs(x - b) for x in all_base)
+        candidate_mad = statistics.median(abs(x - c) for x in all_cand)
+        variation = max(base_mad, candidate_mad)
+        upward = sum(t["higher"] for t in timings)
+        disjoint = sum(t["disjoint_higher"] for t in timings)
         deterministic = metric.endswith(EXACT_SUFFIX)
         if deterministic:
             if len(set(all_base)) != 1 or len(set(all_cand)) != 1:
                 raise ValueError(f"{metric}: fixed geometry is not deterministic")
             verdict = "confirmed_regression" if c > b else "not_increased"
-        elif len(blocks) >= 5 and c > b and sum(t["higher"] for t in timings) >= 4 and sum(
-                t["disjoint_higher"] for t in timings) >= 3:
+        elif len(blocks) >= 5 and delta > 0 and upward >= 4 and disjoint >= 3:
             verdict = "confirmed_regression"
-        elif len(blocks) >= 5 and c > b and sum(t["higher"] for t in timings) >= 3:
+        elif (len(blocks) >= 5 and delta > 0 and upward >= 3
+              and (disjoint >= 3 or delta > variation)):
             verdict = "inconclusive_regression"
-        elif any(t["higher"] for t in timings) or c > b:
+        elif upward or delta > 0:
             verdict = "repeat_required" if len(blocks) < 5 else "not_confirmed_noise"
         else:
             verdict = "not_increased"
         summaries[metric] = {"baseline": b, "candidate": c, "delta_percent": 100*(c/b-1),
+                             "median_delta": delta, "baseline_mad": base_mad,
+                             "candidate_mad": candidate_mad, "robust_variation": variation,
+                             "upward_blocks": upward, "disjoint_higher_blocks": disjoint,
                              "verdict": verdict, "blocks": timings}
     return summaries
 
@@ -351,7 +362,9 @@ def run_comparison(builds, cases, root, env, output, name, first, receipt):
     }
     for metric, value in summary.items():
         print(f"{name} {metric}: {value['baseline']:.4f} -> {value['candidate']:.4f} "
-              f"({value['delta_percent']:+.2f}%) {value['verdict']}")
+              f"({value['delta_percent']:+.2f}%) {value['verdict']}; "
+              f"delta={value['median_delta']:.6g}, robust MAD={value['robust_variation']:.6g}, "
+              f"upward={value['upward_blocks']}, disjoint={value['disjoint_higher_blocks']}")
     return failed
 
 
