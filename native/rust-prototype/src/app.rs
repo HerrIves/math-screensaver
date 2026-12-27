@@ -1059,10 +1059,9 @@ impl App {
             egui::Area::new(egui::Id::new("diagnostics-overlay"))
                 .fixed_pos(rect.min)
                 .show(ctx, |ui| {
-                    let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
                     load_panel::draw(
                         ui,
-                        r,
+                        rect,
                         &self.diagnostics.history,
                         self.palette.color(),
                         &line,

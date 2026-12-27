@@ -101,8 +101,9 @@ Profile replacements write and sync a unique temporary file in the same profile 
 
 Show diagnostics is off on launch. Enable it in Settings to obtain successful-presentation interval averages (FPS/frame ms), actual graphics adapter/backend, camera, zoom and movement speed, and sanitized save/surface errors. F hides all displayed UI, including diagnostics; disabling the option stops the measurement and logging. The local profile file `diagnostics.log` contains at most 20 recent samples and 8 KiB, overwritten with the bounded history, approximately once per second while enabled. No formulas, URLs, full paths or other user data are recorded; nothing is sent. Startup errors continue to use local `last-error.txt` and console; no desktop runtime acceptance is implied.
 
-The panel shows the last minute as graphs, with the present value at the right end:
+The panel shows graphs with the present value at the right end. At rest it is narrow, has no background and shows the last 20 seconds. Under the pointer it opens to the full width, with a background and the last minute:
 
+![Diagnostics panel at rest](../../docs/images/diagnostics-rest.png)
 ![Diagnostics panel with the pointer on the GPU row](../../docs/images/diagnostics.png)
 
 | Row | Meaning | Green / yellow / red |
@@ -112,7 +113,7 @@ The panel shows the last minute as graphs, with the present value at the right e
 | CPU | Share of all processor cores that the screensaver uses | below 5% / 5–15% / above 15% |
 | FPS | Successful presentations per second, compared with the target: 30 in the ordinary orbit, otherwise the refresh rate of the display | from 95% / from 80% / below 80% of the target |
 
-A mark changes only after three equal readings in a row; its shape (circle, diamond, triangle) says the same as its color. Point at a row to see its scale and details: the shares of the screensaver, of the Windows compositor and of other programs, the peak and average of the last minute, memory, and frame times. Save, surface and log errors are text lines at the bottom of the panel. Below about 520 points of height the same readings are shown as text.
+A mark changes only after three equal readings in a row; its shape (circle, diamond, triangle) says the same as its color. Point at a row to see its scale and details: the shares of the screensaver, of the Windows compositor and of other programs, the peak and average of the last minute, memory, and frame times. Save, surface and log errors are text lines at the bottom of the panel; the narrow panel may shorten them. Below about 520 points of height the same readings are shown as text.
 
 The load is read once per second by one background thread that exists only while diagnostics is on. Windows uses its ordinary performance counters; no administrator rights are needed. Linux provides processor and memory only. A reading that the system does not provide is shown as `n/a`, and the GPU power row is then absent; it is never shown as zero.
 

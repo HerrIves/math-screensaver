@@ -1,16 +1,23 @@
 //! The diagnostics panel: one-minute graphs in the style of the screensaver.
 //! A bright point is the present and its trail fades into the past.
+//! At rest the panel is narrow and has no background; it opens under the pointer.
 use crate::{
     app::{BORDER, MUTED, PANEL, TEXT},
     load::Load,
 };
 use egui::{
-    epaint::Mesh, pos2, text::LayoutJob, vec2, Align2, Color32, FontId, LayerId, Order, Painter,
-    Pos2, Rect, Shape, Stroke, Vec2,
+    epaint::Mesh, pos2, text::LayoutJob, vec2, Align2, Color32, FontId, Galley, LayerId, Order,
+    Painter, Pos2, Rect, Shape, Stroke, Vec2,
 };
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 const SAMPLES: usize = 60;
+/// Seconds on the narrow panel.
+const NEAR: usize = 20;
+const OPEN_SECONDS: f32 = 0.15;
+/// Room for the names and the numbers beside the graphs.
+const NAMES_W: f32 = 60.;
+const VALUES_W: f32 = 82.;
 const GPU_H: f32 = 58.;
 const POWER_H: f32 = 30.;
 const ROW_H: f32 = 24.;
@@ -205,6 +212,14 @@ fn area_fill(points: &[Pos2], floor: f32, left: f32, width: f32, color: Color32)
 fn text(p: &Painter, at: Pos2, align: Align2, size: f32, color: Color32, s: &str) -> Rect {
     p.text(at, align, s, FontId::proportional(size), color)
 }
+/// Keeps letters readable where the figure passes behind them.
+fn outline(p: &Painter, at: Pos2, galley: &Arc<Galley>) {
+    for i in 0..8 {
+        let way = Vec2::angled(i as f32 * std::f32::consts::TAU / 8.);
+        let dark = Color32::from_black_alpha(150);
+        p.galley_with_override_text_color(at + way * 1.4, galley.clone(), dark);
+    }
+}
 fn mark(p: &Painter, c: Pos2, level: Level) {
     // The shape says the same as the color.
     match level {
@@ -247,36 +262,51 @@ struct Plot<'a> {
     painter: &'a Painter,
     rect: Rect,
     color: Color32,
+    /// Distance between two readings; the same on the narrow and the open panel.
+    step: f32,
+    outlined: bool,
     pointer: Option<Pos2>,
 }
 impl Plot<'_> {
     fn left(&self) -> f32 {
-        self.rect.left() + 60.
+        self.rect.left() + NAMES_W
     }
     fn right(&self) -> f32 {
-        self.rect.right() - 82.
+        self.rect.right() - VALUES_W
     }
     fn width(&self) -> f32 {
         self.right() - self.left()
     }
     /// Unbroken runs of known values; a missing reading leaves a gap.
     fn runs(&self, values: &[Option<f32>], max: f32, floor: f32, height: f32) -> Vec<Vec<Pos2>> {
-        let first = SAMPLES - values.len().min(SAMPLES);
         let mut runs = vec![Vec::new()];
         for (i, v) in values.iter().enumerate() {
             match v {
                 Some(v) => {
-                    let x = (first + i) as f32 / (SAMPLES - 1) as f32;
+                    let x = self.right() - (values.len() - 1 - i) as f32 * self.step;
                     let y = floor - (v / max).clamp(0., 1.) * height;
-                    runs.last_mut()
-                        .unwrap()
-                        .push(pos2(self.left() + x * self.width(), y));
+                    if x > self.left() - 0.5 {
+                        runs.last_mut().unwrap().push(pos2(x, y));
+                    }
                 }
                 None => runs.push(Vec::new()),
             }
         }
         runs.retain(|r| !r.is_empty());
         runs
+    }
+    fn text(&self, at: Pos2, align: Align2, size: f32, color: Color32, s: &str) -> Rect {
+        let p = self.painter;
+        let galley = p.layout_no_wrap(s.into(), FontId::proportional(size), color);
+        let rect = align.anchor_size(at, galley.size());
+        self.galley(rect.min, galley, color);
+        rect
+    }
+    fn galley(&self, at: Pos2, galley: Arc<Galley>, color: Color32) {
+        if self.outlined {
+            outline(self.painter, at, &galley);
+        }
+        self.painter.galley(at, galley, color);
     }
     /// Draws a row that stands on `floor`; true while the pointer is on it.
     fn row(&self, floor: f32, row: &Row, under: Option<&[Option<f32>]>) -> bool {
@@ -319,12 +349,12 @@ impl Plot<'_> {
         for (i, line) in row.name.iter().enumerate() {
             let at = middle + (i as f32 - (row.name.len() - 1) as f32 / 2.) * 14.;
             let at = pos2(self.rect.left() + 13., at);
-            text(p, at, Align2::LEFT_CENTER, 12.5, TEXT, line);
+            self.text(at, Align2::LEFT_CENTER, 12.5, TEXT, line);
         }
         let shown = row.value.as_deref().unwrap_or("n/a");
         let at = pos2(self.rect.right() - 12., middle);
         let color = if row.value.is_some() { TEXT } else { MUTED };
-        let number = text(p, at, Align2::RIGHT_CENTER, 13.5, color, shown);
+        let number = self.text(at, Align2::RIGHT_CENTER, 13.5, color, shown);
         if let Some(level) = row.level.filter(|_| row.value.is_some()) {
             mark(p, pos2(number.left() - 11., middle), level);
         }
@@ -360,25 +390,61 @@ fn tip(ctx: &egui::Context, panel: Rect, size: Vec2, paint: impl FnOnce(&Painter
     paint(&p, rect);
 }
 
+fn narrow(full: f32) -> f32 {
+    let beside = NAMES_W + VALUES_W;
+    beside + (full - beside) * (NEAR - 1) as f32 / (SAMPLES - 1) as f32
+}
+/// How far the panel is open, from 0 to 1. Only the visible part reacts, so
+/// that the figure beside a narrow panel can still be dragged.
+fn opening(ui: &egui::Ui, full: Rect) -> (bool, f32) {
+    let ctx = ui.ctx();
+    let id = ui.id().with("open");
+    let was_open = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
+    let mut area = full;
+    if !was_open {
+        area.set_width(narrow(full.width()));
+    }
+    let own = ui.layer_id();
+    let inside = ctx.pointer_hover_pos().is_some_and(|at| {
+        area.contains(at)
+            && ctx.layer_id_at(at).map_or(true, |layer| {
+                layer == own || layer.order == Order::Background
+            })
+    });
+    // Dragging the camera across the panel does not open it.
+    let open = inside && (was_open || !ctx.input(|i| i.pointer.any_down()));
+    ctx.data_mut(|d| d.insert_temp(id, open));
+    (open, ctx.animate_bool_with_time(id, open, OPEN_SECONDS))
+}
+
+/// `full` is the place of the open panel.
 /// `line` is the camera and adapter; `notes` are the errors to show, if any.
 pub fn draw(
     ui: &mut egui::Ui,
-    rect: Rect,
+    full: Rect,
     history: &History,
     color: Color32,
     line: &str,
     notes: &[&str],
 ) {
     let ctx = ui.ctx().clone();
-    let pointer = ui.rect_contains_pointer(rect);
+    let (open, part) = opening(ui, full);
+    let mut rect = full;
+    rect.set_width(egui::lerp(narrow(full.width())..=full.width(), part));
+    ui.allocate_exact_size(rect.size(), egui::Sense::hover());
     let plot = Plot {
         painter: ui.painter(),
         rect,
         color,
-        pointer: ctx.pointer_hover_pos().filter(|_| pointer),
+        step: (full.width() - NAMES_W - VALUES_W) / (SAMPLES - 1) as f32,
+        outlined: part < 1.,
+        pointer: ctx.pointer_hover_pos().filter(|_| open),
     };
     let p = plot.painter;
-    p.rect(rect, 10., PANEL, Stroke::new(1.0_f32, BORDER));
+    if part > 0. {
+        let border = Stroke::new(1.0_f32, BORDER.gamma_multiply(part));
+        p.rect(rect, 10., PANEL.gamma_multiply(part), border);
+    }
 
     let all = |get: &dyn Fn(&Reading) -> Option<f32>| -> Vec<Option<f32>> {
         history.readings.iter().map(get).collect()
@@ -502,6 +568,18 @@ pub fn draw(
     let first = history.first_line();
     let mut y = floor + 16.;
     let mut hidden_text = None;
+    // The narrow panel shows the first parts of the camera line.
+    let fits = |s: &str| {
+        let size = p.layout_no_wrap(s.into(), FontId::proportional(12.), MUTED);
+        size.size().x <= rect.width() - 25.
+    };
+    let mut line = line;
+    while !open && !fits(line) {
+        match line.rfind(" | ") {
+            Some(end) => line = &line[..end],
+            None => break,
+        }
+    }
     for (i, s) in notes
         .iter()
         .copied()
@@ -520,7 +598,7 @@ pub fn draw(
         if galley.elided && plot.pointer.is_some_and(|at| area.contains(at)) {
             hidden_text = Some(s);
         }
-        p.galley(at, galley, color);
+        plot.galley(at, galley, color);
         y += LINE_H;
     }
     if let Some(rows) = details.filter(|rows| !rows.is_empty()) {
@@ -588,28 +666,35 @@ mod tests {
     ) -> (Rect, Vec<Shape>) {
         let panel = Rect::from_min_size(pos2(60., TOP), vec2(547.5, h.height(notes.len())));
         let mut shapes = Vec::new();
-        // The second frame knows where the pointer and the areas are.
-        for _ in 0..2 {
+        // One second per frame: the panel finishes opening or closing.
+        for _ in 0..4 {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.))),
-                events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+                time: Some(ctx.input(|i| i.time) + 1.),
+                events: vec![pointer.map_or(egui::Event::PointerGone, egui::Event::PointerMoved)],
                 ..Default::default()
             };
             let out = ctx.run(input, |ctx| {
                 egui::Area::new(egui::Id::new("test"))
                     .fixed_pos(panel.min)
                     .show(ctx, |ui| {
-                        let (r, _) = ui.allocate_exact_size(panel.size(), egui::Sense::hover());
-                        draw(ui, r, h, Color32::from_rgb(66, 228, 218), LINE, notes);
+                        draw(ui, panel, h, Color32::from_rgb(66, 228, 218), LINE, notes);
                     });
             });
             shapes = out.shapes.into_iter().map(|s| s.shape).collect();
         }
         (panel, shapes)
     }
+    fn at_rest(mut panel: Rect) -> Rect {
+        panel.set_width(narrow(panel.width()));
+        panel
+    }
+    /// Opens the panel, but is on no row.
+    const CORNER: Pos2 = pos2(70., TOP + 2.);
     fn texts(shapes: &[Shape]) -> Vec<(String, Rect)> {
         let text = |s: &Shape| match s {
-            Shape::Text(t) => Some((
+            // The dark outline repeats every text.
+            Shape::Text(t) if t.override_text_color.is_none() => Some((
                 t.galley.text().to_owned(),
                 Rect::from_min_size(t.pos, t.galley.size()),
             )),
@@ -673,10 +758,13 @@ mod tests {
                         (240., 60.),
                     ] {
                         let h = full(reading(gpu, watts, cpu, fps, target));
-                        let (panel, shapes) = paint(&ctx, &h, &[], None);
                         let what = format!("{gpu} {watts:?} {cpu} {fps}/{target}");
-                        assert_eq!(heads(&shapes).len(), if watts.is_some() { 4 } else { 3 });
-                        assert_clean(panel, &shapes, &what);
+                        for at in [None, Some(CORNER)] {
+                            let (panel, shapes) = paint(&ctx, &h, &[], at);
+                            let panel = if at.is_some() { panel } else { at_rest(panel) };
+                            assert_eq!(heads(&shapes).len(), if watts.is_some() { 4 } else { 3 });
+                            assert_clean(panel, &shapes, &what);
+                        }
                     }
                 }
             }
@@ -716,10 +804,12 @@ mod tests {
             }
             assert!(h.readings.len() <= SAMPLES);
             let (panel, shapes) = paint(&ctx, &h, &[], None);
-            assert_clean(panel, &shapes, &format!("{count} readings"));
+            assert_clean(at_rest(panel), &shapes, &format!("{count} readings"));
+            let (panel, shapes) = paint(&ctx, &h, &[], Some(CORNER));
+            assert_clean(panel, &shapes, &format!("{count} readings, open"));
         }
         let (panel, shapes) = paint(&ctx, &History::default(), &["One", "Two"], None);
-        assert_clean(panel, &shapes, "nothing measured");
+        assert_clean(at_rest(panel), &shapes, "nothing measured");
         assert!(heads(&shapes).is_empty() && has(&shapes, "n/a"));
         assert!(has(&shapes, "Measuring frame intervals…") && has(&shapes, "Two"));
     }
@@ -735,7 +825,7 @@ mod tests {
             (154., "100%", "Memory", "142 MB"),
             (196., "60", "Target", "60"),
         ] {
-            let at = pos2(300., panel.top() + y);
+            let at = pos2(150., panel.top() + y);
             let (_, shapes) = paint(&ctx, &h, &[], Some(at));
             for wanted in [scale, detail, value] {
                 assert!(has(&shapes, wanted), "{wanted} at {y}");
@@ -747,12 +837,41 @@ mod tests {
         assert!(!has(&shapes, "Saver"));
     }
     #[test]
+    fn panel_is_narrow_and_clear_until_the_pointer_comes() {
+        let ctx = egui::Context::default();
+        let h = full(reading(50., Some(16.), 4., 60., 60.));
+        let background = |shapes: &[Shape]| {
+            let wide = |s: &&Shape| matches!(s, Shape::Rect(r) if r.rect.height() > 100.);
+            shapes.iter().find(wide).map(|s| s.visual_bounding_rect())
+        };
+        let newest = |shapes: &[Shape]| heads(shapes)[0].x;
+        let (panel, rest) = paint(&ctx, &h, &[], None);
+        assert!(background(&rest).is_none());
+        assert!(has(&rest, "Chase | zoom 1.00x | speed 1.00x") && !has(&rest, LINE));
+        // 20 of 60 readings with the same distance between them.
+        let graph = |right: f32| right - panel.left() - NAMES_W;
+        let (open_panel, open) = paint(&ctx, &h, &[], Some(CORNER));
+        let share = graph(newest(&rest)) / graph(newest(&open));
+        assert!((share - 19. / 59.).abs() < 0.001, "{share}");
+        assert!(has(&open, LINE));
+        assert!((background(&open).unwrap().width() - open_panel.width()).abs() < 2.);
+        // The empty place beside the narrow panel belongs to the figure.
+        let beside = pos2(panel.right() - 30., panel.center().y);
+        let (_, shapes) = paint(&ctx, &h, &[], Some(beside));
+        assert!(background(&shapes).is_some(), "an open panel stays open");
+        paint(&ctx, &h, &[], None);
+        let (_, shapes) = paint(&ctx, &h, &[], Some(beside));
+        assert!(background(&shapes).is_none() && !ctx.is_pointer_over_area());
+        let (_, shapes) = paint(&ctx, &h, &[], None);
+        assert!(background(&shapes).is_none());
+    }
+    #[test]
     fn long_error_is_shortened_and_complete_under_the_pointer() {
         let ctx = egui::Context::default();
         let h = full(reading(0., None, 0., 60., 60.));
         let long = "Write profile/diagnostics.log: PermissionDenied, OS error Some(5) — live metrics continue; toggle diagnostics to retry.";
         let (panel, shapes) = paint(&ctx, &h, &[long], None);
-        assert_clean(panel, &shapes, "long error");
+        assert_clean(at_rest(panel), &shapes, "long error");
         let at = pos2(200., panel.bottom() - 32.);
         let (_, shapes) = paint(&ctx, &h, &[long], Some(at));
         let above = |(t, r): &(String, Rect)| t == long && r.bottom() < panel.top();
