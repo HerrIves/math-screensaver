@@ -16,8 +16,10 @@ receipts describe past experiments, not today's acceptance threshold.
   parser, and browser behavior plus Rust locked tests) and `Rust resource
   regression / Rust paired resource gate`. Set these as required checks in
   repository rules; a draft or an absent/timed-out check is not a pass.
+- The paired gate uses the previously tested exact release compiler; the declared
+  crate MSRV 1.89 remains a separate compatibility claim, not verified here.
 - The paired gate compares the exact PR merge tree with the exact target SHA
-  on the same runner, using the same Rust 1.89.0 release build, fixed CPU
+  on the same runner, using the same Rust 1.101.0 release build, fixed CPU
   affinity, Mesa lavapipe Vulkan ICD, frame count, 8 warmups, curves/palettes,
   camera/phase trajectory, and 1920×1080/3440×1440 workloads. It uses
   GPU pass timestamps (mandatory), synchronous end-to-end rendering p50/p95
