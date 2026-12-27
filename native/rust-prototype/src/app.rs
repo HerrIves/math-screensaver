@@ -1473,17 +1473,18 @@ fn formula_help(ui: &mut egui::Ui, recurrence: bool) {
     .show_background(true)
     .show(ui, |ui| {
         if recurrence {
-            ui.small("a and b: finite decimals from -100 to 100.");
-            ui.small("Initial x and y: finite decimals from -10 to 10.");
-            ui.small("Iterations: integers from 32 to 2048.");
-            ui.small("This map accepts numbers, not expressions or integrals.");
+            ui.label("a and b: finite decimals from -100 to 100.");
+            ui.label("Initial x and y: finite decimals from -10 to 10.");
+            ui.label("Iterations: integers from 32 to 2048.");
+            ui.label("This map accepts numbers, not expressions or integrals.");
         } else {
-            ui.small("Use t in x(t), y(t), z(t). From and To are constants.");
-            ui.small("Decimal numbers, pi (π), + - * / ^ and ( ). Write 2*t, not 2t.");
-            ui.small("Functions: sin(t), cos(t), abs(t), sqrt(4). Angles are in radians.");
-            ui.small("Helix example (enter only the expressions):");
-            ui.label(RichText::new(FORMULA_EXAMPLE).monospace().small());
-            ui.small("Integrals and derivatives are not supported.");
+            ui.label("Use t in x(t), y(t), z(t). From and To are constants.");
+            ui.label("Decimal numbers, pi (π), + - * / ^ and ( ). Write 2*t, not 2t.");
+            ui.label("Functions: sin(t), cos(t), abs(t), sqrt(4). Angles are in radians.");
+            ui.label("Helix example (enter only the expressions):");
+            let body_size = egui::TextStyle::Body.resolve(ui.style()).size;
+            ui.label(RichText::new(FORMULA_EXAMPLE).monospace().size(body_size));
+            ui.label("Integrals and derivatives are not supported.");
         }
     });
     if response.header_response.clicked() {
@@ -3131,6 +3132,128 @@ mod tests {
         }
         assert!(has_label(&out, "Iterations: integers from 32 to 2048."));
         assert!(!has_label(&out, unsupported));
+    }
+    #[test]
+    fn formula_help_matches_body_text_and_scrolls_on_narrow_screen() {
+        let mut a = app();
+        a.open_collection();
+        let initial = a.draft.clone();
+        let revision = a.revision;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let body_size = ctx.style().text_styles[&egui::TextStyle::Body].size;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 480.));
+        let mut time = 0.;
+        let mut draw = |events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut out = draw(vec![]);
+        for _ in 0..4 {
+            out = draw(vec![]);
+        }
+        let visible = |out: &egui::FullOutput, label: &str| {
+            out.shapes.iter().any(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let center = t.pos + t.galley.size() * 0.5;
+                    t.galley.text() == label
+                        && screen.contains(center)
+                        && s.clip_rect.contains(center)
+                } else {
+                    false
+                }
+            })
+        };
+        assert!(visible(&out, "Formula syntax"));
+        let pos = label_position(&out, "Formula syntax");
+        draw(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+        ]);
+        draw(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        }]);
+        for _ in 0..4 {
+            out = draw(vec![]);
+        }
+        let labels = [
+            "Use t in x(t), y(t), z(t). From and To are constants.",
+            "Decimal numbers, pi (π), + - * / ^ and ( ). Write 2*t, not 2t.",
+            "Functions: sin(t), cos(t), abs(t), sqrt(4). Angles are in radians.",
+            "Helix example (enter only the expressions):",
+            FORMULA_EXAMPLE,
+            "Integrals and derivatives are not supported.",
+        ];
+        let mut inspected = std::collections::HashSet::new();
+        let scroll = |amount| {
+            vec![
+                egui::Event::PointerMoved(Pos2::new(pos.x, pos.y + 35.)),
+                egui::Event::Scroll(Vec2::new(0., amount)),
+            ]
+        };
+        for _ in 0..10 {
+            for s in &out.shapes {
+                let egui::Shape::Text(t) = &s.shape else {
+                    continue;
+                };
+                let label = t.galley.text();
+                if let Some(expected) = labels.iter().find(|&&text| text == label) {
+                    if !s
+                        .clip_rect
+                        .intersects(Rect::from_min_size(t.pos, t.galley.size()))
+                    {
+                        continue;
+                    }
+                    inspected.insert(*expected);
+                    assert!(
+                        t.galley
+                            .job
+                            .sections
+                            .iter()
+                            .all(|section| { section.format.font_id.size >= body_size }),
+                        "help uses text smaller than Body: {label}"
+                    );
+                    assert!(
+                        t.pos.x >= screen.left()
+                            && t.pos.x + t.galley.size().x <= s.clip_rect.right() + 1.,
+                        "help does not wrap: {label}"
+                    );
+                }
+            }
+            if inspected.len() == labels.len()
+                && visible(&out, "Save locally")
+                && visible(&out, "Propose to collection")
+            {
+                break;
+            }
+            out = draw(scroll(-100.));
+        }
+        assert_eq!(
+            inspected.len(),
+            labels.len(),
+            "all help text must be reachable"
+        );
+        assert!(visible(&out, "Save locally"));
+        assert!(visible(&out, "Propose to collection"));
+        drop(draw);
+        assert_eq!(a.draft, initial);
+        assert_eq!(a.revision, revision);
     }
     #[test]
     fn invalid_draft_retains_previous_valid_scene() {
