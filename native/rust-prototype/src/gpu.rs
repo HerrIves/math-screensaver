@@ -319,9 +319,11 @@ pub enum Palette {
     Neon,
     Silver,
     Stardust,
+    SilverMercury,
+    SilverChrome,
 }
 impl Palette {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -331,6 +333,8 @@ impl Palette {
         Self::Neon,
         Self::Silver,
         Self::Stardust,
+        Self::SilverMercury,
+        Self::SilverChrome,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -343,6 +347,8 @@ impl Palette {
             Self::Neon => "Neon",
             Self::Silver => "Silver",
             Self::Stardust => "Stardust",
+            Self::SilverMercury => "Silver Mercury",
+            Self::SilverChrome => "Silver Chrome",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -359,8 +365,18 @@ impl Palette {
             Self::Neon => [160, 255, 36],
             Self::Silver => [203, 224, 240],
             Self::Stardust => [165, 150, 199],
+            Self::SilverMercury => [211, 221, 231],
+            Self::SilverChrome => [240, 244, 249],
         };
         egui::Color32::from_rgb(r, g, b)
+    }
+    // geometry.w is reserved for optical materials; tint.w remains Garland.
+    fn material_id(self) -> f32 {
+        match self {
+            Self::SilverMercury => 5.,
+            Self::SilverChrome => 6.,
+            _ => 0.,
+        }
     }
     fn rgb(self) -> [f32; 4] {
         let c = self.color();
@@ -1344,7 +1360,7 @@ impl SceneGpu {
                 } else {
                     1.
                 },
-                0.,
+                palette.material_id(),
             ],
             star_positions,
             star_origins,
@@ -1640,6 +1656,7 @@ mod tests {
         ];
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
             assert_eq!(Palette::ALL[i], palette);
+            assert_eq!(palette.material_id(), 0.);
             assert_eq!(palette.label(), label);
             assert_eq!(palette.color(), egui::Color32::from_rgb(r, g, b));
             assert_eq!(
@@ -1651,6 +1668,49 @@ mod tests {
                     if palette == Palette::Garland { 1. } else { 0. },
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn silver_materials_have_distinct_ids_and_neutral_ui_colors() {
+        use super::Palette;
+        let mercury = Palette::SilverMercury;
+        let chrome = Palette::SilverChrome;
+        assert_eq!(Palette::ALL[9..], [mercury, chrome]);
+        assert_eq!((mercury.material_id(), chrome.material_id()), (5., 6.));
+        for p in [mercury, chrome] {
+            assert_eq!(p.rgb()[3], 0.);
+            let c = p.color();
+            assert!(c.b() - c.r() < 24);
+            assert_ne!(p.color(), Palette::Silver.color());
+            assert_ne!(p.color(), Palette::Blue.color());
+        }
+        assert_ne!(mercury.color(), chrome.color());
+    }
+
+    #[test]
+    fn silver_materials_respect_oldest_fragment_cull_bound() {
+        // For each Gaussian, exp <= 1 and sqrt(width^2+aa^2) >= aa.
+        // The shader's RGB components, near visibility, and studio key are
+        // <= 1, and its final gain <= 1.05*fade.
+        let mercury_width_sum = 2.0 * 0.18 + 1.20 * 1.32 + 0.65 * 0.52;
+        let chrome_width_sum = 1.9 * 0.13 + 0.48 * 1.97 + 0.52 * 0.87;
+        for freshness in [0.0_f32, 0.0649, 0.065, 0.0651, 0.0699, 0.07] {
+            let fade = freshness.powf(1.5);
+            // Every tracking mode and zoom has exactly unit optical lift
+            // below fade .10 (smoothstep lower bound). No cull change.
+            assert!(fade <= 0.10);
+            let aa = 0.90 - 0.36 * fade;
+            for width_sum in [mercury_width_sum, chrome_width_sum] {
+                for depth in [-100., -3., 0., 3., 100.] {
+                    for near_visibility in [0.0_f32, 0.002, 0.5, 1.] {
+                        let depth_gain = (0.90_f32 + 0.10 * depth).clamp(0.65, 1.05);
+                        assert!(
+                            depth_gain * near_visibility * fade * fade * width_sum / aa < 0.002
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -2352,6 +2412,70 @@ mod tests {
         eprintln!(
             "Actual GPU ring append equality: {appended} bounded updates, {} identical RGBA pixels",
             a.len() / 4
+        );
+        // R70: real device readback of both conductor profiles, identical
+        // camera/phase/curve, with deterministic scene work and no particles.
+        let mut silver_images = Vec::new();
+        let mut silver_work = Vec::new();
+        for palette in [
+            Palette::Silver,
+            Palette::SilverMercury,
+            Palette::SilverChrome,
+        ] {
+            let mut scene = SceneGpu::new(&device, format);
+            let mut camera = Camera::default();
+            camera.phase = 355.;
+            camera.set_follow(Follow::Orbit);
+            camera.capture_zoom(1.);
+            scene.prepare(
+                &queue,
+                &curve,
+                1,
+                &mut camera,
+                palette,
+                PointEffect::Comet,
+                vp,
+                0.,
+            );
+            let ribbons = if scene.packed_enabled {
+                scene.packed_count + 1
+            } else {
+                scene.ranges.iter().map(|r| r.end - r.start).sum::<u32>()
+            };
+            silver_work.push((
+                scene.mesh,
+                ribbons,
+                scene.ranges.clone(),
+                scene.packed_enabled,
+                scene.indexed_enabled,
+                scene.head_count,
+                scene.ambient_count,
+            ));
+            scene.head_count = 0;
+            scene.ambient_count = 0;
+            let image = render(&scene);
+            // Same actual material and exact same uniform, submit hidden
+            // oldest ribbons as well. This tests the conservative cutoff
+            // against readback rather than only testing the algebra.
+            assert!(!scene.packed_enabled);
+            scene.ranges = vec![0..scene.cache.segments + 1];
+            assert_eq!(
+                image,
+                render(&scene),
+                "{palette:?} oldest-tail/frustum cull changed pixels"
+            );
+            let visible = image.chunks_exact(4).filter(|pixel| pixel[2] > 8).count();
+            assert!(visible > 100, "{palette:?}, visible pixels {visible}");
+            silver_images.push(image);
+        }
+        assert_eq!(silver_work[0], silver_work[1]);
+        assert_eq!(silver_work[0], silver_work[2]);
+        assert_ne!(silver_images[0], silver_images[1]);
+        assert_ne!(silver_images[0], silver_images[2]);
+        assert_ne!(silver_images[1], silver_images[2]);
+        eprintln!(
+            "Silver three distinct native readbacks; identical draw work: {:?}",
+            silver_work[0]
         );
         // R42: inspect the real diffraction head on its own, without
         // overlaying ribbons, particles or ambient glints.

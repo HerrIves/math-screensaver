@@ -2893,6 +2893,8 @@ mod tests {
             Palette::Neon,
             Palette::Silver,
             Palette::Stardust,
+            Palette::SilverMercury,
+            Palette::SilverChrome,
             Palette::Gold,
         ] {
             let out = settle(&mut a, &ctx, &mut time);
