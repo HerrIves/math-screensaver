@@ -999,8 +999,7 @@ impl App {
                     if highlighted {
                         painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
                     }
-                    ui.painter()
-                        .circle_stroke(r.center(), 3., Stroke::new(1.3_f32, color));
+                    ui.painter().circle_filled(r.center(), 3., color);
                     if response.on_hover_text(title).clicked() {
                         self.camera.cycle()
                     }
@@ -3061,6 +3060,33 @@ mod tests {
                 ring_color(&hidden, b.fade),
                 palette.color().gamma_multiply(0.40)
             );
+        }
+    }
+    #[test]
+    fn track_point_middle_is_a_filled_dot_in_both_states() {
+        let mut a = app();
+        a.fade_always = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let track = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            false,
+        )
+        .track;
+        for follow in [Follow::Orbit, Follow::Center, Follow::Chase] {
+            a.camera.set_follow(follow);
+            let out = settle(&mut a, &ctx, &mut t);
+            let middle = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 3. && track.contains(c.center) => Some(c),
+                    _ => None,
+                })
+                .expect("Track Point center");
+            assert_eq!(middle.fill, track_control_color(a.palette, follow, false));
+            assert_eq!(middle.stroke.width, 0.);
         }
     }
     #[test]
