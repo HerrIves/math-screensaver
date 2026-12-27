@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/../.."
-python3 build.py
+cd "$(dirname "$0")/../../.."
+python3 legacy/build.py
 out=$(mktemp -d)
 app="$out/usr/lib/math-screensaver"
 mkdir -p "$app" "$out/DEBIAN" "$out/usr/bin" "$out/usr/share/applications"
-cc -O2 -Wall -Wl,-z,relro,-z,now -o "$app/math-screensaver" native/linux/main.c -l:libgtk-3.so.0 -l:libgdk-3.so.0 -l:libwebkit2gtk-4.1.so.0 -l:libgobject-2.0.so.0 -l:libglib-2.0.so.0 -l:libX11.so.6
-cp preview.html "$app/"
+cc -O2 -Wall -Wl,-z,relro,-z,now -o "$app/math-screensaver" legacy/native/linux/main.c -l:libgtk-3.so.0 -l:libgdk-3.so.0 -l:libwebkit2gtk-4.1.so.0 -l:libgobject-2.0.so.0 -l:libglib-2.0.so.0 -l:libX11.so.6
+cp legacy/preview.html "$app/"
 ln -s ../lib/math-screensaver/math-screensaver "$out/usr/bin/math-screensaver"
 cat > "$out/DEBIAN/control" <<META
 Package: math-screensaver

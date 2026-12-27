@@ -4,7 +4,7 @@ import os,time,psutil,json
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/tmp/chromium'),args=['--disable-accelerated-2d-canvas','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
  page=b.new_page(viewport={'width':1280,'height':720})
- page.goto(Path('preview.html').resolve().as_uri())
+ page.goto(Path(__file__).resolve().with_name('preview.html').as_uri())
  page.wait_for_timeout(500)
  page.evaluate("window.framesDrawn=0;const paint=paint3D;paint3D=(...args)=>{paint(...args);framesDrawn++}")
  def stats():

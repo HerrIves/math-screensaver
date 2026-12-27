@@ -17,11 +17,14 @@ behavior, or publish private files.
   integration. Build the new macOS version on Rust, not the frozen WebKit host;
   use the existing native Rust Linux viewer/host as the Linux product path.
   An offscreen build/test does not establish physical desktop or lock acceptance.
-- Leave root `collections/`, `scene.html`, `preview.html`, `curves.js`,
-  `editor.js`, `engine.js`, `build.py`, `donation-url.txt` and the old
-  `native/windows/`, `native/macos/`, `native/linux/` runtime paths frozen.
+- Owner-authorized path-only relocation (R66): the archived browser source,
+  preview, scripts, checks, installation/verification records and old system
+  hosts now live under `legacy/`, including `legacy/native/{windows,macos,linux,windows-tests}/`.
+  This is the sole exception to the frozen paths; only necessary path wiring
+  may change, not Legacy functionality or validation. The seven canonical
+  files in root `collections/` remain frozen and shared by Legacy and Rust.
   New shape contributions belong in `native/rust-prototype/collections/`;
-  the Rust build already reads both that directory and the frozen root shapes.
+  the Rust build reads both that directory and the frozen root shapes.
 - Keep existing Legacy validation and CI gates running; the freeze is not an
   approval to weaken checks, alter authentication/security, or remove fallback
   functionality.
