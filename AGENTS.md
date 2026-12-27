@@ -311,3 +311,14 @@ and physical-adapter behavior are measured. Reject a design that causes
 repeatable visible stalls or increased resource use even when shader source
 or raster output matches. Keep rejected alternatives and raw observations in
 the experiment record; this rule does not relax the mandatory resource gate.
+
+For ordered caches, profile real incremental update and eviction paths, not
+only cold construction or short runs that never consume the prefetched tail.
+If expiration is monotonic in the sorted key order, consider limiting work to
+the expired prefix instead of scanning all retained entries. Validate exact
+boundary predicates, negative keys, incomplete blocks, ring wrap, large jumps,
+ordered upload spans and rendered output with differential tests. Measure the
+actual long-running update path separately from first-image and whole-process
+metrics. R72's prefix-eviction experiment reduced targeted small append time
+by 63–75%, but was held because a separate first-image RSS increase remained
+unexplained. A local stage win alone is not permission to accept the change.
