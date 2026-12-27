@@ -147,7 +147,7 @@ impl App {
             && persistence_ok;
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let mut camera = Camera::default();
-        camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+        camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
         let palette = Palette::ALL
             .into_iter()
             .find(|color| Some(color.label()) == data.palette.as_deref())
@@ -1018,10 +1018,13 @@ impl App {
                                 ui.spacing_mut().item_spacing.y = 0.;
                                 ui.visuals_mut().selection.bg_fill = ACCENT;
                                 let slider = ui.add(
-                                    egui::Slider::new(&mut speed, 0.25..=2.0)
-                                        .step_by(0.05)
-                                        .show_value(false)
-                                        .trailing_fill(true),
+                                    egui::Slider::new(
+                                        &mut speed,
+                                        crate::camera::MIN_SPEED..=crate::camera::MAX_SPEED,
+                                    )
+                                    .step_by(0.05)
+                                    .show_value(false)
+                                    .trailing_fill(true),
                                 );
                                 // The visible label is a separate widget, so name the slider.
                                 slider.widget_info(|| {

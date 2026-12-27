@@ -336,14 +336,16 @@ pub struct Viewport {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    pub ambient: bool,
 }
 impl Viewport {
-    pub fn for_scene(width: u32, height: u32, _editor: bool, _focus: bool, _scale: f32) -> Self {
+    pub fn for_scene(width: u32, height: u32, _editor: bool, focus: bool, _scale: f32) -> Self {
         Self {
             x: 0.,
             y: 0.,
             w: (width as f32).max(1.),
             h: (height as f32).max(1.),
+            ambient: !focus,
         }
     }
 }
@@ -353,6 +355,163 @@ const SPARK_LIFETIME: f64 = 0.94;
 const DUST_COUNT: usize = 30;
 const DUST_INTERVAL: f64 = 0.03;
 const DUST_LIFETIME: f64 = 0.84;
+const STAR_SPARKS: usize = 32;
+const STAR_INTERVAL: f64 = 0.027;
+const STAR_MAX_LIFETIME: f64 = 0.82;
+const AMBIENT_MAX: usize = 64;
+fn hash32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846ca68b);
+    x ^= x >> 16;
+    x
+}
+fn rand01(seed: u32) -> f32 {
+    (hash32(seed) >> 8) as f32 * (1. / 16777216.)
+}
+fn smooth01(x: f32) -> f32 {
+    let t = x.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+// Independent, deterministic distant glints. Each slot is dark at a cycle
+// boundary so a new position is never visible as a jump. No curve or camera
+// coordinates are used; the field therefore survives switching the formula.
+fn ambient_field(elapsed: f32, viewport: Viewport) -> ([[f32; 4]; AMBIENT_MAX], u32) {
+    let mut field = [[0.; 4]; AMBIENT_MAX];
+    if !viewport.ambient {
+        return (field, 0);
+    }
+    let n =
+        ((viewport.w * viewport.h / (1280. * 720.) * 42.).round() as usize).clamp(12, AMBIENT_MAX);
+    for (i, p) in field.iter_mut().enumerate().take(n) {
+        let seed = (i as u32 + 1).wrapping_mul(0x9e3779b9);
+        let period = 8. + 9. * rand01(seed ^ 0x2c37);
+        let time = f64::from(elapsed.max(0.)) + f64::from(period * rand01(seed ^ 0x52bc));
+        let cycle = (time / f64::from(period)).floor() as u32;
+        let frac = (time / f64::from(period)).fract() as f32;
+        let age = frac / 0.75;
+        let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
+        let e = seed.wrapping_add(cycle.wrapping_mul(0x85ebca6b));
+        let tint = 0.17 + 0.26 * rand01(e ^ 0x7a35);
+        let size = 2.6 + 2.6 * rand01(e ^ 0x9d1c);
+        *p = [
+            rand01(e ^ 0x91c3) * 1.94 - 0.97,
+            rand01(e ^ 0x5e21) * 1.94 - 0.97,
+            tint * envelope,
+            size,
+        ];
+    }
+    (field, n as u32)
+}
+#[derive(Clone, Copy)]
+struct StarSpark {
+    born: f64,
+    origin: Vec3,
+    velocity: Vec3,
+    lifetime: f64,
+    energy: f32,
+}
+impl StarSpark {
+    fn sample(self, time: f64) -> ([f32; 4], [f32; 4]) {
+        let seconds = (time - self.born).max(0.) as f32;
+        let age = (seconds / self.lifetime as f32).clamp(0., 1.);
+        let light = self.energy * smooth01(seconds / 0.055) * (1. - age).powf(1.05);
+        let pos = self.origin + self.velocity * seconds;
+        (
+            [pos.x, pos.y, pos.z, light],
+            [self.origin.x, self.origin.y, self.origin.z, age],
+        )
+    }
+}
+#[derive(Default)]
+struct Sparkler {
+    sparks: Vec<StarSpark>,
+    previous: Option<(f64, f64, u64)>,
+    next: f64,
+    serial: u32,
+}
+impl Sparkler {
+    fn emit(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32) {
+        let seed = self.serial.wrapping_mul(0x9e3779b9);
+        self.serial = self.serial.wrapping_add(1);
+        let angle = self.serial as f32 * 2.399963;
+        let z = rand01(seed ^ 0x1256) * 2. - 1.;
+        let radius = (1. - z * z).max(0.).sqrt();
+        let radial = Vec3::new(radius * angle.cos(), radius * angle.sin(), z);
+        let speed = 0.88 + 0.90 * rand01(seed ^ 0x513a);
+        let velocity = radial * speed / zoom.max(1.);
+        self.sparks.push(StarSpark {
+            born: time,
+            origin: curve.track(phase),
+            velocity,
+            lifetime: 0.50 + 0.32 * f64::from(rand01(seed ^ 0x9b1d)),
+            energy: 0.66 + 0.33 * rand01(seed ^ 0x8bc3),
+        });
+        if self.sparks.len() > STAR_SPARKS {
+            self.sparks.remove(0);
+        }
+    }
+    fn update(
+        &mut self,
+        curve: &Curve,
+        revision: u64,
+        phase: f64,
+        elapsed: f32,
+        zoom: f32,
+        effect: PointEffect,
+        speed: f32,
+    ) -> ([[f32; 4]; STAR_SPARKS], [[f32; 4]; STAR_SPARKS]) {
+        let mut positions = [[0.; 4]; STAR_SPARKS];
+        let mut origins = [[0.; 4]; STAR_SPARKS];
+        if effect != PointEffect::Star {
+            self.sparks.clear();
+            self.previous = None;
+            return (positions, origins);
+        }
+        let time = f64::from(elapsed);
+        let previous = self
+            .previous
+            .filter(|(t, p, rev)| *rev == revision && time >= *t && time - *t < 1. && phase >= *p);
+        if let Some((last, last_phase, _)) = previous {
+            while self.next <= time {
+                let t = ((self.next - last) / (time - last).max(0.000001)).clamp(0., 1.);
+                self.emit(
+                    curve,
+                    last_phase + (phase - last_phase) * t,
+                    self.next,
+                    zoom,
+                );
+                self.next += STAR_INTERVAL;
+            }
+        } else {
+            self.sparks.clear();
+            self.serial = 0;
+            self.next = time - STAR_MAX_LIFETIME;
+            while self.next <= time {
+                let d = time - self.next;
+                self.emit(
+                    curve,
+                    phase - d * f64::from(36. * speed / zoom.max(1.).sqrt()),
+                    self.next,
+                    zoom,
+                );
+                self.next += STAR_INTERVAL;
+            }
+        }
+        self.sparks.retain(|p| time - p.born < p.lifetime);
+        self.previous = Some((time, phase, revision));
+        for ((pos, origin), spark) in positions
+            .iter_mut()
+            .zip(origins.iter_mut())
+            .zip(&self.sparks)
+        {
+            (*pos, *origin) = spark.sample(time);
+        }
+        (positions, origins)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct DustPuff {
     born: f64,
@@ -603,6 +762,9 @@ struct Params {
     appearance: [f32; 4],
     spark_ages: [[f32; 4]; 4],
     geometry: [f32; 4],
+    star_positions: [[f32; 4]; STAR_SPARKS],
+    star_origins: [[f32; 4]; STAR_SPARKS],
+    ambient_field: [[f32; 4]; AMBIENT_MAX],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -614,6 +776,9 @@ pub struct SceneGpu {
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
+    sparkler: Sparkler,
+    head_count: u32,
+    ambient_count: u32,
     cache_event: Option<(u32, f32, bool)>,
 }
 impl SceneGpu {
@@ -636,6 +801,9 @@ impl SceneGpu {
                 appearance: [1.; 4],
                 spark_ages: [[0.; 4]; 4],
                 geometry: [0.; 4],
+                star_positions: [[0.; 4]; STAR_SPARKS],
+                star_origins: [[0.; 4]; STAR_SPARKS],
+                ambient_field: [[0.; 4]; AMBIENT_MAX],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -754,6 +922,9 @@ impl SceneGpu {
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
+            sparkler: Sparkler::default(),
+            head_count: (SPARKS + DUST_COUNT + 1) as u32,
+            ambient_count: 0,
             cache_event: None,
         }
     }
@@ -923,6 +1094,22 @@ impl SceneGpu {
             [1.; 4]
         };
 
+        let (star_positions, star_origins) = self.sparkler.update(
+            curve,
+            revision,
+            camera.phase,
+            elapsed,
+            camera.zoom,
+            point_effect,
+            camera.speed(),
+        );
+        let (ambient_field, ambient_count) = ambient_field(elapsed, viewport);
+        self.ambient_count = ambient_count;
+        self.head_count = if point_effect == PointEffect::Star {
+            (STAR_SPARKS + 1) as u32
+        } else {
+            (SPARKS + DUST_COUNT + 1) as u32
+        };
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -964,6 +1151,9 @@ impl SceneGpu {
             appearance,
             spark_ages: self.comet.spark_ages(elapsed),
             geometry: [if curve.has_mesh_warp() { 1. } else { 0. }, 0., 0., 0.],
+            star_positions,
+            star_origins,
+            ambient_field,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -973,15 +1163,17 @@ impl SceneGpu {
     pub fn paint<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, vp: Viewport) {
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
+        if self.ambient_count > 0 {
+            pass.set_pipeline(&self.head);
+            let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
+            pass.draw(start..start + self.ambient_count * 6, 0..1);
+        }
         pass.set_pipeline(&self.core);
         for range in &self.ranges {
             pass.draw(range.start * 6..range.end * 6, 0..1);
         }
         pass.set_pipeline(&self.head);
-        pass.draw(
-            3 * self.mesh..3 * self.mesh + (((SPARKS + DUST_COUNT) as u32 + 1) * 6),
-            0..1,
-        );
+        pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
     }
 }
 pub fn depth_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
@@ -1741,6 +1933,10 @@ mod tests {
         );
         // Reference draw submits every ribbon (no CPU block culling).
         fresh.ranges = vec![0..fresh.cache.segments + 1];
+        // Compare only geometry and luminous nucleus: the live sparkler
+        // has independent emission history, intentionally not fresh-cache identical.
+        rolling.head_count = 1;
+        fresh.head_count = 1;
         let render = |scene: &SceneGpu| -> Vec<u8> {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("ring equality target"),
@@ -1857,9 +2053,13 @@ mod tests {
                 (3., Follow::Chase),
                 (8., Follow::Chase),
                 (16., Follow::Chase),
+                (32., Follow::Chase),
+                (64., Follow::Chase),
                 (3., Follow::Center),
                 (8., Follow::Center),
                 (16., Follow::Center),
+                (32., Follow::Center),
+                (64., Follow::Center),
             ] {
                 let detail = zoom * if follow == Follow::Chase { 2. } else { 1. };
                 let segments = super::continuous_segments(super::segments_for_zoom(detail));
@@ -1955,6 +2155,58 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn sparkler_radial_world_emissions_are_bounded_continuous_and_independent() {
+        use super::{PointEffect, Sparkler, STAR_INTERVAL, STAR_MAX_LIFETIME, STAR_SPARKS};
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        assert!(STAR_MAX_LIFETIME / STAR_INTERVAL < STAR_SPARKS as f64);
+        let mut s = Sparkler::default();
+        let (p, o) = s.update(&curve, 1, 719.9, 0., 64., PointEffect::Star, 0.6);
+        assert!(p.iter().any(|a| a[3] > 0.));
+        let spark = *s.sparks.iter().find(|p| p.born < -0.10).unwrap();
+        let before = spark.sample(0.).0;
+        let _ = s.update(&curve, 1, 720.1, 0.01, 64., PointEffect::Star, 0.6);
+        let stored = s.sparks.iter().find(|p| p.born == spark.born).unwrap();
+        assert_eq!(stored.velocity, spark.velocity);
+        assert_ne!(stored.sample(0.01).0, before);
+        assert!(
+            spark.sample(spark.born).0[3] == 0.
+                && spark.sample(spark.born + spark.lifetime + 0.001).0[3] == 0.
+        );
+        for axis in 0..3 {
+            assert!(
+                s.sparks.iter().any(|p| p.velocity[axis] > 0.)
+                    && s.sparks.iter().any(|p| p.velocity[axis] < 0.)
+            );
+        }
+        let (empty, _) = s.update(&curve, 1, 720.2, 0.02, 64., PointEffect::Comet, 0.6);
+        assert!(empty.iter().all(|p| *p == [0.; 4]));
+        assert!(o.iter().all(|p| p[3] >= 0. && p[3] <= 1.));
+    }
+    #[test]
+    fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
+        use super::{ambient_field, Viewport, AMBIENT_MAX};
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let (a, n) = ambient_field(3., vp);
+        assert_eq!((a, n), ambient_field(3., vp));
+        assert!(n > 10 && n <= AMBIENT_MAX as u32);
+        assert!(a
+            .iter()
+            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.44));
+        for i in 0..720 {
+            let (a, _) = ambient_field(i as f32 / 60., vp);
+            let (b, _) = ambient_field((i + 1) as f32 / 60., vp);
+            for (a, b) in a.iter().zip(b.iter()) {
+                if a[0] != b[0] || a[1] != b[1] {
+                    assert!(a[2] < 0.002 && b[2] < 0.002);
+                } else {
+                    assert!((a[2] - b[2]).abs() < 0.015);
+                }
+            }
+        }
+        let clean = Viewport::for_scene(1280, 720, false, true, 1.);
+        assert_eq!(ambient_field(3., clean).1, 0);
     }
     #[test]
     fn comet_sparks_keep_independent_longer_narrow_emissions() {
