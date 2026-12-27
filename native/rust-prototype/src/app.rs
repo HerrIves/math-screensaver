@@ -698,6 +698,12 @@ impl App {
             self.fade_control(ctx, bottom.fade);
             return;
         }
+        if self.settings && !self.editor && height < 360. {
+            // The compact overlay uses the full height; do not paint other
+            // controls through its readable, translucent settings controls.
+            self.settings_ui(ctx, screen, bottom.menu_bottom);
+            return;
+        }
         if self.editor {
             self.collection_ui(ctx, screen, bottom.collection_bottom);
         } else {
@@ -953,8 +959,20 @@ impl App {
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
         let w = 248.0_f32.min((screen.width() - 24.).max(60.));
-        // Directly below the 30-point gear button that opens it.
-        let y = (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom);
+        // Below the gear in ordinary windows. In a short preview, use the
+        // full height of the overlay so the three effect choices remain
+        // directly visible and the remainder is reachable by scrolling.
+        let compact = screen.height() < 360.;
+        let menu_bottom = if compact {
+            screen.bottom() - 4.
+        } else {
+            menu_bottom
+        };
+        let y = if compact {
+            screen.top() + 4.
+        } else {
+            (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom)
+        };
         let mut close = false;
         let mut chosen = None;
         let mut speed = self.camera.speed();
@@ -970,6 +988,11 @@ impl App {
             .rounding(12.)
             .inner_margin(12.);
         egui::Area::new(egui::Id::new("point-settings-panel"))
+            .order(if compact {
+                egui::Order::Foreground
+            } else {
+                egui::Order::Middle
+            })
             .fixed_pos(Pos2::new(screen.width() * 0.02, y))
             .show(ctx, |ui| {
                 frame.show(ui, |ui| {
@@ -998,13 +1021,22 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.;
                                 let size = Vec2::new((w - 6.) / 2., 36.);
-                                for effect in PointEffect::ALL {
+                                for effect in PointEffect::ALL[..2].iter().copied() {
                                     let checked = self.point_effect == effect;
                                     if effect_segment(ui, effect, checked, size) {
                                         chosen = Some(effect);
                                     }
                                 }
                             });
+                            let christmas = PointEffect::ChristmasStar;
+                            if effect_segment(
+                                ui,
+                                christmas,
+                                self.point_effect == christmas,
+                                Vec2::new(w, 36.),
+                            ) {
+                                chosen = Some(christmas);
+                            }
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Movement speed");
@@ -1356,9 +1388,14 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
                 );
             }
         }
-        PointEffect::Star => {
+        PointEffect::Star | PointEffect::ChristmasStar => {
             for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
                 painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
+            }
+            if effect == PointEffect::ChristmasStar {
+                for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
+                    painter.line_segment([c - d, c + d], Stroke::new(0.7_f32, ACCENT));
+                }
             }
         }
     }
@@ -1369,7 +1406,12 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         egui::FontId::proportional(14.),
         if checked { ACCENT } else { TEXT },
     );
-    response.clicked()
+    if response.clicked() {
+        response.request_focus();
+        true
+    } else {
+        false
+    }
 }
 fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(26.), Sense::click());
@@ -2433,6 +2475,15 @@ mod tests {
         let star = label_position(&out, "Star");
         click(&mut a, &ctx, &mut time, star);
         assert_eq!(a.point_effect, PointEffect::Star);
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().point_effect,
+            PointEffect::Star
+        );
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        let christmas = label_position(&out, "Christmas Star");
+        assert!(christmas.x > 0. && christmas.y > 0.);
+        click(&mut a, &ctx, &mut time, christmas);
+        assert_eq!(a.point_effect, PointEffect::ChristmasStar);
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
@@ -2442,7 +2493,7 @@ mod tests {
         assert!(a.editor && !a.settings);
         assert_eq!(
             App::new(Some(path.clone()), true).unwrap().point_effect,
-            PointEffect::Star
+            PointEffect::ChristmasStar
         );
         let mut data = a.data();
         data.point_effect = Some("unknown".into());
@@ -2452,6 +2503,76 @@ mod tests {
             PointEffect::Comet
         );
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn christmas_star_compact_settings_keyboard() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut output = draw(&mut a, vec![]);
+        for _ in 0..3 {
+            output = draw(&mut a, vec![]);
+        }
+        for label in ["Comet", "Star", "Christmas Star"] {
+            let at = label_position(&output, label);
+            assert!(
+                at.x >= 0. && at.x <= 320. && at.y >= 0. && at.y <= 240.,
+                "{label}: {at:?}"
+            );
+            let visible = output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)
+                    && s.clip_rect.contains(at)
+            });
+            assert!(visible, "{label} is clipped");
+        }
+        let star = label_position(&output, "Star");
+        draw(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(star),
+                egui::Event::PointerButton {
+                    pos: star,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        draw(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos: star,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(a.point_effect, PointEffect::Star);
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        draw(&mut a, vec![key(egui::Key::Tab, true)]);
+        draw(&mut a, vec![key(egui::Key::Tab, false)]);
+        draw(&mut a, vec![key(egui::Key::Space, true)]);
+        assert_eq!(a.point_effect, PointEffect::ChristmasStar);
     }
     #[test]
     fn invalid_draft_retains_previous_valid_scene() {

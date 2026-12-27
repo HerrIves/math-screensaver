@@ -314,18 +314,39 @@ pub enum PointEffect {
     #[default]
     Comet,
     Star,
+    ChristmasStar,
 }
+// Slow, independent optical diffraction-length modulation. Only the rays
+// move; the white core, halo, particle emission, and background stay unchanged.
+// Evaluate once per frame, rather than evaluating trigonometry per pixel.
+fn christmas_ray_lengths(seconds: f32) -> [f32; 4] {
+    let t = f64::from(seconds);
+    let wave =
+        |period: f64, phase: f64| (std::f64::consts::TAU * (t / period) + phase).sin() as f32;
+    [
+        1.0 + 0.39 * wave(3.6, 0.20) + 0.08 * wave(6.7, 1.2),
+        1.0 + 0.39 * wave(4.4, 2.45) + 0.08 * wave(7.6, 0.4),
+        1.0 + 0.34 * wave(3.9, 3.40) + 0.07 * wave(5.8, 2.2),
+        1.0 + 0.34 * wave(4.8, 5.15) + 0.07 * wave(6.9, 0.8),
+    ]
+}
+
 impl PointEffect {
-    pub const ALL: [Self; 2] = [Self::Comet, Self::Star];
+    pub const ALL: [Self; 3] = [Self::Comet, Self::Star, Self::ChristmasStar];
+    pub fn is_star(self) -> bool {
+        matches!(self, Self::Star | Self::ChristmasStar)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Comet => "Comet",
             Self::Star => "Star",
+            Self::ChristmasStar => "Christmas Star",
         }
     }
     pub fn from_label(value: Option<&str>) -> Self {
         match value {
             Some("Star") => Self::Star,
+            Some("Christmas Star") => Self::ChristmasStar,
             _ => Self::Comet,
         }
     }
@@ -464,7 +485,7 @@ impl Sparkler {
     ) -> ([[f32; 4]; STAR_SPARKS], [[f32; 4]; STAR_SPARKS]) {
         let mut positions = [[0.; 4]; STAR_SPARKS];
         let mut origins = [[0.; 4]; STAR_SPARKS];
-        if effect != PointEffect::Star {
+        if !effect.is_star() {
             self.sparks.clear();
             self.previous = None;
             return (positions, origins);
@@ -1090,6 +1111,8 @@ impl SceneGpu {
                     };
             }
             comet_appearance(camera.zoom, &projected)
+        } else if point_effect == PointEffect::ChristmasStar {
+            christmas_ray_lengths(elapsed)
         } else {
             [1.; 4]
         };
@@ -1105,7 +1128,7 @@ impl SceneGpu {
         );
         let (ambient_field, ambient_count) = ambient_field(elapsed, viewport);
         self.ambient_count = ambient_count;
-        self.head_count = if point_effect == PointEffect::Star {
+        self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
         } else {
             (SPARKS + DUST_COUNT + 1) as u32
@@ -1136,11 +1159,7 @@ impl SceneGpu {
                 vertical.x,
                 vertical.y,
                 vertical.z,
-                if point_effect == PointEffect::Star {
-                    1.
-                } else {
-                    0.
-                },
+                if point_effect.is_star() { 1. } else { 0. },
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
@@ -2041,6 +2060,45 @@ mod tests {
         assert!(ray[2] > halo[2], "{ray:?} vs {halo:?}");
         assert_eq!(sample(222, 120), [0, 0, 0], "no hard halo boundary");
         eprintln!("Actual isolated Star readback: core {core:?}, blue halo {halo:?}, diffraction ray {ray:?}");
+        let mut lengths = Vec::new();
+        let mut previous_ray = None;
+        for i in 0..=240 {
+            fresh.prepare(
+                &queue,
+                &curve,
+                1,
+                &mut cam,
+                Palette::Gold,
+                PointEffect::ChristmasStar,
+                vp,
+                i as f32 / 60.,
+            );
+            fresh.ranges.clear();
+            fresh.ambient_count = 0;
+            fresh.head_count = 1;
+            let pixels = render(&fresh);
+            let at = |x: usize, y: usize| pixels[(y * size[0] as usize + x) * 4 + 2];
+            assert_eq!(at(160, 120), 255);
+            let horizontal = (0..62).rev().find(|&x| at(160 + x, 120) >= 20).unwrap();
+            let vertical = (0..62).rev().find(|&y| at(160, 120 + y) >= 20).unwrap();
+            if let Some((x, y)) = previous_ray {
+                assert!(
+                    horizontal.abs_diff(x) <= 1 && vertical.abs_diff(y) <= 1,
+                    "ray endpoint jumped from {x},{y} to {horizontal},{vertical}"
+                );
+            }
+            previous_ray = Some((horizontal, vertical));
+            lengths.push((horizontal, vertical));
+        }
+        let x_min = lengths.iter().map(|p| p.0).min().unwrap();
+        let x_max = lengths.iter().map(|p| p.0).max().unwrap();
+        let y_min = lengths.iter().map(|p| p.1).min().unwrap();
+        let y_max = lengths.iter().map(|p| p.1).max().unwrap();
+        assert!(
+            x_max - x_min >= 8 && y_max - y_min >= 8,
+            "insufficient ray length variation: {x_min}..{x_max}, {y_min}..{y_max}"
+        );
+        eprintln!("Christmas Star isolated shader at 60 Hz: horizontal {x_min}..{x_max}px, vertical {y_min}..{y_max}px, fixed white core, endpoint changes <= 1px");
     }
     #[test]
     fn projected_smooth_chord_receipt() {

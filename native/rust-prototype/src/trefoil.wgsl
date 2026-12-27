@@ -11,7 +11,7 @@ struct Params {
     sparks: array<vec4<f32>,16>, // independent world positions and remaining light
     dust_positions: array<vec4<f32>,30>, // advected xyz, normalized age
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
-    appearance: vec4<f32>, // coma size, dust width, dust energy, extent
+    appearance: vec4<f32>, // comet appearance or four star diffraction lengths
     spark_ages: array<vec4<f32>,4>,
     geometry: vec4<f32>,
     star_positions: array<vec4<f32>,32>,
@@ -306,10 +306,10 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let outer=blue*(0.23*exp(-r2/320.0)+0.12*exp(-r2/1280.0)+0.035*exp(-r2/3000.0));
             let inner=inner_color*(0.60*exp(-r2/77.0)+0.36*exp(-r2/215.0));
             let core=white*(1.9*exp(-r2/14.0)+0.64*exp(-r2/42.0));
-            let rayx=exp(-xy.x/29.0-xy.y*xy.y/1.26);
-            let rayy=exp(-xy.y/36.0-xy.x*xy.x/1.26);
-            let raysoft=exp(-xy.x/26.0-xy.y*xy.y/5.6)+exp(-xy.y/32.0-xy.x*xy.x/5.6);
-            let raydiag=exp(-diag.x/22.0-diag.y*diag.y/1.15)+exp(-diag.y/22.0-diag.x*diag.x/1.15);
+            let rayx=exp(-xy.x/(29.0*p.appearance.x)-xy.y*xy.y/1.26);
+            let rayy=exp(-xy.y/(36.0*p.appearance.y)-xy.x*xy.x/1.26);
+            let raysoft=exp(-xy.x/(26.0*p.appearance.x)-xy.y*xy.y/5.6)+exp(-xy.y/(32.0*p.appearance.y)-xy.x*xy.x/5.6);
+            let raydiag=exp(-diag.x/(22.0*p.appearance.z)-diag.y*diag.y/1.15)+exp(-diag.y/(22.0*p.appearance.w)-diag.x*diag.x/1.15);
             let rays=white*(rayx*0.49+rayy*0.56+raydiag*0.26)+inner_color*raysoft*0.14;
             let edge=1.0-smoothstep(70.0,STAR_RADIUS,sqrt(r2));
             return vec4<f32>((outer+inner+core+rays)*edge,1.0);
