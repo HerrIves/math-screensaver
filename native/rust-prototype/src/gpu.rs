@@ -530,9 +530,10 @@ fn distant_shift(
         )
     };
     // These are very distant light sources. Ignore magnification and use a
-    // bounded low-amplitude translation, independent of formula scale.
+    // bounded low-amplitude translation in screen pixels, independent of
+    // formula scale, zoom and output resolution. At most 21 px on each axis.
     let bounded = origin / (Vec2::splat(2.) + origin.abs());
-    -0.048 * turn - 0.027 * bounded
+    -14. * turn - 7. * bounded
 }
 fn ambient_field(elapsed: f32, viewport: Viewport, drift: Vec2) -> ([[f32; 4]; AMBIENT_MAX], u32) {
     let mut field = [[0.; 4]; AMBIENT_MAX];
@@ -542,13 +543,17 @@ fn ambient_field(elapsed: f32, viewport: Viewport, drift: Vec2) -> ([[f32; 4]; A
     let n =
         ((viewport.w * viewport.h / (1280. * 720.) * 42.).round() as usize).clamp(12, AMBIENT_MAX);
     let t = f64::from(elapsed.max(0.));
+    // Convert once per frame; additionally bound small viewport movement so
+    // stars remain within the sky, even at the edge of a tiny preview.
+    let drift = (drift * Vec2::new(2. / viewport.w, 2. / viewport.h))
+        .clamp(Vec2::splat(-0.055), Vec2::splat(0.055));
     for (p, star) in field.iter_mut().zip(DISTANT_STARS.iter()).take(n) {
         let age = ((t * star.inverse_period + star.phase).fract() / 0.75) as f32;
         // Same active duty cycle and footprint as the prior ambient pass;
-        // low starlight with a brief, gently eased, independently timed flare.
+        // retain most starlight with a brief, gently eased, independent flare.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
         let flare = smooth01(1. - (age - star.flare_center).abs() / 0.12);
-        let light = star.peak * envelope * (0.32 + 0.68 * flare);
+        let light = star.peak * envelope * (0.72 + 0.28 * flare);
         *p = [
             star.xy[0] + drift.x * star.parallax,
             star.xy[1] + drift.y * star.parallax,
@@ -2785,7 +2790,7 @@ mod tests {
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
-        use super::{ambient_field, Vec2, Viewport, AMBIENT_MAX};
+        use super::{ambient_field, smooth01, Vec2, Viewport, AMBIENT_MAX, DISTANT_STARS};
         let vp = Viewport::for_scene(1280, 720, false, false, 1.);
         let (a, n) = ambient_field(3., vp, Vec2::ZERO);
         assert_eq!((a, n), ambient_field(3., vp, Vec2::ZERO));
@@ -2796,17 +2801,33 @@ mod tests {
             .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.44));
         let mut previous = ambient_field(0., vp, Vec2::ZERO).0;
         let mut flare_counts = [0; AMBIENT_MAX];
+        let mut light_sum = 0_f64;
+        let mut prior_envelope_sum = 0_f64;
         for i in 1..=2400 {
             let next = ambient_field(i as f32 / 60., vp, Vec2::ZERO).0;
-            for (j, (a, b)) in previous.iter().zip(next.iter()).enumerate() {
+            let mut active_flares = 0;
+            for (j, (a, b)) in previous
+                .iter()
+                .zip(next.iter())
+                .take(n as usize)
+                .enumerate()
+            {
                 // No random teleport, even at the exact cycle wrap.
                 assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
                 assert!((a[2] - b[2]).abs() < 0.015);
-                if b[2] > 0.20 {
+                let star = DISTANT_STARS[j];
+                let age = ((f64::from(i as f32 / 60.) * star.inverse_period + star.phase).fract()
+                    / 0.75) as f32;
+                let prior = star.peak * smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
+                assert!(b[2] >= 0.72 * prior - 1e-6 && b[2] <= prior + 1e-6);
+                light_sum += f64::from(b[2]);
+                prior_envelope_sum += f64::from(prior);
+                if b[2] > prior * 0.72 + 0.03 {
                     flare_counts[j] += 1;
+                    active_flares += 1;
                 }
             }
-            assert!(next.iter().filter(|p| p[2] > 0.20).count() < 12);
+            assert!(active_flares < 12);
             previous = next;
         }
         assert!(
@@ -2817,6 +2838,9 @@ mod tests {
                 .count()
                 > 25
         );
+        // Retain a substantial fraction of the undimmed prior envelope;
+        // the rare additional pulse never exceeds that original peak.
+        assert!((0.72..=0.85).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
         assert_eq!(ambient_field(3., clean, Vec2::ZERO).1, 0);
     }
@@ -2847,13 +2871,13 @@ mod tests {
                 (Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z)
             };
             let target = distant_shift(&camera, &curve, head, eye, right, up, forward);
-            assert!(target.abs().max_element() <= 0.0751);
+            assert!(target.abs().max_element() <= 21.01);
             let drift = state.update(i as f32 / 60., target);
-            assert!((drift - previous).abs().max_element() < 0.004);
+            assert!((drift - previous).abs().max_element() < 1.1);
             previous = drift;
         }
         let base = ambient_field(3., vp, Vec2::ZERO).0;
-        let moved = ambient_field(3., vp, Vec2::new(0.071, -0.071)).0;
+        let moved = ambient_field(3., vp, Vec2::new(20., -20.)).0;
         let delta0 = moved[0][0] - base[0][0];
         let delta1 = moved[1][0] - base[1][0];
         assert!((delta0 - delta1).abs() > 0.0001);
@@ -2861,6 +2885,34 @@ mod tests {
             assert!(b[0].abs() < 1. && b[1].abs() < 1.);
             assert!(b[0] > a[0] && b[1] < a[1]);
             assert_eq!((a[2], a[3]), (b[2], b[3]));
+        }
+        // Same absolute pixel shift for FHD, ultrawide and normal desktop;
+        // tiny preview additionally clamps NDC to stay within the sky.
+        let mut expected = None;
+        for (w, h) in [
+            (640, 360),
+            (1280, 720),
+            (1920, 1080),
+            (3440, 1440),
+            (3840, 2160),
+        ] {
+            let vp = Viewport::for_scene(w, h, false, false, 1.);
+            let fixed = ambient_field(3., vp, Vec2::ZERO).0;
+            let shifted = ambient_field(3., vp, Vec2::new(19., -19.)).0;
+            let displacement = Vec2::new(
+                (shifted[0][0] - fixed[0][0]) * w as f32 * 0.5,
+                (shifted[0][1] - fixed[0][1]) * h as f32 * 0.5,
+            );
+            assert!(displacement.abs().max_element() <= 19.001);
+            if w >= 1280 {
+                if let Some(expected) = expected {
+                    let diff: Vec2 = displacement - expected;
+                    assert!(diff.abs().max_element() < 0.0003);
+                } else {
+                    expected = Some(displacement);
+                }
+            }
+            assert!(shifted.iter().all(|p| p[0].abs() < 1. && p[1].abs() < 1.));
         }
     }
     #[test]
