@@ -319,9 +319,11 @@ pub enum Palette {
     Neon,
     Silver,
     Stardust,
+    NeonTube,
+    NeonArc,
 }
 impl Palette {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -331,6 +333,8 @@ impl Palette {
         Self::Neon,
         Self::Silver,
         Self::Stardust,
+        Self::NeonTube,
+        Self::NeonArc,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -343,6 +347,8 @@ impl Palette {
             Self::Neon => "Neon",
             Self::Silver => "Silver",
             Self::Stardust => "Stardust",
+            Self::NeonTube => "Neon Tube",
+            Self::NeonArc => "Neon Arc",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -359,8 +365,17 @@ impl Palette {
             Self::Neon => [160, 255, 36],
             Self::Silver => [203, 224, 240],
             Self::Stardust => [165, 150, 199],
+            Self::NeonTube => [255, 75, 35],
+            Self::NeonArc => [101, 156, 255],
         };
         egui::Color32::from_rgb(r, g, b)
+    }
+    fn material_id(self) -> f32 {
+        match self {
+            Self::NeonTube => 1.,
+            Self::NeonArc => 2.,
+            _ => 0.,
+        }
     }
     fn rgb(self) -> [f32; 4] {
         let c = self.color();
@@ -1344,7 +1359,7 @@ impl SceneGpu {
                 } else {
                     1.
                 },
-                0.,
+                palette.material_id(),
             ],
             star_positions,
             star_origins,
@@ -1637,9 +1652,19 @@ mod tests {
             (Palette::Neon, "Neon", [160, 255, 36]),
             (Palette::Silver, "Silver", [203, 224, 240]),
             (Palette::Stardust, "Stardust", [165, 150, 199]),
+            (Palette::NeonTube, "Neon Tube", [255, 75, 35]),
+            (Palette::NeonArc, "Neon Arc", [101, 156, 255]),
         ];
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
             assert_eq!(Palette::ALL[i], palette);
+            assert_eq!(
+                palette.material_id(),
+                match i {
+                    9 => 1.,
+                    10 => 2.,
+                    _ => 0.,
+                }
+            );
             assert_eq!(palette.label(), label);
             assert_eq!(palette.color(), egui::Color32::from_rgb(r, g, b));
             assert_eq!(
@@ -1652,6 +1677,85 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn neon_materials_submit_the_same_geometry_and_particles() {
+        use super::*;
+        let instance = wgpu::Instance::default();
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            }))
+        else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut scenes = [
+            SceneGpu::new(&device, format),
+            SceneGpu::new(&device, format),
+            SceneGpu::new(&device, format),
+        ];
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let count = |scene: &SceneGpu| {
+            let segments = if scene.packed_enabled {
+                scene.packed_count as usize + 1
+            } else {
+                scene.ranges.iter().map(|r| r.len()).sum::<usize>()
+            };
+            let vertices = if scene.indexed_enabled {
+                segments * 4
+            } else {
+                segments * 6
+            };
+            (
+                segments,
+                vertices,
+                scene.indexed_enabled,
+                scene.packed_enabled,
+                scene.head_count,
+                scene.ambient_count,
+                scene.ranges.clone(),
+            )
+        };
+        for (index, formula) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
+            let curve = crate::curve::compile(formula).unwrap();
+            for (follow, zoom) in [
+                (Follow::Orbit, 1.),
+                (Follow::Center, 16.),
+                (Follow::Chase, 64.),
+            ] {
+                for (scene, palette) in
+                    scenes
+                        .iter_mut()
+                        .zip([Palette::Neon, Palette::NeonTube, Palette::NeonArc])
+                {
+                    let mut camera = Camera::default();
+                    camera.set_follow(follow);
+                    camera.capture_zoom(zoom);
+                    camera.phase = 320.;
+                    scene.prepare(
+                        &queue,
+                        &curve,
+                        index as u64 + 1,
+                        &mut camera,
+                        palette,
+                        PointEffect::Comet,
+                        vp,
+                        0.,
+                    );
+                    queue.submit(std::iter::empty());
+                }
+                let expected = count(&scenes[0]);
+                assert_eq!(expected, count(&scenes[1]));
+                assert_eq!(expected, count(&scenes[2]));
+                eprintln!("NEON_COUNTS {} {:?} {}x segments={} vertices={} heads={} ambient={} indexed={} packed={}",formula.name,follow,zoom,expected.0,expected.1,expected.4,expected.5,expected.2,expected.3);
+            }
+        }
+        device.poll(wgpu::Maintain::Wait);
     }
 
     #[test]
