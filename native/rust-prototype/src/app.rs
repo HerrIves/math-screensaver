@@ -108,6 +108,7 @@ fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
 }
 pub struct App {
     builtins: Vec<Entry>,
+    christmas_tree_index: Option<usize>,
     local: Vec<Entry>,
     selected: Selection,
     draft: Formula,
@@ -174,6 +175,10 @@ impl App {
         if builtins.is_empty() {
             return Err("Built-in collection missing".into());
         }
+        // Keep canonical formula indices stable for the renderer and existing profile fallback.
+        let christmas_tree_index = builtins
+            .iter()
+            .position(|e| e.formula.name == "Christmas tree");
         let local = data
             .curves
             .into_iter()
@@ -196,10 +201,7 @@ impl App {
             })
             .unwrap_or_else(|| {
                 Selection::Builtin(if fresh {
-                    builtins
-                        .iter()
-                        .position(|e| e.formula.name == "Christmas tree")
-                        .unwrap_or(0)
+                    christmas_tree_index.unwrap_or(0)
                 } else {
                     0
                 })
@@ -218,6 +220,7 @@ impl App {
             draft: entry.formula.clone(),
             curve: entry.curve.clone(),
             builtins,
+            christmas_tree_index,
             local,
             selected,
             revision: 1,
@@ -1381,7 +1384,9 @@ impl App {
                     let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
                     self.typing|=r.has_focus();
                     let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
-                    let entries=self.builtins.iter().enumerate().map(|(i,e)|(Selection::Builtin(i),e))
+                    let tree=self.christmas_tree_index;
+                    let entries=tree.into_iter().map(|i|(Selection::Builtin(i),&self.builtins[i]))
+                        .chain(self.builtins.iter().enumerate().filter(|(i,_)|Some(*i)!=tree).map(|(i,e)|(Selection::Builtin(i),e)))
                         .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)));
                     let mut visible=0;
                     egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
@@ -2137,6 +2142,9 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
+        let tree = label_position(&out, "Christmas tree");
+        let trefoil = label_position(&out, "Trefoil");
+        assert!(tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.);
         assert!(!out.shapes.iter().any(
             |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Donate via PayPal")
         ));
@@ -2152,6 +2160,52 @@ mod tests {
         );
         assert!(donate.x > project.x && (donate.y - project.y).abs() < 1.);
         assert!(project.y > label_position(&out, "Advanced").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn christmas_first_gallery_does_not_reset_saved_curve_or_palette() {
+        let path = blocked_test_path("christmas-gallery-saved");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let trefoil = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.name == "Trefoil")
+            .unwrap();
+        a.choose(Selection::Builtin(trefoil), true);
+        a.choose_palette(Palette::Blue);
+        let saved_formula = a.current_formula.clone();
+        let saved_bytes = std::fs::read(path.join("curves.json")).unwrap();
+        drop(a);
+
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.current_formula, saved_formula);
+        assert_eq!(a.palette, Palette::Blue);
+        assert_eq!(
+            std::fs::read(path.join("curves.json")).unwrap(),
+            saved_bytes
+        );
+        a.open_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let out = settle(&mut a, &ctx, &mut time);
+        let tree = label_position(&out, "Christmas tree");
+        let trefoil = label_position(&out, "Trefoil");
+        assert!(tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.);
+        assert_eq!(a.current_formula, saved_formula);
+        assert_eq!(a.palette, Palette::Blue);
+
+        // A filtered Christmas search must not duplicate the promoted card.
+        a.search = "Christmas".into();
+        let out = settle(&mut a, &ctx, &mut time);
+        assert_eq!(
+            out.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Christmas tree"))
+                .count(),
+            1
+        );
+        assert!(!has_label(&out, "Trefoil"));
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
