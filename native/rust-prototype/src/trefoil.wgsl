@@ -13,7 +13,7 @@ struct Params {
     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
     spark_ages: array<vec4<f32>,4>,
-    geometry: vec4<f32>, // curve warp, packed path, point head light, reserved
+    geometry: vec4<f32>, // curve warp, packed path, point head light, material ID
     star_positions: array<vec4<f32>,32>,
     star_origins: array<vec4<f32>,32>,
     ambient_field: array<vec4<f32>,64>,
@@ -173,14 +173,15 @@ fn vertex(i:u32)->VertexOut{
             // dusty near-field at extreme magnification. This is not a
             // fixed-length straight tail or reorientation to today's tangent.
             let delta=screen_delta(v,head);
-            let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w;
+            let trail=p.geometry.w==8.0;
+            let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*select(1.0,1.42,trail);
             let age_extent=max(0.1,max_extent*age*(1.35-0.35*age));
             let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(age_extent*age_extent));
             let projected=screen_delta(camera(parcel.xyz+emission.xyz*0.05),v);
             let direction=select(vec2<f32>(1.0,0.0),projected/max(length(projected),0.0001),length(projected)>0.0001);
             let normal=vec2<f32>(-direction.y,direction.x);
             let nominal_width=mix(6.5,20.0,age)*screen_scale;
-            let width=nominal_width*p.appearance.y;
+            let width=nominal_width*p.appearance.y*select(1.0,0.82,trail);
             let stretch=mix(1.0,1.8,smoothstep(0.0,4.0,length(projected)));
             let offset=direction*uv.x*width*stretch+normal*uv.y*width;
             // Each parcel stays broad and diffuse, and snowballing overlap
@@ -204,17 +205,26 @@ fn vertex(i:u32)->VertexOut{
         let particle=p.sparks[index];
         let age=p.spark_ages[index/4u][index%4u];
         let v=camera(particle.xyz); 
-        let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x;
+        let trail=p.geometry.w==8.0;
+        let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x*select(1.0,1.08,trail);
         if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
             out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
         } else {
             let delta=screen_delta(v,head);
             let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.6,1.4);
-            let extent=max(0.1,mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*age*(1.4-0.30*age));
+            let extent=max(0.1,mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*age*(1.4-0.30*age)*select(1.0,1.68,trail));
             let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(extent*extent));
             out.pos=clip(head,(compact+uv*size)*pixel());
         }
-        out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
+        var spark_tint=0.0;
+        if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+            // Recover each parcel's immutable emission energy from its light
+            // and age after the smooth rise. Unlike a sliding array index,
+            // this preserves hue when older particles leave the bounded list.
+            let energy=particle.w/max(0.001,pow(1.0-age,1.4));
+            spark_tint=smoothstep(0.56,1.0,energy);
+        }
+        out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=spark_tint;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
         return out;
     }
     let kind=i/mesh;
@@ -314,8 +324,72 @@ fn lights(q:f32)->vec3<f32>{
     let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
     return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
 }
+// Only the two Stardust materials enter this optical profile. The same
+// anti-aliased ribbon footprint transports a faint nebular filament or a
+// sparse stream of drifting pearl highlights. Cell boundaries are smoothly
+// extinguished and the 1440-phase wrap is periodic, including reverse curves.
+fn shade_stardust_material(v:VertexOut, q_pixel:f32, fade:f32, value:f32,
+                           distance:f32, outer:f32, middle:f32, core:f32)->vec3<f32>{
+    let nebula=p.geometry.w<7.5;
+    let phase=mod_positive(v.spot,1440.0);
+    let u=phase*0.00436332313;
+    let time=p.right.w*0.27;
+    let cloud=0.5+0.5*sin(u*3.0+time*0.72+0.65*sin(u*7.0-time*0.31));
+    let violet=vec3<f32>(0.53,0.40,0.95);
+    let blue=vec3<f32>(0.23,0.57,1.0);
+    let rose=vec3<f32>(1.0,0.54,0.77);
+    let silver=vec3<f32>(0.85,0.87,1.0);
+    let gold=vec3<f32>(1.0,0.72,0.43);
+    let ink=mix(blue,mix(violet,rose,cloud*0.75),cloud);
+    // Fine, gently jittered pearl cells per period; spot longitudinal and
+    // transverse movement are independent. Screen derivative caps the
+    // perceptual size; a compact support fades before each cell boundary.
+    let period=select(3.0,2.5,nebula);
+    let seeded=phase/period;
+    let cell=floor(seeded);
+    let seed=fract((cell+1.0)*0.61803398875);
+    let seed2=fract((cell+13.0)*0.41421356237);
+    let pulse=0.69+0.31*sin(time*1.9+seed*6.2831853+cell*0.63);
+    let along=fract(seeded)-0.5-(seed-0.5)*0.47-0.085*sin(time+cell*1.7);
+    let side=(seed2-0.5)*2.0;
+    let drift=sin(time*1.37+cell*2.39);
+    let center=(side*6.4+drift*1.7)*fade;
+    let pxwidth=clamp(q_pixel/period*1.55,0.0005,0.24);
+    let transverse=max(0.83,1.35*fade);
+    let d=distance-center;
+    let pearl=exp(-2.2*(along*along/(pxwidth*pxwidth)+d*d/(transverse*transverse)))
+        *(1.0-smoothstep(0.33,0.50,abs(fract(seeded)-0.5)))
+        *smoothstep(0.09,0.72,fade)*pulse
+        *mix(0.38+0.62*smoothstep(0.35,0.72,seed),1.0,smoothstep(2.0,10.0,p.scene.w));
+    let glint=mix(silver,mix(blue,gold,smoothstep(0.35,0.65,seed2)),0.72);
+    if nebula {
+        // A single asymmetric Gaussian wisp breathes along the line,
+        // with no texture, extra geometry, particle allocation or pass.
+        let warp=sin(u*5.0+time*0.61+cloud*1.4);
+        let offset=distance-(5.7*warp*fade);
+        let width=max(1.1,6.6*fade);
+        // Taper inside the original visibility mask: a diffuse cloud
+        // must never expose a hard ribbon edge at high magnification.
+        let coverage=(1.0-smoothstep(0.54,0.96,abs(v.uv.x)))
+            *smoothstep(0.002,0.016,(outer+middle+core)*value);
+        let wisp=exp(-offset*offset/(width*width)*2.1)*coverage;
+        let mist=ink*(outer*2.15+middle*0.69+wisp*0.43*fade*(0.24+cloud*0.76));
+        let thread=mix(ink,silver,0.49)*core*(0.76+cloud*0.18);
+        return (mist+thread+glint*pearl*1.52)*value;
+    }
+    let streak=mix(mix(blue,violet,cloud),silver,0.58)*(core*0.84+middle*0.41);
+    let sparks=glint*pearl*(1.38+0.90*seed);
+    return (streak+ink*outer*0.90+sparks)*value;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
+    // Derivative is evaluated in uniform material control flow, before
+    // varying primitive-kind branches, and only for the new materials.
+    var stardust_footprint=0.0;
+    if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+        stardust_footprint=fwidth(v.spot);
+    }
+
     if v.kind==3u{
         let warm=vec3<f32>(1.0,0.97,0.90);
         let tint=mix(p.tint.xyz,warm,0.13);
@@ -373,6 +447,12 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         // Overlapping low-energy Gaussian parcels form a widening smoke-like
         // wake. The brighter young part gives way to diffuse, cooler old dust.
         let light=(0.32*(1.0-v.depth)*exp(-d*4.5)+0.32*exp(-d*2.0))*v.freshness*near_visibility;
+        if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+            let nebula=p.geometry.w<7.5;
+            let dust=mix(vec3<f32>(0.34,0.46,0.98),vec3<f32>(0.98,0.50,0.72),1.0-v.depth);
+            let gain=select(0.56,0.87,nebula);
+            return vec4<f32>(dust*light*gain,1.0);
+        }
         return vec4<f32>(ink*light,1.0);
     }
     if v.kind==4u{
@@ -381,6 +461,18 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.85),0.46);
         let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
         let light=(0.62*exp(-d*5.2)+0.15*exp(-d*2.7))*v.freshness*near_visibility;
+        if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+            let pearl=mix(vec3<f32>(0.68,0.79,1.0),vec3<f32>(1.0,0.74,0.46),v.spot);
+            if p.geometry.w==8.0 {
+                // The very same advected 3D parcel remains softly visible
+                // for more of its existing lifetime. No extra spawn or
+                // synthetic screen-space particle position is introduced.
+                let linger=(0.62*exp(-d*5.2)+0.15*exp(-d*2.7))
+                    *mix(v.freshness,sqrt(max(0.0,v.freshness)),0.50)*near_visibility;
+                return vec4<f32>(pearl*linger*1.10,1.0);
+            }
+            return vec4<f32>(pearl*light*0.68,1.0);
+        }
         return vec4<f32>(ink*light,1.0);
     }
     let age=1.0-v.freshness;
@@ -410,6 +502,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
     let strength=outer+middle+core;
     if strength*value<0.002{discard;}
+    if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+        let material=shade_stardust_material(v,stardust_footprint,fade,value,distance,outer,middle,core);
+        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        return vec4<f32>(material,1.0);
+    }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
 }
