@@ -1697,6 +1697,9 @@ mod tests {
         let chrome_width_sum = 1.9 * 0.13 + 0.48 * 1.97 + 0.52 * 0.87;
         for freshness in [0.0_f32, 0.0649, 0.065, 0.0651, 0.0699, 0.07] {
             let fade = freshness.powf(1.5);
+            // Every tracking mode and zoom has exactly unit optical lift
+            // below fade .10 (smoothstep lower bound). No cull change.
+            assert!(fade <= 0.10);
             let aa = 0.90 - 0.36 * fade;
             for width_sum in [mercury_width_sum, chrome_width_sum] {
                 for depth in [-100., -3., 0., 3., 100.] {

@@ -343,7 +343,13 @@ fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> 
     let dark=body*select(0.18,0.13,chrome);
     let reflected=bright*(select(0.38,0.32,chrome)+key*select(0.94,1.65,chrome));
     let edge=rim*(select(0.34,0.68,chrome)+key*select(0.18,0.19,chrome));
-    let gain=fade*near_visibility*clamp(0.90+0.10*v.depth,0.65,1.05);
+    // Tracking magnifies the gaps between strands but deliberately keeps
+    // their pixel widths unchanged. Lift only recent metal reflection at
+    // close zoom, especially in the dark reflector bands; the nucleus and
+    // older cull envelope are unaffected (lift = 1 for fade <= .10).
+    let close=select(0.0,smoothstep(1.0,12.0,p.scene.w),p.camera.z>0.5);
+    let lift=1.0+close*smoothstep(0.10,0.65,fade)*(1.0-0.44*key)*select(0.90,1.28,chrome);
+    let gain=fade*near_visibility*clamp(0.90+0.10*v.depth,0.65,1.05)*lift;
     // Achromatic white reflection with just a cold highlight and dark steel
     // edge, not a blue emissive palette. Chrome has the sharper dark intervals.
     let rgb=vec3<f32>(0.53,0.59,0.66)*dark
