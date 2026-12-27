@@ -87,7 +87,7 @@ In the program, **Propose to collection** and then **Export JSON** create this f
 | [`collections/`](collections/) | Frozen original seven shapes, still embedded by both versions |
 | [`native/rust-prototype/collections/`](native/rust-prototype/collections/) | Active Rust-only shape contributions |
 | [`legacy/`](legacy/) | Archived Legacy fallback: [offline preview](legacy/preview.html), [historical install notes](legacy/INSTALL.md), [verification records](legacy/TESTS.md), archived native hosts and checks |
-| [`requirements.md`](requirements.md) | Requirements |
+| [`docs/requirements.md`](docs/requirements.md) | Requirements |
 
 Some working notes are in Russian.
 

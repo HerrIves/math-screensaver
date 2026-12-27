@@ -100,7 +100,7 @@ receipts describe past experiments, not today's acceptance threshold.
   one-time integration is only for `feat/rust-full-parity` at commit
   `0e190c334021a21de5a153cfb98664beb99da805`: it precedes the already
   owner-approved R37–R44 optimization history. The old-target hosted gate
-  genuinely failed; see [integration receipt](ci/INTEGRATION-BASELINE.md) for
+  genuinely failed; see [integration receipt](docs/history/resource-gate-r44-baseline.md) for
   both timing improvements and confirmed increases. The owner introduced the
   zero-confirmed-growth rule prospectively after accepting R44. Compare this
   integration's **entire workload** with the same exact R44 snapshot, not with
