@@ -6,6 +6,14 @@ license = "MIT"
 rust-version = "1.89"
 publish = false
 
+[lib]
+path = "src/macos_saver_lib.rs"
+
+[features]
+# Optional static library only; the normal app and Linux/Windows builds do not
+# include the OS-hosted ScreenSaverView bridge.
+macos-saver = []
+
 [dependencies]
 wgpu = "=0.19.4"
 winit = "=0.29.15"
