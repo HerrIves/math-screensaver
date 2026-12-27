@@ -132,6 +132,7 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
         open: true,
         xy_upright: false,
         recurrence_steps: Some(p.iterations),
+        preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error: 0.,
@@ -144,6 +145,7 @@ pub struct Curve {
     pub open: bool,
     pub xy_upright: bool,
     pub recurrence_steps: Option<usize>,
+    preview_phases: Vec<f32>,
     mesh_forward: Vec<f32>,
     mesh_inverse: Vec<f32>,
     source_error: f32,
@@ -239,10 +241,7 @@ impl Curve {
         let u = (j as f64 + (m - a) / (b - a)) * 720. / n as f64;
         turns * period + if flip { 1440. - u } else { u }
     }
-    pub fn base_point(&self, phase: f32) -> Vec3 {
-        if self.recurrence_steps.is_some() {
-            return self.map_display_point(f64::from(phase));
-        }
+    fn nominal_phase(&self, phase: f32) -> f32 {
         let u = phase.rem_euclid(1440.);
         let mut m = if self.open {
             u.min(1440. - u)
@@ -257,6 +256,36 @@ impl Curve {
                 m = 720. - ease(720. - m)
             }
         }
+        m
+    }
+    /// Same nominal arc phase as the central path, but on the exact static
+    /// decimated polyline drawn in the miniature previews. No scene wobble;
+    /// each phase maps to one of the displayed segments in O(log n).
+    pub fn preview_point(&self, phase: f64) -> Vec3 {
+        if self.recurrence_steps.is_some() {
+            return self.map_display_point(phase);
+        }
+        let m = self.nominal_phase(phase.rem_euclid(1440.) as f32);
+        let last = self.preview_phases.len() - 1;
+        let i = self
+            .preview_phases
+            .partition_point(|p| *p <= m)
+            .saturating_sub(1)
+            .min(last - 1);
+        let before = self.preview_phases[i];
+        let after = self.preview_phases[i + 1];
+        let t = if after > before {
+            ((m - before) / (after - before)).clamp(0., 1.)
+        } else {
+            1.
+        };
+        self.points[i * 2].lerp(self.points[(i + 1) * 2], t)
+    }
+    pub fn base_point(&self, phase: f32) -> Vec3 {
+        if self.recurrence_steps.is_some() {
+            return self.map_display_point(f64::from(phase));
+        }
+        let m = self.nominal_phase(phase);
         let arc_steps = self.arc.len() - 1;
         let sample = m * arc_steps as f32 / STEPS as f32;
         let i = (sample.floor() as usize).min(arc_steps - 1);
@@ -570,6 +599,14 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
     }
     arc[0] = dense[0];
     arc[arc_steps] = if open { dense[arc_steps] } else { dense[0] };
+    // The preview uses every second source sample; record its dense arc
+    // phase before discarding the cumulative lengths. One small bounded
+    // table per curve; no allocation or path search in the frame loop.
+    let preview_phases = lengths
+        .iter()
+        .step_by(2 * (arc_steps / STEPS))
+        .map(|d| (720. * d / length) as f32)
+        .collect();
     let points = dense.into_iter().step_by(arc_steps / STEPS).collect();
     // Match the canonical tree, not an arbitrary custom curve named Christmas tree.
     let xy_upright = formula.name == "Christmas tree"
@@ -582,6 +619,7 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         open,
         xy_upright,
         recurrence_steps: None,
+        preview_phases,
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error,
@@ -601,6 +639,40 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn miniature_phase_is_on_the_displayed_polyline_for_every_formula() {
+        for formula in builtin_formulas().unwrap() {
+            let curve = compile(&formula).unwrap();
+            let step = if curve.recurrence_steps.is_some() {
+                1
+            } else {
+                2
+            };
+            let points = curve
+                .points
+                .iter()
+                .step_by(step)
+                .copied()
+                .collect::<Vec<_>>();
+            for i in 0..=1440 {
+                let phase = i as f64 + 0.271;
+                let p = curve.preview_point(phase);
+                let dist = points
+                    .windows(2)
+                    .map(|w| {
+                        let d = w[1] - w[0];
+                        let t = (p - w[0]).dot(d) / d.length_squared().max(1e-12);
+                        p.distance(w[0] + d * t.clamp(0., 1.))
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                assert!(dist < 2e-6, "{} phase {phase}: {dist}", formula.name);
+                if curve.recurrence_steps.is_some() {
+                    assert_eq!(p, curve.track(phase));
+                }
+                assert!(p.distance(curve.preview_point(phase + 1440. * 10000.)) < 1e-4);
+            }
+        }
+    }
     /// Both collections with the parser that the program uses; CI runs this too.
     #[test]
     fn collection_files_are_valid() {
