@@ -16,7 +16,7 @@ import time
 # Explicit owner-approved first Rust release baseline, never a floating branch.
 BOOTSTRAP = "07ab82ee8f86e2d89fc010ad631cec3177177b55"
 RUST = "native/rust-prototype"
-TOOLCHAIN = "1.89.0"
+TOOLCHAIN = "1.101.0"
 COMMON = [
     "trefoil-orbit-fhd", "tree-orbit-wide", "tree-center16",
     "tree-chase3-wide", "tree-chase16", "map-chase16",
@@ -29,7 +29,7 @@ RAW = re.compile(
     r"gpu=(\[[^\]]*\]) submitted=(\d+) vertices=(\d+) total=(\d+)$",
     re.MULTILINE,
 )
-ADAPTER = re.compile(r'^GATE_ADAPTER Vulkan "([^"]+)"$', re.MULTILINE)
+ADAPTER = re.compile(r'(?:^| )GATE_ADAPTER Vulkan "([^"]+)"$', re.MULTILINE)
 EXACT_SUFFIX = ("/submitted_segments", "/submitted_vertices")
 # Fixed full-program first-image workload; timings include init, warmup, readback and file write.
 FIRST = {
@@ -223,6 +223,10 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
                          "gpu::perf_gate_harness::performance_gate_render",
                          "--ignored", "--nocapture", "--test-threads=1"],
                         b["tree"] / RUST, scene_env, output / f"{label}-scene.log")
+    # Raw per-frame timings survive an Actions artifact quota/upload failure.
+    for line in text.splitlines():
+        if 'GATE_RAW ' in line or 'GATE_ADAPTER ' in line:
+            print(line, flush=True)
     record = parse_scene(text, cases)
     record["metrics"].update({f"scene_process/{k}": stats[k]
                               for k in ("cpu_seconds", "rss_kib", "wall_seconds")})
@@ -243,6 +247,7 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
                 if not img.exists() or img.stat().st_size < 1920*1080*3:
                     raise ValueError(f"{name}: missing full-resolution first image")
                 first["sha256"] = hashlib.sha256(img.read_bytes()).hexdigest()
+                print(label, name, json.dumps(first), flush=True)
                 record["first_images"][name] = first
                 record["metrics"].update({f"first/{name}/{k}": first[k]
                                           for k in ("cpu_seconds", "rss_kib", "wall_seconds")})
@@ -418,8 +423,10 @@ def main():
             raise
         finally:
             (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
-            for ref in builds:
-                git(repo, "worktree", "remove", "--force", str(builds[ref]["tree"]))
+            for ref in dict.fromkeys([head] + [ref for _, ref, _, _ in comparisons]):
+                tree = root / ref[:12]
+                if (tree / '.git').exists():
+                    git(repo, "worktree", "remove", "--force", str(tree))
     if failures:
         raise SystemExit("Confirmed resource increase: " + ", ".join(failures))
 
