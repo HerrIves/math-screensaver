@@ -5,6 +5,7 @@
 #include <math.h>
 #import <dispatch/dispatch.h>
 #include "bridge.h"
+#include "lifecycle.h"
 
 @interface MathSaverView : ScreenSaverView
 @end
@@ -13,7 +14,9 @@
     CAMetalLayer *_metal;
     void *_renderer;
     BOOL _running;
-    BOOL _attempted;
+    BOOL _idle;
+    MathSaverDecision _decision;
+    __weak NSWindow *_observedWindow;
     NSWindow *_settingsSheet;
     NSTextField *_statusLabel;
 }
@@ -70,13 +73,29 @@ static CGDirectDisplayID screenID(NSScreen *screen) {
     return NSMakeSize(floor(NSWidth(backing)+0.5), floor(NSHeight(backing)+0.5));
 }
 
-- (void)ensureRenderer {
-    if (!_running || _attempted || !NSThread.isMainThread || !self.window) return;
+- (BOOL)canRenderNow {
+    NSWindow *window = self.window;
+    return mathsaver_view_visible(window != nil, [self isHiddenOrHasHiddenAncestor],
+        window.isVisible, (window.occlusionState & NSWindowOcclusionStateVisible) != 0, self.isPreview);
+}
+
+- (void)pauseRendering {
+    if (!_idle) { _idle = YES; [self setAnimationTimeInterval:1.0]; }
+}
+
+- (void)resumeRendering {
+    if (_idle) { _idle = NO; [self updateAnimationInterval:self.window.screen]; }
+}
+
+- (void)evaluateSelection {
+    if (!_running || !NSThread.isMainThread) return;
     NSScreen *screen = self.window.screen;
-    if (!screen && !self.isPreview) return; // lazy init after host attaches the view
-    NSSize pixels = [self drawablePixels];
-    if (!(pixels.width > 0 && pixels.height > 0 && pixels.width <= UINT32_MAX && pixels.height <= UINT32_MAX)) return;
-    _attempted = YES;
+    if (!self.window || (!screen && !self.isPreview)) {
+        [self releaseRenderer];
+        mathsaver_reset_decision(&_decision);
+        [self pauseRendering];
+        return;
+    }
     NSArray<NSScreen *> *screens = NSScreen.screens;
     MathSaverScreen native[64];
     size_t count = MIN(screens.count, 64);
@@ -84,12 +103,26 @@ static CGDirectDisplayID screenID(NSScreen *screen) {
         native[i].id = screenID(screens[i]);
         native[i].scale = screens[i].backingScaleFactor;
     }
-    if (!mathsaver_should_render(screenID(screen), native, count, self.isPreview ? 1 : 0)) {
-        // Black secondary views get no surface, GPU or redraw loop.
-        [self setAnimationTimeInterval:1.0];
-        return;
+    uint32_t display = screenID(screen);
+    BOOL selected = mathsaver_should_render(display, native, count, self.isPreview ? 1 : 0) != 0;
+    // Re-evaluate global topology, including when a black view's own screen
+    // did not change. Only a genuinely changed target releases the surface.
+    if (mathsaver_reselect(&_decision, display, selected)) [self releaseRenderer];
+}
+
+- (void)ensureRenderer {
+    if (!_running || !NSThread.isMainThread) return;
+    NSScreen *screen = self.window.screen;
+    if (!_decision.known || _decision.display != screenID(screen) || !self.window)
+        [self evaluateSelection];
+    if (!_decision.selected || ![self canRenderNow]) { [self pauseRendering]; return; }
+    if (_renderer) { [self resumeRendering]; return; }
+    if (!mathsaver_can_initialize(&_decision, true)) { [self pauseRendering]; return; }
+    NSSize pixels = [self drawablePixels];
+    if (!(pixels.width > 0 && pixels.height > 0 && pixels.width <= UINT32_MAX && pixels.height <= UINT32_MAX)) {
+        [self pauseRendering]; return;
     }
-    [self updateAnimationInterval:screen];
+    _decision.attempted = true;
     _metal = [CAMetalLayer layer];
     _metal.opaque = YES;
     _metal.backgroundColor = NSColor.blackColor.CGColor;
@@ -97,58 +130,91 @@ static CGDirectDisplayID screenID(NSScreen *screen) {
     _metal.drawableSize = pixels;
     self.layer = _metal;
     _renderer = mathsaver_create((__bridge void *)_metal, (uint32_t)pixels.width, (uint32_t)pixels.height);
-    if (!_renderer) [self releaseRenderer]; // fail black, no retry loop
+    if (_renderer) [self resumeRendering];
+    else { [self releaseRenderer]; [self pauseRendering]; } // fail black, no retry loop
 }
 
-- (void)screenChanged:(NSNotification *)notification {
+- (void)topologyChanged:(NSNotification *)notification {
     (void)notification;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self topologyChanged:nil]; });
+        return;
+    }
     if (!_running) return;
-    [self releaseRenderer];
-    _attempted = NO;
+    [self evaluateSelection];
     [self ensureRenderer];
+    if (_renderer && [self canRenderNow]) [self updateAnimationInterval:self.window.screen];
+}
+
+- (void)visibilityChanged:(NSNotification *)notification {
+    (void)notification;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self visibilityChanged:nil]; });
+        return;
+    }
+    if (_running) [self ensureRenderer];
+}
+
+- (void)observeWindow:(NSWindow *)window {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
+    [center removeObserver:self name:NSWindowDidChangeBackingPropertiesNotification object:nil];
+    [center removeObserver:self name:NSWindowDidChangeOcclusionStateNotification object:nil];
+    _observedWindow = window;
+    if (!window) return;
+    [center addObserver:self selector:@selector(topologyChanged:) name:NSWindowDidChangeScreenNotification object:window];
+    [center addObserver:self selector:@selector(topologyChanged:) name:NSWindowDidChangeBackingPropertiesNotification object:window];
+    [center addObserver:self selector:@selector(visibilityChanged:) name:NSWindowDidChangeOcclusionStateNotification object:window];
 }
 
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
-    if (_running && self.window) {
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screenChanged:) name:NSWindowDidChangeScreenNotification object:self.window];
-        [self screenChanged:nil];
-    } else if (_running) {
+    if (!_running) return;
+    if (_observedWindow != self.window || !self.window) {
         [self releaseRenderer];
-        _attempted = NO;
+        mathsaver_reset_decision(&_decision);
+        [self observeWindow:self.window];
     }
+    [self topologyChanged:nil];
 }
 
 - (void)startAnimation {
     if (_running) return;
     [super startAnimation];
     _running = YES;
-    _attempted = NO;
-    if (self.window) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screenChanged:) name:NSWindowDidChangeScreenNotification object:self.window];
-    [self ensureRenderer];
+    _idle = YES;
+    [self setAnimationTimeInterval:1.0];
+    mathsaver_reset_decision(&_decision);
+    // A surviving view can become the selected/largest one when another screen
+    // disconnects, even without receiving its own window-screen notification.
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(topologyChanged:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
+    [self observeWindow:self.window];
+    [self topologyChanged:nil];
 }
 
 - (void)animateOneFrame {
     @autoreleasepool {
         if (!_running || !NSThread.isMainThread) return;
         [self ensureRenderer];
-        if (!_renderer) return;
+        // Notifications are a scheduling hint, not a visibility guarantee.
+        if (!_renderer || ![self canRenderNow]) { [self pauseRendering]; return; }
         NSSize pixels = [self drawablePixels];
-        if (!(pixels.width > 0 && pixels.height > 0 && pixels.width <= UINT32_MAX && pixels.height <= UINT32_MAX)) return;
+        if (!(pixels.width > 0 && pixels.height > 0 && pixels.width <= UINT32_MAX && pixels.height <= UINT32_MAX)) { [self pauseRendering]; return; }
         _metal.contentsScale = self.window.backingScaleFactor;
         if (!mathsaver_draw(_renderer,(uint32_t)pixels.width,(uint32_t)pixels.height)) {
             [self releaseRenderer];
             // No recovery spin for a fatal renderer error; host can restart normally.
-            [self setAnimationTimeInterval:1.0];
+            [self pauseRendering];
         }
     }
 }
 
 - (void)stopAnimation {
     _running = NO;
-    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    _observedWindow = nil;
     [self releaseRenderer];
+    mathsaver_reset_decision(&_decision);
     [super stopAnimation];
 }
 

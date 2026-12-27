@@ -42,7 +42,7 @@ cd math-screensaver/native/rust-prototype
 cargo run --release --locked -- --window
 ```
 
-Without `--window` it starts in full screen. To use it as a Windows screensaver, build it with `cargo build --release --locked`, copy `math-saver-native.exe` from `target/release`, rename the copy to `MathSaver.scr`, right-click it and choose **Install**.
+On Windows and Linux, without `--window` it starts in full screen. On macOS, Finder/no arguments opens configuration; use explicit `--fullscreen` for the native full-screen viewer. To use it as a Windows screensaver, build it with `cargo build --release --locked`, copy `math-saver-native.exe` from `target/release`, rename the copy to `MathSaver.scr`, right-click it and choose **Install**.
 
 | System | State |
 |---|---|

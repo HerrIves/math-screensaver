@@ -58,3 +58,7 @@ jobs:
         run: |
           bash -n Build-Mac.command
           python3 -B -m unittest discover -s macos -p test_packaging.py
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror macos/test_lifecycle.c -o "$tmp/test_lifecycle"
+          "$tmp/test_lifecycle"

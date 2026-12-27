@@ -37,9 +37,19 @@ pub struct Options {
     pub curve: Option<String>,
     pub chase: bool,
 }
+fn launch_mode_without_explicit_mode(no_arguments: bool, macos: bool) -> Mode {
+    // The sandboxed ScreenSaverView host may not pass NSWorkspace arguments.
+    // Finder/no-argument Mac launches therefore open configuration safely;
+    // Windows/Linux and explicit --fullscreen behavior remain unchanged.
+    if macos && no_arguments {
+        Mode::Configure
+    } else {
+        Mode::Fullscreen
+    }
+}
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut opt = Options {
-        mode: Mode::Fullscreen,
+        mode: launch_mode_without_explicit_mode(args.is_empty(), cfg!(target_os = "macos")),
         seconds: None,
         profile: None,
         follow: false,
@@ -946,6 +956,37 @@ mod tests {
             assert!(parse(&[flag]).is_err());
         }
         assert!(parse(&["--capture", "sample.ppm", "--capture-zoom", "64.1"]).is_err());
+    }
+    #[test]
+    fn mac_finder_no_args_is_configuration_and_explicit_fullscreen_still_wins() {
+        assert_eq!(
+            launch_mode_without_explicit_mode(true, true),
+            Mode::Configure
+        );
+        assert_eq!(
+            launch_mode_without_explicit_mode(true, false),
+            Mode::Fullscreen
+        );
+        assert_eq!(
+            launch_mode_without_explicit_mode(false, true),
+            Mode::Fullscreen
+        );
+        // An actual XScreenSaver host may explicitly supply a preview window
+        // through its environment; do not make that supported entrypoint a test failure.
+        if !cfg!(target_os = "linux") || std::env::var_os("XSCREENSAVER_WINDOW").is_none() {
+            assert_eq!(
+                parse_options(&[]).unwrap().mode,
+                launch_mode_without_explicit_mode(true, cfg!(target_os = "macos"))
+            );
+        }
+        assert_eq!(
+            parse_options(&["--fullscreen".into()]).unwrap().mode,
+            Mode::Fullscreen
+        );
+        assert_eq!(
+            parse_options(&["--configure".into()]).unwrap().mode,
+            Mode::Configure
+        );
     }
     #[test]
     fn args_and_parent_are_validated() {
