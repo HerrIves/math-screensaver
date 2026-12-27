@@ -1,6 +1,7 @@
 import copy
 import unittest
-from run_once import REQUIRED, REPO, WORKFLOW, validate_queued
+from unittest.mock import patch
+from run_once import REQUIRED, REPO, WORKFLOW, validate_queued, start_worker
 from proxy import is_allowed_host, is_public_ipv4, parse_connect_target
 
 
@@ -34,6 +35,17 @@ class QueueTests(unittest.TestCase):
                 validate_queued(self.repo,self.run,[job],self.label)
         with self.assertRaises(ValueError):
             validate_queued(self.repo,self.run,[self.job,self.job],self.label)
+
+    def test_worker_stdin_uses_binary_single_lf_on_windows_too(self):
+        with patch("run_once.subprocess.run") as run:
+            start_worker(["docker", "run"], "synthetic-token")
+            run.assert_called_once_with(["docker", "run"], check=True,
+                                        input=b"synthetic-token\n", timeout=3900)
+        for token in ("bad\r\n", "bad token", "", "non-\u00e4scii"):
+            with patch("run_once.subprocess.run") as run:
+                with self.assertRaises(ValueError):
+                    start_worker(["docker", "run"], token)
+                run.assert_not_called()
 
     def test_egress_uses_only_needed_hosts(self):
         for h in ("api.github.com","index.crates.io","static.crates.io"):

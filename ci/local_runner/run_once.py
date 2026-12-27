@@ -88,6 +88,14 @@ def no_heimdall_work():
         raise RuntimeError("Heimdall worker active; wait until it finishes. Nothing stopped.")
 
 
+def start_worker(argv, token):
+    # Windows subprocess text mode translates LF to CRLF. Bash read strips
+    # only LF, so a CR would become part of the registration token.
+    if not token or any(not 33 <= ord(c) <= 126 for c in token):
+        raise ValueError("Invalid registration token format")
+    subprocess.run(argv, check=True, input=token.encode("ascii") + b"\n", timeout=3900)
+
+
 def cleanup_runner(name):
     for runner in gh_json("actions/runners?per_page=100").get("runners", []):
         if runner.get("name") == name and not runner.get("busy"):
@@ -165,7 +173,7 @@ def main():
         argv.append(RUNNER_IMAGE)
         worker_started = True
         print(f"Starting one-job worker for run {args.run_id}, job {job}", flush=True)
-        cmd(argv, input=token+"\n", timeout=3900)
+        start_worker(argv, token)
         token = None
     finally:
         try:
