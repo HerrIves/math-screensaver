@@ -617,6 +617,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         if max(max(material.r,material.g),material.b)<0.002{discard;}
         return vec4<f32>(material,1.0);
     }
-    let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
+    // Palette flag is uniform for this draw. Do not evaluate the Garland
+    // lighting expression for other legacy palettes only to discard it.
+    var ink=p.tint.xyz;
+    if p.tint.w>0.5 {
+        ink=lights(v.spot);
+    }
     return vec4<f32>(ink*strength*value,1.0);
 }
