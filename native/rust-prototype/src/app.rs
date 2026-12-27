@@ -1394,6 +1394,7 @@ impl App {
                         if visible==0{ui.label("No matches");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
+                    formula_help(ui, self.draft.recurrence.is_some());
                     if self.draft.recurrence.is_some(){
                         ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
                         ui.small("y[n+1] = cos(2·x[n]·y[n] + b), z = 0");
@@ -1458,6 +1459,35 @@ impl App {
         if close {
             self.close_collection()
         }
+    }
+}
+const FORMULA_EXAMPLE: &str = "x(t): cos(t)\ny(t): sin(t)\nz(t): t/4\nFrom: 0\nTo: 4*pi";
+fn formula_help(ui: &mut egui::Ui, recurrence: bool) {
+    let response = egui::CollapsingHeader::new(if recurrence {
+        "Parameter help"
+    } else {
+        "Formula syntax"
+    })
+    .id_source("formula-help")
+    .default_open(false)
+    .show_background(true)
+    .show(ui, |ui| {
+        if recurrence {
+            ui.small("a and b: finite decimals from -100 to 100.");
+            ui.small("Initial x and y: finite decimals from -10 to 10.");
+            ui.small("Iterations: integers from 32 to 2048.");
+            ui.small("This map accepts numbers, not expressions or integrals.");
+        } else {
+            ui.small("Use t in x(t), y(t), z(t). From and To are constants.");
+            ui.small("Decimal numbers, pi (π), + - * / ^ and ( ). Write 2*t, not 2t.");
+            ui.small("Functions: sin(t), cos(t), abs(t), sqrt(4). Angles are in radians.");
+            ui.small("Helix example (enter only the expressions):");
+            ui.label(RichText::new(FORMULA_EXAMPLE).monospace().small());
+            ui.small("Integrals and derivatives are not supported.");
+        }
+    });
+    if response.header_response.clicked() {
+        response.header_response.request_focus();
     }
 }
 fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: Vec2) -> bool {
@@ -3016,6 +3046,91 @@ mod tests {
         draw(&mut a, vec![key(egui::Key::Tab, false)]);
         draw(&mut a, vec![key(egui::Key::Space, true)]);
         assert_eq!(a.point_effect, PointEffect::ChristmasStar);
+    }
+    #[test]
+    fn formula_help_examples_match_parser() {
+        let [x, y, z, from, to]: [&str; 5] = FORMULA_EXAMPLE
+            .lines()
+            .map(|line| line.split_once(": ").unwrap().1)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let example = Formula {
+            name: "Help example".into(),
+            x: x.into(),
+            y: y.into(),
+            z: z.into(),
+            from: from.into(),
+            to: to.into(),
+            recurrence: None,
+        };
+        assert!(compile(&example).is_ok());
+        for expr in [
+            "t", "pi", "π", "2*t", "1.5", "(t+1)^2", "abs(t)", "sqrt(4)", "sin(t)", "cos(t)",
+        ] {
+            assert!(crate::curve::expression(expr, true).is_ok(), "{expr}");
+        }
+        assert!(crate::curve::expression("t", false).is_err());
+        assert!(crate::curve::expression("4*pi", false).is_ok());
+        for expr in ["2t", "integral(sin(t))", "derivative(t^2)"] {
+            assert!(crate::curve::expression(expr, true).is_err(), "{expr}");
+        }
+    }
+    #[test]
+    fn formula_help_is_collapsed_and_keyboard_accessible_without_changing_draft() {
+        let mut a = app();
+        a.open_collection();
+        let initial = a.draft.clone();
+        let revision = a.revision;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = frame(&mut a, &ctx, &mut time, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let unsupported = "Integrals and derivatives are not supported.";
+        assert!(!has_label(&out, unsupported));
+        let syntax = label_position(&out, "Formula syntax");
+        click(&mut a, &ctx, &mut time, syntax);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(has_label(&out, unsupported));
+        assert!(has_label(
+            &out,
+            "Helix example (enter only the expressions):"
+        ));
+        assert_eq!(a.draft, initial);
+        assert_eq!(a.revision, revision);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::Key {
+                key: egui::Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!has_label(&out, unsupported));
+        assert_eq!(a.draft, initial);
+        assert_eq!(a.revision, revision);
+
+        a.choose_named("Sin-Cos Map").unwrap();
+        out = frame(&mut a, &ctx, &mut time, vec![]);
+        let parameter_help = label_position(&out, "Parameter help");
+        click(&mut a, &ctx, &mut time, parameter_help);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(has_label(&out, "Iterations: integers from 32 to 2048."));
+        assert!(!has_label(&out, unsupported));
     }
     #[test]
     fn invalid_draft_retains_previous_valid_scene() {
