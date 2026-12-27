@@ -106,6 +106,30 @@ fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
         },
     }
 }
+fn track_control_color(palette: Palette, follow: Follow, highlighted: bool) -> Color32 {
+    let strength = match (follow == Follow::Orbit, highlighted) {
+        (true, false) => 0.78,
+        (true, true) | (false, false) => 1.,
+        (false, true) => 1.18,
+    };
+    palette.color().gamma_multiply(strength)
+}
+fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bool) -> Color32 {
+    let strength = if hidden {
+        if focused {
+            0.78
+        } else if hovered {
+            0.55
+        } else {
+            0.40
+        }
+    } else if hovered || focused {
+        1.
+    } else {
+        0.78
+    };
+    palette.color().gamma_multiply(strength)
+}
 pub struct App {
     builtins: Vec<Entry>,
     local: Vec<Entry>,
@@ -885,11 +909,11 @@ impl App {
                     let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
                     response
                         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
-                    let color = if self.camera.follow == Follow::Orbit {
-                        TEXT
-                    } else {
-                        self.palette.color()
-                    };
+                    let color = track_control_color(
+                        self.palette,
+                        self.camera.follow,
+                        response.hovered() || response.has_focus(),
+                    );
                     ui.painter()
                         .circle_stroke(r.center(), 9., Stroke::new(1.3_f32, color));
                     ui.painter()
@@ -1022,13 +1046,12 @@ impl App {
                     "Fade interface (F)"
                 };
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
-                let color = if hidden {
-                    TEXT.gamma_multiply(if response.hovered() { 0.50 } else { 0.35 })
-                } else if response.hovered() || response.has_focus() {
-                    TEXT
-                } else {
-                    TEXT.gamma_multiply(0.78)
-                };
+                let color = fade_control_color(
+                    self.palette,
+                    hidden,
+                    response.hovered(),
+                    response.has_focus(),
+                );
                 let c = r.center();
                 let stroke = Stroke::new(1.1_f32, color);
                 let paint = ui.painter();
@@ -1971,7 +1994,7 @@ mod tests {
             vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
         );
         assert_only_fade(&hidden);
-        assert!(hidden.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && c.stroke.color==TEXT.gamma_multiply(0.35))));
+        assert!(hidden.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && c.stroke.color==a.palette.color().gamma_multiply(0.40))));
         click(&mut a, &ctx, &mut time, b.fade.center());
         assert!(!a.focus);
         assert_eq!(a.camera.zoom, zoom);
@@ -2452,6 +2475,67 @@ mod tests {
                 }
             }
             assert!(texts > 3 && icons == 4, "{texts} texts, {icons} icon parts");
+        }
+    }
+    #[test]
+    fn track_and_fade_follow_all_palette_colors_and_keep_state_cues() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            false,
+        );
+        let ring_color = |output: &egui::FullOutput, at: Rect| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| {
+                    if let egui::Shape::Circle(c) = &s.shape {
+                        if c.radius == 9. && at.expand(2.).contains(c.center) {
+                            return Some(c.stroke.color);
+                        }
+                    }
+                    None
+                })
+                .expect("control ring")
+        };
+        for palette in Palette::ALL {
+            a.palette = palette;
+            a.camera.set_follow(Follow::Orbit);
+            a.focus = false;
+            let out = settle(&mut a, &ctx, &mut t);
+            assert_eq!(
+                ring_color(&out, b.track),
+                palette.color().gamma_multiply(0.78)
+            );
+            assert_eq!(
+                ring_color(&out, b.fade),
+                palette.color().gamma_multiply(0.78)
+            );
+            a.camera.set_follow(Follow::Center);
+            let out = settle(&mut a, &ctx, &mut t);
+            assert_eq!(ring_color(&out, b.track), palette.color());
+            let hovered = frame(
+                &mut a,
+                &ctx,
+                &mut t,
+                vec![egui::Event::PointerMoved(b.fade.center())],
+            );
+            assert_eq!(ring_color(&hovered, b.fade), palette.color());
+            a.focus = true;
+            let hidden = frame(
+                &mut a,
+                &ctx,
+                &mut t,
+                vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+            );
+            assert_only_fade(&hidden);
+            assert_eq!(
+                ring_color(&hidden, b.fade),
+                palette.color().gamma_multiply(0.40)
+            );
         }
     }
     #[test]
