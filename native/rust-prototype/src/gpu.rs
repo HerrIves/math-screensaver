@@ -1659,8 +1659,8 @@ mod tests {
     }
     #[test]
     fn recurrence_grid_keeps_every_iterate_on_a_vertex() {
-        for n in [32, 384, 1001, 2048] {
-            for zoom in [1., 8., 16.] {
+        for n in [32, 384, 1001, 2048, 3072, 4096, 12_288] {
+            for zoom in [1., 8., 16., 32., 64.] {
                 let target = super::segments_for_zoom(zoom);
                 let segments = super::recurrence_segments(target, n);
                 assert_eq!(segments % n as u32, 0);
@@ -2474,7 +2474,7 @@ mod tests {
         use crate::curve::{builtin_formulas, compile_resolution, STEPS};
         use glam::{Vec2, Vec3};
         for f in builtin_formulas().unwrap() {
-            if f.recurrence.is_some() {
+            if f.is_discrete() {
                 continue;
             }
             let old = compile_resolution(&f, STEPS * 8).unwrap();

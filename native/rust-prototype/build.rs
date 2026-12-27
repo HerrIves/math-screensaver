@@ -19,6 +19,10 @@ fn main() {
     files.sort_by_key(|p| {
         (
             p.file_stem().and_then(|s| s.to_str()) != Some("trefoil"),
+            matches!(
+                p.file_stem().and_then(|s| s.to_str()),
+                Some("koch-snowflake" | "heighway-dragon")
+            ),
             p.clone(),
         )
     });

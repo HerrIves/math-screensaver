@@ -8,8 +8,9 @@ It is a small native program written in Rust. It needs no browser, account or in
 
 ## What it can do
 
-- **Eight built-in shapes**, from a trefoil knot to a Christmas tree, each with its formula and three flat projections.
+- **Ten built-in shapes**, from a trefoil knot to a Christmas tree, each with its formula and three flat projections.
 - **Your own formulas.** Type x(t), y(t) and z(t) and see the shape at once.
+- **Fractal paths.** Koch snowflake and Heighway dragon use exact self-similar polygonal steps; edit their recursion depth. They are planar mathematical curves shown in the same 3D viewport, not infinitely detailed point clouds.
 - **Six colors**, including Garland, whose lights change like those on a tree.
 - **A moving point** with a Comet, Star, or Christmas Star effect with gently changing diffraction rays. The camera can follow it or fly along the curve.
 - **A short tour** on the first start. You can show it again from Settings.

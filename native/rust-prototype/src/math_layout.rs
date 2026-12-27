@@ -392,6 +392,24 @@ impl Layout<'_> {
         rows
     }
     fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
+        if let Some(fractal) = &f.fractal {
+            let rule = match fractal.kind {
+                crate::curve::FractalKind::KochSnowflake => "N = 3 · 4ⁿ,  turns ±60°",
+                crate::curve::FractalKind::HeighwayDragon => "N = 2ⁿ,  turns ±90°",
+            };
+            return vec![
+                self.text(fractal.kind.name(), size),
+                self.text(rule, size * 0.9),
+                self.text(
+                    format!(
+                        "n = {} / {},  z = 0",
+                        fractal.depth,
+                        fractal.kind.max_depth()
+                    ),
+                    size * 0.8,
+                ),
+            ];
+        }
         if let Some(map) = &f.recurrence {
             return self.map_rows(map, size);
         }

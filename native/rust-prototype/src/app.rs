@@ -29,12 +29,27 @@ enum Selection {
 #[derive(Clone)]
 struct Entry {
     formula: Formula,
-    curve: Arc<Curve>,
+    curve: std::cell::OnceCell<Arc<Curve>>,
 }
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
-        let curve = Arc::new(compile(&formula)?);
+        let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
         Ok(Self { formula, curve })
+    }
+    fn builtin(formula: Formula) -> Result<Self, String> {
+        if formula.fractal.is_some() {
+            formula.validate_fractal()?;
+            Ok(Self {
+                formula,
+                curve: std::cell::OnceCell::new(),
+            })
+        } else {
+            Self::new(formula)
+        }
+    }
+    fn curve(&self) -> &Arc<Curve> {
+        self.curve
+            .get_or_init(|| Arc::new(compile(&self.formula).expect("validated built-in fractal")))
     }
 }
 #[derive(Default)]
@@ -235,7 +250,7 @@ impl App {
             });
         let builtins = builtin_formulas()?
             .into_iter()
-            .filter_map(|f| Entry::new(f).ok())
+            .filter_map(|f| Entry::builtin(f).ok())
             .collect::<Vec<_>>();
         if builtins.is_empty() {
             return Err("Built-in collection missing".into());
@@ -275,7 +290,7 @@ impl App {
             Selection::Builtin(i) => &builtins[i],
             Selection::Local(i) => &local[i],
         };
-        if entry.formula.recurrence.is_some() {
+        if entry.formula.is_discrete() {
             camera.view = View::Xy;
         }
         Ok(Self {
@@ -283,7 +298,7 @@ impl App {
             formula_layout: Default::default(),
             projection_cache: Default::default(),
             draft: entry.formula.clone(),
-            curve: entry.curve.clone(),
+            curve: entry.curve().clone(),
             builtins,
             christmas_tree_index,
             local,
@@ -356,8 +371,8 @@ impl App {
         }
     }
     fn update_curve(&mut self, formula: Formula, curve: Arc<Curve>) {
-        if formula.recurrence.is_some()
-            && self.current_formula.recurrence.is_none()
+        if formula.is_discrete()
+            && !self.current_formula.is_discrete()
             && self.camera.follow != Follow::Chase
         {
             self.camera.view = View::Xy;
@@ -381,10 +396,12 @@ impl App {
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
-        let e = self.entry(id).clone();
+        let e = self.entry(id);
+        let curve = e.curve().clone();
+        let formula = e.formula.clone();
         self.selected = id;
-        self.draft = e.formula.clone();
-        self.update_curve(e.formula, e.curve);
+        self.draft = formula.clone();
+        self.update_curve(formula, curve);
         self.export_json = None;
         if persist {
             self.remember_settings("choice");
@@ -524,10 +541,12 @@ impl App {
                     .and_then(|f| self.find_formula(f))
                     .unwrap_or(Selection::Builtin(0));
                 let selection = self.selected;
-                let entry = self.entry(selection).clone();
-                self.draft = entry.formula.clone();
-                if self.current_formula != entry.formula {
-                    self.update_curve(entry.formula, entry.curve);
+                let entry = self.entry(selection);
+                let formula = entry.formula.clone();
+                let curve = entry.curve().clone();
+                self.draft = formula.clone();
+                if self.current_formula != formula {
+                    self.update_curve(formula, curve);
                 }
                 self.export_json = None;
                 if let Some(color) = Palette::ALL
@@ -812,9 +831,9 @@ impl App {
         }
         let selected = self.entry(self.selected);
         let curve = if selected.formula == f {
-            selected.curve.clone()
+            selected.curve().clone()
         } else {
-            entry.curve
+            entry.curve().clone()
         };
         self.update_curve(entry.formula, curve);
         self.message = if new_file {
@@ -1650,6 +1669,17 @@ impl App {
                         if visible==0{ui.label("No matches");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
+                    if let Some(fractal)=self.draft.fractal.as_mut() {
+                        ui.label(fractal.kind.name());
+                        ui.small(format!("Recursive depth 1–{}. Higher depth adds exact corners; finite approximation of an infinite mathematical curve.",fractal.kind.max_depth()));
+                        egui::Grid::new("fractal-fields").num_columns(2).show(ui,|ui|{
+                            for(label,field,limit) in [("Name",&mut self.draft.name,42),("Depth",&mut fractal.depth,2)] {
+                                ui.label(label);
+                                let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-88.).max(28.)));
+                                changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
+                            }
+                        });
+                    } else {
                     formula_help(ui, self.draft.recurrence.is_some());
                     if self.draft.recurrence.is_some(){
                         ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
@@ -1670,6 +1700,7 @@ impl App {
                             changed|=r.changed();self.typing|=r.has_focus();ui.end_row();
                         }
                     });
+                    }
                     if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
                     if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
                     if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
@@ -1955,7 +1986,7 @@ impl ProjectionCache {
         let options = ui.ctx().tessellation_options(|o| *o);
         if !ui.is_visible()
             || !ui.is_enabled()
-            || curve.recurrence_steps.is_some()
+            || (curve.recurrence_steps.is_some() && !curve.fractal)
             || options.debug_paint_clip_rects
             || options.debug_ignore_clip_rects
         {
@@ -2067,8 +2098,12 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
     draw_curve(
         &paint,
         plot,
-        &entry.curve,
-        View::Iso,
+        entry.curve(),
+        if entry.formula.fractal.is_some() {
+            View::Xy
+        } else {
+            View::Iso
+        },
         Color32::from_rgb(215, 169, 99),
         false,
         4,
@@ -2099,25 +2134,25 @@ mod tests {
     #[test]
     fn active_curve_shares_catalog_geometry_and_preview_is_independent() {
         let mut a = app();
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         a.choose_named("Christmas tree").unwrap();
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         let original = Arc::downgrade(&a.curve);
         let phase = a.curve.preview_point(123.25);
         a.draft.name = "Memory-test custom tree".into();
         a.preview();
-        assert!(!Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(!Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         assert_eq!(a.curve.preview_point(123.25), phase);
         let preview = Arc::downgrade(&a.curve);
         a.save();
         assert!(preview.upgrade().is_none());
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         assert_eq!(a.curve.preview_point(123.25), phase);
         a.choose_named("Christmas tree").unwrap();
         assert!(Arc::ptr_eq(&a.curve, &original.upgrade().unwrap()));
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         a.choose_named("Sin-Cos Map").unwrap();
-        assert!(Arc::ptr_eq(&a.curve, &a.entry(a.selected).curve));
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
         assert!(a.curve.recurrence_steps.is_some());
     }
     #[test]
@@ -2267,6 +2302,45 @@ mod tests {
                 "cache rebuilt {name}"
             );
         }
+    }
+    #[test]
+    fn fractals_are_lazy_until_selected_and_save_depth_without_change_to_defaults() {
+        let mut a = app();
+        for e in &a.builtins {
+            if e.formula.fractal.is_some() {
+                assert!(
+                    e.curve.get().is_none(),
+                    "fractals must not allocate startup geometry"
+                );
+            }
+        }
+        let name = a.current_formula.name.clone();
+        let palette = a.palette;
+        assert_ne!(name, "Koch snowflake");
+        a.choose_named("Koch snowflake").unwrap();
+        assert!(a.curve.fractal);
+        assert_eq!(a.palette, palette);
+        assert!(Arc::ptr_eq(&a.curve, a.entry(a.selected).curve()));
+        assert_eq!(a.curve.points.len(), 3073);
+        a.draft.fractal.as_mut().unwrap().depth = "6".into();
+        a.preview();
+        assert_eq!(a.curve.points.len(), 12289);
+        a.save();
+        assert!(a
+            .local
+            .iter()
+            .any(|e| e.formula.fractal.as_ref().is_some_and(|f| f.depth == "6")));
+        a.choose_named("Heighway dragon").unwrap();
+        assert_eq!(a.curve.points.len(), 2049);
+        let previous = a.curve.clone();
+        a.draft.fractal.as_mut().unwrap().depth = "99".into();
+        a.preview();
+        assert!(
+            Arc::ptr_eq(&previous, &a.curve),
+            "invalid depth retains previous graph"
+        );
+        a.choose_named(&name).unwrap();
+        assert!(!a.curve.fractal);
     }
     #[test]
     fn recurrence_selection_edit_and_save_reload_preserves_type() {
@@ -4138,6 +4212,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             recurrence: None,
+            fractal: None,
         };
         assert!(compile(&example).is_ok());
         for expr in [
