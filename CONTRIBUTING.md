@@ -11,11 +11,11 @@ New shapes, bug reports and fixes are welcome. What you contribute is published 
 
 Formulas can use `t`, `pi`, numbers, `+ - * / ^`, brackets, `sin`, `cos`, `abs` and `sqrt`.
 
-If you have Node.js and Python, check the file first:
+Check the file first. The second command runs the parser that the program uses; run it in `native/rust-prototype`:
 
 ```text
 node validate.cjs
-python build.py
+cargo test --locked collection
 ```
 
 ## Change the program

@@ -79,7 +79,7 @@ In the program, **Propose to collection** and then **Export JSON** create this f
 |---|---|
 | [`native/rust-prototype/`](native/rust-prototype/) | The program described here, with its [technical notes](native/rust-prototype/README.md) |
 | [`collections/`](collections/) | Shared shapes |
-| [`preview.html`](preview.html), [`native/`](native/) | The earlier web version and its system hosts: [install notes](INSTALL.md), [measurements](TESTS.md) |
+| [`preview.html`](preview.html), [`native/`](native/) | The earlier web version, kept as a historical snapshot with six shapes, and its system hosts: [install notes](INSTALL.md), [measurements](TESTS.md) |
 | [`requirements.md`](requirements.md) | Requirements |
 
 Some working notes are in Russian.

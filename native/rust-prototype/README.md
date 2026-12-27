@@ -159,7 +159,7 @@ R21 clear-only secondaries also verified 512 opaque RGBA pixels in actual GPU re
 
 ### First-run tour
 
-Full-screen and `--window` launches show a four-step card (`src/tour.rs`) that points at the real controls while the scene keeps running. It repeats on each launch until **Don't show again** is ticked; the choice is saved at once as `tour_seen` in the profile, because Esc ends the program. Settings → **Show tour** replays it. A tour that started by itself closes after 45 seconds without input. It never appears in the system preview, over the collection editor, with `--focus`, or in captures unless `--capture-tour 1-4` asks for a step. Earlier builds reject a profile that contains `tour_seen`.
+Full-screen and `--window` launches show a four-step card (`src/tour.rs`) that points at the real controls while the scene keeps running. It repeats on each launch until **Don't show again** is ticked; the choice is saved at once, because Esc ends the program. It is an empty `tour-seen` file next to the profile, so builds without the tour still read `curves.json`. Settings → **Show tour** replays it. A tour that started by itself closes after 45 seconds without input. It never appears in the system preview, over the collection editor, with `--focus`, or in captures unless `--capture-tour 1-4` asks for a step.
 
 ### Settings menu layout
 

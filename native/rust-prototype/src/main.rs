@@ -298,6 +298,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(options.mode, Mode::Fullscreen | Mode::Window) && !options.focus {
         app.start_tour();
     }
+    app.preview = matches!(options.mode, Mode::Preview(_));
     let mut builder = EventLoopBuilder::new();
     #[cfg(target_os = "linux")]
     if matches!(options.mode, Mode::Preview(_)) {

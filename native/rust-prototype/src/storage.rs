@@ -9,6 +9,7 @@ use std::{
 };
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_CURVES: usize = 256;
+const TOUR_FILE: &str = "tour-seen";
 pub const PROJECT_URL: &str = "https://github.com/HerrIves/math-screensaver";
 pub const APPROVED_DONATION: &str = "https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -42,15 +43,10 @@ pub struct LocalData {
         skip_serializing_if = "Option::is_none"
     )]
     pub display: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "read_flag",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub tour_seen: Option<bool>,
-}
-fn read_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
-    Ok(serde_json::Value::deserialize(d)?.as_bool())
+    /// Written by early test builds of the tour; accepted, ignored and dropped by
+    /// the next save. The choice is a separate file now, see `Store::tour_seen`.
+    #[serde(default, skip_serializing, rename = "tour_seen")]
+    pub old_tour_seen: serde::de::IgnoredAny,
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -370,6 +366,22 @@ impl Store {
             .clone()
             .unwrap_or_else(|| self.dir.join("curves.json"))
     }
+    /// Kept outside curves.json: builds without the tour reject unknown fields
+    /// there, and going back to one must not lose access to the profile.
+    pub fn tour_seen(&self) -> bool {
+        self.dir.join(TOUR_FILE).is_file()
+    }
+    pub fn set_tour_seen(&self, seen: bool) -> std::io::Result<()> {
+        let file = self.dir.join(TOUR_FILE);
+        if seen {
+            fs::create_dir_all(&self.dir)?;
+            return fs::write(file, b"");
+        }
+        match fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
     pub fn write_diagnostics(&self, sanitized: &str) -> Result<(), String> {
         if sanitized.len() > 8192 {
             return Err("Diagnostic log exceeds limit".into());
@@ -583,7 +595,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
-            tour_seen: Some(true),
+            old_tour_seen: Default::default(),
         };
         store.save(&local).unwrap();
         assert_eq!(store.load().unwrap().curves, vec![f.clone()]);
@@ -603,6 +615,25 @@ mod tests {
         let b = export_to(&dir, &f, &bytes).unwrap();
         assert_ne!(a, b);
         assert_eq!(fs::read(a).unwrap(), bytes);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn tour_choice_never_enters_the_shared_profile() {
+        let dir = std::env::temp_dir().join(format!("mathsaver-tour-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(Some(dir.clone())).unwrap();
+        assert!(!store.tour_seen());
+        store.set_tour_seen(true).unwrap();
+        assert!(store.tour_seen());
+        // A profile from an early test build still opens and loses the field.
+        fs::write(dir.join("curves.json"), br#"{"tour_seen":true}"#).unwrap();
+        let data = store.load().unwrap();
+        store.save(&data).unwrap();
+        let saved = fs::read_to_string(dir.join("curves.json")).unwrap();
+        assert!(!saved.contains("tour"));
+        store.set_tour_seen(false).unwrap();
+        store.set_tour_seen(false).unwrap();
+        assert!(!store.tour_seen());
         let _ = fs::remove_dir_all(dir);
     }
     #[test]
@@ -674,7 +705,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
-            tour_seen: Some(true),
+            old_tour_seen: Default::default(),
         };
         store.save(&data).unwrap();
         let original = fs::read(dir.join("curves.json")).unwrap();

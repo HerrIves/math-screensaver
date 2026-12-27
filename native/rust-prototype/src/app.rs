@@ -121,6 +121,8 @@ pub struct App {
     pub palette_open: bool,
     pub tour: Option<Tour>,
     tour_seen: bool,
+    /// The small system preview: too small for the tour, however it is asked for.
+    pub preview: bool,
     pub focus: bool,
     pub editor: bool,
     pub typing: bool,
@@ -221,7 +223,8 @@ impl App {
             settings: false,
             palette_open: false,
             tour: None,
-            tour_seen: data.tour_seen.unwrap_or(false),
+            tour_seen: store.tour_seen(),
+            preview: false,
             focus: false,
             editor: configure,
             typing: false,
@@ -268,7 +271,7 @@ impl App {
             point_effect: Some(self.point_effect.label().into()),
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
-            tour_seen: self.tour_seen.then_some(true),
+            old_tour_seen: Default::default(),
         }
     }
     fn choose(&mut self, id: Selection, persist: bool) {
@@ -298,7 +301,9 @@ impl App {
         }
         if let Some(seen) = out.remember {
             self.tour_seen = seen;
-            self.remember_settings("tour");
+            if self.store.set_tour_seen(seen).is_err() {
+                self.message = "Could not remember the tour choice.".into();
+            }
         }
     }
     fn choose_display(&mut self, display: Option<String>) {
@@ -319,7 +324,6 @@ impl App {
                     pending.point_effect = data.point_effect.clone();
                     pending.speed = data.speed;
                     pending.display = data.display.clone();
-                    pending.tour_seen = data.tour_seen;
                     if label == "choice" {
                         pending.selected = data.selected.clone();
                     }
@@ -1137,7 +1141,7 @@ impl App {
                                         .frame(false)
                                         .min_size(Vec2::new(0., 26.))
                                 };
-                                tour = ui.add(link("Show tour")).clicked();
+                                tour = !self.preview && ui.add(link("Show tour")).clicked();
                                 project = ui
                                     .add(link("GitHub"))
                                     .on_hover_text("Opens your browser")
@@ -2479,7 +2483,12 @@ mod tests {
         label_position(&out, crate::tour::STEPS[0].0);
         click(&mut a, &ctx, &mut t, label_position(&out, "Skip"));
         assert!(a.tour.is_none());
-        assert!(App::new(Some(path.clone()), false).unwrap().tour_seen);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert!(a.tour_seen);
+        // The tiny system preview does not offer it at all.
+        a.preview = true;
+        a.settings = true;
+        assert!(!has_label(&settle(&mut a, &ctx, &mut t), "Show tour"));
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
