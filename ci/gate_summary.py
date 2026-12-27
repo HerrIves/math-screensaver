@@ -13,17 +13,19 @@ import statistics
 GROWTH = "confirmed_regression"
 UNCLEAR = "inconclusive_regression"
 UNSTABLE = "measurement_unreliable"
+ONCE = "not_reproduced"
 STATUS = {
     GROWTH: "🔴 grew",
     UNCLEAR: "🟡 unclear",
     UNSTABLE: "🟡 too noisy to judge",
+    ONCE: "🟡 higher once only",
     "repeat_required": "🟡 not finished",
     "not_detectable_with_current_runner": "🟢 no growth seen",
     "not_confirmed_noise": "🟢 no growth seen",
     "not_increased": "🟢 not higher",
     "diagnostic_only": "⚪ information only",
 }
-BLOCKING = (GROWTH, UNCLEAR, UNSTABLE)
+BLOCKING = (GROWTH, UNCLEAR, UNSTABLE, ONCE)
 METRICS = {
     "rss_kib": "peak memory",
     "cpu_seconds": "processor time",
@@ -132,6 +134,10 @@ def reason(value, kind):
         return (f"{change}. Higher in {value['upward_blocks']} of {blocks} rounds, and in "
                 f"{value['disjoint_higher_blocks']} of them both runs of this PR were above both runs of main. "
                 f"The same program measured twice differs by up to {noise}, so this is more than noise.")
+    if value["verdict"] == ONCE:
+        again = value["second_series"]
+        return (f"{change} in the first series. The second series, measured right after it, shows "
+                f"{difference(again['median_delta'], kind)} ({again['delta_percent']:+.2f}%), so growth is not confirmed.")
     if value["verdict"] == UNCLEAR:
         middle = "" if value["median_delta"] > 0 else "The middle value did not grow. "
         return (f"{change}. {middle}Higher in {value['upward_blocks']} of {blocks} rounds; the noise is {noise}. "
@@ -176,12 +182,13 @@ def compare_section(name, summary):
     lines = [] if name == "base" else [f"## Extra comparison: {name}", ""]
     lines += problem_section("🔴 Confirmed growth", summary, by[GROWTH])
     lines += problem_section("🟡 Unclear: some rounds higher, some not", summary, by[UNCLEAR])
+    lines += problem_section("🟡 Higher once, not in the second series", summary, by[ONCE])
     # Noise is a property of the runner: one line each is enough.
     if by[UNSTABLE]:
         lines += ["### 🟡 Too noisy to judge", ""]
         lines += [f"- **{title(m)}**: {reason(summary[m], split(m)[2])}" for m in by[UNSTABLE]]
         lines += [""]
-    if any(by[v] for v in (GROWTH, UNCLEAR)):
+    if any(by[v] for v in (GROWTH, UNCLEAR, ONCE)):
         lines += ["Each sign is one run, a digit is several runs at the same place. "
                   "○ and ● in separate places: a real difference. Mixed: noise.", ""]
     groups = {}
@@ -205,6 +212,10 @@ def render(evidence):
     status = evidence.get("status")
     if status in ("not_rust_affecting", "no_rust_either_tree"):
         return "# 🟢 Resource gate: not needed\n\nThis change does not touch the Rust program.\n"
+    comparisons = evidence.get("comparisons", {}).values()
+    if comparisons and all(c.get("status") == "identical_programs" for c in comparisons):
+        return ("# 🟢 Resource gate: not needed\n\nThe program is byte for byte the same with and without this PR, "
+                "so it cannot use more resources.\n")
     summaries = {name: c["summary"] for name, c in evidence.get("comparisons", {}).items() if c.get("summary")}
     finished = status in ("no_confirmed_regression", GROWTH, UNCLEAR)
     counts = {v: sum(m["verdict"] == v for s in summaries.values() for m in s.values()) for v in BLOCKING}
@@ -218,6 +229,8 @@ def render(evidence):
         head = "🟡 no confirmed growth, some values unclear"
         why = (f"No growth is confirmed. {counts[UNCLEAR]} value(s) are unclear and {counts[UNSTABLE]} were too noisy "
                "to judge. This also happens when the program did not change.")
+        if counts[ONCE]:
+            why += f" {counts[ONCE]} value(s) were higher once but not again."
     else:
         head = "🟢 passed"
         why = "No value grew more than this runner can measure."

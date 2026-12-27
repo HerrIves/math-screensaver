@@ -72,6 +72,27 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("1 value(s) are unclear and 0 were too noisy", text)
         self.assertNotIn("grew", text)
 
+    def test_growth_that_did_not_repeat_is_a_warning(self):
+        data = evidence((160000, 160800), status="inconclusive_regression")
+        summary = data["comparisons"]["base"]["summary"]
+        again = evidence()["comparisons"]["base"]["summary"][MEMORY]
+        summary[MEMORY].update(verdict="not_reproduced", second_series=again)
+        text = render(data)
+        self.assertIn("🟡 Higher once, not in the second series", text)
+        self.assertIn("The second series, measured right after it, shows +0 KiB (+0.00%)", text)
+        self.assertIn("1 value(s) were higher once but not again", text)
+        self.assertNotIn("🔴", text)
+
+    def test_identical_programs_need_no_measurement(self):
+        same = {"status": "identical_programs"}
+        text = render({"status": "no_confirmed_regression", "comparisons": {"base": same}})
+        self.assertIn("🟢 Resource gate: not needed", text)
+        self.assertIn("byte for byte the same", text)
+        # Another comparison that was measured is still shown.
+        mixed = evidence()
+        mixed["comparisons"]["new_modes_r44"] = same
+        self.assertIn("🟢 passed", render(mixed))
+
     def test_exact_count_needs_no_noise(self):
         text = render(evidence(segments=(100, 101), status="confirmed_regression"))
         self.assertIn("This count is exact", text)
