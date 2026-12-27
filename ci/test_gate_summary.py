@@ -59,7 +59,7 @@ class SummaryTests(unittest.TestCase):
     def test_noisy_runner_is_not_called_growth(self):
         # Two runs of one program already differ by 20%, so +3% cannot be judged.
         text = render(evidence(same_program=(30, 36), status="inconclusive_regression"))
-        self.assertIn("🟡 stopped, no clear answer", text)
+        self.assertIn("🟡 no confirmed growth, some values unclear", text)
         self.assertIn("Too noisy to judge", text)
         self.assertNotIn("🔴", text)
 

@@ -215,9 +215,9 @@ def render(evidence):
         head = "🔴 stopped, this PR uses more resources"
         why = f"{counts[GROWTH]} value(s) grew for certain. The rule is zero confirmed growth."
     elif status == UNCLEAR:
-        head = "🟡 stopped, no clear answer"
+        head = "🟡 no confirmed growth, some values unclear"
         why = (f"No growth is confirmed. {counts[UNCLEAR]} value(s) are unclear and {counts[UNSTABLE]} were too noisy "
-               "to judge. This also happens when the program did not change. The gate asks to measure again before a merge.")
+               "to judge. This also happens when the program did not change.")
     else:
         head = "🟢 passed"
         why = "No value grew more than this runner can measure."
