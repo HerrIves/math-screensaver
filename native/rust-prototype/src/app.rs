@@ -61,6 +61,8 @@ fn safe_adapter(text: &str) -> String {
         .collect()
 }
 const TRACK_RING: f32 = 9.65;
+const AUTO_FADE_DELAY: f64 = 3.;
+const AUTO_FADE_DURATION: f64 = 0.25;
 const PALETTE_RING: f32 = 12.5;
 #[derive(Clone, Copy)]
 struct BottomLayout {
@@ -161,6 +163,8 @@ pub struct App {
     /// The small system preview: too small for the tour, however it is asked for.
     pub preview: bool,
     pub focus: bool,
+    fade_always: bool,
+    last_ui_activity: Option<f64>,
     pub editor: bool,
     pub typing: bool,
     search: String,
@@ -265,6 +269,8 @@ impl App {
             tour_seen: store.tour_seen(),
             preview: false,
             focus: false,
+            fade_always: false,
+            last_ui_activity: None,
             editor: configure,
             typing: false,
             search: String::new(),
@@ -815,15 +821,43 @@ impl App {
         });
         point
     }
+    fn overlay_opacity(&mut self, ctx: &egui::Context) -> f32 {
+        let (now, active) = ctx.input(|i| {
+            (
+                i.time,
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerMoved(_)
+                            | egui::Event::PointerButton { .. }
+                            | egui::Event::Scroll(_)
+                            | egui::Event::Zoom(_)
+                            | egui::Event::Key { .. }
+                    )
+                }),
+            )
+        });
+        let menu = self.editor || self.settings || self.tour.is_some();
+        let last = self.last_ui_activity.get_or_insert(now);
+        if active || menu || now < *last {
+            *last = now;
+        }
+        if self.fade_always || self.focus || menu {
+            return 1.;
+        }
+        let progress = ((now - *last - AUTO_FADE_DELAY) / AUTO_FADE_DURATION).clamp(0., 1.);
+        (1. - 0.5 * progress) as f32
+    }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.typing = false;
+        let opacity = self.overlay_opacity(ctx);
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
         let bottom = bottom_layout(screen, self.diagnostics.enabled);
         if self.focus {
             // The one dimmed, clickable Fade control always remains available.
-            self.fade_control(ctx, bottom.fade);
+            self.fade_control(ctx, bottom.fade, opacity);
             return;
         }
         if self.settings && !self.editor && height < 360. {
@@ -847,6 +881,9 @@ impl App {
                 let area = egui::Area::new(egui::Id::new("formula"))
                     .fixed_pos(formula_at)
                     .show(ctx, |ui| {
+                        if opacity < 1. {
+                            ui.set_opacity(opacity);
+                        }
                         let max =
                             Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
                         if self
@@ -862,6 +899,9 @@ impl App {
             egui::Area::new(egui::Id::new("collection-toggle"))
                 .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
                 .show(ctx, |ui| {
+                    if opacity < 1. {
+                        ui.set_opacity(opacity);
+                    }
                     let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open collection")
@@ -894,6 +934,9 @@ impl App {
             egui::Area::new(egui::Id::new("settings-toggle"))
                 .fixed_pos(Pos2::new(width * 0.04 + 34., height * 0.02))
                 .show(ctx, |ui| {
+                    if opacity < 1. {
+                        ui.set_opacity(opacity);
+                    }
                     let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open settings")
@@ -925,6 +968,9 @@ impl App {
             egui::Area::new(egui::Id::new("follow"))
                 .fixed_pos(bottom.track.min)
                 .show(ctx, |ui| {
+                    if opacity < 1. {
+                        ui.set_opacity(opacity);
+                    }
                     let title = match self.camera.follow {
                         Follow::Orbit => "Track point (G)",
                         Follow::Center => "Chase point (G)",
@@ -946,7 +992,7 @@ impl App {
                         self.camera.cycle()
                     }
                 });
-            self.fade_control(ctx, bottom.fade);
+            self.fade_control(ctx, bottom.fade, opacity);
             if self.focus {
                 return;
             }
@@ -967,6 +1013,9 @@ impl App {
         egui::Area::new(egui::Id::new("projections"))
             .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
             .show(ctx, |ui| {
+                if opacity < 1. {
+                    ui.set_opacity(opacity);
+                }
                 let w = (width * 0.15).max(42.);
                 let h = (height * 0.27).max(30.);
                 for (i, side) in View::SIDES.into_iter().enumerate() {
@@ -993,6 +1042,9 @@ impl App {
             egui::Area::new(egui::Id::new("diagnostics-overlay"))
                 .fixed_pos(rect.min)
                 .show(ctx, |ui| {
+                    if opacity < 1. {
+                        ui.set_opacity(opacity);
+                    }
                     let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
                     ui.painter().rect_filled(r, 6., PANEL);
                     let inner = r.shrink(5.);
@@ -1033,7 +1085,7 @@ impl App {
                 });
         }
     }
-    fn fade_control(&mut self, ctx: &egui::Context, rect: Rect) {
+    fn fade_control(&mut self, ctx: &egui::Context, rect: Rect, opacity: f32) {
         let hidden = self.focus;
         let mut clicked = false;
         egui::Area::new(egui::Id::new("fade-control"))
@@ -1042,11 +1094,16 @@ impl App {
             .show(ctx, |ui| {
                 let (r, response) = ui.allocate_exact_size(rect.size(), Sense::click());
                 let title = if hidden {
-                    "Restore interface (F)"
+                    "Show interface always (F restores previous mode)"
+                } else if self.fade_always {
+                    "Interface Always — click for Auto"
                 } else {
-                    "Fade interface (F)"
+                    "Interface Auto — click to hide (F)"
                 };
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, title));
+                if !hidden && opacity < 1. {
+                    ui.set_opacity(opacity);
+                }
                 let color = fade_control_color(
                     self.palette,
                     hidden,
@@ -1079,7 +1136,17 @@ impl App {
                 };
             });
         if clicked {
-            self.native_shortcut(ctx, egui::Key::F);
+            if hidden {
+                self.native_shortcut(ctx, egui::Key::F);
+                if !self.focus {
+                    self.fade_always = true;
+                }
+            } else if self.fade_always {
+                self.fade_always = false;
+            } else {
+                self.native_shortcut(ctx, egui::Key::F);
+            }
+            self.last_ui_activity = Some(ctx.input(|i| i.time));
         }
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
@@ -1877,6 +1944,7 @@ mod tests {
     #[test]
     fn projection_dots_use_one_exact_world_head_and_do_not_rebuild_cached_paths() {
         let mut a = app();
+        a.fade_always = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut t = 0.;
@@ -2137,6 +2205,82 @@ mod tests {
         assert_only_fade(&hidden);
         a.native_shortcut(&ctx, egui::Key::F);
         assert!(!a.focus);
+    }
+    #[test]
+    fn auto_fade_idle_click_cycle_and_f_restore_previous_visible_mode() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let fade = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            false,
+        )
+        .fade;
+        let ring = |out: &egui::FullOutput| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 9. && fade.contains(c.center) => {
+                        Some(c.stroke.color)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let full = settle(&mut a, &ctx, &mut time);
+        assert!(!a.fade_always && !a.focus);
+        time += AUTO_FADE_DELAY + AUTO_FADE_DURATION + 1.;
+        let dim = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(ring(&dim).a() < ring(&full).a() && ring(&dim).a() > 0);
+        let awake = frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        assert_eq!(ring(&awake), ring(&full));
+        click(&mut a, &ctx, &mut time, fade.center());
+        assert!(a.focus && !a.fade_always);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
+        click(&mut a, &ctx, &mut time, fade.center());
+        assert!(!a.focus && a.fade_always);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        time += 10.;
+        let always = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_eq!(ring(&always), ring(&full));
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(a.focus && a.fade_always);
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(!a.focus && a.fade_always);
+        click(&mut a, &ctx, &mut time, fade.center());
+        assert!(!a.focus && !a.fade_always);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        time += 9.;
+        let dim_again = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(ring(&dim_again).a() < ring(&full).a());
+        a.settings = true;
+        let menu = settle(&mut a, &ctx, &mut time);
+        assert!(has_label(&menu, "Settings"));
+        assert_eq!(ring(&menu), ring(&full));
+        a.settings = false;
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(a.focus && !a.fade_always);
+        a.native_shortcut(&ctx, egui::Key::F);
+        assert!(!a.focus && !a.fade_always);
+        // Mode is session-only: no profile field or settings write.
+        assert!(!app().fade_always);
     }
     #[test]
     fn actual_egui_pointer_and_text_workflow() {
@@ -2580,6 +2724,7 @@ mod tests {
     #[test]
     fn formula_and_menu_icons_follow_the_curve_color() {
         let mut a = app();
+        a.fade_always = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut t = 0.;
@@ -2624,6 +2769,7 @@ mod tests {
     #[test]
     fn track_and_fade_follow_all_palette_colors_and_keep_state_cues() {
         let mut a = app();
+        a.fade_always = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut t = 0.;

@@ -30,6 +30,7 @@ fn capture(
     path: &Path,
     frames: u32,
     [w, h]: [u32; 2],
+    idle: Option<f64>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let instance = wgpu::Instance::default();
@@ -71,7 +72,7 @@ fn capture(
                     egui::Pos2::ZERO,
                     egui::Vec2::new(w as f32, h as f32),
                 )),
-                time: Some(i as f64 * 0.2),
+                time: Some(i as f64 * 0.2 + if i == 3 { idle.unwrap_or(0.) } else { 0. }),
                 ..Default::default()
             },
             |ctx| app.ui(ctx),
@@ -111,7 +112,7 @@ fn capture(
                         egui::Pos2::ZERO,
                         egui::Vec2::new(w as f32, h as f32),
                     )),
-                    time: Some(0.6 + f64::from(frame_index) / 60.),
+                    time: Some(0.6 + idle.unwrap_or(0.) + f64::from(frame_index) / 60.),
                     ..Default::default()
                 },
                 |ctx| app.ui(ctx),
@@ -239,7 +240,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N]; F figure only, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile DIRECTORY, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -297,6 +298,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             path,
             options.capture_frames,
             options.capture_size.unwrap_or([1280, 720]),
+            options.capture_idle,
         );
     }
     if options.garland {
