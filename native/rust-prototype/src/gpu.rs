@@ -316,15 +316,21 @@ pub enum Palette {
     Violet,
     Pink,
     Garland,
+    Neon,
+    Silver,
+    Stardust,
 }
 impl Palette {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
         Self::Violet,
         Self::Pink,
         Self::Garland,
+        Self::Neon,
+        Self::Silver,
+        Self::Stardust,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -334,6 +340,9 @@ impl Palette {
             Self::Violet => "Violet",
             Self::Pink => "Pink",
             Self::Garland => "Garland",
+            Self::Neon => "Neon",
+            Self::Silver => "Silver",
+            Self::Stardust => "Stardust",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -344,6 +353,12 @@ impl Palette {
             Self::Violet => [190, 132, 255],
             Self::Pink => [255, 119, 157],
             Self::Garland => [63, 208, 122],
+            // Electric lime is distinguishable from both existing cyan Teal
+            // and the coloured-bulb Garland. The same hot core and restrained
+            // Gaussian glow remain; no new light/particle geometry.
+            Self::Neon => [160, 255, 36],
+            Self::Silver => [203, 224, 240],
+            Self::Stardust => [165, 150, 199],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -1609,6 +1624,36 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extended_palettes_keep_original_rgb_and_shader_abi() {
+        use super::Palette;
+        let expected = [
+            (Palette::Gold, "Gold", [255, 181, 53]),
+            (Palette::Teal, "Teal", [66, 228, 218]),
+            (Palette::Blue, "Blue", [138, 202, 255]),
+            (Palette::Violet, "Violet", [190, 132, 255]),
+            (Palette::Pink, "Pink", [255, 119, 157]),
+            (Palette::Garland, "Garland", [63, 208, 122]),
+            (Palette::Neon, "Neon", [160, 255, 36]),
+            (Palette::Silver, "Silver", [203, 224, 240]),
+            (Palette::Stardust, "Stardust", [165, 150, 199]),
+        ];
+        for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
+            assert_eq!(Palette::ALL[i], palette);
+            assert_eq!(palette.label(), label);
+            assert_eq!(palette.color(), egui::Color32::from_rgb(r, g, b));
+            assert_eq!(
+                palette.rgb(),
+                [
+                    r as f32 / 255.,
+                    g as f32 / 255.,
+                    b as f32 / 255.,
+                    if palette == Palette::Garland { 1. } else { 0. },
+                ]
+            );
+        }
+    }
+
     #[test]
     fn high_zoom_raises_mesh_density_only_as_needed() {
         use super::segments_for_zoom;

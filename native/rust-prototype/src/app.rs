@@ -2878,6 +2878,93 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn new_palettes_select_in_settings_and_survive_restart() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-new-palettes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let initial_formula = a.current_formula.clone();
+        let initial_effect = a.point_effect;
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        for palette in [
+            Palette::Neon,
+            Palette::Silver,
+            Palette::Stardust,
+            Palette::Gold,
+        ] {
+            let out = settle(&mut a, &ctx, &mut time);
+            let center = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 10.
+                            && c.fill == palette.color()
+                            && s.clip_rect.contains(c.center) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("visible new palette swatch");
+            click(&mut a, &ctx, &mut time, center);
+            assert_eq!(a.palette, palette);
+            let reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, palette);
+            assert_eq!(reopened.current_formula, initial_formula);
+            assert_eq!(reopened.point_effect, initial_effect);
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn narrow_settings_scroll_reaches_every_palette_swatch() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut found = [false; Palette::ALL.len()];
+        for i in 0..12 {
+            let events = if i < 4 {
+                vec![]
+            } else {
+                vec![
+                    egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                    egui::Event::Scroll(Vec2::new(0., -40.)),
+                ]
+            };
+            let output = frame(events);
+            for (j, palette) in Palette::ALL.iter().enumerate() {
+                found[j] |= output.shapes.iter().any(|s| {
+                    matches!(&s.shape,
+                    egui::Shape::Circle(c) if c.radius == 10. && c.fill == palette.color()
+                    && screen.contains(c.center) && s.clip_rect.contains(c.center))
+                });
+            }
+        }
+        assert!(
+            found.into_iter().all(|visible| visible),
+            "not every palette reachable: {found:?}"
+        );
+    }
+    #[test]
     fn old_or_unknown_palette_defaults_to_gold_without_losing_formulas() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-old-palette-test-{}", std::process::id()));
@@ -3158,7 +3245,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(circles.len(), 6);
+            assert_eq!(circles.len(), Palette::ALL.len());
             assert!(circles.iter().all(|c| screen.contains(*c)));
             if dimensions.y >= 360. {
                 assert!(circles.iter().all(|c| !b
