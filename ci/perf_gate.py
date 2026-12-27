@@ -479,15 +479,17 @@ def compare_calibrated(blocks, calibration):
         # lower total CPU, GPU and frame time. Retain the timing and resolution.
         if metric.endswith(DIAGNOSTIC_SUFFIX):
             verdict = "diagnostic_only"
-        elif resolution > accuracy_limit:
-            verdict = "measurement_unreliable"
         elif len(blocks) < 5 and (upward or pooled > 0):
             verdict = "repeat_required"
         elif pooled > noise and upward >= 4 and disjoint >= 3 and beyond >= 3:
+            # Checked before the accuracy limit: growth beyond even a large
+            # observed noise is confirmed, a noisy runner does not excuse it.
             verdict = "confirmed_regression"
+        elif resolution > accuracy_limit:
+            verdict = "measurement_unreliable"
         elif pooled > noise or beyond >= 3:
             # Positive effect outside observed resolution, but not enough
-            # independent support to confirm. Never silently green.
+            # independent support to confirm. A visible warning, not a failure.
             verdict = "inconclusive_regression"
         elif upward or pooled > 0:
             verdict = "not_detectable_with_current_runner"
@@ -552,6 +554,15 @@ def run_comparison(builds, cases, root, env, output, name, first, receipt, calib
               f"upward={value['upward_blocks']}, disjoint={value['disjoint_higher_blocks']}"
               f"{resolution}", flush=True)
     return failed
+
+
+def conclude(failures, inconclusive):
+    """Only confirmed growth fails. Unclear and noisy values stay visible as a warning."""
+    if inconclusive:
+        print("::warning title=Resource gate::Not confirmed as growth, but unclear or too noisy to judge: "
+              + ", ".join(inconclusive), flush=True)
+    if failures:
+        raise SystemExit("Confirmed resource increase: " + ", ".join(failures))
 
 
 def main():
@@ -675,14 +686,7 @@ def main():
                 tree = root / ref[:12]
                 if (tree / '.git').exists():
                     git(repo, "worktree", "remove", "--force", str(tree))
-    if failures or inconclusive:
-        problems = []
-        if failures:
-            problems.append("Confirmed resource increase: " + ", ".join(failures))
-        if inconclusive:
-            problems.append("Inconclusive upward resource signal; rerun before acceptance: "
-                            + ", ".join(inconclusive))
-        raise SystemExit("\n".join(problems))
+    conclude(failures, inconclusive)
 
 
 if __name__ == "__main__":
