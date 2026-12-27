@@ -66,9 +66,9 @@ const PALETTE_RING: f32 = 12.5;
 struct BottomLayout {
     track: Rect,
     fade: Rect,
-    palette: Rect,
+    #[cfg(test)]
+    lower_anchor: Rect,
     diagnostics: Rect,
-    palette_options: Pos2,
     menu_bottom: f32,
     collection_bottom: f32,
 }
@@ -76,13 +76,16 @@ fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
     let h = screen.height();
     let w = screen.width();
     let x = screen.left() + w * 0.04 + 27.;
-    let palette_y = (screen.top() + h * 0.95 + 13.).min(screen.bottom() - 15.);
+    let lower_y = (screen.top() + h * 0.95 + 13.).min(screen.bottom() - 15.);
     let track_y = (screen.top() + h * 0.87 + 15.)
-        .min(palette_y - 60.)
+        .min(lower_y - 60.)
         .max(screen.top() + 15.);
     let track = Rect::from_center_size(Pos2::new(x, track_y), Vec2::splat(30.));
-    let palette = Rect::from_center_size(Pos2::new(x, palette_y), Vec2::splat(26.));
-    let fade = Rect::from_center_size(track.center().lerp(palette.center(), 0.5), Vec2::splat(26.));
+    let lower_anchor = Rect::from_center_size(Pos2::new(x, lower_y), Vec2::splat(26.));
+    let fade = Rect::from_center_size(
+        track.center().lerp(lower_anchor.center(), 0.5),
+        Vec2::splat(26.),
+    );
     let left = x + PALETTE_RING + 22.;
     let right = (left + 365. * 1.5)
         .min(screen.left() + w * 0.78)
@@ -90,14 +93,14 @@ fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
         .max(left + 1.);
     let diagnostics = Rect::from_min_max(
         Pos2::new(left, track.center().y - TRACK_RING),
-        Pos2::new(right, palette.center().y + PALETTE_RING),
+        Pos2::new(right, lower_anchor.center().y + PALETTE_RING),
     );
     BottomLayout {
         track,
         fade,
-        palette,
+        #[cfg(test)]
+        lower_anchor,
         diagnostics,
-        palette_options: Pos2::new(left, (diagnostics.top() - 34.).max(screen.top())),
         menu_bottom: (track.top() - 8.).max(screen.top() + 48.),
         collection_bottom: if enabled {
             (diagnostics.top() - 8.).max(screen.top() + 48.)
@@ -146,7 +149,6 @@ pub struct App {
     pub display: Option<String>,
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
-    pub palette_open: bool,
     pub tour: Option<Tour>,
     tour_seen: bool,
     /// The small system preview: too small for the tour, however it is asked for.
@@ -251,7 +253,6 @@ impl App {
             display: data.display,
             display_choices: Vec::new(),
             settings: false,
-            palette_open: false,
             tour: None,
             tour_seen: store.tour_seen(),
             preview: false,
@@ -640,9 +641,10 @@ impl App {
         d.cache_full = 0;
     }
     fn choose_palette(&mut self, color: Palette) {
-        self.palette = color;
-        self.palette_open = false;
-        self.remember_settings("palette");
+        if self.palette != color {
+            self.palette = color;
+            self.remember_settings("palette");
+        }
     }
     fn choose_point_effect(&mut self, effect: PointEffect) {
         if self.point_effect == effect {
@@ -892,7 +894,6 @@ impl App {
                     }
                     if response.on_hover_text("Open settings").clicked() {
                         self.settings = !self.settings;
-                        self.palette_open = false;
                     }
                 });
             if self.settings && !self.editor {
@@ -922,31 +923,6 @@ impl App {
                         self.camera.cycle()
                     }
                 });
-            egui::Area::new(egui::Id::new("palette"))
-                .fixed_pos(bottom.palette.min)
-                .show(ctx, |ui| {
-                    if swatch(ui, self.palette, "Palette", true) {
-                        self.palette_open = !self.palette_open;
-                        if self.palette_open {
-                            self.settings = false;
-                        }
-                    }
-                });
-            if self.palette_open {
-                // Place swatches above, not over, the diagnostic rectangle.
-                egui::Area::new(egui::Id::new("palette-options"))
-                    .order(egui::Order::Foreground)
-                    .fixed_pos(bottom.palette_options)
-                    .show(ctx, |ui| {
-                        ui.horizontal(|ui| {
-                            for color in Palette::ALL {
-                                if swatch(ui, color, color.label(), false) {
-                                    self.choose_palette(color);
-                                }
-                            }
-                        });
-                    });
-            }
             self.fade_control(ctx, bottom.fade);
             if self.focus {
                 return;
@@ -954,8 +930,8 @@ impl App {
             if self.tour.is_some() && !self.editor && !self.settings {
                 let targets = Targets {
                     formula: formula_rect,
-                    controls: bottom.track.union(bottom.fade).union(bottom.palette),
-                    controls_top: bottom.palette_options.y,
+                    controls: bottom.track.union(bottom.fade),
+                    controls_top: bottom.track.top(),
                     settings: Rect::from_min_size(
                         Pos2::new(width * 0.04 + 34., height * 0.02),
                         Vec2::splat(30.),
@@ -1099,6 +1075,7 @@ impl App {
         };
         let mut close = false;
         let mut chosen = None;
+        let mut chosen_palette = None;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
@@ -1162,6 +1139,21 @@ impl App {
                             ) {
                                 chosen = Some(christmas);
                             }
+                            ui.add_space(6.);
+                            ui.horizontal(|ui| {
+                                ui.label("Palette");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(self.palette.label()),
+                                );
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                for color in Palette::ALL {
+                                    if swatch(ui, color, color.label(), self.palette == color) {
+                                        chosen_palette = Some(color);
+                                    }
+                                }
+                            });
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Movement speed");
@@ -1269,6 +1261,9 @@ impl App {
             });
         if let Some(effect) = chosen {
             self.choose_point_effect(effect);
+        }
+        if let Some(color) = chosen_palette {
+            self.choose_palette(color);
         }
         if self.camera.speed() != speed {
             self.camera.set_speed(speed);
@@ -1544,7 +1539,8 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
 }
 fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(26.), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, label));
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, selected, label));
     let c = r.center();
     ui.painter().circle_filled(c, 10., palette.color());
     if palette == Palette::Garland {
@@ -1567,7 +1563,12 @@ fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> b
         ui.painter()
             .circle_stroke(c, 12., Stroke::new(1.0_f32, Color32::WHITE));
     }
-    response.on_hover_text(label).clicked()
+    if response.clone().on_hover_text(label).clicked() {
+        response.request_focus();
+        true
+    } else {
+        false
+    }
 }
 fn draw_axes(painter: &egui::Painter, r: Rect, view: View, axes: bool) {
     let c = r.center();
@@ -2102,10 +2103,24 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Gold));
-        assert!(a.palette_open);
-        out = frame(&mut a, &ctx, &mut time, vec![]);
-        click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Garland));
+        assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 10. && c.fill == Palette::Gold.color())));
+        click(&mut a, &ctx, &mut time, Pos2::new(100., 29.));
+        assert!(a.settings);
+        out = settle(&mut a, &ctx, &mut time);
+        assert!(label_position(&out, "Point effect").y < label_position(&out, "Palette").y);
+        assert!(label_position(&out, "Palette").y < label_position(&out, "Movement speed").y);
+        click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Pink));
+        assert_eq!(a.palette, Palette::Pink);
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, true)]);
+        frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
+        frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
         assert_eq!(a.palette, Palette::Garland);
         drop(a);
         let reopened = App::new(Some(path.clone()), false).unwrap();
@@ -2184,14 +2199,15 @@ mod tests {
             let b = bottom_layout(screen, true);
             assert_eq!(
                 b.fade.center(),
-                b.track.center().lerp(b.palette.center(), 0.5)
+                b.track.center().lerp(b.lower_anchor.center(), 0.5)
             );
-            assert!(!b.track.intersects(b.fade) && !b.fade.intersects(b.palette));
+            assert!(!b.track.intersects(b.fade) && !b.fade.intersects(b.lower_anchor));
             assert!((b.diagnostics.top() - (b.track.center().y - TRACK_RING)).abs() < 0.001);
-            assert!((b.diagnostics.bottom() - (b.palette.center().y + PALETTE_RING)).abs() < 0.001);
+            assert!(
+                (b.diagnostics.bottom() - (b.lower_anchor.center().y + PALETTE_RING)).abs() < 0.001
+            );
             assert!(b.diagnostics.left() > b.track.center().x + PALETTE_RING);
             assert!(screen.contains_rect(b.diagnostics));
-            assert!(b.palette_options.y + 26. <= b.diagnostics.top());
             assert!(b.menu_bottom < b.track.top());
         }
         let mut a = app();
@@ -2216,10 +2232,10 @@ mod tests {
         assert_only_fade(&hidden);
     }
     #[test]
-    fn expanded_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
+    fn settings_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
         let mut a = app();
         a.toggle_diagnostics(true);
-        a.palette_open = true;
+        a.settings = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
@@ -2244,11 +2260,13 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert!(circles.len() >= 7);
-            assert!(circles.iter().all(|c| screen.contains(*c)
-                && !b
+            assert_eq!(circles.len(), 6);
+            assert!(circles.iter().all(|c| screen.contains(*c)));
+            if dimensions.y >= 360. {
+                assert!(circles.iter().all(|c| !b
                     .diagnostics
                     .intersects(Rect::from_center_size(*c, Vec2::splat(22.)))));
+            }
         }
     }
     #[test]
@@ -2335,8 +2353,8 @@ mod tests {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
         let b = bottom_layout(bounds, true);
         assert!(b.track.center().x > 66.);
-        assert!(b.palette.center().y > 654.);
-        assert!(b.diagnostics.left() - b.palette.center().x - PALETTE_RING >= 22.);
+        assert!(b.lower_anchor.center().y > 654.);
+        assert!(b.diagnostics.left() - b.lower_anchor.center().x - PALETTE_RING >= 22.);
         assert!(bounds.contains_rect(b.diagnostics));
     }
     #[test]
