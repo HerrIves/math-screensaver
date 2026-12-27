@@ -4,7 +4,8 @@ use crate::{
     gpu::{Palette, PointEffect},
     host::ScreenOption,
     storage::{
-        merge_curves, open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION,
+        merge_curves, open_donation, open_project, CollectionProposal, LocalData, SaveFailure,
+        Store, APPROVED_DONATION,
     },
     tour::{Targets, Tour},
 };
@@ -132,7 +133,7 @@ pub struct App {
     pub typing: bool,
     search: String,
     message: String,
-    export_json: Option<String>,
+    export_json: Option<CollectionProposal>,
     diagnostics: Diagnostics,
     save_error: String,
     pending_profile: Option<LocalData>,
@@ -1356,6 +1357,20 @@ impl App {
             });
         action
     }
+    fn reviewed_proposal(&self) -> Option<&CollectionProposal> {
+        self.export_json
+            .as_ref()
+            .filter(|p| p.matches_formula(&self.draft))
+    }
+    fn open_reviewed_issue_with(
+        &self,
+        open: impl FnOnce(&CollectionProposal) -> Result<(), String>,
+    ) -> Result<(), String> {
+        open(
+            self.reviewed_proposal()
+                .ok_or("Review the current formula before opening GitHub.")?,
+        )
+    }
     fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect, collection_bottom: f32) {
         let width = (screen.width() * 0.24)
             .clamp(280., 390.)
@@ -1367,6 +1382,9 @@ impl App {
         let mut save = false;
         let mut prepare = false;
         let mut export = false;
+        let mut open_issue = false;
+        let mut copy_body = false;
+        let mut cancel_proposal = false;
         let mut recover = false;
         let frame = egui::Frame::none()
             .fill(PANEL)
@@ -1417,11 +1435,24 @@ impl App {
                     if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
                     if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
-                    if let Some(json)=&self.export_json{
-                        ui.separator();ui.label("Review the JSON before exporting:");
-                        ui.label(RichText::new(json).monospace().small());
-                        if ui.button("Export JSON").clicked(){export=true}
-                        ui.small(if self.draft.recurrence.is_some() {"Add the exported file under native/rust-prototype/collections/ in a pull request. Nothing is sent automatically."} else {"Add the exported file under collections/ in a pull request. Nothing is sent automatically."});
+                    if let Some(proposal)=&self.export_json{
+                        ui.separator();
+                        ui.label("Review the public GitHub issue");
+                        ui.label("HerrIves/math-screensaver");
+                        ui.label(proposal.title());
+                        ui.label(RichText::new(proposal.json()).monospace());
+                        if proposal.can_prefill() {
+                            ui.label("Only this formula goes to GitHub in the browser URL, which may remain in history. Sign in if needed; review and submit there. Nothing is posted automatically.");
+                            if ui.add_sized([ui.available_width(),28.],egui::Button::new("Open filled issue form")).clicked(){open_issue=true}
+                        } else {
+                            ui.label("The full formula is too long for a filled URL. Only the title will be sent. Copy the issue body or export JSON, then paste or attach it in GitHub. Submit there.");
+                            if ui.add_sized([ui.available_width(),28.],egui::Button::new("Open issue form (title only)")).clicked(){open_issue=true}
+                        }
+                        if ui.button("Copy issue body").clicked(){copy_body=true}
+                        ui.horizontal(|ui|{
+                            if ui.button("Export JSON").clicked(){export=true}
+                            if ui.button("Cancel").clicked(){cancel_proposal=true}
+                        });
                     }
                 });
             });
@@ -1436,20 +1467,39 @@ impl App {
             self.save()
         }
         if prepare {
-            match compile(&self.draft)
-                .and_then(|_| serde_json::to_string_pretty(&self.draft).map_err(|e| e.to_string()))
-            {
-                Ok(s) => {
-                    self.export_json = Some(s);
+            match CollectionProposal::from_formula(&self.draft) {
+                Ok(proposal) => {
+                    self.export_json = Some(proposal);
                     self.message.clear()
                 }
                 Err(e) => self.message = e,
             }
         }
-        if export {
-            match self.store.export(&self.draft) {
-                Ok(path) => self.message = format!("Exported: {}", path.display()),
-                Err(e) => self.message = e,
+        // Selection, draft edits and saves invalidate the review snapshot above.
+        // Never open or export a freshly edited, unreviewed formula.
+        if cancel_proposal || close {
+            self.export_json = None;
+        }
+        if !changed && selected.is_none() && !save && !prepare && !close {
+            if open_issue {
+                self.message = match self.open_reviewed_issue_with(CollectionProposal::open_form) {
+                    Ok(()) => "Requested browser open. Review and submit on GitHub.".into(),
+                    Err(e) => format!("{e} Copy the issue body or export JSON."),
+                };
+            }
+            if copy_body || export {
+                if let Some(proposal) = self.reviewed_proposal() {
+                    if copy_body {
+                        ctx.output_mut(|output| output.copied_text = proposal.body().to_owned());
+                        self.message = "Issue body copied. Paste it into GitHub.".into();
+                    }
+                    if export {
+                        match self.store.export(&self.draft) {
+                            Ok(path) => self.message = format!("Exported: {}", path.display()),
+                            Err(e) => self.message = e,
+                        }
+                    }
+                }
             }
         }
         if recover {
@@ -2037,12 +2087,82 @@ mod tests {
         assert!(a
             .export_json
             .as_ref()
-            .is_some_and(|s| s.contains("Test native save")));
+            .is_some_and(|s| s.json().contains("Test native save")));
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
         a.shortcut(egui::Key::F);
         assert!(a.editor && a.export_json.is_some());
+    }
+    #[test]
+    fn proposal_review_is_explicit_and_edit_invalidates_snapshot() {
+        let mut a = app();
+        a.open_collection();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let mut out = frame(&mut a, &ctx, &mut t, vec![]);
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut t, vec![]);
+        }
+        assert!(!has_label(&out, "Open filled issue form"));
+        assert!(a
+            .open_reviewed_issue_with(|_| panic!("No reviewed proposal"))
+            .is_err());
+        let pos = label_position(&out, "Propose to collection");
+        click(&mut a, &ctx, &mut t, pos);
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(has_label(&out, "Review the public GitHub issue"));
+        assert!(has_label(&out, "HerrIves/math-screensaver"));
+        // The FHD panel fits the proposal; shorter viewports must scroll to
+        // reach all the actions instead of clipping the confirmation.
+        for _ in 0..5 {
+            out = frame(
+                &mut a,
+                &ctx,
+                &mut t,
+                vec![
+                    egui::Event::PointerMoved(Pos2::new(120., 600.)),
+                    egui::Event::Scroll(Vec2::new(0., -330.)),
+                ],
+            );
+        }
+        assert!(has_label(&out, "Open filled issue form"));
+        assert!(has_label(&out, "Export JSON"));
+        assert!(has_label(&out, "Copy issue body"));
+        assert!(a.export_json.is_some());
+        let mut launches = 0;
+        a.open_reviewed_issue_with(|p| {
+            assert_eq!(serde_json::from_str::<Formula>(p.json()).unwrap(), a.draft);
+            launches += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(launches, 1);
+        // Even a direct stale/invalid draft mutation cannot get past the guard.
+        a.draft.name = "Changed formula".into();
+        assert!(a
+            .open_reviewed_issue_with(|_| panic!("Stale proposal"))
+            .is_err());
+        let old_x = a.draft.x.clone();
+        a.draft.x = "unsupported()".into();
+        assert!(a
+            .open_reviewed_issue_with(|_| panic!("Invalid formula"))
+            .is_err());
+        a.draft.x = old_x;
+        // A normal edit also clears the prior review.
+        a.preview();
+        assert!(a.export_json.is_none());
+        out = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(!has_label(&out, "Open filled issue form"));
+        let pos = label_position(&out, "Propose to collection");
+        click(&mut a, &ctx, &mut t, pos);
+        assert!(a
+            .export_json
+            .as_ref()
+            .is_some_and(|p| p.json().contains("Changed formula")));
+        a.close_collection();
+        assert!(a.export_json.is_none());
     }
     #[test]
     fn palette_click_survives_restart_and_preserves_selection() {

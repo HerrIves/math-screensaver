@@ -11,6 +11,90 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_CURVES: usize = 256;
 const TOUR_FILE: &str = "tour-seen";
 pub const PROJECT_URL: &str = "https://github.com/HerrIves/math-screensaver";
+const ISSUE_FORM: &str = "https://github.com/HerrIves/math-screensaver/issues/new";
+// Conservative URL budget for browser/OS launch compatibility; never truncate.
+const ISSUE_URL_MAX_BYTES: usize = 2000;
+
+#[derive(Clone, Debug)]
+pub struct CollectionProposal {
+    json: String,
+    title: String,
+    body: String,
+    url: String,
+    can_prefill: bool,
+}
+impl CollectionProposal {
+    pub fn from_formula(formula: &Formula) -> Result<Self, String> {
+        compile(formula)?;
+        let json = serde_json::to_string_pretty(formula).map_err(|e| e.to_string())?;
+        // Keep the JSON lossless and inside a Markdown code fence. Its arbitrary
+        // string fields cannot introduce a literal unescaped line break.
+        let safe_name: String = formula
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_control() {
+                    ' '
+                } else if c == '@' {
+                    '＠'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let title = format!("Collection proposal: {}", safe_name.trim());
+        let body = format!("Please consider this validated mathematical formula for the native collection.\n\n~~~json\n{json}\n~~~");
+        let title_url = format!("{ISSUE_FORM}?title={}", query_encode(&title));
+        let full = format!("{title_url}&body={}", query_encode(&body));
+        let can_prefill = full.len() <= ISSUE_URL_MAX_BYTES;
+        let url = if can_prefill { full } else { title_url };
+        Ok(Self {
+            json,
+            title,
+            body,
+            url,
+            can_prefill,
+        })
+    }
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+    pub fn can_prefill(&self) -> bool {
+        self.can_prefill
+    }
+    pub fn matches_formula(&self, formula: &Formula) -> bool {
+        serde_json::to_string_pretty(formula).is_ok_and(|json| json == self.json)
+    }
+    pub fn open_form(&self) -> Result<(), String> {
+        self.open_form_with(open_approved)
+    }
+    fn open_form_with(
+        &self,
+        open: impl FnOnce(ApprovedLink<'_>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        open(ApprovedLink::CollectionIssue(self))
+    }
+}
+fn query_encode(s: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for byte in s.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            // Fixed destination plus fully encoded UTF-8 data, never raw syntax.
+            write!(&mut out, "%{byte:02X}").expect("writing to String cannot fail");
+        }
+    }
+    out
+}
+
 pub const APPROVED_DONATION: &str = "https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -583,15 +667,17 @@ pub fn validate_donation(s: &str) -> Option<String> {
     }
 }
 #[derive(Clone, Copy)]
-enum ApprovedLink {
+enum ApprovedLink<'a> {
     PayPal,
     GitHub,
+    CollectionIssue(&'a CollectionProposal),
 }
-impl ApprovedLink {
-    fn url(self) -> &'static str {
+impl<'a> ApprovedLink<'a> {
+    fn url(self) -> &'a str {
         match self {
             Self::PayPal => APPROVED_DONATION,
             Self::GitHub => PROJECT_URL,
+            Self::CollectionIssue(p) => &p.url,
         }
     }
 }
@@ -606,7 +692,7 @@ fn shell_result(result: isize) -> Result<(), String> {
     }
 }
 #[cfg(windows)]
-fn open_approved(link: ApprovedLink) -> Result<(), String> {
+fn open_approved(link: ApprovedLink<'_>) -> Result<(), String> {
     #[link(name = "shell32")]
     extern "system" {
         fn ShellExecuteW(
@@ -620,7 +706,8 @@ fn open_approved(link: ApprovedLink) -> Result<(), String> {
     }
     let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
     let url: Vec<u16> = link.url().encode_utf16().chain(Some(0)).collect();
-    // Only the two static, owner-approved HTTPS constants reach this native API.
+    // Only owner-approved HTTPS destinations reach this native API. Issue form
+    // query data is encoded from the validated proposal; no arbitrary URL input.
     // No command interpreter, parameters, hidden launch, elevation, or retry.
     let result = unsafe {
         ShellExecuteW(
@@ -635,7 +722,7 @@ fn open_approved(link: ApprovedLink) -> Result<(), String> {
     shell_result(result)
 }
 #[cfg(not(windows))]
-fn open_approved(link: ApprovedLink) -> Result<(), String> {
+fn open_approved(link: ApprovedLink<'_>) -> Result<(), String> {
     open::that(link.url()).map_err(|_| "Could not open approved link".into())
 }
 pub fn open_project() -> Result<(), String> {
@@ -650,6 +737,103 @@ pub fn open_donation(url: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::curve::builtin_formulas;
+    #[test]
+    fn proposal_encodes_only_reviewed_formula_as_utf8_query() {
+        let mut formula = builtin_formulas().unwrap().remove(0);
+        formula.name = "Форма & #?% @someone ~~~\nmore".into();
+        formula.x = "sin(t)+cos(t)".into();
+        let p = CollectionProposal::from_formula(&formula).unwrap();
+        assert!(p.can_prefill());
+        assert_eq!(serde_json::from_str::<Formula>(p.json()).unwrap(), formula);
+        let mut seen = 0;
+        p.open_form_with(|link| {
+            seen += 1;
+            let url = link.url();
+            assert!(url.starts_with(&format!("{ISSUE_FORM}?title=")));
+            let query = url.split_once('?').unwrap().1;
+            let params: Vec<_> = query.split('&').collect();
+            assert_eq!(params.len(), 2);
+            let decode = |value: &str| {
+                let mut bytes = vec![];
+                let mut rest = value.as_bytes();
+                while let Some((&head, tail)) = rest.split_first() {
+                    if head == b'%' {
+                        let hex = std::str::from_utf8(&tail[..2]).unwrap();
+                        bytes.push(u8::from_str_radix(hex, 16).unwrap());
+                        rest = &tail[2..];
+                    } else {
+                        bytes.push(head);
+                        rest = tail;
+                    }
+                }
+                String::from_utf8(bytes).unwrap()
+            };
+            assert_eq!(decode(params[0].strip_prefix("title=").unwrap()), p.title());
+            assert_eq!(decode(params[1].strip_prefix("body=").unwrap()), p.body());
+            // Only the two wrapper Markdown fences start a line.
+            assert_eq!(
+                p.body()
+                    .lines()
+                    .filter(|line| line.starts_with("~~~"))
+                    .count(),
+                2
+            );
+            assert_eq!(query_encode("π +&%#?=\n"), "%CF%80%20%2B%26%25%23%3F%3D%0A");
+            assert!(url.contains("%D0%A4") && url.contains("%26") && url.contains("%23"));
+            assert!(url.contains("%25") && url.contains("%2B") && url.contains("%0A"));
+            assert!(!url.contains(' ') && !url.contains('#') && !url.contains('@'));
+            assert!(!p.title().contains("@someone"));
+            assert!(p.body().contains(&format!("~~~json\n{}\n~~~", p.json())));
+            assert!(!p.body().contains("palette") && !p.body().contains("profile"));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, 1);
+        assert!(p.open_form_with(|_| Err("browser failed".into())).is_err());
+    }
+    #[test]
+    fn proposal_limits_url_without_truncating_formula_or_sending_unreviewed_data() {
+        let mut formula = builtin_formulas().unwrap().remove(0);
+        formula.name = "形".repeat(42);
+        for field in [
+            &mut formula.x,
+            &mut formula.y,
+            &mut formula.z,
+            &mut formula.from,
+            &mut formula.to,
+        ] {
+            field.push_str(&" ".repeat(120 - field.chars().count()));
+        }
+        let p = CollectionProposal::from_formula(&formula).unwrap();
+        assert!(!p.can_prefill());
+        assert_eq!(serde_json::from_str::<Formula>(p.json()).unwrap(), formula);
+        assert!(p.body().contains(p.json()));
+        p.open_form_with(|link| {
+            let url = link.url();
+            assert_eq!(
+                url,
+                format!("{ISSUE_FORM}?title={}", query_encode(p.title()))
+            );
+            assert!(url.len() <= ISSUE_URL_MAX_BYTES);
+            assert!(!url.contains("&body="));
+            Ok(())
+        })
+        .unwrap();
+        formula.x = "system(1)".into();
+        assert!(CollectionProposal::from_formula(&formula).is_err());
+    }
+    #[test]
+    fn recurrence_proposal_keeps_exact_parameter_data() {
+        let formula = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.recurrence.is_some())
+            .unwrap();
+        let p = CollectionProposal::from_formula(&formula).unwrap();
+        assert!(p.can_prefill());
+        assert_eq!(serde_json::from_str::<Formula>(p.json()).unwrap(), formula);
+        assert!(p.body().contains("sin-cos-map"));
+    }
     #[test]
     fn speed_point_one_round_trips_and_invalid_values_are_rejected() {
         use super::{LocalData, Store};

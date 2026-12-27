@@ -60,7 +60,7 @@ Legacy development is frozen at [the owner-approved revision](https://github.com
 
 ## Your data
 
-Settings and your own formulas stay in a folder on your computer. The program sends nothing. It opens a web page only when you click **GitHub** or **Donate via PayPal** in Settings.
+Settings and your own formulas stay in a folder on your computer. The program does not send telemetry or open pages automatically. **GitHub** and **Donate via PayPal** in Settings open their respective pages only when clicked. **Propose to collection** previews a single formula; a separate click on the issue-form button opens GitHub with the reviewed formula in the URL (or just its title if too long). No credentials or other profile data are included. Only you can submit the public issue on GitHub.
 
 ## Add a shape
 
@@ -77,7 +77,7 @@ A new Rust shape is one small file in [`native/rust-prototype/collections/`](nat
 }
 ```
 
-In the program, **Propose to collection** and then **Export JSON** create this file for you. See [CONTRIBUTING.md](CONTRIBUTING.md) for the next step.
+In the program, **Propose to collection** prepares a public GitHub issue draft. Review it and open the filled form to submit on GitHub, or choose **Export JSON** for the local file. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## In this repository
 
