@@ -20,6 +20,10 @@ BOOTSTRAP = "07ab82ee8f86e2d89fc010ad631cec3177177b55"
 # parity harness (no camera.rs/gpu.rs). This is not a general fallback.
 PILOT_REF = "experiment/rust-wgpu"
 PILOT_SHA = "0e6ac2956a453f2942a3994f3ec855ec6060e824"
+# One-time integration of the already owner-approved R37–R44 renderer from
+# the exact older parity branch. See the hosted integration receipt.
+PARITY_REF = "feat/rust-full-parity"
+PARITY_SHA = "0e190c334021a21de5a153cfb98664beb99da805"
 RUST = "native/rust-prototype"
 TOOLCHAIN = "1.101.0"
 COMMON = [
@@ -82,7 +86,19 @@ def baseline_kind(base_ref, base_sha, rust_present):
         return "first_main"
     if base_ref == PILOT_REF and base_sha == PILOT_SHA:
         return "exact_pilot_migration"
+    if base_ref == PARITY_REF and base_sha == PARITY_SHA:
+        return "exact_parity_integration"
     return "actual_target"
+
+
+def verify_bootstrap_lineage(repo, original_base, pinned, head, migration):
+    # Both the actual target and approved rendering snapshot must be ancestors
+    # of the candidate. For the parity migration, also prove R44 descends
+    # from that exact target (not an unrelated baseline substitution).
+    command(["git", "merge-base", "--is-ancestor", original_base, head], repo)
+    command(["git", "merge-base", "--is-ancestor", pinned, head], repo)
+    if migration == "exact_parity_integration":
+        command(["git", "merge-base", "--is-ancestor", original_base, pinned], repo)
 
 
 def discover_lavapipe_icd(directory=Path("/usr/share/vulkan/icd.d"), machine=None):
@@ -446,7 +462,7 @@ def main():
             raise ValueError("approved pinned bootstrap unavailable")
         # These one-time migrations must carry the approved renderer in their
         # actual integration ancestry, not merely resemble an old target.
-        command(["git", "merge-base", "--is-ancestor", base, head], repo)
+        verify_bootstrap_lineage(repo, original_base, base, head, migration)
         print(f"{migration}: exact approved R44 baseline", base)
     required = capabilities(repo, base)
     candidate_cases = capabilities(repo, head)

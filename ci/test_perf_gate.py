@@ -2,8 +2,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch, call
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, discover_lavapipe_icd
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage
 
 
 def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
@@ -57,6 +58,22 @@ class BaselineSelectionTests(unittest.TestCase):
         self.assertEqual(baseline_kind(PILOT_REF, PILOT_SHA, True), "exact_pilot_migration")
         self.assertEqual(baseline_kind("other", PILOT_SHA, True), "actual_target")
         self.assertEqual(baseline_kind(PILOT_REF, "f" * 40, True), "actual_target")
+
+    def test_exact_parity_integration_only(self):
+        self.assertEqual(baseline_kind(PARITY_REF, PARITY_SHA, True), "exact_parity_integration")
+        self.assertEqual(baseline_kind("other", PARITY_SHA, True), "actual_target")
+        self.assertEqual(baseline_kind(PARITY_REF, "f" * 40, True), "actual_target")
+        with self.assertRaises(ValueError):
+            baseline_kind(PARITY_REF, PARITY_SHA, False)
+
+    def test_exact_parity_bootstrap_proves_both_ancestors_and_baseline_lineage(self):
+        with patch("perf_gate.command") as cmd:
+            verify_bootstrap_lineage(".", PARITY_SHA, BOOTSTRAP, "candidate", "exact_parity_integration")
+            self.assertEqual(cmd.call_args_list, [
+                call(["git", "merge-base", "--is-ancestor", PARITY_SHA, "candidate"], "."),
+                call(["git", "merge-base", "--is-ancestor", BOOTSTRAP, "candidate"], "."),
+                call(["git", "merge-base", "--is-ancestor", PARITY_SHA, BOOTSTRAP], "."),
+            ])
 
     def test_first_main_only_without_rust(self):
         self.assertEqual(baseline_kind("main", "a" * 40, False), "first_main")

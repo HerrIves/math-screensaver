@@ -58,10 +58,20 @@ receipts describe past experiments, not today's acceptance threshold.
   comparison. A second explicit one-time migration is only for the target branch
   `experiment/rust-wgpu` at the exact reviewed pre-module pilot commit
   `0e6ac2956a453f2942a3994f3ec855ec6060e824`: its single-file renderer lacks the
-  shared camera and GPU APIs needed by the parity harness. Use the same pinned
-  R44 comparator and require R44 to be an ancestor of the actual integration
-  tree in both migrations. No other old or incompatible Rust target can
-  silently substitute a baseline. Subsequent targets must be measured. For a new
+  shared camera and GPU APIs needed by the parity harness. A third, exact,
+  one-time integration is only for `feat/rust-full-parity` at commit
+  `0e190c334021a21de5a153cfb98664beb99da805`: it precedes the already
+  owner-approved R37–R44 optimization history. The old-target hosted gate
+  genuinely failed; see [integration receipt](ci/INTEGRATION-BASELINE.md) for
+  both timing improvements and confirmed increases. The owner introduced the
+  zero-confirmed-growth rule prospectively after accepting R44. Compare this
+  integration's **entire workload** with the same exact R44 snapshot, not with
+  the superseded renderer. All three explicitly identified migrations require
+  the exact original target and R44 to be ancestors of the actual integration
+  tree. The parity migration additionally proves its original target is an
+  ancestor of the approved R44 snapshot. No other old or incompatible Rust
+  target can silently substitute a baseline. Subsequent targets must be
+  measured without this exception. For a new
   32×/64×/Christmas Star workload missing on an older target, additionally
   compare that same workload with R44. If no comparable approved baseline
   exists, stop and establish one through review. Subsequent ordinary PRs compare
