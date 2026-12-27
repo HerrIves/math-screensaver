@@ -78,8 +78,7 @@ fn capture(
             |ctx| app.ui(ctx),
         );
         let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
-        let head = app.frame_head();
-        scene.prepare_with_head(
+        scene.prepare(
             &queue,
             &app.curve,
             app.revision,
@@ -88,7 +87,6 @@ fn capture(
             app.point_effect,
             vp,
             0.,
-            head,
         );
         gpu::encode_frame(
             &device,
@@ -118,8 +116,7 @@ fn capture(
                 |ctx| app.ui(ctx),
             );
             let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
-            let head = app.frame_head();
-            scene.prepare_with_head(
+            scene.prepare(
                 &queue,
                 &app.curve,
                 app.revision,
@@ -128,7 +125,6 @@ fn capture(
                 app.point_effect,
                 vp,
                 frame_index as f32 / 60.,
-                head,
             );
             gpu::encode_frame(
                 &device,
@@ -518,8 +514,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.focus,
                             window.scale_factor() as f32,
                         );
-                        let head = app.frame_head();
-                        renderer.scene.prepare_with_head(
+                        renderer.scene.prepare(
                             &renderer.queue,
                             &app.curve,
                             app.revision,
@@ -528,7 +523,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.point_effect,
                             vp,
                             start.elapsed().as_secs_f32(),
-                            head,
                         );
                         app.record_cache_update(renderer.scene.take_cache_event());
                         match renderer.render(vp, &context, output) {
