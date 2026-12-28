@@ -394,3 +394,31 @@ those separate workload results; no general GPU or Apple speed claim follows.
   GPU timestamp queries: record unsupported measurements as unavailable,
   not zero. A virtual Apple/ARM result is not physical Apple Silicon power,
   GPU performance or release qualification.
+
+
+### Energy-first acceptance (owner direction, 28 Dec 2026)
+
+The screensaver's primary efficiency objective is lower real energy use and
+battery drain at unchanged visual quality and frame pacing. Reduce CPU/GPU
+work and synchronization, but treat CPU/GPU time or utilization as diagnostic
+proxies, not joules or device-level power. A small, bounded increase in RAM can
+be an acceptable explicit tradeoff when measured device energy falls and there
+is no memory pressure, paging, thermal, startup, responsiveness or quality
+regression. Do not infer this tradeoff from software Vulkan or an ARM VM. Record
+absolute KiB/percentage and validate representative hardware. The existing
+mandatory resource gate still applies: an RSS-only red result is not an automatic
+waiver. Any revised gate policy must be explicit, independently reviewed and
+approved before implementation or merge; do not silently loosen thresholds.
+
+Qualify battery discharge or external power at identical native rendering
+settings, screen brightness/refresh, power mode, temperature and workloads;
+observe raw device energy and CPU/GPU counters separately, preserve calibration
+and all samples. Report joules, Wh and mean watts only from supported physical
+sensors, not inferred from utilization or battery percentage. Compare exact
+native before/after frames and motion for every variant. The R73 candidate
+[combined #77](https://github.com/HerrIves/math-screensaver/pull/77) shows exact
+images and targeted software-Vulkan timing gains with a small confirmed RAM
+increase; it is a candidate for physical validation, not an accepted energy
+result. Adaptive scene scaling is a separate experiment, not part of this
+full-resolution qualification. See the [experiment record](https://github.com/HerrIves/math-screensaver/pull/47)
+for the measurement protocol and receipts.
