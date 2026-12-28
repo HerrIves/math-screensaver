@@ -307,8 +307,10 @@ fn vertex(i:u32)->VertexOut{
     let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
     let f=pow(clamp(freshness,0.0,1.0),1.5);
     // Fire plumes occupy at most 14px, inside the existing conservative 16px cull margin.
-    let flame_width=select(12.0,14.0,p.geometry.w==10.0 || p.geometry.w==11.0);
-    let width=max(flame_width*f,1.2*f+2.4)*bevel;
+    var width=max(12.0*f,1.2*f+2.4)*bevel;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        width=max(14.0*f,4.2+2.3*f)*bevel;
+    }
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
     // Existing ribbon uv.y is otherwise unused. A signed screen-normal
@@ -519,7 +521,7 @@ fn flame_shape(x:f32, center:f32, width:f32)->f32{
 fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
     let x=v.uv.x;
     let d=x*v.radius;
-    let phase=age*185.0*p.scene.w;
+    let phase=age*215.0*p.scene.w;
     let time=p.right.w;
     let resolved=1.0-smoothstep(0.14,0.48,fire_footprint);
     // Explicit taper above CPU oldest-tail cutoff (.065). No new
@@ -531,22 +533,22 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
         // narrow core remains fixed; translucent folds curl outward only
         // where the contiguous plume rises. Screen-up bias is projected
         // onto the ribbon normal, avoiding a sign discontinuity at turns.
-        let wave=sin(phase*6.2831853-time*1.35);
-        let eddy=sin(phase*2.399963-time*0.72+wave*0.82);
+        let eddy=sin(phase*2.399963-time*0.72);
+        let wave=sin(phase*6.2831853-time*1.35+eddy*0.92);
         let crest=(0.5+0.5*wave)*resolved+0.42*(1.0-resolved);
-        let pulse=crest*crest;
-        let lean=clamp(0.52*v.uv.y+0.54*eddy*resolved,-0.92,0.92);
-        let rise=(0.23+0.55*pulse)*lean;
-        let fold=flame_shape(x,rise,0.18+0.37*pulse)*pulse;
-        let lick=flame_shape(x,rise*1.46,0.11+0.13*pulse)*(0.32+0.68*pulse);
-        let mantle=flame_shape(x,rise*0.64,0.28+0.30*pulse);
+        let pulse=crest*crest*(0.68+0.32*(0.5+0.5*eddy));
+        let lean=clamp(0.62*v.uv.y+0.55*eddy*resolved,-0.96,0.96);
+        let rise=(0.19+0.64*pulse)*lean;
+        let fold=flame_shape(x,rise,0.14+0.46*pulse)*pulse;
+        let lick=flame_shape(x,rise*1.46,0.08+0.15*pulse)*(0.21+0.79*pulse);
+        let mantle=flame_shape(x,rise*0.64,0.23+0.43*pulse);
         // Pixel-sized thermal filament through transparent orange vapour;
         // the flame contour, not only the central line, carries light.
         let core_width=max(0.75,1.05*fade);
         let spine=exp(-2.2*d*d/(core_width*core_width));
-        let base=vec3<f32>(1.0,0.48,0.065)*spine*0.68;
-        let orange=vec3<f32>(1.0,0.17,0.008)*(0.40*mantle+0.54*fold);
-        let hot=vec3<f32>(1.0,0.62,0.10)*(0.31*fold+0.52*lick);
+        let base=vec3<f32>(1.0,0.48,0.065)*spine*0.56;
+        let orange=vec3<f32>(1.0,0.20,0.009)*(0.36*mantle+0.70*fold);
+        let hot=vec3<f32>(1.0,0.65,0.13)*(0.35*fold+0.68*lick);
         return (base+(orange+hot)*edge)*life;
     }
     // Cooling cinders: interlocked compact grains with different size,
@@ -554,23 +556,23 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
     // crevices. No new geometry or particle allocation. Grain envelopes
     // go to zero at their cell boundaries; distant subpixels blend to
     // an average instead of blinking when crossing the pixel grid.
-    let grain_phase=phase*5.0+0.35*x;
+    let grain_phase=phase*8.0+0.46*x;
     let cell=floor(grain_phase);
     let frac=fract(grain_phase);
     let seed=fract(cell*0.61803398875+0.37);
     let seed2=fract(cell*0.41421356237+0.13);
-    let detail=1.0-smoothstep(0.07,0.23,fire_footprint);
+    let detail=1.0-smoothstep(0.22,1.35,fire_footprint*8.0);
     let along=1.0-smoothstep(0.19,0.5,abs(frac-0.5));
     let offset=(seed2-0.5)*0.46*detail;
-    let width=(0.12+0.17*seed)*mix(1.0,along,detail);
+    let width=(0.17+0.19*seed)*mix(1.0,along,detail);
     let grain=flame_shape(x,offset,width+0.06);
     let hot_cluster=0.5+0.5*sin(phase*0.94-time*0.44);
-    let heat=mix(0.40,0.13+0.87*smoothstep(0.54,0.96,seed),detail)
-        *smoothstep(0.18,0.88,hot_cluster);
+    let heat=mix(0.48,0.19+0.81*smoothstep(0.49,0.96,seed),detail)
+        *(0.14+0.86*smoothstep(0.16,0.88,hot_cluster));
     let fissure=flame_shape(x,offset*0.72,0.055+0.075*heat);
-    let carbon=vec3<f32>(0.16,0.095,0.09)*grain*(0.47+0.53*along);
+    let carbon=vec3<f32>(0.22,0.17,0.16)*grain*(0.47+0.53*along);
     let red=vec3<f32>(1.0,0.085,0.005)*grain*heat*0.86;
-    let orange=vec3<f32>(1.0,0.39,0.018)*fissure*heat*1.45;
+    let orange=vec3<f32>(1.0,0.39,0.018)*fissure*heat*(1.15+0.55*along);
     let yellow=vec3<f32>(1.0,0.83,0.31)*fissure*heat*heat*0.65;
     let stray=flame_shape(x,offset*3.1,0.055)*along*heat*detail*smoothstep(0.82,0.99,seed);
     let coal=vec3<f32>(0.22,0.10,0.08)*exp(-1.6*d*d)*0.42;
@@ -647,7 +649,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // varying primitive-kind branches, and only for the new materials.
     var fire_footprint=0.0;
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
-        fire_footprint=clamp(fwidth(v.freshness)*185.0*p.scene.w,0.001,0.5);
+        fire_footprint=clamp(fwidth(v.freshness)*215.0*p.scene.w,0.001,0.5);
     }
     var element_footprint=0.0;
     if p.geometry.w>=12.0 && p.geometry.w<=13.0 {

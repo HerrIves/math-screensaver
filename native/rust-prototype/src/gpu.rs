@@ -3176,7 +3176,11 @@ mod tests {
             let image = render(&scene);
             assert!(!scene.packed_enabled);
             scene.ranges = vec![0..scene.cache.segments + 1];
-            assert_eq!(image, render(&scene), "{palette:?} fire cull changed pixels");
+            assert_eq!(
+                image,
+                render(&scene),
+                "{palette:?} fire cull changed pixels"
+            );
             assert!(image.chunks_exact(4).any(|p| p[0] > 8));
             fire_images.push(image);
         }
