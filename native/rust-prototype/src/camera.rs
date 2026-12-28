@@ -737,10 +737,7 @@ mod tests {
             let (sb, cb) = c.pitch.sin_cos();
             let x = ca * d.x + sa * d.z;
             let z = -sa * d.x + ca * d.z;
-            (
-                glam::Vec2::new(x, cb * d.y - sb * z) * c.zoom / 3.65,
-                1.,
-            )
+            (glam::Vec2::new(x, cb * d.y - sb * z) * c.zoom / 3.65, 1.)
         }
     }
     #[test]
@@ -774,7 +771,8 @@ mod tests {
                         assert!(point.is_finite() && w.is_finite());
                         if active {
                             min_w = min_w.min(w);
-                            max_transition_head = max_transition_head.max(point.abs().max_element());
+                            max_transition_head =
+                                max_transition_head.max(point.abs().max_element());
                             assert!(w >= 0.69, "{name} {hz} {view:?}, w={w}");
                             assert!(
                                 point.abs().max_element() < 1.05,
@@ -825,7 +823,11 @@ mod tests {
                         let d = world - b.eye;
                         Vec3::new(d.dot(b.right), d.dot(b.vertical), d.dot(b.forward))
                     } else {
-                        let offset = if from == Follow::Center { head } else { Vec3::ZERO };
+                        let offset = if from == Follow::Center {
+                            head
+                        } else {
+                            Vec3::ZERO
+                        };
                         let d = world - offset;
                         let d = Vec3::new(d.x, -d.y, -d.z);
                         let (sa, ca) = c.yaw.sin_cos();
