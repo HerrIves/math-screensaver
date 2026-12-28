@@ -1,0 +1,103 @@
+name: R113 native interruption motion
+on:
+  push:
+    branches: [lab/r113-auto-interrupt-native]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f98f2deedf83cd96987ac577cb7d4f52957d19de
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 95b64d0d6857a5cbbc7570e50e184b0924b45d24
+          path: head
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Same instrumented native renderer on both exact trees
+        run: |
+          mkdir -p evidence/base evidence/head
+          git -C base rev-parse HEAD | tee evidence/base/commit.txt
+          git -C head rev-parse HEAD | tee evidence/head/commit.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          for label in ('base','head'):
+            p=Path(label)/'native/rust-prototype/src/main.rs'
+            s=p.read_text()
+            a='    // Give native egui Areas their initial sizing/fade frames'
+            assert s.count(a)==1
+            s=s.replace(a,'    for _ in 0..570 { app.camera.advance(1. / 60., false); }\n'+a)
+            a='            let output = ctx.run(\n'
+            assert s.count(a)==1
+            hook=r'''            let scenario=std::env::var("R113_CASE").unwrap();
+                        if frame_index == 74 {
+                            assert_eq!(app.camera.follow, camera::Follow::Orbit);
+                            eprintln!("BEFORE frame={} zoom={} full_rate={} auto={}",frame_index,app.camera.zoom,app.full_rate(),app.camera.auto_tracking());
+                            match scenario.as_str() {
+                                "projection" => app.camera.choose_projection(camera::View::Xy),
+                                "curve" => app.choose_named("Christmas tree")?,
+                                "wheel" => app.camera.change_zoom(2.),
+                                _ => unreachable!(),
+                            }
+                        }
+                        if scenario == "wheel" && frame_index == 124 {
+                            app.shortcut(egui::Key::G);
+                        }
+                        if [69,73,74,75,80,89,99,114,123,124,125,129].contains(&frame_index) {
+                            eprintln!("STATE frame={} zoom={} phase={} full_rate={} auto={}",frame_index,app.camera.zoom,app.camera.phase,app.full_rate(),app.camera.auto_tracking());
+                        }
+            '''
+            s=s.replace(a,hook+a)
+            a='        let bytes_per_row = w * 4;'
+            assert s.count(a)==1
+            s=s.replace(a,'        if ![69,73,74,75,80,89,99,114,123,124,125,129].contains(&frame_index) { continue; }\n'+a)
+            p.write_text(s)
+          PY
+          export CARGO_TARGET_DIR="$PWD/target"
+          export WGPU_BACKEND=vulkan
+          export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/r113-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+          for label in base head; do
+            cargo +1.101.0 build --locked --manifest-path "$label/native/rust-prototype/Cargo.toml"
+            for scenario in projection curve wheel; do
+              R113_CASE="$scenario" "$CARGO_TARGET_DIR/debug/math-saver-native" --chase --auto-track --curve Trefoil --backend vulkan --profile "$RUNNER_TEMP/r113-$label-$scenario" --capture-size 640x360 --capture-frames 130 --capture "evidence/$label/$scenario.ppm" 2>&1 | tee "evidence/$label/$scenario.log"
+            done
+          done
+      - name: Create matched actual screenshots and verify old unchanged pre-input
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image,ImageDraw
+          root=Path('evidence')
+          for scenario in ('projection','curve','wheel'):
+            rows=[69,73,74,80,114,124,129]
+            out=Image.new('RGB',(1280,380*len(rows)+40),(20,21,24))
+            d=ImageDraw.Draw(out)
+            d.text((10,10),f'{scenario}: before #124 / after #127; native WGPU software Vulkan',fill='white')
+            for j,n in enumerate(rows):
+              for k,label in enumerate(('base','head')):
+                p=root/label/f'{scenario}-{n:03}.ppm'
+                im=Image.open(p)
+                out.paste(im,(k*640,40+j*380))
+                d.text((k*640+10,400+j*380),f'{label}, frame {n}',fill='white')
+            out.save(root/f'{scenario}-compare.png')
+            for n in (69,73):
+              assert (root/'base'/f'{scenario}-{n:03}.ppm').read_bytes()==(root/'head'/f'{scenario}-{n:03}.ppm').read_bytes(),(scenario,n)
+          print('6/6 pre-input native frame pairs exact')
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r113-native-interruption
+          path: evidence/
+          retention-days: 3
