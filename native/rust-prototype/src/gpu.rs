@@ -787,7 +787,11 @@ struct Sparkler {
 }
 impl Sparkler {
     fn write_palette_seeds(&self, effect: PointEffect, output: &mut [[f32; 4]; SPARKS]) {
-        let slots = if effect == PointEffect::SparkFlint { 2 } else { 1 };
+        let slots = if effect == PointEffect::SparkFlint {
+            2
+        } else {
+            1
+        };
         for (i, spark) in self.sparks.iter().take(STAR_SPARKS / slots).enumerate() {
             let seed = ((spark.energy - 0.66) / 0.33).clamp(0., 1.);
             for j in 0..slots {
