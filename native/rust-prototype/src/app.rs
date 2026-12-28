@@ -38,7 +38,7 @@ fn theme_accent(palette: Palette) -> Color32 {
 fn selected_fill(accent: Color32) -> Color32 {
     let [r, g, b, _] = accent.to_array().map(u16::from);
     // Keep the fill near neutral. The border/text carry the palette accent.
-    let mix = |base, c| ((base * 15 + c) / 16) as u8;
+    let mix = |base: u16, c: u16| ((base * 15 + c) / 16) as u8;
     Color32::from_rgb(mix(34, r), mix(38, g), mix(43, b))
 }
 fn ui_accent(ui: &egui::Ui) -> Color32 {
