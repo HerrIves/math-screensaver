@@ -1,0 +1,125 @@
+name: R95 exact #111 Rust coverage audit (lab only)
+on:
+  push:
+    branches: [lab/r95-coverage-audit-111]
+permissions:
+  contents: read
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+      - name: Verify exact delivered source and pinned official tools
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = 987dbb600deeab0678742b7a4384c248094b0c1e
+          git diff --exit-code 987dbb600deeab0678742b7a4384c248094b0c1e HEAD -- native/rust-prototype
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libxkbcommon-dev libx11-dev libwayland-dev
+          rustup toolchain install 1.101.0 --profile minimal --component llvm-tools-preview
+          rustup default 1.101.0
+          rustc --version --verbose
+          cargo --version
+          llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+          "$llvm/llvm-cov" --version
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)
+          test -n "$icd"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+          echo "LLVM_BIN=$llvm" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/profiles" "$RUNNER_TEMP/runtime"
+          chmod 700 "$RUNNER_TEMP/runtime"
+          printf '%s\n' "Exact delivered source: 987dbb600deeab0678742b7a4384c248094b0c1e" "Ubuntu 24.04 hosted runner; Mesa lavapipe software Vulkan, not physical GPU" "Rust 1.101.0 llvm-tools-preview; debug locked full test suite; no production change" > "$RUNNER_TEMP/results/README.txt"
+          rustc --version --verbose >> "$RUNNER_TEMP/results/README.txt"
+          "$llvm/llvm-cov" --version >> "$RUNNER_TEMP/results/README.txt"
+      - name: Instrument and actually execute complete Rust suite (including GPU tests)
+        working-directory: native/rust-prototype
+        run: |
+          set -euo pipefail
+          export RUSTFLAGS="-C instrument-coverage"
+          export LLVM_PROFILE_FILE="$RUNNER_TEMP/profiles/%p-%m.profraw"
+          cargo test --locked --no-run --message-format=json > "$RUNNER_TEMP/results/compile.json"
+          cargo test --locked -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/results/tests.log"
+      - name: Generate LLVM line, function, region and available branch counts
+        working-directory: native/rust-prototype
+        run: |
+          set -euxo pipefail
+          "$LLVM_BIN/llvm-profdata" merge -sparse "$RUNNER_TEMP/profiles/"*.profraw -o "$RUNNER_TEMP/results/coverage.profdata"
+          mapfile -t binaries < <(python3 - <<'PY'
+          import json,os
+          seen=set()
+          for s in open(os.environ["RUNNER_TEMP"]+"/results/compile.json"):
+              try:d=json.loads(s)
+              except ValueError:continue
+              e=d.get("executable")
+              if d.get("reason")=="compiler-artifact" and e and e not in seen:
+                  seen.add(e); print(e)
+          PY
+          )
+          test "${#binaries[@]}" -gt 0
+          printf '%s\n' "${binaries[@]}" > "$RUNNER_TEMP/results/instrumented-binaries.txt"
+          objects=("${binaries[0]}")
+          for f in "${binaries[@]:1}"; do objects+=(-object "$f"); done
+          args=("${objects[@]}" "-instr-profile=$RUNNER_TEMP/results/coverage.profdata" '--ignore-filename-regex=/rustc/|/\.cargo/registry/|/target/|/\.rustup/')
+          "$LLVM_BIN/llvm-cov" report "${args[@]}" | tee "$RUNNER_TEMP/results/coverage-report.txt"
+          "$LLVM_BIN/llvm-cov" export "${args[@]}" > "$RUNNER_TEMP/results/coverage-full.json"
+          "$LLVM_BIN/llvm-cov" export "${args[@]}" -format=lcov > "$RUNNER_TEMP/results/coverage.lcov"
+          "$LLVM_BIN/llvm-cov" show "${args[@]}" -format=html -output-dir="$RUNNER_TEMP/results/html" -show-line-counts-or-regions
+          python3 - <<'PY'
+          import json,pathlib,os,re
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"results"
+          d=json.loads((out/"coverage-full.json").read_text())
+          flds=["lines","functions","regions","branches","instantiations"]
+          def row(key,summary):
+              return {"file":key, **{k:summary.get(k,{}) for k in flds}}
+          data=d["data"]
+          summary={"llvm_export_version":d.get("version"),"totals":[row("TOTAL",x["totals"]) for x in data],"files":[row(f["filename"],f["summary"]) for x in data for f in x["files"]]}
+          lc={}
+          for l in (out/"coverage.lcov").read_text().splitlines():
+              if l.startswith("SF:"): name=l[3:]; lc[name]={}
+              if l.startswith("DA:"):
+                  n,c,*_=l[3:].split(",");lc[name][int(n)]=int(c)
+          prod=[]
+          for name,lines in lc.items():
+              p=pathlib.Path(name)
+              if not p.exists():continue
+              src=p.read_text().splitlines()
+              cut=set(); ranges=[]
+              for i,l in enumerate(src):
+                  if l.strip()!="#[cfg(test)]":continue
+                  j=i+1
+                  while j<len(src) and src[j].strip().startswith("#["):j+=1
+                  if j>=len(src):continue
+                  indent=len(src[j])-len(src[j].lstrip())
+                  if indent==0 and re.match(r"(?:pub(?:\([^)]*\))?\s+)?(?:mod|fn)\s",src[j]):
+                      k=j
+                      while k<len(src) and not re.fullmatch(r"}\s*",src[k]):k+=1
+                      if k==len(src):raise SystemExit("test module ending not found: "+name)
+                  elif indent>0:
+                      k=j
+                  else:
+                      raise SystemExit("unhandled cfg(test) source: "+name+":"+str(i+1))
+                  cut.update(range(i+1,k+2));ranges.append([i+1,k+1])
+              counted={n:c for n,c in lines.items() if n not in cut}
+              prod.append({"file":name,"covered_lines":sum(c>0 for c in counted.values()),"instrumented_lines":len(counted),"test_only_ranges_excluded":ranges})
+          summary["explicit_cfg_test_excluded_line_view"]=prod
+          (out/"coverage-summary.json").write_text(json.dumps(summary,indent=2))
+          print("PRODUCTION-ORIENTED LCOV line view (explicit cfg(test) ranges removed; test cfg shared helpers retained)")
+          for r in prod:
+              c,t=r["covered_lines"],r["instrumented_lines"]; print(r["file"].split("/native/rust-prototype/")[-1],c,t,round(100*c/t,2) if t else "n/a",r["test_only_ranges_excluded"])
+          print("PROD_SUM",sum(r["covered_lines"] for r in prod),sum(r["instrumented_lines"] for r in prod))
+          print("COVERAGE_JSON_SUMMARY",json.dumps(summary,separators=(",",":")))
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r95-coverage-exact-111
+          path: |
+            ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: error
