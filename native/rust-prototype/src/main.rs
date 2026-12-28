@@ -262,7 +262,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         app.camera.set_follow(Follow::Chase);
     }
     if options.auto_track {
-        app.camera.enable_auto_tracking();
+        app.camera.enable_auto_tracking_from_current();
     }
     if let Some(name) = &options.curve {
         app.choose_named(name)?;
