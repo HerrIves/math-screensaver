@@ -38,24 +38,28 @@ pub struct Fractal {
 pub enum FractalKind {
     KochSnowflake,
     HeighwayDragon,
+    SpatialKoch,
+    SpatialDragon,
 }
 impl FractalKind {
     pub fn max_depth(self) -> usize {
         match self {
-            Self::KochSnowflake => 6,
-            Self::HeighwayDragon => 12,
+            Self::KochSnowflake | Self::SpatialKoch => 6,
+            Self::HeighwayDragon | Self::SpatialDragon => 12,
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Self::KochSnowflake => "Koch snowflake",
             Self::HeighwayDragon => "Heighway dragon",
+            Self::SpatialKoch => "Spatial Koch",
+            Self::SpatialDragon => "Spatial dragon",
         }
     }
     pub fn edges(self, depth: usize) -> usize {
         match self {
-            Self::KochSnowflake => 3 * 4usize.pow(depth as u32),
-            Self::HeighwayDragon => 1usize << depth,
+            Self::KochSnowflake | Self::SpatialKoch => 3 * 4usize.pow(depth as u32),
+            Self::HeighwayDragon | Self::SpatialDragon => 1usize << depth,
         }
     }
 }
@@ -139,34 +143,119 @@ fn fractal_vertices(kind: FractalKind, depth: usize) -> Vec<[f64; 2]> {
             }
             points
         }
+        FractalKind::SpatialKoch | FractalKind::SpatialDragon => unreachable!(),
+    }
+}
+/// Three-dimensional recursive curves retain exact child edges and a bounded
+/// number of vertices. Recursion changes the plane of the next smaller fold.
+fn spatial_vertices(kind: FractalKind, depth: usize) -> Vec<Vec3> {
+    match kind {
+        FractalKind::SpatialKoch => {
+            let mut points = vec![
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::new(0.5, 3f32.sqrt() * 0.5, 0.),
+                Vec3::ZERO,
+            ];
+            for level in 0..depth {
+                let mut next = Vec::with_capacity((points.len() - 1) * 4 + 1);
+                for (i, edge) in points.windows(2).enumerate() {
+                    let a = edge[0];
+                    let d = (edge[1] - a) / 3.;
+                    let axis = [Vec3::X, Vec3::Y, Vec3::Z][(i + level) % 3];
+                    let perpendicular = d.cross(axis);
+                    let normal = if perpendicular.length_squared() > d.length_squared() * 0.01 {
+                        perpendicular.normalize()
+                    } else {
+                        d.cross([Vec3::Y, Vec3::Z, Vec3::X][(i + level) % 3])
+                            .normalize()
+                    };
+                    let q = a + d;
+                    let r = a + 2. * d;
+                    next.extend([
+                        a,
+                        q,
+                        q + 0.5 * d + normal * (d.length() * 3f32.sqrt() * 0.5),
+                        r,
+                    ]);
+                }
+                next.push(*points.last().unwrap());
+                points = next;
+            }
+            points
+        }
+        FractalKind::SpatialDragon => {
+            let mut points = vec![Vec3::ZERO, Vec3::X];
+            for level in 0..depth {
+                let end = *points.last().unwrap();
+                // Fold a congruent reversed copy about the endpoint in a
+                // different coordinate plane at each scale.
+                let axes = [Vec3::Z, Vec3::Y, Vec3::X];
+                let axis = axes[(0..3)
+                    .map(|k| (level + k) % 3)
+                    .find(|&k| end.cross(axes[k]).length_squared() > end.length_squared() * 0.01)
+                    .unwrap_or(level % 3)];
+                let n = points.len();
+                points.reserve(n - 1);
+                for i in (0..n - 1).rev() {
+                    let v = points[i] - end;
+                    // Exact right-angle rotation (no trigonometric drift).
+                    points.push(end + axis.cross(v) + axis * axis.dot(v));
+                }
+            }
+            points
+        }
+        _ => unreachable!(),
     }
 }
 fn compile_fractal(f: &Formula) -> Result<Curve, String> {
     let (definition, depth) = f.validate_fractal()?;
-    let raw = fractal_vertices(definition.kind, depth);
-    let mut lo = [f64::INFINITY; 2];
-    let mut hi = [f64::NEG_INFINITY; 2];
-    for p in &raw {
-        for k in 0..2 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
+    let points: Vec<Vec3> = match definition.kind {
+        FractalKind::SpatialKoch | FractalKind::SpatialDragon => {
+            let raw = spatial_vertices(definition.kind, depth);
+            let lo = raw
+                .iter()
+                .copied()
+                .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+            let hi = raw
+                .iter()
+                .copied()
+                .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+            let center = (lo + hi) * 0.5;
+            let radius = raw
+                .iter()
+                .map(|p| (*p - center).length())
+                .fold(0., f32::max);
+            raw.into_iter()
+                .map(|p| (p - center) * (RADIUS as f32 / radius))
+                .collect()
         }
-    }
-    let center = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
-    let radius = raw
-        .iter()
-        .map(|p| (p[0] - center[0]).hypot(p[1] - center[1]))
-        .fold(0., f64::max);
-    let points: Vec<Vec3> = raw
-        .iter()
-        .map(|p| {
-            Vec3::new(
-                ((p[0] - center[0]) * RADIUS / radius) as f32,
-                ((p[1] - center[1]) * RADIUS / radius) as f32,
-                0.,
-            )
-        })
-        .collect();
+        _ => {
+            let raw = fractal_vertices(definition.kind, depth);
+            let mut lo = [f64::INFINITY; 2];
+            let mut hi = [f64::NEG_INFINITY; 2];
+            for p in &raw {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            let center = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+            let radius = raw
+                .iter()
+                .map(|p| (p[0] - center[0]).hypot(p[1] - center[1]))
+                .fold(0., f64::max);
+            raw.iter()
+                .map(|p| {
+                    Vec3::new(
+                        ((p[0] - center[0]) * RADIUS / radius) as f32,
+                        ((p[1] - center[1]) * RADIUS / radius) as f32,
+                        0.,
+                    )
+                })
+                .collect()
+        }
+    };
     debug_assert_eq!(points.len() - 1, definition.kind.edges(depth));
     // Both traverse exact consecutive edges then retrace (the snowflake's first
     // and last point coincide); no closing chord or smooth interpolation.
@@ -799,6 +888,16 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
     Ok(BUILTIN_JSON
         .iter()
         .filter_map(|s| serde_json::from_str::<Formula>(s).ok())
+        .map(|mut formula| {
+            if let Some(fractal) = formula.fractal.as_mut() {
+                fractal.kind = match fractal.kind {
+                    FractalKind::KochSnowflake => FractalKind::SpatialKoch,
+                    FractalKind::HeighwayDragon => FractalKind::SpatialDragon,
+                    other => other,
+                };
+            }
+            formula
+        })
         .collect())
 }
 #[cfg(test)]
@@ -912,6 +1011,23 @@ mod tests {
         assert!(compile(&ambiguous).is_err());
     }
     #[test]
+    fn spatial_fractals_keep_exact_edges_and_nonplanar_extent() {
+        for kind in [FractalKind::SpatialKoch, FractalKind::SpatialDragon] {
+            for depth in 3..=kind.max_depth() {
+                let p = spatial_vertices(kind, depth);
+                assert_eq!(p.len(), kind.edges(depth) + 1);
+                let length = p[0].distance(p[1]);
+                for edge in p.windows(2) {
+                    assert!((edge[0].distance(edge[1]) / length - 1.).abs() < 0.001);
+                }
+                let lo = p.iter().copied().fold(Vec3::splat(f32::INFINITY), Vec3::min);
+                let hi = p.iter().copied().fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+                let span = hi - lo;
+                assert!(span.min_element() > span.max_element() * 0.05, "{kind:?}: {span:?}");
+            }
+        }
+    }
+    #[test]
     fn exact_fractal_rules_and_depth_limits() {
         let koch = fractal_vertices(FractalKind::KochSnowflake, 1);
         assert_eq!(koch.len(), 13);
@@ -929,6 +1045,7 @@ mod tests {
                 let length = match kind {
                     FractalKind::KochSnowflake => 3f64.powi(-(depth as i32)),
                     FractalKind::HeighwayDragon => 1.,
+                    _ => unreachable!(),
                 };
                 for w in raw.windows(2) {
                     assert!(((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) - length).abs() < 1e-10);
