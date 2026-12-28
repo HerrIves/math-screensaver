@@ -1,0 +1,40 @@
+name: R96 native DX12 auto-pipeline error diagnosis
+on:
+  push:
+    branches: [lab/r96-dx12-auto-compile-error]
+permissions:
+  contents: read
+jobs:
+  diagnose-actual-dx12:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bf095185f4f3e6f2cfead579db6c0634f70ba148
+      - name: Existing regression test on actual DX12 and visible worker panic
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          New-Item -ItemType Directory -Force ../../evidence | Out-Null
+          @'
+          from pathlib import Path
+          p=Path('src/gpu.rs');s=p.read_text()
+          a=s.index('fn auto_pipeline_compiles_while_steady_frames_continue()')
+          b=s.index('fn shader_is_valid_wgsl()',a)
+          t=s[a:b].replace('let instance = wgpu::Instance::default();','let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends:wgpu::Backends::DX12,..Default::default() });',1).replace('let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();','eprintln!("R96_ADAPTER {:?}",adapter.get_info());assert_eq!(adapter.get_info().backend,wgpu::Backend::Dx12);let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();',1)
+          assert t!=s[a:b]
+          p.write_text(s[:a]+t+s[b:])
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'test-only adapter patch failed'}
+          git diff | Out-File ../../evidence/test-only-dx12.patch
+          git rev-parse HEAD | Out-File ../../evidence/revision.txt
+          $env:RUST_BACKTRACE='1'
+          cargo test --release --locked --target x86_64-pc-windows-msvc auto_pipeline_compiles_while_steady_frames_continue -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath ../../evidence/native-dx12.log
+          if($LASTEXITCODE -ne 0){throw 'Actual DX12 test failed; inspect worker panic in retained log'}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R96-native-DX12-auto-error
+          path: evidence
+          retention-days: 7
