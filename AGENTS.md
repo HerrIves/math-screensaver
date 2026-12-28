@@ -319,7 +319,7 @@ the expired prefix instead of scanning all retained entries. Validate exact
 boundary predicates, negative keys, incomplete blocks, ring wrap, large jumps,
 ordered upload spans and rendered output with differential tests. Measure the
 actual long-running update path separately from first-image and whole-process
-metrics. R72's prefix-eviction experiment reduced targeted small append time
+metrics. [R72 prefix-eviction experiment #63](https://github.com/HerrIves/math-screensaver/pull/63) reduced targeted small append time
 by 63–75%, but was held because a separate first-image RSS increase remained
 unexplained. A local stage win alone is not permission to accept the change.
 
@@ -335,7 +335,7 @@ the affected test with the corrected fixture.
 Test both sides of any uniform or coherent shader branch, not merely the
 material that avoids expensive work. A branch can improve one palette while
 changing compiler register allocation, control flow, or JIT behavior for
-another; compare first-image RSS as well as steady GPU timestamps. In R72,
+another; compare first-image RSS as well as steady GPU timestamps. In [R72 Garland experiment #62](https://github.com/HerrIves/math-screensaver/pull/62),
 explicit Garland lighting dispatch improved Gold Orbit GPU time by about 12%
 in both local and hosted software Vulkan, but hosted Garland high-zoom frame
 time increased 1.3–1.8%, so the standalone change was rejected. Preserve
