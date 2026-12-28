@@ -84,6 +84,7 @@ fn capture(
             |ctx| app.ui(ctx),
         );
         let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
+        scene.set_particle_palette(app.match_particle_palette);
         scene.prepare(
             &queue,
             &app.curve,
@@ -129,6 +130,7 @@ fn capture(
                 |ctx| app.ui(ctx),
             );
             let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
+            scene.set_particle_palette(app.match_particle_palette);
             scene.prepare(
                 &queue,
                 &app.curve,
@@ -344,7 +346,7 @@ fn benchmark_scene_signature(
     gpu::PointEffect,
     camera::View,
     Follow,
-    [u32; 8],
+    [u32; 9],
 ) {
     (
         app.revision,
@@ -361,6 +363,7 @@ fn benchmark_scene_signature(
             app.settings as u32,
             app.diagnostics_enabled() as u32,
             app.experiment_fps as u32,
+            app.match_particle_palette as u32,
         ],
     )
 }
@@ -378,7 +381,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
+        println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-menu] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -409,6 +412,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if let Some(zoom) = options.capture_zoom {
             app.camera.capture_zoom(zoom);
+        }
+        if options.capture_menu {
+            app.editor = false;
+            app.settings = false;
+            app.menu = true;
+            app.focus = false;
         }
         if options.capture_settings {
             app.editor = false;
@@ -771,6 +780,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 );
                             }
                         }
+                        renderer
+                            .scene
+                            .set_particle_palette(app.match_particle_palette);
                         renderer.scene.prepare(
                             &renderer.queue,
                             &app.curve,

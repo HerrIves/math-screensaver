@@ -87,7 +87,7 @@ impl Frustum {
         let center = (b.min + b.max) * 0.5 - self.origin;
         let extent = (b.max - b.min) * 0.5;
         let min_dot = |axis: Vec3| axis.dot(center) - axis.abs().dot(extent);
-        // Keep a margin beyond the shader's 12px ribbon width (14px for fire) and
+        // Keep a margin beyond the shader's 12px ribbon width (14px for fire/electric) and
         // float error; reject only blocks strictly outside a common plane.
         let x = self.scale[0];
         let y = self.scale[1];
@@ -356,9 +356,11 @@ pub enum Palette {
     WaterCurrent,
     WindZephyr,
     WindSirocco,
+    ElectricLightning,
+    ElectricCorona,
 }
 impl Palette {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -383,6 +385,8 @@ impl Palette {
         Self::WaterCurrent,
         Self::WindZephyr,
         Self::WindSirocco,
+        Self::ElectricLightning,
+        Self::ElectricCorona,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -410,6 +414,8 @@ impl Palette {
             Self::WaterCurrent => "Water Current",
             Self::WindZephyr => "Wind Zephyr",
             Self::WindSirocco => "Wind Sirocco",
+            Self::ElectricLightning => "Electric Lightning",
+            Self::ElectricCorona => "Electric Corona",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -441,6 +447,8 @@ impl Palette {
             Self::WaterCurrent => [32, 149, 255],
             Self::WindZephyr => [156, 229, 200],
             Self::WindSirocco => [223, 177, 115],
+            Self::ElectricLightning => [180, 219, 255],
+            Self::ElectricCorona => [170, 125, 255],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -462,6 +470,8 @@ impl Palette {
             Self::WaterCurrent => 13.,
             Self::WindZephyr => 14.,
             Self::WindSirocco => 15.,
+            Self::ElectricLightning => 16.,
+            Self::ElectricCorona => 17.,
             _ => 0.,
         }
     }
@@ -505,6 +515,17 @@ impl PointEffect {
         Self::SparkFlint,
         Self::ChristmasStar,
     ];
+    // Integer mode remains 0..3, optional exact binary fraction never crosses
+    // any existing half-integer shader selection threshold.
+    fn shader_mode(self, match_palette: bool) -> f32 {
+        let mode = match self {
+            Self::Comet => 0.,
+            Self::ChristmasStar => 1.,
+            Self::Star => 2.,
+            Self::SparkFlint => 3.,
+        };
+        mode + if match_palette { 0.125 } else { 0. }
+    }
     pub fn is_star(self) -> bool {
         matches!(self, Self::Star | Self::SparkFlint | Self::ChristmasStar)
     }
@@ -1270,6 +1291,7 @@ pub struct SceneGpu {
     ranges: Vec<Range<u32>>,
     comet: Comet,
     sparkler: Sparkler,
+    match_particle_palette: bool,
     head_count: u32,
     ambient_count: u32,
     distant_drift: DistantDrift,
@@ -1428,6 +1450,7 @@ impl SceneGpu {
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
             sparkler: Sparkler::default(),
+            match_particle_palette: false,
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
             distant_drift: DistantDrift::default(),
@@ -1490,6 +1513,9 @@ impl SceneGpu {
             self.transition_loading = Some(rx);
         }
         Ok(false)
+    }
+    pub fn set_particle_palette(&mut self, enabled: bool) {
+        self.match_particle_palette = enabled;
     }
     pub fn prepare(
         &mut self,
@@ -1791,12 +1817,7 @@ impl SceneGpu {
                 vertical.x,
                 vertical.y,
                 vertical.z,
-                match point_effect {
-                    PointEffect::Comet => 0.,
-                    PointEffect::ChristmasStar => 1.,
-                    PointEffect::Star => 2.,
-                    PointEffect::SparkFlint => 3.,
-                },
+                point_effect.shader_mode(self.match_particle_palette),
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
@@ -2494,6 +2515,12 @@ mod tests {
             (Palette::WaterCurrent, "Water Current", [32, 149, 255]),
             (Palette::WindZephyr, "Wind Zephyr", [156, 229, 200]),
             (Palette::WindSirocco, "Wind Sirocco", [223, 177, 115]),
+            (
+                Palette::ElectricLightning,
+                "Electric Lightning",
+                [180, 219, 255],
+            ),
+            (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
@@ -3460,7 +3487,12 @@ mod tests {
         // padded ribbon. Validate native readback before/after removing
         // oldest-tail culling for both new materials.
         let mut fire_images = Vec::new();
-        for palette in [Palette::FireEmber, Palette::FireMolten] {
+        for palette in [
+            Palette::FireEmber,
+            Palette::FireMolten,
+            Palette::ElectricLightning,
+            Palette::ElectricCorona,
+        ] {
             let mut scene = SceneGpu::new(&device, format);
             let mut camera = Camera::default();
             camera.phase = 355.;
@@ -3484,12 +3516,13 @@ mod tests {
             assert_eq!(
                 image,
                 render(&scene),
-                "{palette:?} fire cull changed pixels"
+                "{palette:?} material cull changed pixels"
             );
             assert!(image.chunks_exact(4).any(|p| p[0] > 8));
             fire_images.push(image);
         }
         assert_ne!(fire_images[0], fire_images[1]);
+        assert_ne!(fire_images[2], fire_images[3]);
         // R42: inspect the real diffraction head on its own, without
         // overlaying ribbons, particles or ambient glints.
         fresh.ranges.clear();
@@ -3936,6 +3969,25 @@ mod tests {
         assert!(o.iter().all(|p| p[3] >= 0. && p[3] <= 1.));
     }
     #[test]
+    fn particle_palette_fraction_never_changes_effect_mode() {
+        use super::PointEffect;
+        for (effect, expected) in [
+            (PointEffect::Comet, 0.),
+            (PointEffect::ChristmasStar, 1.),
+            (PointEffect::Star, 2.),
+            (PointEffect::SparkFlint, 3.),
+        ] {
+            let off = effect.shader_mode(false);
+            let on = effect.shader_mode(true);
+            assert_eq!(off, expected);
+            assert_eq!(on.fract(), 0.125);
+            assert_eq!(on.round(), expected);
+            for threshold in [0.5, 1.5, 2.5] {
+                assert_eq!(off > threshold, on > threshold);
+            }
+        }
+    }
+    #[test]
     fn welding_sparks_are_backward_biased_short_lived_and_legacy_label_compatible() {
         use super::{PointEffect, Sparkler};
         assert_eq!(PointEffect::from_label(Some("Star")), PointEffect::Star);
@@ -4209,6 +4261,194 @@ mod tests {
         assert_eq!(super::comet_appearance(16., &straight), [1.; 4]);
     }
     #[test]
+    fn actual_track_button_after_center_changes_rendered_view() {
+        use super::*;
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: None,
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+        }))
+        .expect("native test GPU");
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let size = [640, 360];
+        let vp = Viewport::for_scene(size[0], size[1], false, true, 1.);
+        let mut scene = SceneGpu::new(&device, format);
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-track-render-{}", std::process::id()));
+        let mut app = crate::app::App::new(Some(path.clone()), false).unwrap();
+        app.choose_named("Trefoil").unwrap();
+        app.palette = Palette::Gold;
+        app.camera.phase = 320.;
+        let ctx = egui::Context::default();
+        crate::app::App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut ui_frame = |app: &mut crate::app::App, events: Vec<egui::Event>| {
+            time += 0.1;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::Vec2::new(size[0] as f32, size[1] as f32),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.ui(ctx),
+            )
+        };
+        let mut output = ui_frame(&mut app, vec![]);
+        for _ in 0..3 {
+            output = ui_frame(&mut app, vec![]);
+        }
+        let pos = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c)
+                    if c.radius == 9. && c.center.x < 80. && c.center.y > 200. =>
+                {
+                    Some(c.center)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .expect("actual upper Track control");
+        let event = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut render = |app: &mut crate::app::App| -> Vec<u8> {
+            scene.prepare(
+                &queue,
+                &app.curve,
+                app.revision,
+                &mut app.camera,
+                app.palette,
+                app.point_effect,
+                vp,
+                0.,
+            );
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Tracking click rendered scene"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let depth = depth_texture(&device, size[0], size[1]);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(size[0] * size[1] * 4),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                scene.paint(&mut pass, vp);
+            }
+            enc.copy_texture_to_buffer(
+                wgpu::ImageCopyTexture {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyBuffer {
+                    buffer: &buffer,
+                    layout: wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: Some(size[1]),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                tx.send(r).unwrap();
+            });
+            device.poll(wgpu::Maintain::Wait);
+            rx.recv().unwrap().unwrap();
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            bytes
+        };
+        let orbit = render(&mut app);
+        ui_frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(pos), event(true), event(false)],
+        );
+        assert_eq!(app.camera.follow, Follow::Center);
+        let center = render(&mut app);
+        assert_ne!(orbit, center, "click must reframe actual scene");
+        // Both queued clicks start inside visible Center tracking. Following
+        // a slow frame, the complete sequence is Center -> Chase -> Auto.
+        ui_frame(
+            &mut app,
+            vec![event(true), event(false), event(true), event(false)],
+        );
+        assert_eq!(app.camera.follow, Follow::Chase);
+        assert!(app.camera.auto_tracking(), "both clicks must be applied");
+        let chase = render(&mut app);
+        assert_ne!(
+            center, chase,
+            "second tracking action must change actual scene"
+        );
+        for pixels in [&orbit, &center, &chase] {
+            assert!(pixels.chunks_exact(4).any(|p| p[0] > 8));
+        }
+        ui_frame(&mut app, vec![event(true), event(false)]);
+        assert_eq!(app.camera.follow, Follow::Orbit);
+        assert!(!app.camera.auto_tracking());
+        assert_ne!(
+            chase,
+            render(&mut app),
+            "Auto stop must change rendered view"
+        );
+        drop(app);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
     fn auto_pipeline_compiles_while_steady_frames_continue() {
         use super::*;
         use std::time::{Duration, Instant};
@@ -4250,7 +4490,7 @@ mod tests {
             .unwrap();
         let curve = crate::curve::compile(&formula).unwrap();
         let mut camera = Camera::default();
-        let mut frame = |scene: &mut SceneGpu, camera: &mut Camera| {
+        let mut frame = |scene: &mut SceneGpu, camera: &mut Camera, palette: Palette| {
             let time = Instant::now();
             let output = ctx.run(egui::RawInput::default(), |_| {});
             scene.prepare(
@@ -4258,7 +4498,7 @@ mod tests {
                 &curve,
                 0,
                 camera,
-                Palette::Gold,
+                palette,
                 PointEffect::Comet,
                 vp,
                 0.,
@@ -4271,8 +4511,10 @@ mod tests {
         };
         assert!(scene.poll_auto_pipeline(&device, false).unwrap());
         assert!(scene.transition_core.is_none() && scene.transition_loading.is_none());
-        let _ = frame(&mut scene, &mut camera);
-        let steady: Vec<_> = (0..20).map(|_| frame(&mut scene, &mut camera)).collect();
+        let _ = frame(&mut scene, &mut camera, Palette::Gold);
+        let steady: Vec<_> = (0..20)
+            .map(|_| frame(&mut scene, &mut camera, Palette::Gold))
+            .collect();
         let activation = Instant::now();
         camera.enable_auto_tracking();
         let ready = scene.poll_auto_pipeline(&device, true).unwrap();
@@ -4281,7 +4523,7 @@ mod tests {
         camera.set_auto_pipeline_ready(false);
         let mut pending = Vec::new();
         loop {
-            pending.push(frame(&mut scene, &mut camera));
+            pending.push(frame(&mut scene, &mut camera, Palette::Gold));
             let ready = scene.poll_auto_pipeline(&device, true).unwrap();
             camera.set_auto_pipeline_ready(ready);
             if ready {
@@ -4296,11 +4538,19 @@ mod tests {
         for _ in 0..300 {
             camera.advance(1. / 60., false);
         }
-        let transition_ms = frame(&mut scene, &mut camera);
+        let transition_ms = frame(&mut scene, &mut camera, Palette::Gold);
         assert!(scene.transition_active);
+        for match_palette in [false, true] {
+            scene.set_particle_palette(match_palette);
+            for palette in [Palette::ElectricLightning, Palette::ElectricCorona] {
+                let _ = frame(&mut scene, &mut camera, palette);
+                assert!(scene.transition_active);
+            }
+        }
+        scene.set_particle_palette(false);
         camera.set_follow(Follow::Orbit);
         assert!(scene.poll_auto_pipeline(&device, false).unwrap());
-        let _ = frame(&mut scene, &mut camera);
+        let _ = frame(&mut scene, &mut camera, Palette::Gold);
         assert!(scene.transition_core.is_none() && !scene.transition_active);
         eprintln!(
             "R92_ACTIVATION spawn_ms={spawn_ms:.3} ready_ms={ready_ms:.3} steady_frames={steady:?} pending_frames={pending:?} first_transition_ms={transition_ms:.3}"
