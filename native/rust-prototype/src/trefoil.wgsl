@@ -126,8 +126,12 @@ fn vertex(i:u32)->VertexOut{
         if spark>=47u {
             let k=spark-47u;let star=p.ambient_field[k];
             out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
-            if star.z<=0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=star.z;out.depth=f32(k%3u)/2.0;out.spot=0.0;out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
+            // A negative light slot is reserved exclusively for a Garland
+            // burst during its otherwise-dark interval. Same quad footprint.
+            let burst=star.z<0.0;
+            if star.z==0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=abs(star.z);out.depth=f32(k%3u)/2.0;
+            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
         }
         let head=camera(p.head.xyz);
         if spark == 0u {
@@ -497,6 +501,41 @@ fn shade_yellow_arrow(age:f32, aa:f32, outer:f32, middle:f32, core:f32, value:f3
     let head=vec3<f32>(1.0,0.99,0.88)*(core*1.5+middle*0.85)*lamp;
     return (rail+(enamel+cabin)*train+head)*value;
 }
+// Pastel bulbs are stable per distant anchor; no hue cycling or strobing.
+fn festive_glint_color(k:u32)->vec3<f32>{
+    switch k%6u {
+        case 0u: {return vec3<f32>(1.0,0.42,0.34);}
+        case 1u: {return vec3<f32>(1.0,0.87,0.43);}
+        case 2u: {return vec3<f32>(0.49,1.0,0.64);}
+        case 3u: {return vec3<f32>(0.42,0.81,1.0);}
+        case 4u: {return vec3<f32>(0.70,0.54,1.0);}
+        default: {return vec3<f32>(1.0,0.48,0.77);}
+    }
+}
+// Eight soft expanding spark points; computed inside one existing ambient
+// quad only during a rare burst. No extra instances or amplified footprint.
+fn festive_glint_burst(v:VertexOut)->vec3<f32>{
+    let age=v.freshness;
+    let rise=smoothstep(0.0,0.16,age);
+    let fade=1.0-smoothstep(0.55,1.0,age);
+    let radius=0.12+0.62*age;
+    let xy=abs(v.uv);
+    let axial=min(dot(vec2<f32>(xy.x-radius,xy.y),vec2<f32>(xy.x-radius,xy.y)),
+                  dot(vec2<f32>(xy.x,xy.y-radius),vec2<f32>(xy.x,xy.y-radius)));
+    let diag=xy-vec2<f32>(radius*0.70710678);
+    let diagonal=dot(diag,diag);
+    let aa=max(0.16,0.72/max(v.radius,1.0));
+    let inv=1.0/(aa*aa);
+    let a=exp(-axial*inv*1.6);
+    let b=exp(-diagonal*inv*1.6);
+    let core=exp(-dot(v.uv,v.uv)*7.0)*(1.0-smoothstep(0.1,0.48,age));
+    let color=festive_glint_color(u32(v.spot)-6u);
+    let alternate=festive_glint_color(u32(v.spot)-4u);
+    // Keep brightness and spatial support comparable to existing distant
+    // glints; near the quad edge the spark trails disappear smoothly.
+    let edge=1.0-smoothstep(0.74,0.98,length(v.uv));
+    return (color*a*0.23+alternate*b*0.18+vec3<f32>(1.0,0.96,0.83)*core*0.24)*rise*fade*edge;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
@@ -557,8 +596,15 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(halo+core,1.0);
     }
     if v.kind==7u {
+        if p.tint.w>0.5 && v.spot>=6.0 {
+            return vec4<f32>(festive_glint_burst(v),1.0);
+        }
         let d=dot(v.uv,v.uv);
-        let color=mix(vec3<f32>(0.66,0.80,1.0),vec3<f32>(1.0,0.87,0.64),v.depth);
+        let natural=mix(vec3<f32>(0.66,0.80,1.0),vec3<f32>(1.0,0.87,0.64),v.depth);
+        // Keep stars partly white/natural (especially the silver materials)
+        // while allowing the entire palette family to be recognizable.
+        var color=mix(natural,p.tint.xyz,0.72);
+        if p.tint.w>0.5 {color=mix(natural,festive_glint_color(u32(v.spot)),0.80);}
         let light=(0.18*exp(-d*2.8)+0.82*exp(-d*7.0))*v.freshness;
         return vec4<f32>(color*light,1.0);
     }
