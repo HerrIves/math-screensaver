@@ -64,13 +64,16 @@ jobs:
           PY
           export CARGO_TARGET_DIR="$PWD/target"
           export WGPU_BACKEND=vulkan
-          export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          echo "Selected lavapipe: $VK_ICD_FILENAMES"
+          set -o pipefail
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/r113-runtime"
           mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
           for label in base head; do
             cargo +1.101.0 build --locked --manifest-path "$label/native/rust-prototype/Cargo.toml"
             for scenario in projection curve wheel; do
-              R113_CASE="$scenario" "$CARGO_TARGET_DIR/debug/math-saver-native" --chase --auto-track --curve Trefoil --backend vulkan --profile "$RUNNER_TEMP/r113-$label-$scenario" --capture-size 640x360 --capture-frames 130 --capture "evidence/$label/$scenario.ppm" 2>&1 | tee "evidence/$label/$scenario.log"
+              R113_CASE="$scenario" "$CARGO_TARGET_DIR/debug/math-saver-native" --chase --auto-track --curve Trefoil --backend auto --profile "$RUNNER_TEMP/r113-$label-$scenario" --capture-size 640x360 --capture-frames 130 --capture "evidence/$label/$scenario.ppm" 2>&1 | tee "evidence/$label/$scenario.log"
             done
           done
       - name: Create matched actual screenshots and verify old unchanged pre-input
