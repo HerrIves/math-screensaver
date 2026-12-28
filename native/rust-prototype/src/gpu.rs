@@ -1591,7 +1591,13 @@ pub fn encode_frame(
     output: egui::FullOutput,
     dimensions: [u32; 2],
 ) {
-    let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+    // Auto/F hidden frames often have no paint shapes at all. No mesh can
+    // be emitted from an empty list; still process every texture delta below.
+    let jobs = if output.shapes.is_empty() {
+        Vec::new()
+    } else {
+        ctx.tessellate(output.shapes, output.pixels_per_point)
+    };
     let screen = egui_wgpu::ScreenDescriptor {
         size_in_pixels: dimensions,
         pixels_per_point: output.pixels_per_point,
@@ -1602,7 +1608,14 @@ pub fn encode_frame(
     let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("Native frame"),
     });
-    let commands = ui.update_buffers(device, queue, &mut enc, &jobs, &screen);
+    // With no draw jobs there are neither mesh uploads nor paint callbacks.
+    // The next nonempty frame still updates the renderer's screen uniform
+    // and mesh buffers, including any intervening DPI or size change.
+    let commands = if jobs.is_empty() {
+        Vec::new()
+    } else {
+        ui.update_buffers(device, queue, &mut enc, &jobs, &screen)
+    };
     {
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Scene"),
