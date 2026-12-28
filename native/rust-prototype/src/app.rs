@@ -281,6 +281,29 @@ fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bo
     };
     palette.color().gamma_multiply(strength)
 }
+#[path = "benchmark.rs"]
+pub mod benchmark;
+
+fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
+    ui.add_enabled(
+        benchmark.available,
+        egui::Checkbox::new(&mut benchmark.requested, "Max FPS"),
+    );
+    ui.label(
+        RichText::new(if benchmark.available {
+            "Attempt uncapped presentation. Uncheck or Esc to stop."
+        } else {
+            "Available in the standalone desktop renderer."
+        })
+        .size(11.5)
+        .color(MUTED),
+    );
+    if !benchmark.result.is_empty() {
+        let color = if benchmark.active() { ACCENT } else { MUTED };
+        ui.label(RichText::new(&benchmark.result).color(color));
+    }
+}
+
 pub struct App {
     builtins: Vec<Entry>,
     christmas_tree_index: Option<usize>,
@@ -311,6 +334,7 @@ pub struct App {
     message: String,
     export_json: Option<CollectionProposal>,
     diagnostics: Diagnostics,
+    pub benchmark: benchmark::Benchmark,
     /// Interactive runs only: captures and tests must not depend on the computer's load.
     pub measure_load: bool,
     /// Refresh rate of the current display, for the FPS target.
@@ -426,6 +450,7 @@ impl App {
             message,
             export_json: None,
             diagnostics: Diagnostics::default(),
+            benchmark: benchmark::Benchmark::default(),
             measure_load: false,
             refresh_hz: 60.,
             save_error: String::new(),
@@ -1571,6 +1596,13 @@ impl App {
                                 );
                             });
                             ui.separator();
+                            // At compact heights the optional benchmark belongs
+                            // inside Advanced; do not extend the palette scroll
+                            // region unless the owner explicitly opens it.
+                            if !compact {
+                                max_fps_ui(ui, &mut self.benchmark);
+                                ui.separator();
+                            }
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
                                 .default_open(diagnostic_enabled)
@@ -1618,6 +1650,10 @@ impl App {
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
                                     ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                                    if compact {
+                                        ui.separator();
+                                        max_fps_ui(ui, &mut self.benchmark);
+                                    }
                                 });
                             ui.separator();
                             ui.horizontal(|ui| {
@@ -2739,6 +2775,102 @@ mod tests {
         assert!(!a.focus);
         assert_eq!(a.camera.follow, Follow::Center);
     }
+    #[test]
+    fn benchmark_checkbox_is_explicit_and_never_saved() {
+        let mut a = app();
+        assert!(!a.benchmark.requested && !a.benchmark.active());
+        a.benchmark.available = true;
+        a.settings = true;
+        a.editor = false;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let label = "Max FPS";
+        let pos = label_position(&out, label);
+        let profile_before = serde_json::to_value(a.data()).unwrap();
+        click(&mut a, &ctx, &mut time, pos);
+        assert!(a.benchmark.requested && !a.benchmark.active());
+        assert_eq!(profile_before, serde_json::to_value(a.data()).unwrap());
+        a.benchmark.start(Some("Immediate"));
+        assert!(a.benchmark.active());
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        let pos = label_position(&out, label);
+        click(&mut a, &ctx, &mut time, pos);
+        if !a.benchmark.requested {
+            a.benchmark.stop("unchecked");
+        }
+        assert!(!a.benchmark.active() && !a.benchmark.requested);
+    }
+    #[test]
+    fn compact_max_fps_is_reachable_in_advanced_settings() {
+        let mut a = app();
+        a.benchmark.available = true;
+        a.settings = true;
+        a.editor = false;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        for label in ["Advanced", "Max FPS"] {
+            let mut found = false;
+            for step in 0..30 {
+                let events = if step == 0 {
+                    vec![]
+                } else {
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                        egui::Event::Scroll(Vec2::new(0., -40.)),
+                    ]
+                };
+                frame(events);
+                let mut out = egui::FullOutput::default();
+                for _ in 0..4 {
+                    out = frame(vec![]);
+                }
+                let pos = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        let p = t.pos + t.galley.size() * 0.5;
+                        (screen.contains(p) && s.clip_rect.contains(p)).then_some(p)
+                    }
+                    _ => None,
+                });
+                if let Some(pos) = pos {
+                    for pressed in [true, false] {
+                        frame(vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ]);
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            assert!(found, "compact settings must reach {label}");
+        }
+        drop(frame);
+        assert!(a.benchmark.requested);
+    }
     fn frame(
         a: &mut App,
         ctx: &egui::Context,
@@ -3444,6 +3576,7 @@ mod tests {
     #[test]
     fn narrow_settings_scroll_reaches_every_palette_swatch() {
         let mut a = app();
+        a.benchmark.available = true;
         a.settings = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
