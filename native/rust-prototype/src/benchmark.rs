@@ -110,17 +110,17 @@ impl Benchmark {
             };
             let comparison = match self.normal_latest {
                 Some(normal) if fps > normal * 1.05 => format!(
-                    "Normal sample {normal:.1} FPS / {:.2} ms; {:.1}× observed throughput.",
+                    "Normal sample {normal:.1} submitted FPS / {:.2} ms; {:.1}× observed throughput.",
                     1000. / normal,
                     fps / normal
                 ),
                 Some(normal) => format!(
-                    "Normal sample {normal:.1} FPS; no reliable headroom (possibly capped)."
+                    "Normal sample {normal:.1} submitted FPS; no reliable headroom (possibly capped)."
                 ),
                 None => "No comparable normal sample; headroom inconclusive.".into(),
             };
             self.result = format!(
-                "Max FPS ({}) {fps:.1} / {:.2} ms; {gpu}. {comparison} Not GPU utilization.",
+                "Max FPS ({}) {fps:.1} submitted FPS / {:.2} ms; {gpu}. {comparison} Not displayed FPS or GPU utilization.",
                 self.mode.unwrap_or("FIFO"),
                 1000. / fps,
             );
@@ -150,7 +150,7 @@ mod tests {
         }
         assert!(b.active() && b.requested, "must not stop automatically");
         assert!(b.result.contains("4.0×"));
-        assert!(b.result.contains("Not GPU utilization"));
+        assert!(b.result.contains("Not displayed FPS or GPU utilization"));
         b.stop("unchecked");
         assert!(!b.active() && !b.requested);
     }
