@@ -1,6 +1,6 @@
 use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
-    curve::{builtin_formulas, compile, Curve, Formula},
+    curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
     load::Sampler,
@@ -17,6 +17,45 @@ pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
 pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
 pub(crate) const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
+const SIMPLE_PALETTES: &[Palette] = &[
+    Palette::Gold,
+    Palette::Teal,
+    Palette::Blue,
+    Palette::Violet,
+    Palette::Pink,
+    Palette::Neon,
+    Palette::Silver,
+    Palette::Stardust,
+];
+const MATERIAL_PALETTES: &[Palette] = &[
+    Palette::NeonTube,
+    Palette::NeonArc,
+    Palette::GoldSatin,
+    Palette::GoldMirror,
+    Palette::SilverMercury,
+    Palette::SilverChrome,
+    Palette::StardustNebula,
+    Palette::StardustTrail,
+    Palette::YellowArrow,
+    Palette::Garland,
+];
+
+// Display names are separate from persisted identifiers and the renderer ABI.
+fn palette_name(palette: Palette) -> &'static str {
+    match palette {
+        Palette::Gold => "Amber",
+        Palette::Neon => "Lime",
+        Palette::Silver => "Ice",
+        Palette::Stardust => "Lavender",
+        _ => palette.label(),
+    }
+}
+
+fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
+    Palette::ALL
+        .into_iter()
+        .find(|p| Some(p.label()) == name || Some(palette_name(*p)) == name)
+}
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
 const MENU_ICON: f32 = 0.85;
 pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
@@ -63,6 +102,55 @@ impl Entry {
         self.curve
             .get_or_init(|| Arc::new(compile(&self.formula).expect("validated built-in fractal")))
     }
+}
+fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    match formula.fractal.as_ref()?.kind {
+        FractalKind::SpatialKoch => Some(1.),
+        FractalKind::SpatialDragon => Some(3.7),
+        _ => None,
+    }
+}
+fn previous_fractal_builtin(old: &Formula, new: &Formula) -> bool {
+    let (Some(a), Some(b)) = (&old.fractal, &new.fractal) else {
+        return false;
+    };
+    let old_kind = match b.kind {
+        FractalKind::SpatialKoch => FractalKind::KochSnowflake,
+        FractalKind::SpatialDragon => FractalKind::HeighwayDragon,
+        _ => return false,
+    };
+    old.name == new.name && a.kind == old_kind && a.depth == b.depth
+}
+fn gallery_entries<'a>(
+    builtins: &'a [Entry],
+    local: &'a [Entry],
+    tree: Option<usize>,
+) -> impl Iterator<Item = (Selection, &'a Entry)> {
+    let map = builtins.iter().position(|e| {
+        e.formula
+            .recurrence
+            .as_ref()
+            .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::SinCosMap)
+    });
+    tree.into_iter()
+        .map(move |i| (Selection::Builtin(i), &builtins[i]))
+        .chain(
+            builtins
+                .iter()
+                .enumerate()
+                .filter(move |(i, _)| Some(*i) != tree && Some(*i) != map)
+                .map(|(i, e)| (Selection::Builtin(i), e)),
+        )
+        .chain(
+            local
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (Selection::Local(i), e)),
+        )
+        .chain(
+            map.into_iter()
+                .map(move |i| (Selection::Builtin(i), &builtins[i])),
+        )
 }
 #[derive(Default)]
 struct Diagnostics {
@@ -252,14 +340,11 @@ impl App {
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let mut camera = Camera::default();
         camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
-        let palette = Palette::ALL
-            .into_iter()
-            .find(|color| Some(color.label()) == data.palette.as_deref())
-            .unwrap_or(if fresh {
-                Palette::Garland
-            } else {
-                Palette::Gold
-            });
+        let palette = palette_from_profile(data.palette.as_deref()).unwrap_or(if fresh {
+            Palette::Garland
+        } else {
+            Palette::Gold
+        });
         let builtins = builtin_formulas()?
             .into_iter()
             .filter_map(|f| Entry::builtin(f).ok())
@@ -290,6 +375,12 @@ impl App {
                             .position(|e| &e.formula == f)
                             .map(Selection::Local)
                     })
+                    .or_else(|| {
+                        builtins
+                            .iter()
+                            .position(|e| previous_fractal_builtin(f, &e.formula))
+                            .map(Selection::Builtin)
+                    })
             })
             .unwrap_or_else(|| {
                 Selection::Builtin(if fresh {
@@ -302,9 +393,10 @@ impl App {
             Selection::Builtin(i) => &builtins[i],
             Selection::Local(i) => &local[i],
         };
-        if entry.formula.is_discrete() {
+        if entry.formula.is_discrete() && spatial_fractal_zoom(&entry.formula).is_none() {
             camera.view = View::Xy;
         }
+        camera.set_tracking_zoom(spatial_fractal_zoom(&entry.formula));
         Ok(Self {
             current_formula: entry.formula.clone(),
             formula_layout: Default::default(),
@@ -384,10 +476,16 @@ impl App {
     }
     fn update_curve(&mut self, formula: Formula, curve: Arc<Curve>) {
         if formula.is_discrete()
-            && !self.current_formula.is_discrete()
+            && (!self.current_formula.is_discrete()
+                || spatial_fractal_zoom(&formula).is_some()
+                    != spatial_fractal_zoom(&self.current_formula).is_some())
             && self.camera.follow != Follow::Chase
         {
-            self.camera.view = View::Xy;
+            self.camera.view = if spatial_fractal_zoom(&formula).is_some() {
+                View::Iso
+            } else {
+                View::Xy
+            };
             self.camera.yaw = 0.;
             self.camera.pitch = 0.;
         }
@@ -395,13 +493,27 @@ impl App {
         self.current_formula = formula;
         self.revision = self.revision.wrapping_add(1);
         self.camera.curve_changed();
+        self.apply_fractal_tracking_zoom();
+    }
+    fn apply_fractal_tracking_zoom(&mut self) {
+        let tracking_zoom = spatial_fractal_zoom(&self.current_formula);
+        self.camera.set_tracking_zoom(tracking_zoom);
+        if let Some(zoom) = tracking_zoom {
+            if self.camera.follow != Follow::Orbit && !self.camera.auto_tracking() {
+                self.camera.capture_zoom(zoom);
+            }
+        }
+    }
+    fn cycle_tracking(&mut self) {
+        self.camera.cycle_control();
+        self.apply_fractal_tracking_zoom();
     }
     fn data(&self) -> LocalData {
         LocalData {
             curves: self.local.iter().map(|e| e.formula.clone()).collect(),
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
-            point_effect: Some(self.point_effect.label().into()),
+            point_effect: Some(self.point_effect.profile_label().into()),
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
             old_tour_seen: Default::default(),
@@ -561,10 +673,7 @@ impl App {
                     self.update_curve(formula, curve);
                 }
                 self.export_json = None;
-                if let Some(color) = Palette::ALL
-                    .into_iter()
-                    .find(|p| Some(p.label()) == data.palette.as_deref())
-                {
+                if let Some(color) = palette_from_profile(data.palette.as_deref()) {
                     self.palette = color;
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
@@ -888,7 +997,7 @@ impl App {
         }
         match key {
             egui::Key::F => self.focus = !self.focus,
-            egui::Key::G => self.camera.cycle(),
+            egui::Key::G => self.cycle_tracking(),
             _ => {}
         }
     }
@@ -1083,13 +1192,18 @@ impl App {
             egui::Area::new(egui::Id::new("follow"))
                 .fixed_pos(bottom.track.min)
                 .show(ctx, |ui| {
-                    let title = match self.camera.follow {
-                        Follow::Orbit => "Track point (G)",
-                        Follow::Center => "Chase point (G)",
-                        Follow::Chase => "Return to orbit (G)",
+                    let auto = self.camera.auto_tracking();
+                    let title = if auto {
+                        "Auto track · return to orbit (G)"
+                    } else {
+                        match self.camera.follow {
+                            Follow::Orbit => "Track point (G)",
+                            Follow::Center => "Chase point (G)",
+                            Follow::Chase => "Auto track (G)",
+                        }
                     };
                     let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    let active = self.camera.follow != Follow::Orbit;
+                    let active = auto || self.camera.follow != Follow::Orbit;
                     let highlighted = response.hovered() || response.has_focus();
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
@@ -1119,8 +1233,17 @@ impl App {
                         painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
                     }
                     ui.painter().circle_filled(r.center(), 3., color);
+                    if auto {
+                        painter.text(
+                            c + Vec2::new(9., -9.),
+                            egui::Align2::CENTER_CENTER,
+                            "A",
+                            egui::FontId::proportional(10.),
+                            color,
+                        );
+                    }
                     if response.on_hover_text(title).clicked() {
-                        self.camera.cycle()
+                        self.cycle_tracking()
                     }
                 });
             self.fade_control(ctx, bottom.fade, opacity);
@@ -1308,7 +1431,7 @@ impl App {
         }
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
-        let w = 248.0_f32.min((screen.width() - 24.).max(60.));
+        let w = 320.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
         // Below the gear in ordinary windows. In a short preview, use the
         // full height of the overlay so the three effect choices remain
         // directly visible and the remainder is reachable by scrolling.
@@ -1394,16 +1517,24 @@ impl App {
                                 ui.label("Palette");
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| ui.label(self.palette.label()),
+                                    |ui| ui.label(palette_name(self.palette)),
                                 );
                             });
-                            ui.horizontal_wrapped(|ui| {
-                                for color in Palette::ALL {
-                                    if swatch(ui, color, color.label(), self.palette == color) {
-                                        chosen_palette = Some(color);
+                            for row in [SIMPLE_PALETTES, MATERIAL_PALETTES] {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.;
+                                    for &color in row {
+                                        if swatch(
+                                            ui,
+                                            color,
+                                            palette_name(color),
+                                            self.palette == color,
+                                        ) {
+                                            chosen_palette = Some(color);
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Movement speed");
@@ -1667,9 +1798,7 @@ impl App {
                     self.typing|=r.has_focus();
                     let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
                     let tree=self.christmas_tree_index;
-                    let entries=tree.into_iter().map(|i|(Selection::Builtin(i),&self.builtins[i]))
-                        .chain(self.builtins.iter().enumerate().filter(|(i,_)|Some(*i)!=tree).map(|(i,e)|(Selection::Builtin(i),e)))
-                        .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)));
+                    let entries=gallery_entries(&self.builtins,&self.local,tree);
                     let mut visible=0;
                     egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
                         egui::Grid::new("gallery-grid").num_columns(2).spacing(Vec2::splat(6.)).show(ui,|ui|{
@@ -1856,7 +1985,12 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
                 );
             }
         }
-        PointEffect::Star | PointEffect::ChristmasStar => {
+        PointEffect::Star => {
+            for d in [Vec2::new(9., -5.), Vec2::new(10., 0.), Vec2::new(7., 6.)] {
+                painter.line_segment([c, c + d], Stroke::new(1.0_f32, ACCENT));
+            }
+        }
+        PointEffect::ChristmasStar => {
             for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
                 painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
             }
@@ -2505,6 +2639,24 @@ mod tests {
         }
     }
     #[test]
+    fn spatial_fractal_tracking_starts_at_a_readable_zoom() {
+        let mut a = app();
+        a.choose_named("Koch snowflake").unwrap();
+        assert_eq!(a.camera.view, View::Iso);
+        a.cycle_tracking();
+        assert_eq!(a.camera.follow, Follow::Center);
+        assert_eq!(a.camera.zoom, 1.);
+        a.cycle_tracking();
+        assert_eq!(a.camera.follow, Follow::Chase);
+        assert_eq!(a.camera.zoom, 1.);
+        a.cycle_tracking();
+        assert!(a.camera.auto_tracking());
+        a.cycle_tracking();
+        a.choose_named("Heighway dragon").unwrap();
+        a.cycle_tracking();
+        assert_eq!(a.camera.zoom, 3.7);
+    }
+    #[test]
     fn fractals_are_lazy_until_selected_and_save_depth_without_change_to_defaults() {
         let mut a = app();
         for e in &a.builtins {
@@ -3139,19 +3291,78 @@ mod tests {
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, true)]);
         let focused = frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
         let selected = swatch_pos(&focused, Palette::Pink);
-        let next = swatch_pos(&focused, Palette::Garland);
+        let next = swatch_pos(&focused, Palette::Neon);
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==Color32::WHITE)));
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && (r.rect.width()-25.).abs()<1. && r.stroke.color==Color32::WHITE)));
         assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next && c.stroke.color==Color32::WHITE)));
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
-        assert_eq!(a.palette, Palette::Garland);
+        assert_eq!(a.palette, Palette::Neon);
         drop(a);
         let reopened = App::new(Some(path.clone()), false).unwrap();
-        assert_eq!(reopened.palette, Palette::Garland);
+        assert_eq!(reopened.palette, Palette::Neon);
         assert_eq!(reopened.current_formula, chosen);
         assert_eq!(reopened.local.len(), 1);
         let _ = std::fs::remove_dir_all(path);
     }
+    #[test]
+    fn palette_display_aliases_preserve_storage_and_cover_both_rows() {
+        let expected = [
+            (Palette::Gold, "Gold", "Amber"),
+            (Palette::Neon, "Neon", "Lime"),
+            (Palette::Silver, "Silver", "Ice"),
+            (Palette::Stardust, "Stardust", "Lavender"),
+        ];
+        for (palette, stored, shown) in expected {
+            assert_eq!(palette_name(palette), shown);
+            assert_eq!(palette.label(), stored);
+            assert_eq!(palette_from_profile(Some(stored)), Some(palette));
+            assert_eq!(palette_from_profile(Some(shown)), Some(palette));
+        }
+        let rows: Vec<_> = SIMPLE_PALETTES
+            .iter()
+            .chain(MATERIAL_PALETTES)
+            .copied()
+            .collect();
+        assert_eq!(rows.len(), Palette::ALL.len());
+        for palette in Palette::ALL {
+            assert_eq!(rows.iter().filter(|p| **p == palette).count(), 1);
+        }
+        assert_eq!(MATERIAL_PALETTES.last(), Some(&Palette::Garland));
+    }
+
+    #[test]
+    fn settings_places_simple_and_material_swatches_on_distinct_rows() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let out = settle(&mut a, &ctx, &mut time);
+        let position = |palette: Palette| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 10.
+                            && c.fill == palette.color()
+                            && s.clip_rect.contains(c.center) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("visible palette swatch")
+        };
+        for row in [SIMPLE_PALETTES, MATERIAL_PALETTES] {
+            for pair in row.windows(2) {
+                let left = position(pair[0]);
+                let right = position(pair[1]);
+                assert!(left.x < right.x && (left.y - right.y).abs() < 1.);
+            }
+        }
+        assert!(position(SIMPLE_PALETTES[0]).y < position(MATERIAL_PALETTES[0]).y);
+    }
+
     #[test]
     fn new_palettes_select_in_settings_and_survive_restart() {
         let path =
@@ -3164,7 +3375,7 @@ mod tests {
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 17);
+        assert_eq!(Palette::ALL.len(), 18);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let out = settle(&mut a, &ctx, &mut time);
@@ -3251,7 +3462,7 @@ mod tests {
             )
         };
         let mut found = [false; Palette::ALL.len()];
-        let last = *Palette::ALL.last().unwrap();
+        let last = *MATERIAL_PALETTES.last().unwrap();
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
             out.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Circle(c)
@@ -3384,6 +3595,37 @@ mod tests {
         );
         assert!(donate.x > project.x && (donate.y - project.y).abs() < 1.);
         assert!(project.y > label_position(&out, "Advanced").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn built_in_map_is_last_without_changing_canonical_ids() {
+        let path = blocked_test_path("map-last-gallery");
+        let a = App::new(Some(path.clone()), false).unwrap();
+        let map = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.recurrence.is_some())
+            .unwrap();
+        let local = [a.builtins[0].clone()];
+        let order: Vec<_> = gallery_entries(&a.builtins, &local, a.christmas_tree_index)
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(
+            order[0],
+            Selection::Builtin(a.christmas_tree_index.unwrap())
+        );
+        assert_eq!(order[order.len() - 2], Selection::Local(0));
+        assert_eq!(*order.last().unwrap(), Selection::Builtin(map));
+        assert_eq!(order.len(), a.builtins.len() + 1);
+        for i in 0..a.builtins.len() {
+            assert_eq!(
+                order
+                    .iter()
+                    .filter(|id| **id == Selection::Builtin(i))
+                    .count(),
+                1
+            );
+        }
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
@@ -4468,7 +4710,7 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let star = label_position(&out, "Star");
+        let star = label_position(&out, "Spark");
         click(&mut a, &ctx, &mut time, star);
         assert_eq!(a.point_effect, PointEffect::Star);
         assert_eq!(
@@ -4523,7 +4765,7 @@ mod tests {
         for _ in 0..3 {
             output = draw(&mut a, vec![]);
         }
-        for label in ["Comet", "Star", "Christmas Star"] {
+        for label in ["Comet", "Spark", "Christmas Star"] {
             let at = label_position(&output, label);
             assert!(
                 at.x >= 0. && at.x <= 320. && at.y >= 0. && at.y <= 240.,
@@ -4535,7 +4777,7 @@ mod tests {
             });
             assert!(visible, "{label} is clipped");
         }
-        let star = label_position(&output, "Star");
+        let star = label_position(&output, "Spark");
         draw(
             &mut a,
             vec![
