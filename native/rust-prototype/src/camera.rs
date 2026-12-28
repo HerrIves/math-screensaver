@@ -438,12 +438,38 @@ impl Camera {
         self.center_target(head)
     }
 
+    // At very low motion the existing Chase orientation is already gentle.
+    // Blend in new steering over a continuous speed interval; the 0.1x user
+    // setting must not select a gratuitously different expensive viewpoint.
+    fn fractal_steering_weight(&self) -> f32 {
+        let t = ((self.speed() - 0.15) / (DEFAULT_SPEED - 0.15)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+
     fn fractal_basis(&mut self, curve: &Curve) -> Basis {
         let head = curve.track(self.phase);
         let (position, tangent, confidence, dt) = self.fractal_sample(curve, head);
         let fallback = self.chase.map(|(_, b)| b.forward).unwrap_or(Vec3::Z);
         let target = unit(tangent, fallback);
-        let mut b = if let Some((_, prev)) = self.chase {
+        let weight = self.fractal_steering_weight();
+        let original_target = if weight < 1. {
+            unit(
+                curve.track(self.phase + 5.) - curve.track(self.phase - 5.),
+                fallback,
+            )
+        } else {
+            target
+        };
+        if weight == 0. {
+            if let Some((old_phase, mut prev)) = self.chase {
+                if self.phase <= old_phase {
+                    prev.eye = position - prev.forward * 1.3;
+                    self.chase = Some((self.phase, prev));
+                    return prev;
+                }
+            }
+        }
+        let mut b = if let Some((old_phase, prev)) = self.chase {
             let angle = prev.forward.dot(target).clamp(-1., 1.).acos();
             let axis = unit(prev.forward.cross(target), prev.vertical);
             // At a reversal or an almost closed local path, the tangent can
@@ -456,7 +482,25 @@ impl Camera {
             pose.angular_velocity = pose.angular_velocity.lerp(desired, blend);
             let magnitude = pose.angular_velocity.length();
             let axis = unit(pose.angular_velocity, prev.vertical);
-            let rotation = Quat::from_axis_angle(axis, magnitude * dt);
+            let steering = Quat::from_axis_angle(axis, magnitude * dt);
+            let rotation = if weight < 1. {
+                let delta = (self.phase - old_phase) as f32;
+                let original = if delta > 0. {
+                    let angle = prev.forward.dot(original_target).clamp(-1., 1.).acos();
+                    let axis = unit(prev.forward.cross(original_target), prev.vertical);
+                    let turn = (angle * (1. - (-delta / 4.).exp())).min(delta * 0.035);
+                    Quat::from_axis_angle(axis, turn)
+                } else {
+                    Quat::IDENTITY
+                };
+                if weight == 0. {
+                    original
+                } else {
+                    original.slerp(steering, weight)
+                }
+            } else {
+                steering
+            };
             let forward = unit(rotation * prev.forward, prev.forward);
             let vertical0 = rotation * prev.vertical;
             let right = unit(forward.cross(vertical0), prev.right);
@@ -467,16 +511,23 @@ impl Camera {
                 eye: Vec3::ZERO,
             }
         } else {
-            let reference = if target.y.abs() > 0.94 {
+            let initial = if weight == 0. {
+                original_target
+            } else if weight == 1. {
+                target
+            } else {
+                unit(original_target.lerp(target, weight), original_target)
+            };
+            let reference = if initial.y.abs() > 0.94 {
                 Vec3::Z
             } else {
                 Vec3::Y
             };
-            let right = unit(target.cross(reference), Vec3::X);
+            let right = unit(initial.cross(reference), Vec3::X);
             Basis {
                 right,
-                vertical: unit(right.cross(target), Vec3::Y),
-                forward: target,
+                vertical: unit(right.cross(initial), Vec3::Y),
+                forward: initial,
                 eye: Vec3::ZERO,
             }
         };
@@ -591,23 +642,41 @@ mod tests {
     }
 
     #[test]
-    fn slow_fractal_chase_has_gentler_angular_velocity() {
+    fn slow_fractal_chase_keeps_original_orientation_and_blends_smoothly() {
         for formula in builtin_formulas()
             .unwrap()
             .into_iter()
             .filter(|f| f.fractal.is_some())
         {
             let curve = compile(&formula).unwrap();
-            let mut c = Camera::default();
-            c.set_follow(Follow::Chase);
-            c.initialize_speed(0.1);
-            c.phase = 719.;
+            let mut reference = curve.clone();
+            reference.fractal = false;
+            let mut old = Camera::default();
+            let mut new = Camera::default();
+            for c in [&mut old, &mut new] {
+                c.set_follow(Follow::Chase);
+                c.initialize_speed(0.1);
+                c.phase = 719.;
+            }
             for _ in 0..180 {
-                c.advance(1. / 60., false);
-                c.basis(&curve);
-                assert!(c.fractal_pose.unwrap().angular_velocity.length() <= 0.022);
+                old.advance(1. / 60., false);
+                new.advance(1. / 60., false);
+                let a = old.basis(&reference);
+                let b = new.basis(&curve);
+                assert_eq!(a.forward, b.forward);
+                assert_eq!(a.right, b.right);
+                assert_eq!(a.vertical, b.vertical);
             }
         }
+        let mut c = Camera::default();
+        let mut previous = 0.;
+        for i in 0..=50 {
+            c.set_speed(0.1 + i as f32 / 100.);
+            let weight = c.fractal_steering_weight();
+            assert!(weight >= previous && weight - previous < 0.04);
+            previous = weight;
+        }
+        assert_eq!(previous, 1.);
     }
 
     #[test]
