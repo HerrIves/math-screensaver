@@ -1,4 +1,4 @@
-name: FPS native comparison and Windows test package
+name: FPS virtual window smoke dependency retry
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: af02121c5f0aa60f6b11691c715912dd32a48446
+          ref: ba9c954338da8585819bf299fbe2f7c568b27055
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -25,64 +25,23 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil python3-numpy ffmpeg xvfb xauth time
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev pkg-config python3-pil python3-numpy ffmpeg xvfb xauth time
           rustup toolchain install 1.101.0 --profile minimal
           cd candidate
           icd=$(PYTHONPATH=ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
           echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
-      - name: Actual native matched visual frames and calibrated rate workload
+      - name: Targeted virtual X11 smoke on exact formatted candidate
         working-directory: candidate
         run: |
           set -euo pipefail
-          /usr/bin/python3 ../lab/ci/experiments/fps-native-lab.py
+          /usr/bin/python3 ../lab/ci/experiments/fps-native-smoke.py
       - name: Preserve actual visual and timing receipts even on failure
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: FPS-native-visual-and-work
+          name: FPS-X11-smoke-retry
           path: candidate/fps-evidence
           retention-days: 3
           if-no-files-found: warn
-  windows-test-package:
-    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/session-frame-rate-lab'
-    runs-on: windows-2022
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: af02121c5f0aa60f6b11691c715912dd32a48446
-          persist-credentials: false
-      - name: Pinned Rust and locked test executable
-        shell: pwsh
-        working-directory: native/rust-prototype
-        run: |
-          rustup toolchain install 1.101.0 --profile minimal
-          rustup default 1.101.0
-          rustc --version
-          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run Windows non-GPU tests
-        shell: pwsh
-        working-directory: native/rust-prototype
-        run: |
-          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Locked native test build and package
-        shell: pwsh
-        working-directory: native/rust-prototype
-        run: |
-          cargo build --release --locked --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-frame-rate-test-2026-12-28.zip --revision af02121c5f0aa60f6b11691c715912dd32a48446
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-AuthenticodeSignature target/x86_64-pc-windows-msvc/release/math-saver-native.exe | Select-Object Status | Format-List
-          Get-FileHash MathSaver-frame-rate-test-2026-12-28.zip -Algorithm SHA256
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: MathSaver-frame-rate-test-2026-12-28-UNSIGNED
-          path: native/rust-prototype/MathSaver-frame-rate-test-2026-12-28.zip
-          retention-days: 3
-          compression-level: 0
-          if-no-files-found: error
