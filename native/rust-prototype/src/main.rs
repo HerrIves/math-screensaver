@@ -12,9 +12,9 @@ mod storage;
 mod tour;
 
 use app::App;
-use camera::Follow;
+use camera::{Camera, Follow};
 use gpu::{Renderer, Viewport};
-use host::Mode;
+use host::{ExperimentFps, Mode};
 use std::{
     path::Path,
     sync::Arc,
@@ -33,6 +33,7 @@ fn capture(
     frames: u32,
     [w, h]: [u32; 2],
     idle: Option<f64>,
+    capture_hz: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let instance = wgpu::Instance::default();
@@ -108,14 +109,21 @@ fn capture(
     }
     for frame_index in 0..frames {
         if frame_index > 0 {
-            app.camera.advance(1. / 60., false);
+            let dt = 1. / capture_hz as f32;
+            if app.experiment_fps == ExperimentFps::Current {
+                app.camera.advance(dt, false);
+            } else {
+                advance_experiment(&mut app.camera, dt, false);
+            }
             let output = ctx.run(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         egui::Vec2::new(w as f32, h as f32),
                     )),
-                    time: Some(0.6 + idle.unwrap_or(0.) + f64::from(frame_index) / 60.),
+                    time: Some(
+                        0.6 + idle.unwrap_or(0.) + f64::from(frame_index) / f64::from(capture_hz),
+                    ),
                     ..Default::default()
                 },
                 |ctx| app.ui(ctx),
@@ -129,7 +137,7 @@ fn capture(
                 app.palette,
                 app.point_effect,
                 vp,
-                frame_index as f32 / 60.,
+                frame_index as f32 / capture_hz as f32,
             );
             gpu::encode_frame(
                 &device,
@@ -216,9 +224,79 @@ fn next_orbit_deadline(deadline: Instant, now: Instant, interval: Duration) -> I
     let periods = now.duration_since(deadline).as_nanos() / interval.as_nanos() + 1;
     deadline + interval.saturating_mul(periods.min(u32::MAX as u128) as u32)
 }
+// Keep the absolute time grid, but skip a nearly due slot after a delayed
+// experimental frame rather than render a catch-up burst.
+fn next_experiment_deadline(deadline: Instant, now: Instant, interval: Duration) -> Instant {
+    let next = next_orbit_deadline(deadline, now, interval);
+    if next.duration_since(now) < interval / 2 {
+        next + interval
+    } else {
+        next
+    }
+}
+// The normal camera already advances from elapsed time. The experiment keeps
+// that speed across rates and subdivides occasional missed frames so its
+// internal tracking clamp does not turn a missed presentation into slow motion.
+fn advance_experiment(camera: &mut Camera, dt: f32, can_orbit: bool) {
+    let mut remaining = dt.clamp(0., 0.5);
+    while remaining > 0. {
+        let step = remaining.min(0.05);
+        camera.advance(step, can_orbit);
+        remaining -= step;
+    }
+}
 #[cfg(test)]
 mod pacing_tests {
     use super::*;
+    #[test]
+    fn experiment_30fps_at_100hz_has_bounded_vblank_cadence() {
+        let start = Instant::now();
+        let interval = Duration::from_secs_f64(1. / 30.);
+        let mut next = start;
+        let mut presented = Vec::new();
+        // Idealized 100 Hz presentation opportunities; this proves the
+        // deadline policy, not actual driver/compositor presentation.
+        for tick in 0..=100 {
+            let now = start + Duration::from_millis(tick * 10);
+            if now >= next {
+                presented.push(now);
+                next = next_experiment_deadline(next, now, interval);
+            }
+        }
+        assert_eq!(presented.len(), 31);
+        for pair in presented.windows(2) {
+            let gap = pair[1].duration_since(pair[0]).as_millis();
+            assert!(gap == 30 || gap == 40);
+        }
+        let late = start + Duration::from_millis(65);
+        let next = next_experiment_deadline(start, late, interval);
+        assert!(next.duration_since(late) >= interval / 2);
+    }
+    #[test]
+    fn experimental_elapsed_speed_is_independent_of_requested_frame_rate() {
+        for follow in [Follow::Orbit, Follow::Center, Follow::Chase] {
+            let run = |hz: u32| {
+                let mut camera = Camera::default();
+                camera.set_follow(follow);
+                for _ in 0..hz {
+                    advance_experiment(&mut camera, 1. / hz as f32, false);
+                }
+                camera.phase
+            };
+            let reference = run(100);
+            assert!((run(30) - reference).abs() < 0.001);
+            assert!((run(60) - reference).abs() < 0.001);
+            let mut camera = Camera::default();
+            camera.set_follow(follow);
+            advance_experiment(&mut camera, 0.1, false);
+            let mut fine = Camera::default();
+            fine.set_follow(follow);
+            for _ in 0..10 {
+                advance_experiment(&mut fine, 0.01, false);
+            }
+            assert!((camera.phase - fine.phase).abs() < 0.001);
+        }
+    }
     #[test]
     fn orbit_deadline_does_not_drift_and_skips_missed_intervals() {
         let start = Instant::now();
@@ -251,10 +329,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
+        println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
+    app.experiment_fps_available = true;
+    app.experiment_fps = options.experiment_fps;
     if options.follow {
         app.camera.set_follow(Follow::Center);
     }
@@ -307,12 +387,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if options.capture_diagnostics {
             app.toggle_diagnostics(true);
         }
+        let capture_hz = options
+            .experiment_fps
+            .capture_hz(options.capture_refresh_hz.unwrap_or(60));
         return capture(
             &mut app,
             path,
             options.capture_frames,
             options.capture_size.unwrap_or([1280, 720]),
             options.capture_idle,
+            capture_hz,
         );
     }
     if options.garland {
@@ -377,6 +461,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let mut last = start;
     let mut next = start;
+    let mut active_experiment = app.experiment_fps;
     let mut last_parent_check = start;
     let mut frames = 0u64;
     let mut occluded = false;
@@ -515,8 +600,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     WindowEvent::RedrawRequested if !occluded && drawable => {
                         let now = Instant::now();
-                        app.camera
-                            .advance(now.duration_since(last).as_secs_f32(), !drag && !app.editor);
+                        if app.experiment_fps != ExperimentFps::Current {
+                            if let Some(hz) = app.experiment_fps.timer_hz(app.full_rate()) {
+                                // Unsolicited redraws are also bounded; consume
+                                // the deadline on actual render, not its request.
+                                if now < next {
+                                    return;
+                                }
+                                next = next_experiment_deadline(
+                                    next,
+                                    now,
+                                    Duration::from_secs_f64(1. / f64::from(hz)),
+                                );
+                            }
+                            advance_experiment(
+                                &mut app.camera,
+                                now.duration_since(last).as_secs_f32(),
+                                !drag && !app.editor,
+                            );
+                        } else {
+                            app.camera.advance(
+                                now.duration_since(last).as_secs_f32(),
+                                !drag && !app.editor,
+                            );
+                        }
                         last = now;
                         let input = state.take_egui_input(window.as_ref());
                         let mut output = context.run(input, |ctx| app.ui(ctx));
@@ -608,22 +715,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+                let rate = app.experiment_fps;
+                let timer_hz = rate.timer_hz(app.full_rate());
+                if active_experiment != rate {
+                    active_experiment = rate;
+                    next = timer_hz
+                        .map_or(now, |hz| last + Duration::from_secs_f64(1. / f64::from(hz)));
+                    app.reset_present_clock();
+                }
                 if occluded || !drawable {
                     next = now;
                     target
                         .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
-                } else if app.full_rate() {
-                    // FIFO presentation already paces to the actual display cadence.
-                    // A second fixed 60 Hz timer races vblank and can miss alternating intervals.
+                } else if let Some(hz) = timer_hz {
+                    if now >= next {
+                        window.request_redraw();
+                        if rate == ExperimentFps::Current {
+                            // Preserve the established ordinary Orbit policy.
+                            next = next_orbit_deadline(
+                                next,
+                                now,
+                                Duration::from_secs_f64(1. / f64::from(hz)),
+                            );
+                        }
+                    }
+                    target.set_control_flow(ControlFlow::WaitUntil(next));
+                } else {
+                    // FIFO presentation paces to the display's actual cadence.
                     window.request_redraw();
                     next = now;
                     target.set_control_flow(ControlFlow::Poll);
-                } else {
-                    if now >= next {
-                        window.request_redraw();
-                        next = next_orbit_deadline(next, now, Duration::from_secs_f64(1. / 30.));
-                    }
-                    target.set_control_flow(ControlFlow::WaitUntil(next));
                 }
             }
             Event::LoopExiting => {
