@@ -327,7 +327,8 @@ fn lights(q:f32)->vec3<f32>{
     let d=fract(along)-0.5;
     let hue=fract(i*0.618+mod_positive(p.scene.x/36.0,20.0)/20.0);
     let k=vec3<f32>(hue*6.0)+vec3<f32>(0.0,4.0,2.0);
-    let bulb=clamp(abs(k-floor(k/vec3<f32>(6.0))*vec3<f32>(6.0)-vec3<f32>(3.0))-vec3<f32>(1.0),vec3<f32>(0.0),vec3<f32>(1.0));
+    let wrapped=select(k,k-vec3<f32>(6.0),k>=vec3<f32>(6.0));
+    let bulb=clamp(abs(wrapped-vec3<f32>(3.0))-vec3<f32>(1.0),vec3<f32>(0.0),vec3<f32>(1.0));
     let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
     return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
 }
@@ -617,6 +618,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         if max(max(material.r,material.g),material.b)<0.002{discard;}
         return vec4<f32>(material,1.0);
     }
-    let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
+    // Palette flag is uniform for this draw. Do not evaluate the Garland
+    // lighting expression for other legacy palettes only to discard it.
+    var ink=p.tint.xyz;
+    if p.tint.w>0.5 {
+        ink=lights(v.spot);
+    }
     return vec4<f32>(ink*strength*value,1.0);
 }
