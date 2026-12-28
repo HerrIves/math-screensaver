@@ -1999,6 +1999,95 @@ mod tests {
     }
 
     #[test]
+    fn silver_material_early_fragment_discard_is_conservative() {
+        // Independent numerical check of the actual old optical profile.
+        // The global inequality has >4x headroom below the original .002
+        // cutoff even before the near/freshness fades are applied.
+        assert!(3.02_f32 * 2.28 * 1.05 * (-9.6_f32).exp() < 0.00050);
+        let smooth = |lo: f32, hi: f32, x: f32| {
+            let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let lobe = |d: f32, center: f32, width: f32, aa: f32| {
+            let variance = width * width + aa * aa;
+            let z = d - center;
+            (-z * z / variance * 1.6).exp() * width / variance.sqrt()
+        };
+        let mut discarded = 0;
+        let mut kept = 0;
+        for fade in [
+            0.0_f32, 0.000001, 0.00001, 0.017, 0.10, 0.27, 0.5, 0.65, 0.85, 1.,
+        ] {
+            let cross = fade.max(0.00001);
+            let aa = 0.90 * (1. - fade) + 0.54 * fade;
+            let limit = 1.40 * cross + (6. * (4. * cross * cross + 0.81)).sqrt();
+            // Both sides, just inside/outside threshold, complete ribbon width.
+            for scale in [0., 0.5, 0.99999, 1., 1.00001, 1.1, 1.5, 2.] {
+                for sign in [-1., 1.] {
+                    let d = sign * scale * limit;
+                    let delta = d.abs() - 1.40 * cross;
+                    let early = delta > 0. && delta * delta >= 6. * (4. * cross * cross + 0.81);
+                    if early {
+                        discarded += 1;
+                    } else {
+                        kept += 1;
+                    }
+                    for chrome in [false, true] {
+                        for depth in [-100., -3., -1., 0., 1., 3., 100.] {
+                            let depth: f32 = depth;
+                            let shift = (depth * 0.14).clamp(-0.34, 0.34);
+                            let body = lobe(d, 0., (if chrome { 1.9 } else { 2. }) * cross, aa);
+                            let bright = lobe(
+                                d,
+                                ((if chrome { 0.95 } else { 0.66 }) + shift) * cross,
+                                (if chrome { 0.48 } else { 1.20 }) * cross,
+                                aa,
+                            );
+                            let rim = lobe(
+                                d,
+                                (-1.05 + shift) * cross,
+                                (if chrome { 0.52 } else { 0.65 }) * cross,
+                                aa,
+                            );
+                            for key in [0., 0.25, 0.5, 0.75, 1.] {
+                                let dark = body * if chrome { 0.13 } else { 0.18 };
+                                let reflected = bright
+                                    * ((if chrome { 0.32 } else { 0.38 })
+                                        + key * if chrome { 1.65 } else { 0.94 });
+                                let edge = rim
+                                    * ((if chrome { 0.68 } else { 0.34 })
+                                        + key * if chrome { 0.19 } else { 0.18 });
+                                for close in [0., 0.5, 1.] {
+                                    let lift = 1.
+                                        + close
+                                            * smooth(0.10, 0.65, fade)
+                                            * (1. - 0.44 * key)
+                                            * if chrome { 1.28 } else { 0.90 };
+                                    for visibility in [0., 0.002, 0.5, 1.] {
+                                        let gain = fade
+                                            * visibility
+                                            * (0.90 + 0.10 * depth).clamp(0.65, 1.05)
+                                            * lift;
+                                        // Blue is maximal of the positive RGB coefficients.
+                                        let blue = (0.66 * dark + reflected + 0.91 * edge) * gain;
+                                        if early {
+                                            assert!(
+                                                blue < 0.002,
+                                                "{fade} {d} {chrome} {depth} {key} {close}: {blue}"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(discarded > 0 && kept > 0);
+    }
+
+    #[test]
     fn high_zoom_raises_mesh_density_only_as_needed() {
         use super::segments_for_zoom;
         assert_eq!(segments_for_zoom(1.), 4096);

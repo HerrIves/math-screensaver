@@ -389,6 +389,15 @@ fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> 
     let chrome=p.geometry.w==6.0;
     let distance=v.uv.x*v.radius;
     let cross=max(fade,0.00001);
+    // R72 conservative optical-tail early discard. Every silver lobe has
+    // |center| <= 1.39*cross and variance <= 4*cross^2 + .81. Therefore
+    // delta^2 >= 6*that variance safely implies each exponent <= -9.6.
+    // Peak scale <= 1; summed coefficients <= 3.02; tracking lift <= 2.28;
+    // depth gain <= 1.05. Every channel < .00050, well below .002.
+    // This skips provably discarded fragments, without changing geometry,
+    // the existing narrow optical profile or the final exact discard test.
+    let delta=abs(distance)-1.40*cross;
+    if delta>0.0 && delta*delta>=6.0*(4.0*cross*cross+0.81) {discard;}
     // Phase is world anchored, including retraced open curves. Reflections
     // vary smoothly with the camera's view-relative depth, not elapsed time.
     let q=mod_positive(v.spot,1440.0);
