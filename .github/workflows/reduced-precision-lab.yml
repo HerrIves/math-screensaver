@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: reduced-precision-lab
-  cancel-in-progress: true
+  group: reduced-precision-lab-${{ github.sha }}
+  cancel-in-progress: false
 env:
   BASE: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
   PYTHONUTF8: "1"
@@ -17,15 +17,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
-        task: [pairs, timing]
-        candidate:
-          - { name: depth16, ref: ff80dd0adbfd79120e9fa430e8661c3301072186 }
-          - { name: particles, ref: 9b1c8a9ff920a079f953e874f5a54686ba4b03c1 }
+        # Depth16 (ff80dd0a) and the first particle head (9b1c8a9f) ran in 52313699551.
         include:
           - { os: ubuntu-24.04, task: fp16, candidate: { name: arithmetic, ref: "" } }
           - { os: macos-15, task: fp16, candidate: { name: arithmetic, ref: "" } }
           - { os: windows-2025, task: fp16, candidate: { name: arithmetic, ref: "" } }
+          - { os: ubuntu-24.04, task: pairs, candidate: { name: particles, ref: 6ee437177b42c69fb3a6738a3d91ac1f7ca449a6 } }
+          - { os: macos-15, task: pairs, candidate: { name: particles, ref: 6ee437177b42c69fb3a6738a3d91ac1f7ca449a6 } }
+          - { os: windows-2025, task: pairs, candidate: { name: particles, ref: 6ee437177b42c69fb3a6738a3d91ac1f7ca449a6 } }
+          - { os: ubuntu-24.04, task: timing, candidate: { name: particles, ref: 6ee437177b42c69fb3a6738a3d91ac1f7ca449a6 } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:

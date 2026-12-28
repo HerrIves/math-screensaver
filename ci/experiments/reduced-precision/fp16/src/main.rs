@@ -6,10 +6,19 @@ mod curve;
 mod gpu;
 /// The renderer only needs this one type from egui, for its menu colours.
 pub mod egui {
-    pub struct Color32;
+    pub struct Color32([u8; 3]);
     impl Color32 {
-        pub fn from_rgb(_: u8, _: u8, _: u8) -> Self {
-            Self
+        pub fn from_rgb(r: u8, g: u8, b: u8) -> Self {
+            Self([r, g, b])
+        }
+        pub fn r(&self) -> u8 {
+            self.0[0]
+        }
+        pub fn g(&self) -> u8 {
+            self.0[1]
+        }
+        pub fn b(&self) -> u8 {
+            self.0[2]
         }
     }
 }
