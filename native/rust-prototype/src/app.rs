@@ -1403,6 +1403,9 @@ impl App {
     fn menu_ui(&mut self, ctx: &egui::Context, screen: Rect) {
         let w = 220.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
         let y = screen.top() + screen.height() * 0.02 + 36.;
+        let compact = screen.height() < 360.;
+        let row_height = if compact { 30. } else { 36. };
+        let margin = if compact { 6. } else { 12. };
         let mut collection = false;
         let mut settings = false;
         let mut close = false;
@@ -1414,7 +1417,7 @@ impl App {
                     .fill(PANEL)
                     .stroke(Stroke::new(1., BORDER))
                     .rounding(12.)
-                    .inner_margin(12.)
+                    .inner_margin(margin)
                     .show(ui, |ui| {
                         ui.set_width(w);
                         ui.horizontal(|ui| {
@@ -1428,10 +1431,10 @@ impl App {
                         });
                         ui.add_space(4.);
                         collection = ui
-                            .add_sized([w, 36.], egui::Button::new("Collection"))
+                            .add_sized([w, row_height], egui::Button::new("Collection"))
                             .clicked();
                         settings = ui
-                            .add_sized([w, 36.], egui::Button::new("Settings"))
+                            .add_sized([w, row_height], egui::Button::new("Settings"))
                             .clicked();
                     });
             });
@@ -5050,6 +5053,16 @@ mod tests {
             out = draw(&mut a, vec![]);
         }
         assert!(a.menu);
+        let track = bottom_layout(screen, None).track;
+        let panel = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == PANEL && r.rect.top() < track.top() => Some(r.rect),
+                _ => None,
+            })
+            .expect("menu panel");
+        assert!(panel.bottom() <= track.top(), "{panel:?} overlaps {track:?}");
         for label in ["Collection", "Settings"] {
             let at = label_position(&out, label);
             assert!(
