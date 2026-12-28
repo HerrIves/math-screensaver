@@ -142,11 +142,7 @@ impl Camera {
         self.auto_elapsed.is_some()
     }
     pub fn enable_auto_tracking_from_current(&mut self) {
-        self.auto_center_weight = if self.follow == Follow::Orbit {
-            0.
-        } else {
-            1.
-        };
+        self.auto_center_weight = if self.follow == Follow::Orbit { 0. } else { 1. };
         self.auto_elapsed = Some(0.);
     }
     pub fn enable_auto_tracking(&mut self) {
