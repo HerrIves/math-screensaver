@@ -14,8 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: spatial-v2
-            sha: 70a2789ab4d52e4608076d0f57ba53edc2412dbc
+          - label: baseline
+            sha: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          - label: map-last
+            sha: 46e9cecd72521112b69a8838d35993bc5a03708a
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -39,11 +41,20 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SHA"
           mkdir -p evidence
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("native/rust-prototype/src/app.rs")
+          src=p.read_text()
+          prev='egui::ScrollArea::vertical().id_source("cards").max_height'
+          assert src.count(prev)==1
+          p.write_text(src.replace(prev,'egui::ScrollArea::vertical().id_source("cards").vertical_scroll_offset(100000.).max_height'))
+          PY
+          git diff -- native/rust-prototype/src/app.rs > evidence/lab-scroll-only.patch
           cargo +1.101.0 build --locked --release --manifest-path native/rust-prototype/Cargo.toml
           bin=native/rust-prototype/target/release/math-saver-native
           sha256sum "$bin" > evidence/binary-sha.txt
           echo "$SHA" > evidence/revision.txt
-          if [[ "$LABEL" != map-last ]]; then
+          if [[ "$LABEL" == spatial-v2 ]]; then
             for name in 'Koch snowflake' 'Heighway dragon'; do
               slug=${name%% *}
               zoom=1
@@ -61,7 +72,7 @@ jobs:
               "$bin" --profile "$RUNNER_TEMP/profile-$slug-motion" --curve "$name" --garland --capture "evidence/$slug-motion.ppm" --capture-phase 343.2 --capture-size 1280x720 --capture-frames 8 --chase --capture-zoom "$zoom"
             done
           fi
-          if [[ "$LABEL" == map-last ]]; then
+          if [[ "$LABEL" != spatial-v2 ]]; then
             "$bin" /c --profile "$RUNNER_TEMP/profile-gallery" --curve 'Sin-Cos Map' --capture evidence/gallery.ppm --capture-size 1280x720
           fi
           /usr/bin/python3 - <<'PY'
