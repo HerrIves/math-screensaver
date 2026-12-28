@@ -1,18 +1,18 @@
-name: R72 hosted lab stage 10b isolated build old palette family (experimental only)
+name: R73 combined cache Silver and vertex supplemental lab
 on:
   push:
     branches:
-      - experiment/r72-hosted-lab
+      - experiment/r73-energy-hosted-lab
 permissions:
   contents: read
 concurrency:
-  group: r72-hosted-lab-stage10b-isolated-target
+  group: r73-energy-combined-lab
   cancel-in-progress: false
 
 jobs:
   linux-index-control:
-    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
-    name: Old palette material-family specialization (software Vulkan only)
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r73-energy-hosted-lab'
+    name: Combined C1 Silver vertex (software Vulkan only)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -28,10 +28,10 @@ jobs:
           ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
           path: baseline
           persist-credentials: false
-      - name: Checkout exact baseline for temporary smoke patch
+      - name: Checkout exact combined candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          ref: e9a0b3318e9d07c14eb00fe8076e76957241e533
           path: candidate
           persist-credentials: false
       - name: Install signed Ubuntu graphics dependencies and pinned Rust
@@ -43,18 +43,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
           rustup toolchain install 1.101.0 --profile minimal
           rustc +1.101.0 -Vv
-      - name: Compile, exact visual parity, actual switch/cold resource, conditional scene lab
+      - name: Compile, exact visual parity, paired scene and first-image lab
         env:
           R72_MODE: linux
-          R72_STAGE: index-diagnostic
-          R72_CANDIDATE: metal-smoke
-          R72_EXPECTED: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-        run: python3 lab/ci/experiments/R72-hosted-lab/material_family_experiment.py
+          R72_STAGE: paired
+          R72_CANDIDATE: combined
+          R72_EXPECTED: e9a0b3318e9d07c14eb00fe8076e76957241e533
+        run: python3 lab/ci/experiments/R72-hosted-lab/run.py
       - name: Preserve exact logs and raw measurements
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r72-stage10b-vulkan-index-${{ github.run_attempt }}
+          name: r73-energy-combined-${{ github.run_attempt }}
           path: r72-evidence
           retention-days: 3
           if-no-files-found: warn
