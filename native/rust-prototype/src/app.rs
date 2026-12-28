@@ -218,7 +218,6 @@ const PALETTE_RING: f32 = 12.5;
 struct BottomLayout {
     track: Rect,
     fade: Rect,
-    pause: Rect,
     #[cfg(test)]
     lower_anchor: Rect,
     diagnostics: Rect,
@@ -276,7 +275,6 @@ fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
     BottomLayout {
         track,
         fade,
-        pause: lower_anchor,
         #[cfg(test)]
         lower_anchor,
         diagnostics,
@@ -464,7 +462,6 @@ pub struct App {
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
-    pause_press: Option<Pos2>,
     pub editor: bool,
     pub typing: bool,
     search: String,
@@ -605,7 +602,6 @@ impl App {
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
-            pause_press: None,
             editor: configure,
             typing: false,
             search: String::new(),
@@ -1323,7 +1319,6 @@ impl App {
         self.typing = false;
         // If this frame does not draw the Track control, forget its old press.
         let previous_track_press = self.track_press.take();
-        let previous_pause_press = self.pause_press.take();
         let opacity = self.overlay_opacity(ctx);
         // Auto at rest has no overlays, widgets or hit targets. Keep the
         // scene mode unchanged; real input wakes the UI before it is built.
@@ -1450,16 +1445,13 @@ impl App {
                     }
                 });
             self.fade_control(ctx, bottom.fade, opacity);
-            if !self.focus && !self.preview {
-                self.pause_control(ctx, bottom.pause, opacity, previous_pause_press);
-            }
             if self.focus {
                 return;
             }
             if self.tour.is_some() && !self.editor && !self.settings && !self.menu {
                 let targets = Targets {
                     formula: formula_rect,
-                    controls: bottom.track.union(bottom.fade).union(bottom.pause),
+                    controls: bottom.track.union(bottom.fade),
                     controls_top: bottom.track.top(),
                     settings: Rect::from_min_size(
                         Pos2::new(width * 0.04, height * 0.02),
@@ -1649,75 +1641,6 @@ impl App {
         } else if close {
             self.menu = false;
         }
-    }
-    fn pause_control(
-        &mut self,
-        ctx: &egui::Context,
-        rect: Rect,
-        opacity: f32,
-        previous: Option<Pos2>,
-    ) {
-        egui::Area::new(egui::Id::new("pause-control"))
-            .fixed_pos(rect.min)
-            .show(ctx, |ui| {
-                let (r, response) = ui.allocate_exact_size(rect.size(), Sense::click());
-                let title = if self.paused {
-                    "Resume motion (Space)"
-                } else {
-                    "Pause motion (Space)"
-                };
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::WidgetType::Button, self.paused, title)
-                });
-                let highlighted = response.hovered() || response.has_focus();
-                let color = overlay_tint(
-                    track_control_color(
-                        self.palette,
-                        if self.paused {
-                            Follow::Center
-                        } else {
-                            Follow::Orbit
-                        },
-                        highlighted,
-                    ),
-                    opacity,
-                );
-                let paint = ui.painter();
-                let c = r.center();
-                paint.circle_stroke(
-                    c,
-                    9.,
-                    Stroke::new(if self.paused { 1.8 } else { 1.1 }, color),
-                );
-                if self.paused {
-                    paint.add(egui::Shape::convex_polygon(
-                        vec![
-                            c + Vec2::new(-3., -4.5),
-                            c + Vec2::new(5., 0.),
-                            c + Vec2::new(-3., 4.5),
-                        ],
-                        color,
-                        Stroke::NONE,
-                    ));
-                } else {
-                    for x in [-2.5, 2.5] {
-                        paint.rect_filled(
-                            Rect::from_center_size(c + Vec2::new(x, 0.), Vec2::new(2., 8.)),
-                            0.6,
-                            color,
-                        );
-                    }
-                }
-                if highlighted {
-                    paint.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9, color));
-                }
-                let response = response.on_hover_text(title);
-                let (count, pending) = track_activations(&response, previous);
-                self.pause_press = pending;
-                for _ in 0..count {
-                    self.toggle_pause();
-                }
-            });
     }
     fn fade_control(&mut self, ctx: &egui::Context, rect: Rect, opacity: f32) {
         let hidden = self.focus;
@@ -3359,21 +3282,17 @@ mod tests {
         assert!(visible > 0, "Fade must always remain available");
     }
     #[test]
-    fn actual_pause_button_and_space_preserve_fade_editor_and_profile() {
+    fn space_pause_preserves_fade_editor_and_profile_without_new_controls() {
         let mut a = app();
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
-        let b = bottom_layout(screen, WANTED);
-        assert!(!b.pause.intersects(b.fade) && !b.pause.intersects(b.track));
-        assert!(!b.pause.intersects(b.diagnostics) && screen.contains_rect(b.pause));
         let data = a.data();
         for _ in 0..4 {
             frame(&mut a, &ctx, &mut time, vec![]);
         }
         let phase = a.camera.phase;
-        click(&mut a, &ctx, &mut time, b.pause.center());
+        a.native_shortcut(&ctx, egui::Key::Space);
         assert!(a.paused);
         assert_eq!(a.camera.phase, phase);
         a.native_shortcut(&ctx, egui::Key::Space);
@@ -3391,22 +3310,9 @@ mod tests {
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
         assert!(a.paused);
-        click(&mut a, &ctx, &mut time, b.pause.center());
-        assert!(a.paused, "hidden controls are not hit targets");
         a.native_shortcut(&ctx, egui::Key::Space);
         assert!(!a.paused);
         assert_eq!(a.data(), data, "session pause must not persist to profile");
-    }
-
-    #[test]
-    fn pause_anchor_does_not_overlap_at_minimum_supported_sizes() {
-        for [w, h] in [[320., 240.], [393., 720.], [1024., 768.], [3440., 1440.]] {
-            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
-            let b = bottom_layout(screen, WANTED);
-            assert!(screen.contains_rect(b.pause));
-            assert!(!b.pause.intersects(b.track) && !b.pause.intersects(b.fade));
-            assert!(!b.pause.intersects(b.diagnostics));
-        }
     }
 
     #[test]
