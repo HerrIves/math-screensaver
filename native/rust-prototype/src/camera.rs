@@ -73,6 +73,7 @@ pub struct Camera {
     chase: Option<(f64, Basis)>,
     auto_elapsed: Option<f64>,
     auto_zoom_target: Option<f32>,
+    auto_center_weight: f32,
 }
 pub const MAX_ZOOM: f32 = 64.;
 pub const MIN_SPEED: f32 = 0.1;
@@ -101,6 +102,7 @@ impl Default for Camera {
             chase: None,
             auto_elapsed: None,
             auto_zoom_target: None,
+            auto_center_weight: 0.,
         }
     }
 }
@@ -140,6 +142,7 @@ impl Camera {
         self.auto_elapsed.is_some()
     }
     pub fn enable_auto_tracking(&mut self) {
+        self.auto_center_weight = if self.follow == Follow::Orbit { 0. } else { 1. };
         self.auto_elapsed = Some(0.);
         self.auto_switch(Follow::Orbit);
     }
@@ -161,6 +164,19 @@ impl Camera {
         self.auto_zoom_target = Some(self.zoom);
         self.zoom = zoom;
         self.phase_rate = rate;
+    }
+    pub fn center_target(&self, head: Vec3) -> Vec3 {
+        if self.auto_tracking() {
+            if self.auto_center_weight == 1. {
+                head
+            } else {
+                head * self.auto_center_weight
+            }
+        } else if self.follow == Follow::Center {
+            head
+        } else {
+            Vec3::ZERO
+        }
     }
     pub fn choose_projection(&mut self, side: View) {
         // An explicitly selected projection suspends automatic tracking.
@@ -239,12 +255,35 @@ impl Camera {
                 });
             } else {
                 self.auto_elapsed = Some(elapsed);
+                // Approach the next magnification while the current mode is
+                // still active, so the perspective switch does not start at
+                // the extreme Center zoom.
+                if elapsed >= AUTO_TRACK_SECONDS - 0.8 {
+                    if self.follow == Follow::Center {
+                        self.auto_zoom_target = Some(3.);
+                    } else if self.follow == Follow::Chase {
+                        self.auto_zoom_target = Some(self.orbit_zoom);
+                    }
+                }
+            }
+            let target = if self.follow == Follow::Orbit { 0. } else { 1. };
+            let k = 1. - (-dt / 0.10).exp();
+            self.auto_center_weight += (target - self.auto_center_weight) * k;
+            if (self.auto_center_weight - target).abs() < 0.001 {
+                self.auto_center_weight = target;
             }
         }
         if let Some(target) = self.auto_zoom_target {
             // Ease in logarithmic zoom space: every interval changes
             // magnification proportionally, without a sudden 1x→64x jump.
             let k = 1. - (-dt / 0.24).exp();
+            // Center first, then magnify; otherwise the head can leave the
+            // screen during the transition as its residual offset magnifies.
+            let k = if self.follow == Follow::Center && self.auto_center_weight < 0.95 {
+                0.
+            } else {
+                k
+            };
             self.zoom = (self.zoom.ln() + (target.ln() - self.zoom.ln()) * k).exp();
             if (self.zoom / target - 1.).abs() < 0.001 {
                 self.zoom = target;
@@ -493,10 +532,13 @@ mod tests {
             }
             let zoom = c.zoom;
             let phase = c.phase;
+            let head = Vec3::new(1., 2., 3.);
+            let target = c.center_target(head);
             c.advance(1. / 60., false);
             assert_eq!(c.follow, expected);
             assert!(c.zoom / zoom < 1.4 && zoom / c.zoom < 1.4);
             assert!(c.phase >= phase && c.phase - phase < 1.);
+            assert!(c.center_target(head).distance(target) < head.length() * 0.2);
         }
         c.cycle_control();
         assert!(!c.auto_tracking());
