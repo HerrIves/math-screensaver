@@ -1580,22 +1580,21 @@ impl App {
                                 self.benchmark.available,
                                 egui::Checkbox::new(
                                     &mut self.benchmark.requested,
-                                    "GPU throughput benchmark (20 s)",
+                                    "Max FPS",
                                 ),
                             );
                             ui.label(
                                 RichText::new(if self.benchmark.available {
-                                    "Fixed scene test. Uncheck or Esc to stop."
+                                    "Attempt uncapped presentation. Uncheck or Esc to stop."
                                 } else {
                                     "Available in the standalone desktop renderer."
                                 })
                                 .size(11.5)
                                 .color(MUTED),
                             );
-                            if self.benchmark.active() {
-                                ui.label(RichText::new("Benchmark running…").color(ACCENT));
-                            } else if !self.benchmark.result.is_empty() {
-                                ui.label(RichText::new(&self.benchmark.result).color(MUTED));
+                            if !self.benchmark.result.is_empty() {
+                                let color = if self.benchmark.active() { ACCENT } else { MUTED };
+                                ui.label(RichText::new(&self.benchmark.result).color(color));
                             }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
@@ -2780,18 +2779,20 @@ mod tests {
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let label = "GPU throughput benchmark (20 s)";
+        let label = "Max FPS";
         let pos = label_position(&out, label);
         let profile_before = serde_json::to_value(a.data()).unwrap();
         click(&mut a, &ctx, &mut time, pos);
         assert!(a.benchmark.requested && !a.benchmark.active());
         assert_eq!(profile_before, serde_json::to_value(a.data()).unwrap());
-        a.benchmark.start(0., Some("Immediate"));
+        a.benchmark.start(Some("Immediate"));
         assert!(a.benchmark.active());
         let out = frame(&mut a, &ctx, &mut time, vec![]);
         let pos = label_position(&out, label);
         click(&mut a, &ctx, &mut time, pos);
-        a.benchmark.tick(1.);
+        if !a.benchmark.requested {
+            a.benchmark.stop("unchecked");
+        }
         assert!(!a.benchmark.active() && !a.benchmark.requested);
     }
     fn frame(
