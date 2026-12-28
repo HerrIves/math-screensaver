@@ -566,8 +566,8 @@ fn compile_spatial_trajectory(r: &Recurrence) -> Result<Curve, String> {
     }
     // Ease playback velocity at the two finite endpoints without changing
     // the rolling geometry grid or inventing a connecting chord. Resample
-    // only 128 source edges at each end in-place in the safe direction.
-    const EASE: usize = 128;
+    // only 256 source edges at each end in-place in the safe direction.
+    const EASE: usize = 256;
     let ease = |i: usize| {
         let t = i as f64 / EASE as f64;
         t * t * (2. - t) * EASE as f64
