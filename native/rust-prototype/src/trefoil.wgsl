@@ -71,6 +71,26 @@ fn clip(v:vec3<f32>,offset:vec2<f32>)->vec4<f32>{
     }
     return vec4<f32>(v.xy*scale()+offset,clamp(0.5-v.z*0.06,0.001,0.999),1.0);
 }
+// Conservative homogeneous clipping for the *entire* internal ribbon.
+// Its width is at most 12 pixels; 16 leaves room for FP rounding.
+// Call only after both endpoints clear the near plane, never for a clipped
+// or partial head/tail segment. A common separating clip plane rejects
+// every corner and therefore both triangles, regardless of material.
+fn ribbon_outside(a:vec3<f32>,b:vec3<f32>)->bool{
+    let perspective=p.camera.z>1.5;
+    let wa=select(1.0,a.z,perspective);
+    let wb=select(1.0,b.z,perspective);
+    let projection_scale=scale();
+    let sa=a.xy*projection_scale;
+    let sb=b.xy*projection_scale;
+    let margin=vec2<f32>(1.0)+16.0*pixel();
+    let ma=wa*margin;
+    let mb=wb*margin;
+    return (sa.x>ma.x && sb.x>mb.x)
+        || (sa.x< -ma.x && sb.x< -mb.x)
+        || (sa.y>ma.y && sb.y>mb.y)
+        || (sa.y< -ma.y && sb.y< -mb.y);
+}
 fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
     if p.camera.z>1.5 {
         if v.z<CLEAR_NEAR || head.z<CLEAR_NEAR {return vec2<f32>(0.0);}
@@ -267,6 +287,13 @@ fn vertex(i:u32)->VertexOut{
             b=mix(a,b,t);vb=mix(va,vb,t);q1=mix(q0,q1,t);clipped=true;
         }
     }
+    if p.scene.w>=8.0 && seg>0u && seg<segments && !clipped {
+        if ribbon_outside(va,vb) {
+            out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+            out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=kind;out.radius=0.0;out.camera_z=0.0;
+            return out;
+        }
+    }
     let q=mix(q0,q1,endpoint);
     let point=mix(a,b,endpoint);
     let v=mix(va,vb,endpoint);
@@ -389,6 +416,15 @@ fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> 
     let chrome=p.geometry.w==6.0;
     let distance=v.uv.x*v.radius;
     let cross=max(fade,0.00001);
+    // R72 conservative optical-tail early discard. Every silver lobe has
+    // |center| <= 1.39*cross and variance <= 4*cross^2 + .81. Therefore
+    // delta^2 >= 6*that variance safely implies each exponent <= -9.6.
+    // Peak scale <= 1; summed coefficients <= 3.02; tracking lift <= 2.28;
+    // depth gain <= 1.05. Every channel < .00050, well below .002.
+    // This skips provably discarded fragments, without changing geometry,
+    // the existing narrow optical profile or the final exact discard test.
+    let delta=abs(distance)-1.40*cross;
+    if delta>0.0 && delta*delta>=6.0*(4.0*cross*cross+0.81) {discard;}
     // Phase is world anchored, including retraced open curves. Reflections
     // vary smoothly with the camera's view-relative depth, not elapsed time.
     let q=mod_positive(v.spot,1440.0);
