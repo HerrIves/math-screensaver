@@ -64,6 +64,29 @@ impl Entry {
             .get_or_init(|| Arc::new(compile(&self.formula).expect("validated built-in fractal")))
     }
 }
+fn gallery_entries<'a>(
+    builtins: &'a [Entry],
+    local: &'a [Entry],
+    tree: Option<usize>,
+) -> impl Iterator<Item = (Selection, &'a Entry)> {
+    let map = builtins.iter().position(|e| {
+        e.formula
+            .recurrence
+            .as_ref()
+            .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::SinCosMap)
+    });
+    tree.into_iter()
+        .map(move |i| (Selection::Builtin(i), &builtins[i]))
+        .chain(
+            builtins
+                .iter()
+                .enumerate()
+                .filter(move |(i, _)| Some(*i) != tree && Some(*i) != map)
+                .map(|(i, e)| (Selection::Builtin(i), e)),
+        )
+        .chain(local.iter().enumerate().map(|(i, e)| (Selection::Local(i), e)))
+        .chain(map.into_iter().map(move |i| (Selection::Builtin(i), &builtins[i])))
+}
 #[derive(Default)]
 struct Diagnostics {
     enabled: bool,
@@ -1667,11 +1690,7 @@ impl App {
                     self.typing|=r.has_focus();
                     let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
                     let tree=self.christmas_tree_index;
-                    let map=self.builtins.iter().position(|e|e.formula.recurrence.as_ref().is_some_and(|r|r.kind==crate::curve::RecurrenceKind::SinCosMap));
-                    let entries=tree.into_iter().map(|i|(Selection::Builtin(i),&self.builtins[i]))
-                        .chain(self.builtins.iter().enumerate().filter(|(i,_)|Some(*i)!=tree && Some(*i)!=map).map(|(i,e)|(Selection::Builtin(i),e)))
-                        .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)))
-                        .chain(map.into_iter().map(|i|(Selection::Builtin(i),&self.builtins[i])));
+                    let entries=gallery_entries(&self.builtins,&self.local,tree);
                     let mut visible=0;
                     egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
                         egui::Grid::new("gallery-grid").num_columns(2).spacing(Vec2::splat(6.)).show(ui,|ui|{
@@ -3386,6 +3405,28 @@ mod tests {
         );
         assert!(donate.x > project.x && (donate.y - project.y).abs() < 1.);
         assert!(project.y > label_position(&out, "Advanced").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn built_in_map_is_last_without_changing_canonical_ids() {
+        let path = blocked_test_path("map-last-gallery");
+        let a = App::new(Some(path.clone()), false).unwrap();
+        let map = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.recurrence.is_some())
+            .unwrap();
+        let local = [a.builtins[0].clone()];
+        let order: Vec<_> = gallery_entries(&a.builtins, &local, a.christmas_tree_index)
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(order[0], Selection::Builtin(a.christmas_tree_index.unwrap()));
+        assert_eq!(order[order.len() - 2], Selection::Local(0));
+        assert_eq!(*order.last().unwrap(), Selection::Builtin(map));
+        assert_eq!(order.len(), a.builtins.len() + 1);
+        for i in 0..a.builtins.len() {
+            assert_eq!(order.iter().filter(|id| **id == Selection::Builtin(i)).count(), 1);
+        }
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
