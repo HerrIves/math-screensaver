@@ -113,7 +113,7 @@ impl Camera {
         // Mode switches already reframe the scene; start the tighter view at
         // its slower tracking speed rather than spending the first few frames
         // flying at the old orbit speed.
-        self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+        self.phase_rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
         self.chase = None;
         if mode == Follow::Chase {
             self.view = View::Iso;
@@ -155,7 +155,7 @@ impl Camera {
     pub fn capture_zoom(&mut self, zoom: f32) {
         self.zoom = zoom.clamp(0.25, MAX_ZOOM);
         if self.follow == Follow::Center {
-            self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+            self.phase_rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
         }
     }
     pub fn drag(&mut self, dx: f32, dy: f32) {
@@ -168,6 +168,17 @@ impl Camera {
     pub fn speed(&self) -> f32 {
         self.speed
     }
+    // Ease only the low end of the user-facing range. At 0.10 the
+    // physical rate is 0.05, and at 0.60 both value and slope join the
+    // original mapping. Retain the selected value in the profile.
+    pub fn effective_speed(&self) -> f32 {
+        if self.speed < DEFAULT_SPEED {
+            let t = (DEFAULT_SPEED - self.speed) / (DEFAULT_SPEED - MIN_SPEED);
+            self.speed - 0.05 * t * t
+        } else {
+            self.speed
+        }
+    }
     pub fn set_speed(&mut self, speed: f32) {
         self.speed = if speed.is_finite() {
             speed.clamp(MIN_SPEED, MAX_SPEED)
@@ -177,7 +188,7 @@ impl Camera {
     }
     pub fn initialize_speed(&mut self, speed: f32) {
         self.set_speed(speed);
-        self.phase_rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+        self.phase_rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
     }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
         let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
@@ -188,7 +199,7 @@ impl Camera {
         let dt = dt.clamp(0., limit);
         // At high magnification use a slower screen-space follow speed;
         // approach it continuously rather than jumping at a mode change.
-        let rate = 36. * self.speed / self.zoom.max(1.).sqrt();
+        let rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
         let k = 1. - (-dt / 0.12).exp();
         let previous = self.phase_rate;
         self.phase_rate += (rate - self.phase_rate) * k;
@@ -408,7 +419,35 @@ mod tests {
         a.set_speed(0.1);
         assert_eq!(a.speed(), MIN_SPEED);
         a.set_follow(Follow::Center);
-        assert!((a.phase_rate - 36. * MIN_SPEED / MAX_ZOOM.sqrt()).abs() < 0.001);
+        assert!((a.phase_rate - 36. * 0.05 / MAX_ZOOM.sqrt()).abs() < 0.001);
+    }
+    #[test]
+    fn minimum_speed_halves_elapsed_motion_without_changing_slider_value() {
+        for follow in [Follow::Orbit, Follow::Center, Follow::Chase] {
+            let mut camera = Camera::default();
+            camera.initialize_speed(MIN_SPEED);
+            camera.set_follow(follow);
+            let start = camera.phase;
+            for _ in 0..60 {
+                camera.advance(1. / 60., false);
+            }
+            assert_eq!(camera.speed(), MIN_SPEED);
+            assert!((camera.effective_speed() - 0.05).abs() < 1e-6);
+            let expected = 36. * 0.05 / camera.zoom.max(1.).sqrt();
+            assert!((camera.phase - start - f64::from(expected)).abs() < 0.001);
+        }
+        let mut camera = Camera::default();
+        let mut previous = 0.;
+        for i in 0..=190 {
+            let speed = MIN_SPEED + i as f32 * 0.01;
+            camera.set_speed(speed);
+            let effective = camera.effective_speed();
+            assert!(effective > previous);
+            if speed >= DEFAULT_SPEED {
+                assert_eq!(effective, camera.speed());
+            }
+            previous = effective;
+        }
     }
     #[test]
     fn camera_cycle_and_projection() {
