@@ -1,0 +1,47 @@
+name: R102 spatial trajectories native visual and workload
+on:
+  push:
+    branches:
+      - experiment/r102-spatial-lab
+permissions:
+  contents: read
+jobs:
+  native-spatial:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r102-spatial-lab'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 987dbb600deeab0678742b7a4384c248094b0c1e
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 29060cebddc993c04588741acc0db334653247b5
+          path: after
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: lab
+          persist-credentials: false
+      - name: Install pinned Rust and signed graphics runtime
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil python3-numpy ffmpeg time
+          rustup toolchain install 1.101.0 --profile minimal
+          cd before
+          icd=$(PYTHONPATH=ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
+      - name: Native paired visual iteration
+        run: /usr/bin/python3 lab/ci/experiments/trajectory-lab.py
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: R102-spatial-trajectories
+          path: trajectory-evidence
+          retention-days: 3
+          if-no-files-found: warn
