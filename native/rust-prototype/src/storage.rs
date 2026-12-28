@@ -460,7 +460,7 @@ pub fn export_stable_compatible_profile(source: &Path, destination: &Path) -> Re
     if destination.extension().and_then(|s| s.to_str()) != Some("json") {
         return Err("Choose a new .json export file.".into());
     }
-    let mut data = read_profile(source, true)?;
+    let mut data = compatible_projection(&read_profile(source, true)?)?;
     data.curves.retain(|f| f.fractal.is_none());
     if data.selected.as_ref().is_some_and(|f| f.fractal.is_some()) {
         data.selected = None;
@@ -491,6 +491,425 @@ pub fn export_stable_compatible_profile(source: &Path, destination: &Path) -> Re
     let _ = fs::remove_file(temp);
     result
 }
+const EXTENSION_JOURNAL: &str = "curves-extensions-v1.json";
+const EXTENSION_REQUIRED: &str = "curves-extensions-v1.required";
+// Full committed and pending profiles plus either one valid prior profile or
+// a 2x exact byte witness of a bounded unreadable original, with JSON overhead.
+const MAX_EXTENSION_BYTES: u64 = 5 * MAX_BYTES;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum UnreadableOriginal {
+    ExactHex(String),
+    Unverifiable,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtensionRecord {
+    generation: String,
+    full: LocalData,
+    // Required only for an unpublished transaction. An old writer may have
+    // edited curves.json in place since this transaction was staged.
+    before: Option<LocalData>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unreadable_before: Option<UnreadableOriginal>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtensionJournal {
+    committed: Option<ExtensionRecord>,
+    pending: Option<ExtensionRecord>,
+}
+
+fn legacy_formula(f: &Formula) -> bool {
+    use crate::curve::{FractalKind, RecurrenceKind};
+    f.fractal.as_ref().is_none_or(|v| {
+        matches!(
+            v.kind,
+            FractalKind::KochSnowflake | FractalKind::HeighwayDragon
+        )
+    }) && f
+        .recurrence
+        .as_ref()
+        .is_none_or(|v| v.kind == RecurrenceKind::SinCosMap)
+}
+
+fn spatial_builtin_alias(f: &Formula) -> Option<Formula> {
+    use crate::curve::FractalKind;
+    let v = f.fractal.as_ref()?;
+    // Only the canonical built-in selections are interchangeable. Never
+    // reinterpret a user-authored spatial formula as its planar variant.
+    let old_kind = match (f.name.as_str(), v.kind, v.depth.as_str()) {
+        ("Koch snowflake", FractalKind::SpatialKoch, "5") => FractalKind::KochSnowflake,
+        ("Heighway dragon", FractalKind::SpatialDragon, "11") => FractalKind::HeighwayDragon,
+        _ => return None,
+    };
+    if !crate::curve::builtin_formulas()
+        .ok()?
+        .iter()
+        .any(|b| b == f)
+    {
+        return None;
+    }
+    let mut alias = f.clone();
+    alias.fractal.as_mut()?.kind = old_kind;
+    Some(alias)
+}
+
+fn compatible_palette(value: &str) -> &str {
+    match value {
+        "Gold" | "Teal" | "Blue" | "Violet" | "Pink" | "Garland" | "Neon" | "Silver"
+        | "Stardust" | "Neon Tube" | "Neon Arc" | "Gold Satin" | "Gold Mirror"
+        | "Silver Mercury" | "Silver Chrome" | "Stardust Nebula" | "Stardust Trail" => value,
+        "Lime" => "Neon",
+        "Ice" => "Silver",
+        "Lavender" => "Stardust",
+        "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona" => "Blue",
+        "Wind Zephyr" | "Wind Sirocco" => "Silver",
+        _ => "Gold",
+    }
+}
+
+fn compatible_effect(value: &str) -> &str {
+    match value {
+        "Comet" | "Christmas Star" | "Star" => value,
+        "Spark" | "Spark Needle" | "Spark Flint" => "Star",
+        _ => "Comet",
+    }
+}
+
+fn compatible_projection(data: &LocalData) -> Result<LocalData, String> {
+    let mut projection = data.clone();
+    projection.curves.retain(legacy_formula);
+    projection.match_particle_palette = false;
+    projection.palette = data
+        .palette
+        .as_deref()
+        .map(compatible_palette)
+        .map(str::to_owned);
+    projection.point_effect = data
+        .point_effect
+        .as_deref()
+        .map(compatible_effect)
+        .map(str::to_owned);
+    if let Some(selected) = data.selected.as_ref().filter(|f| !legacy_formula(f)) {
+        projection.selected = spatial_builtin_alias(selected)
+            .or_else(|| {
+                crate::curve::builtin_formulas()
+                    .ok()?
+                    .into_iter()
+                    .find(|f| f.name == "Trefoil")
+            })
+            .ok_or("Compatible built-in fallback is unavailable.")?
+            .into();
+    }
+    Ok(projection)
+}
+
+fn needs_extension(data: &LocalData, projection: &LocalData) -> bool {
+    let mut alias_only = data.clone();
+    if let Some(alias) = data.selected.as_ref().and_then(spatial_builtin_alias) {
+        if data.curves.contains(&alias) {
+            return true;
+        }
+        alias_only.selected = Some(alias);
+    }
+    alias_only != *projection
+}
+
+// Old editors replace a compatible entry at its original index or append;
+// they never reorder or delete. Interleave those replacements with the
+// hidden new-only entries, rather than deleting either version silently.
+fn reconcile_extension(full: &LocalData, disk: &LocalData) -> Result<LocalData, String> {
+    let baseline = compatible_projection(full)?;
+    if compatible_projection(disk)? != *disk || disk.curves.len() < baseline.curves.len() {
+        return Err(
+            "Conflicting profile edits; existing compatible and extended profiles kept.".into(),
+        );
+    }
+    let mut result = disk.clone();
+    let mut visible = disk.curves.iter().cloned();
+    result.curves = full
+        .curves
+        .iter()
+        .map(|f| {
+            if legacy_formula(f) {
+                visible.next().expect("compatible count checked")
+            } else {
+                f.clone()
+            }
+        })
+        .collect();
+    result.curves.extend(visible);
+    if result.curves.len() > MAX_CURVES {
+        return Err(
+            "Combined profile exceeds the maximum number of curves; existing profiles kept.".into(),
+        );
+    }
+    if disk.selected == baseline.selected {
+        result.selected = full.selected.clone();
+    }
+    if disk.palette == baseline.palette {
+        result.palette = full.palette.clone();
+    }
+    if disk.point_effect == baseline.point_effect {
+        result.point_effect = full.point_effect.clone();
+    }
+    result.match_particle_palette = full.match_particle_palette;
+    validate_extension_data(&result)?;
+    Ok(result)
+}
+
+fn validate_extension_data(data: &LocalData) -> Result<(), String> {
+    if data.curves.len() > MAX_CURVES
+        || serde_json::to_vec_pretty(data)
+            .map_err(|e| e.to_string())?
+            .len() as u64
+            > MAX_BYTES
+        || data
+            .curves
+            .iter()
+            .chain(data.selected.iter())
+            .any(|f| compile(f).is_err())
+    {
+        return Err("Invalid extended profile; existing profiles kept.".into());
+    }
+    Ok(())
+}
+
+fn extension_exists(dir: &Path) -> bool {
+    [EXTENSION_JOURNAL, EXTENSION_REQUIRED].iter().any(|name| {
+        !matches!(fs::symlink_metadata(dir.join(name)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+fn unreadable_original_witness(dir: &Path) -> UnreadableOriginal {
+    let path = dir.join("curves.json");
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file() && m.len() <= MAX_BYTES) {
+        return UnreadableOriginal::Unverifiable;
+    }
+    let Ok(file) = fs::File::open(&path) else {
+        return UnreadableOriginal::Unverifiable;
+    };
+    let mut bytes = Vec::new();
+    if file.take(MAX_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_BYTES {
+        return UnreadableOriginal::Unverifiable;
+    }
+    // Exact equality, not a non-cryptographic checksum. This witness remains
+    // inside the private profile journal and is never included in an error.
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    for b in bytes {
+        hex.push(DIGITS[(b >> 4) as usize] as char);
+        hex.push(DIGITS[(b & 15) as usize] as char);
+    }
+    UnreadableOriginal::ExactHex(hex)
+}
+
+fn recover_unreadable_pending<'a>(
+    dir: &Path,
+    journal: &'a ExtensionJournal,
+) -> Option<&'a ExtensionRecord> {
+    if journal.committed.is_some() {
+        return None;
+    }
+    let pending = journal.pending.as_ref()?;
+    let witness = pending.unreadable_before.as_ref()?;
+    if !matches!(witness, UnreadableOriginal::ExactHex(_))
+        || !matches!(fs::symlink_metadata(dir.join(&pending.generation)),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+        || unreadable_original_witness(dir) != *witness
+    {
+        return None;
+    }
+    Some(pending)
+}
+
+fn read_extension(dir: &Path) -> Result<Option<ExtensionJournal>, String> {
+    if !extension_exists(dir) {
+        return Ok(None);
+    }
+    let path = dir.join(EXTENSION_JOURNAL);
+    let error = || "Extended profile integrity error; existing profiles kept.".to_string();
+    let meta = fs::symlink_metadata(&path).map_err(|_| error())?;
+    if !meta.file_type().is_file() || meta.len() > MAX_EXTENSION_BYTES {
+        return Err(error());
+    }
+    let file = fs::File::open(&path).map_err(|_| error())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_EXTENSION_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| error())?;
+    if bytes.len() as u64 > MAX_EXTENSION_BYTES {
+        return Err(error());
+    }
+    let journal: ExtensionJournal = serde_json::from_slice(&bytes).map_err(|_| error())?;
+    if journal.committed.is_none() && journal.pending.is_none() {
+        return Err(error());
+    }
+    let marker_required = journal.committed.is_some()
+        || journal.pending.as_ref().is_some_and(|p| {
+            generation_key(&p.generation).is_some() && dir.join(&p.generation).is_file()
+        });
+    if marker_required
+        && !fs::symlink_metadata(dir.join(EXTENSION_REQUIRED))
+            .is_ok_and(|m| m.file_type().is_file())
+    {
+        return Err(error());
+    }
+    for record in journal.committed.iter().chain(journal.pending.iter()) {
+        if generation_key(&record.generation).is_none() {
+            return Err(error());
+        }
+        validate_extension_data(&record.full)?;
+        if record.before.is_some() && record.unreadable_before.is_some() {
+            return Err(error());
+        }
+        if let Some(UnreadableOriginal::ExactHex(hex)) = &record.unreadable_before {
+            if hex.len() as u64 > 2 * MAX_BYTES
+                || hex.len() % 2 != 0
+                || !hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            {
+                return Err(error());
+            }
+        }
+        if let Some(before) = &record.before {
+            validate_extension_data(before)?;
+        }
+    }
+    if journal
+        .committed
+        .as_ref()
+        .is_some_and(|r| r.unreadable_before.is_some())
+    {
+        return Err(error());
+    }
+    Ok(Some(journal))
+}
+
+fn sync_profile_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn replace_extension(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    let a: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+    let b: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
+    // REPLACE_EXISTING | WRITE_THROUGH; never copy across volumes.
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 1 | 8) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+#[cfg(not(windows))]
+fn replace_extension(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    fs::rename(temp, dest)
+}
+fn write_extension(dir: &Path, journal: &ExtensionJournal) -> Result<(), SaveFailure> {
+    let bytes = serde_json::to_vec(journal)
+        .map_err(|_| SaveFailure::plain("Could not encode extended profile."))?;
+    if bytes.len() as u64 > MAX_EXTENSION_BYTES {
+        return Err(SaveFailure::plain(
+            "Extended profile exceeds storage limit.",
+        ));
+    }
+    let temp = dir.join(format!(".extension-{}-{}.tmp", std::process::id(), stamp()));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)
+        .map_err(|e| SaveFailure::io("Create extended profile", &e))?;
+    let result = file.write_all(&bytes).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result
+        .and_then(|_| {
+            retry_replace(
+                || replace_extension(&temp, &dir.join(EXTENSION_JOURNAL)),
+                cfg!(windows),
+                |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+            )
+        })
+        .and_then(|_| sync_profile_dir(dir));
+    let _ = fs::remove_file(temp);
+    result.map_err(|e| {
+        SaveFailure::plain(format!(
+            "Extended profile publication failed: {e}; existing generations kept."
+        ))
+    })
+}
+
+// Returns (full data, committed record) or a staged transaction recoverable
+// only if the legacy source is still exactly the one it was staged against.
+// If an older writer changed it after a crash, never guess which version wins.
+fn resolve_extension(
+    dir: &Path,
+    journal: &ExtensionJournal,
+    disk: Option<&(LocalData, PathBuf)>,
+) -> Result<(LocalData, Option<ExtensionRecord>), String> {
+    let mut committed = journal.committed.clone();
+    if let Some(pending) = &journal.pending {
+        let path = dir.join(&pending.generation);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => {
+                if read_profile(&path, true)? != compatible_projection(&pending.full)? {
+                    return Err(
+                        "Incomplete compatibility generation differs; existing profiles kept."
+                            .into(),
+                    );
+                }
+                let mut record = pending.clone();
+                record.before = None;
+                record.unreadable_before = None;
+                committed = Some(record);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if pending.unreadable_before.is_none()
+                    && disk.map(|(data, _)| data) == pending.before.as_ref()
+                {
+                    return Ok((pending.full.clone(), committed));
+                }
+                return Err("Incomplete compatibility save conflicts with an older edit; existing profiles kept.".into());
+            }
+            _ => {
+                return Err(
+                    "Compatibility generation integrity error; existing profiles kept.".into(),
+                )
+            }
+        }
+    }
+    let record = committed
+        .as_ref()
+        .ok_or("No committed extended profile; existing profiles kept.")?;
+    let (disk, path) = disk.ok_or("Compatible profile is missing; existing profiles kept.")?;
+    let disk_key = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(generation_key);
+    if disk_key < generation_key(&record.generation) {
+        return Err(
+            "Compatible profile predates its extended generation; existing profiles kept.".into(),
+        );
+    }
+    Ok((reconcile_extension(&record.full, disk)?, committed))
+}
+
 pub struct Store {
     dir: PathBuf,
     import_from: Option<PathBuf>,
@@ -537,7 +956,19 @@ impl Store {
         })
     }
     pub fn load(&self) -> Result<LocalData, String> {
-        if let Some((data, path)) = self.read_newest()? {
+        let read = if extension_exists(&self.dir) {
+            let _lock = self.lock().map_err(|e| e.to_string())?;
+            self.read_newest()
+        } else {
+            let initial = self.read_newest();
+            if extension_exists(&self.dir) {
+                let _lock = self.lock().map_err(|e| e.to_string())?;
+                self.read_newest()
+            } else {
+                initial
+            }
+        };
+        if let Some((data, path)) = read? {
             *self.active_path.borrow_mut() = Some(path);
             *self.base.borrow_mut() = data.curves.clone();
             return Ok(data);
@@ -557,7 +988,26 @@ impl Store {
         Ok(LocalData::default())
     }
     fn read_newest(&self) -> Result<Option<(LocalData, PathBuf)>, String> {
-        Self::read_newest_in(&self.dir, self.import_from.is_some())
+        let raw = Self::read_newest_in(&self.dir, self.import_from.is_some());
+        if let Some(journal) = read_extension(&self.dir)? {
+            let raw = match raw {
+                Ok(raw) => raw,
+                Err(_) => {
+                    let pending = recover_unreadable_pending(&self.dir, &journal)
+                        .ok_or("Incomplete recovery source changed or cannot be verified; existing profiles kept.")?;
+                    return Ok(Some((
+                        pending.full.clone(),
+                        self.dir.join(EXTENSION_JOURNAL),
+                    )));
+                }
+            };
+            let (full, _) = resolve_extension(&self.dir, &journal, raw.as_ref())?;
+            let path = raw
+                .map(|(_, path)| path)
+                .unwrap_or_else(|| self.dir.join(EXTENSION_JOURNAL));
+            return Ok(Some((full, path)));
+        }
+        raw
     }
     fn read_newest_in(
         dir: &Path,
@@ -596,6 +1046,9 @@ impl Store {
         let _lock = self.lock()?;
         let mut data = data.clone();
         let newest = match self.read_newest() {
+            // Extension errors must not be bypassed by the ordinary recovery
+            // action: the hidden collection could not be safely reconciled.
+            Err(e) if extension_exists(&self.dir) => return Err(SaveFailure::plain(e)),
             // Another program may hold the file for a moment.
             Err(_) if !explicit_new => {
                 let original = self.dir.join("curves.json");
@@ -621,15 +1074,144 @@ impl Store {
                 data.selected.as_ref(),
             );
         }
-        self.save_impl(
-            &data,
-            explicit_new,
-            cfg!(windows),
-            |a, b| fs::rename(a, b),
-            |a, b| publish_new(a, b),
-        )?;
+        let projection = compatible_projection(&data).map_err(SaveFailure::plain)?;
+        let raw = Self::read_newest_in(&self.dir, self.import_from.is_some());
+        // Repair a previously incompatible experimental generation without
+        // replacing its canonical original or recovery files.
+        let previously_incompatible = raw
+            .as_ref()
+            .ok()
+            .and_then(|v| v.as_ref())
+            .is_some_and(|(disk, _)| compatible_projection(disk).is_ok_and(|p| p != *disk));
+        if extension_exists(&self.dir)
+            || needs_extension(&data, &projection)
+            || previously_incompatible
+        {
+            self.save_extended(&data, &projection, explicit_new)?;
+        } else {
+            self.save_impl(
+                &projection,
+                explicit_new,
+                cfg!(windows),
+                |a, b| fs::rename(a, b),
+                |a, b| publish_new(a, b),
+            )?;
+        }
         *self.base.borrow_mut() = data.curves.clone();
         Ok(data)
+    }
+    fn save_extended(
+        &self,
+        data: &LocalData,
+        projection: &LocalData,
+        explicit_new: bool,
+    ) -> Result<(), SaveFailure> {
+        validate_extension_data(data).map_err(SaveFailure::plain)?;
+        let journal = read_extension(&self.dir).map_err(SaveFailure::plain)?;
+        let (raw, unreadable_before) =
+            match Self::read_newest_in(&self.dir, self.import_from.is_some()) {
+                Ok(raw) => (raw, None),
+                // Same explicit recovery action as the historical writer.
+                Err(_) if explicit_new && journal.is_none() && !extension_exists(&self.dir) => {
+                    (None, Some(unreadable_original_witness(&self.dir)))
+                }
+                Err(e) => {
+                    let pending = journal
+                        .as_ref()
+                        .and_then(|j| recover_unreadable_pending(&self.dir, j))
+                        .ok_or_else(|| SaveFailure::plain(e))?;
+                    (None, pending.unreadable_before.clone())
+                }
+            };
+        let committed = match journal {
+            Some(journal) if unreadable_before.is_none() => {
+                resolve_extension(&self.dir, &journal, raw.as_ref())
+                    .map_err(SaveFailure::plain)?
+                    .1
+            }
+            Some(_) | None => None,
+        };
+        // Same valid-generation rule as the historical writer. Corrupt
+        // recovery files (including a maximum counter) never reserve a new
+        // counter or authorize replacing those files.
+        let latest = generations(&self.dir)
+            .iter()
+            .find(|(_, path)| read_profile(path, true).is_ok())
+            .map(|(key, _)| key.0)
+            .unwrap_or(0);
+        let epoch = stamp().max(
+            latest
+                .checked_add(1)
+                .ok_or_else(|| SaveFailure::plain("Invalid profile generation counter"))?,
+        );
+        let generation = format!("curves-v1-{epoch:039}-{:010}-000.json", std::process::id());
+        let pending = ExtensionRecord {
+            generation: generation.clone(),
+            full: data.clone(),
+            before: raw.map(|(d, _)| d),
+            unreadable_before,
+        };
+        let staged = ExtensionJournal {
+            committed,
+            pending: Some(pending.clone()),
+        };
+        write_extension(&self.dir, &staged)?;
+        let marker = self.dir.join(EXTENSION_REQUIRED);
+        match fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&marker)
+        {
+            Ok(file) => file
+                .sync_all()
+                .and_then(|_| sync_profile_dir(&self.dir))
+                .map_err(|e| SaveFailure::io("Publish extension requirement", &e))?,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&marker).is_ok_and(|m| m.file_type().is_file()) => {}
+            Err(e) => return Err(SaveFailure::io("Publish extension requirement", &e)),
+        }
+        let bytes = serde_json::to_vec_pretty(projection)
+            .map_err(|_| SaveFailure::plain("Could not encode compatible profile"))?;
+        let temp = self.dir.join(format!(
+            ".compatible-{}-{}.tmp",
+            std::process::id(),
+            stamp()
+        ));
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)
+            .map_err(|e| SaveFailure::io("Create compatible profile", &e))?;
+        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        let destination = self.dir.join(generation);
+        let result = (|| {
+            result.map_err(|e| SaveFailure::io("Write compatible profile", &e))?;
+            if read_profile(&temp, true).map_err(SaveFailure::plain)? != *projection {
+                return Err(SaveFailure::plain(
+                    "Compatible profile did not validate; original kept.",
+                ));
+            }
+            publish_new(&temp, &destination)
+                .map_err(|e| SaveFailure::io("Publish compatible profile", &e))?;
+            sync_profile_dir(&self.dir).map_err(|e|SaveFailure::plain(format!("Compatible generation published; directory sync failed: {e}. Extended snapshot kept.")))?;
+            let mut committed = pending;
+            committed.before = None;
+            committed.unreadable_before = None;
+            write_extension(
+                &self.dir,
+                &ExtensionJournal {
+                    committed: Some(committed),
+                    pending: None,
+                },
+            )?;
+            self.cleanup_redundant(&destination, projection);
+            *self.active_path.borrow_mut() = Some(destination);
+            Ok(())
+        })();
+        let _ = fs::remove_file(temp);
+        result
     }
     /// Keeps two windows from reading and replacing the profile at the same time.
     fn lock(&self) -> Result<fs::File, SaveFailure> {
@@ -754,7 +1336,10 @@ impl Store {
         }
         for (_, path) in versions.iter().skip(8).take(32) {
             if let Ok(old) = read_profile(path, true) {
-                if old.curves == data.curves && old.selected == data.selected {
+                if old.curves == data.curves
+                    && old.selected == data.selected
+                    && compatible_projection(&old).is_ok_and(|p| p == old)
+                {
                     let _ = fs::remove_file(path);
                 }
             }
@@ -955,6 +1540,394 @@ pub fn open_donation(url: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::curve::builtin_formulas;
+    fn compat_root() -> (PathBuf, Store) {
+        let root = std::env::temp_dir().join(format!(
+            "mathsaver-compat-{}-{}",
+            std::process::id(),
+            stamp()
+        ));
+        let store = Store::with_stable_path(root.join("stable"), Some(root.join("copy"))).unwrap();
+        (root, store)
+    }
+    fn compat_fixture() -> LocalData {
+        let forms = builtin_formulas().unwrap();
+        let mut custom = forms.iter().find(|f| f.name == "Trefoil").unwrap().clone();
+        custom.name = "Synthetic custom".into();
+        let mut hidden = forms
+            .iter()
+            .find(|f| f.name == "Recursive Nebula")
+            .unwrap()
+            .clone();
+        hidden.name = "Synthetic recursive".into();
+        LocalData {
+            curves: vec![custom, hidden],
+            selected: forms.into_iter().find(|f| f.name == "Three-body orbit"),
+            palette: Some("Water Caustic".into()),
+            point_effect: Some("Spark Flint".into()),
+            match_particle_palette: true,
+            speed: Some(0.7),
+            display: Some("id:example".into()),
+            ..Default::default()
+        }
+    }
+    fn old_write(store: &Store, data: &LocalData) {
+        // Historical writer publishes only the old schema and does not read
+        // or modify extension journal. Exercise the same immutable generations.
+        store
+            .save_impl(
+                data,
+                false,
+                cfg!(windows),
+                |a, b| fs::rename(a, b),
+                |a, b| publish_new(a, b),
+            )
+            .unwrap();
+    }
+    #[test]
+    fn extended_profile_projection_preserves_hidden_formulas_and_older_edits() {
+        let (root, store) = compat_root();
+        let full = compat_fixture();
+        assert_eq!(store.save(&full).unwrap(), full);
+        let mut old = Store::read_newest_in(&store.dir, true).unwrap().unwrap().0;
+        assert_eq!(old.curves.len(), 1);
+        assert!(old.curves.iter().all(legacy_formula));
+        assert_eq!(old.selected.as_ref().unwrap().name, "Trefoil");
+        assert_eq!(old.palette.as_deref(), Some("Blue"));
+        assert_eq!(old.point_effect.as_deref(), Some("Star"));
+        assert!(!old.match_particle_palette);
+        let raw = fs::read(store.profile_path()).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("match_particle_palette"));
+        assert_eq!(store.load().unwrap(), full);
+        old.curves[0].name = "Edited by older build".into();
+        let mut appended = old.curves[0].clone();
+        appended.name = "Appended by older build".into();
+        old.curves.push(appended.clone());
+        old.speed = Some(0.9);
+        old_write(&store, &old);
+        let reopened =
+            Store::with_stable_path(root.join("stable"), Some(store.dir.clone())).unwrap();
+        let restored = reopened.load().unwrap();
+        assert_eq!(
+            restored.curves,
+            vec![old.curves[0].clone(), full.curves[1].clone(), appended]
+        );
+        assert_eq!(restored.selected, full.selected);
+        assert_eq!(restored.palette, full.palette);
+        assert_eq!(restored.point_effect, full.point_effect);
+        assert!(restored.match_particle_palette);
+        assert_eq!(restored.speed, Some(0.9));
+        old.selected = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Christmas tree");
+        old.palette = Some("Teal".into());
+        old.point_effect = Some("Comet".into());
+        old_write(&store, &old);
+        let changed = reopened.load().unwrap();
+        assert_eq!(changed.selected, old.selected);
+        assert_eq!(changed.palette, old.palette);
+        assert_eq!(changed.point_effect, old.point_effect);
+        assert!(changed.match_particle_palette);
+        assert_eq!(changed.curves, restored.curves);
+        // Current save after downgrade must not resurrect stale choice.
+        reopened.save(&changed).unwrap();
+        assert_eq!(reopened.load().unwrap(), changed);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn canonical_spatial_builtin_alias_does_not_require_extension() {
+        let (root, store) = compat_root();
+        for name in ["Koch snowflake", "Heighway dragon"] {
+            let full = LocalData {
+                selected: builtin_formulas()
+                    .unwrap()
+                    .into_iter()
+                    .find(|f| f.name == name),
+                palette: Some("Gold".into()),
+                point_effect: Some("Comet".into()),
+                ..Default::default()
+            };
+            assert_eq!(store.save(&full).unwrap(), full);
+            let projected = store.load().unwrap();
+            assert_eq!(
+                projected.selected,
+                full.selected.as_ref().and_then(spatial_builtin_alias)
+            );
+            assert!(!extension_exists(&store.dir));
+            assert!(projected.selected.as_ref().is_some_and(legacy_formula));
+        }
+        // A local planar formula with the exact alias would make the simple
+        // selection ambiguous in App; keep the exact spatial choice in journal.
+        let mut full = LocalData {
+            selected: builtin_formulas()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.name == "Koch snowflake"),
+            palette: Some("Gold".into()),
+            ..Default::default()
+        };
+        full.curves
+            .push(spatial_builtin_alias(full.selected.as_ref().unwrap()).unwrap());
+        store.save(&full).unwrap();
+        assert!(extension_exists(&store.dir));
+        assert_eq!(store.load().unwrap(), full);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn migrate_existing_incompatible_original_without_replacing_it() {
+        let (root, store) = compat_root();
+        let full = compat_fixture();
+        fs::create_dir_all(&store.dir).unwrap();
+        let original = serde_json::to_vec_pretty(&full).unwrap();
+        let path = store.dir.join("curves.json");
+        fs::write(&path, &original).unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        store.save(&full).unwrap();
+        assert_eq!(fs::read(path).unwrap(), original);
+        assert_eq!(store.load().unwrap(), full);
+        assert_eq!(
+            Store::read_newest_in(&store.dir, true).unwrap().unwrap().0,
+            compatible_projection(&full).unwrap()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn explicit_new_extended_recovery_keeps_corrupted_pre_extension_original() {
+        let (root, store) = compat_root();
+        fs::create_dir_all(&store.dir).unwrap();
+        let original = store.dir.join("curves.json");
+        let bytes = b"{broken pre-extension collection";
+        fs::write(&original, bytes).unwrap();
+        let full = compat_fixture();
+        assert!(store.load().is_err());
+        assert!(store.save(&full).is_err());
+        assert!(!extension_exists(&store.dir));
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(store.save_to_new_profile(&full).unwrap(), full);
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(
+            Store::read_newest_in(&store.dir, true).unwrap().unwrap().0,
+            compatible_projection(&full).unwrap()
+        );
+        assert_eq!(store.load().unwrap(), full);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn interrupted_explicit_recovery_from_corrupt_original_resumes_safely() {
+        let (root, store) = compat_root();
+        fs::create_dir_all(&store.dir).unwrap();
+        let original = store.dir.join("curves.json");
+        let bytes = b"{broken recovery source";
+        fs::write(&original, bytes).unwrap();
+        let full = compat_fixture();
+        let generation = format!(
+            "curves-v1-{:039}-{:010}-000.json",
+            stamp(),
+            std::process::id()
+        );
+        write_extension(
+            &store.dir,
+            &ExtensionJournal {
+                committed: None,
+                pending: Some(ExtensionRecord {
+                    generation,
+                    full: full.clone(),
+                    before: None,
+                    unreadable_before: Some(unreadable_original_witness(&store.dir)),
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        store.save(&full).unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(generations(&store.dir).len(), 1);
+        let journal = read_extension(&store.dir).unwrap().unwrap();
+        assert!(journal.pending.is_none());
+        assert!(journal.committed.unwrap().unreadable_before.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn interrupted_unreadable_recovery_conflict_or_unverifiable_source_fails_closed() {
+        for case in 0..4 {
+            let (root, store) = compat_root();
+            fs::create_dir_all(&store.dir).unwrap();
+            let original = store.dir.join("curves.json");
+            match case {
+                2 => fs::write(&original, vec![b'x'; MAX_BYTES as usize + 1]).unwrap(),
+                3 => fs::create_dir(&original).unwrap(),
+                _ => fs::write(&original, b"{broken recovery source").unwrap(),
+            }
+            let full = compat_fixture();
+            let generation = format!(
+                "curves-v1-{:039}-{:010}-000.json",
+                stamp(),
+                std::process::id()
+            );
+            let witness = unreadable_original_witness(&store.dir);
+            if case >= 2 {
+                assert_eq!(witness, UnreadableOriginal::Unverifiable);
+            }
+            write_extension(
+                &store.dir,
+                &ExtensionJournal {
+                    committed: None,
+                    pending: Some(ExtensionRecord {
+                        generation,
+                        full: full.clone(),
+                        before: None,
+                        unreadable_before: Some(witness),
+                    }),
+                },
+            )
+            .unwrap();
+            if case == 0 {
+                fs::write(&original, b"{different broken source").unwrap();
+            }
+            if case == 1 {
+                fs::write(
+                    &original,
+                    serde_json::to_vec_pretty(&LocalData::default()).unwrap(),
+                )
+                .unwrap();
+            }
+            let journal_path = store.dir.join(EXTENSION_JOURNAL);
+            let staged = fs::read(&journal_path).unwrap();
+            let before = fs::read(&original).ok();
+            assert!(store.load().is_err());
+            assert!(store.save(&full).is_err());
+            assert!(store.save_to_new_profile(&full).is_err());
+            assert_eq!(fs::read(&journal_path).unwrap(), staged);
+            assert_eq!(fs::read(&original).ok(), before);
+            assert!(generations(&store.dir).is_empty());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test]
+    fn invalid_maximum_generation_name_does_not_block_extension() {
+        let (root, store) = compat_root();
+        store.save(&LocalData::default()).unwrap();
+        let invalid = store.dir.join(format!(
+            "curves-v1-{:039}-{:010}-000.json",
+            u128::MAX,
+            std::process::id()
+        ));
+        fs::write(&invalid, b"{broken highest generation").unwrap();
+        let full = compat_fixture();
+        store.save(&full).unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        assert_eq!(fs::read(&invalid).unwrap(), b"{broken highest generation");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn staged_extension_recovers_or_fails_closed_after_older_conflict() {
+        let (root, store) = compat_root();
+        let before = LocalData {
+            palette: Some("Gold".into()),
+            ..Default::default()
+        };
+        store.save(&before).unwrap();
+        let full = compat_fixture();
+        let generation = format!(
+            "curves-v1-{:039}-{:010}-000.json",
+            stamp(),
+            std::process::id()
+        );
+        let staged = ExtensionJournal {
+            committed: None,
+            pending: Some(ExtensionRecord {
+                generation: generation.clone(),
+                full: full.clone(),
+                before: Some(before.clone()),
+                unreadable_before: None,
+            }),
+        };
+        write_extension(&store.dir, &staged).unwrap();
+        assert_eq!(
+            store.load().unwrap(),
+            full,
+            "pending full data recoverable; no projection yet"
+        );
+        assert_eq!(
+            Store::read_newest_in(&store.dir, true).unwrap().unwrap().0,
+            before
+        );
+        let journal = fs::read(store.dir.join(EXTENSION_JOURNAL)).unwrap();
+        let other = LocalData {
+            palette: Some("Teal".into()),
+            ..before
+        };
+        old_write(&store, &other);
+        assert!(store.load().is_err());
+        assert!(store.save(&full).is_err());
+        assert!(store.save_to_new_profile(&full).is_err());
+        assert_eq!(
+            fs::read(store.dir.join(EXTENSION_JOURNAL)).unwrap(),
+            journal
+        );
+        assert_eq!(
+            Store::read_newest_in(&store.dir, true).unwrap().unwrap().0,
+            other
+        );
+        // Simulate crash AFTER compatible generation publication, before the
+        // final journal rename. The exact paired generation resolves pending.
+        fs::write(store.dir.join(EXTENSION_REQUIRED), b"").unwrap();
+        fs::write(
+            store.dir.join(generation),
+            serde_json::to_vec_pretty(&compatible_projection(&full).unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        store.save(&full).unwrap();
+        assert!(read_extension(&store.dir)
+            .unwrap()
+            .unwrap()
+            .pending
+            .is_none());
+        assert_eq!(store.load().unwrap(), full);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn missing_or_corrupt_extension_cannot_be_overwritten_by_recovery() {
+        let (root, store) = compat_root();
+        let full = compat_fixture();
+        store.save(&full).unwrap();
+        let legacy = fs::read(store.profile_path()).unwrap();
+        let journal = store.dir.join(EXTENSION_JOURNAL);
+        let original = fs::read(&journal).unwrap();
+        fs::write(&journal, b"{broken").unwrap();
+        assert!(store.load().is_err());
+        assert!(store.save_to_new_profile(&full).is_err());
+        assert_eq!(fs::read(&journal).unwrap(), b"{broken");
+        fs::remove_file(&journal).unwrap();
+        assert!(store.load().is_err());
+        assert!(store.save(&full).is_err());
+        assert!(!journal.exists());
+        assert_eq!(fs::read(store.profile_path()).unwrap(), legacy);
+        fs::write(&journal, original).unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn older_generation_pruning_does_not_drop_committed_extension() {
+        let (root, store) = compat_root();
+        let full = compat_fixture();
+        store.save(&full).unwrap();
+        let original = store.profile_path();
+        let mut old = compatible_projection(&full).unwrap();
+        for i in 0..12 {
+            old.speed = Some(0.8 + i as f32 * 0.01);
+            old_write(&store, &old);
+        }
+        assert!(!original.exists());
+        let restored = store.load().unwrap();
+        assert_eq!(restored.selected, full.selected);
+        assert_eq!(restored.curves, full.curves);
+        assert_eq!(restored.speed, old.speed);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn experimental_profile_import_is_read_only_and_persists_separately() {
         let root = std::env::temp_dir().join(format!(
@@ -1006,6 +1979,13 @@ mod tests {
         // Existing corrupt experimental collection must not silently import stable or overwrite.
         let experimental = stable.join(EXPERIMENTAL_PROFILE).join("curves.json");
         fs::write(&experimental, b"{broken").unwrap();
+        let corrupted = Store::with_stable_path(stable.clone(), None).unwrap();
+        // A verified, newer compatibility generation outranks a damaged
+        // original just as explicit recovery versions did previously.
+        assert_eq!(corrupted.load().unwrap(), changed);
+        let active = corrupted.profile_path();
+        assert_ne!(active, experimental);
+        fs::write(&active, b"{broken generation").unwrap();
         let corrupted = Store::with_stable_path(stable.clone(), None).unwrap();
         assert!(corrupted.load().is_err());
         assert!(corrupted.save(&data).is_err());
