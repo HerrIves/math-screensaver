@@ -281,6 +281,9 @@ fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bo
     };
     palette.color().gamma_multiply(strength)
 }
+#[path = "benchmark.rs"]
+pub mod benchmark;
+
 pub struct App {
     builtins: Vec<Entry>,
     christmas_tree_index: Option<usize>,
@@ -311,6 +314,7 @@ pub struct App {
     message: String,
     export_json: Option<CollectionProposal>,
     diagnostics: Diagnostics,
+    pub benchmark: benchmark::Benchmark,
     /// Interactive runs only: captures and tests must not depend on the computer's load.
     pub measure_load: bool,
     /// Refresh rate of the current display, for the FPS target.
@@ -426,6 +430,7 @@ impl App {
             message,
             export_json: None,
             diagnostics: Diagnostics::default(),
+            benchmark: benchmark::Benchmark::default(),
             measure_load: false,
             refresh_hz: 60.,
             save_error: String::new(),
@@ -1570,6 +1575,28 @@ impl App {
                                     |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
                                 );
                             });
+                            ui.separator();
+                            ui.add_enabled(
+                                self.benchmark.available,
+                                egui::Checkbox::new(
+                                    &mut self.benchmark.requested,
+                                    "GPU throughput benchmark (20 s)",
+                                ),
+                            );
+                            ui.label(
+                                RichText::new(if self.benchmark.available {
+                                    "Fixed scene test. Uncheck or Esc to stop."
+                                } else {
+                                    "Available in the standalone desktop renderer."
+                                })
+                                .size(11.5)
+                                .color(MUTED),
+                            );
+                            if self.benchmark.active() {
+                                ui.label(RichText::new("Benchmark running…").color(ACCENT));
+                            } else if !self.benchmark.result.is_empty() {
+                                ui.label(RichText::new(&self.benchmark.result).color(MUTED));
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
