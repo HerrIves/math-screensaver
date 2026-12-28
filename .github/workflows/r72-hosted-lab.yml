@@ -1,4 +1,4 @@
-name: R72 hosted lab stage 8 unified VS raster smoke (experimental only)
+name: R72 hosted lab stage 9 derivative raster diagnosis (experimental only)
 on:
   push:
     branches:
@@ -6,13 +6,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: r72-hosted-lab-stage8-unified-vs-smoke
+  group: r72-hosted-lab-stage9-derivative-diagnostic
   cancel-in-progress: false
 
 jobs:
   mac-arm64:
     if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
-    name: Metal unified VS raster smoke (standard arm64 VM)
+    name: Metal derivative raster diagnosis (standard arm64 VM)
     runs-on: macos-15
     timeout-minutes: 65
     steps:
@@ -34,6 +34,12 @@ jobs:
           ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
           path: candidate
           persist-credentials: false
+      - name: Checkout independent exact A diagnostic baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: constant
+          persist-credentials: false
       - name: Inspect standard hosted macOS and install pinned Rust
         run: |
           set -euo pipefail
@@ -43,25 +49,25 @@ jobs:
           xcodebuild -version
           rustup toolchain install 1.101.0 --profile minimal
           rustc +1.101.0 -Vv
-      - name: Exact original and unified vertex diagnostics
+      - name: Exact original and independent derivative diagnostics
         env:
           R72_MODE: mac
           R72_STAGE: index-diagnostic
           R72_CANDIDATE: metal-smoke
           R72_EXPECTED: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-        run: python3 lab/ci/experiments/R72-hosted-lab/unified_vs_smoke.py
+        run: python3 lab/ci/experiments/R72-hosted-lab/derivative_diagnostic.py
       - name: Preserve exact logs and raw measurements
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r72-stage8-metal-index-${{ github.run_attempt }}
+          name: r72-stage9-metal-index-${{ github.run_attempt }}
           path: r72-evidence
           retention-days: 3
           if-no-files-found: warn
 
   linux-index-control:
     if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
-    name: Software Vulkan unified VS raster control
+    name: Software Vulkan derivative raster control
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -83,6 +89,12 @@ jobs:
           ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
           path: candidate
           persist-credentials: false
+      - name: Checkout independent exact A diagnostic baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: constant
+          persist-credentials: false
       - name: Install signed Ubuntu graphics dependencies and pinned Rust
         run: |
           set -euo pipefail
@@ -92,18 +104,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
           rustup toolchain install 1.101.0 --profile minimal
           rustc +1.101.0 -Vv
-      - name: Exact original and unified vertex diagnostics
+      - name: Exact original and independent derivative diagnostics
         env:
           R72_MODE: linux
           R72_STAGE: index-diagnostic
           R72_CANDIDATE: metal-smoke
           R72_EXPECTED: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-        run: python3 lab/ci/experiments/R72-hosted-lab/unified_vs_smoke.py
+        run: python3 lab/ci/experiments/R72-hosted-lab/derivative_diagnostic.py
       - name: Preserve exact logs and raw measurements
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r72-stage8-vulkan-index-${{ github.run_attempt }}
+          name: r72-stage9-vulkan-index-${{ github.run_attempt }}
           path: r72-evidence
           retention-days: 3
           if-no-files-found: warn
