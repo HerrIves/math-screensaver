@@ -37,8 +37,8 @@ const MATERIAL_PALETTES: &[Palette] = &[
     Palette::StardustNebula,
     Palette::StardustTrail,
     Palette::YellowArrow,
-    Palette::Garland,
 ];
+const ELEMENT_PALETTES: &[Palette] = &[Palette::WindZephyr, Palette::WindSirocco, Palette::Garland];
 
 // Display names are separate from persisted identifiers and the renderer ABI.
 fn palette_name(palette: Palette) -> &'static str {
@@ -1520,7 +1520,7 @@ impl App {
                                     |ui| ui.label(palette_name(self.palette)),
                                 );
                             });
-                            for row in [SIMPLE_PALETTES, MATERIAL_PALETTES] {
+                            for row in [SIMPLE_PALETTES, MATERIAL_PALETTES, ELEMENT_PALETTES] {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.;
                                     for &color in row {
@@ -3321,13 +3321,14 @@ mod tests {
         let rows: Vec<_> = SIMPLE_PALETTES
             .iter()
             .chain(MATERIAL_PALETTES)
+            .chain(ELEMENT_PALETTES)
             .copied()
             .collect();
         assert_eq!(rows.len(), Palette::ALL.len());
         for palette in Palette::ALL {
             assert_eq!(rows.iter().filter(|p| **p == palette).count(), 1);
         }
-        assert_eq!(MATERIAL_PALETTES.last(), Some(&Palette::Garland));
+        assert_eq!(ELEMENT_PALETTES.last(), Some(&Palette::Garland));
     }
 
     #[test]
@@ -3353,7 +3354,7 @@ mod tests {
                 })
                 .expect("visible palette swatch")
         };
-        for row in [SIMPLE_PALETTES, MATERIAL_PALETTES] {
+        for row in [SIMPLE_PALETTES, MATERIAL_PALETTES, ELEMENT_PALETTES] {
             for pair in row.windows(2) {
                 let left = position(pair[0]);
                 let right = position(pair[1]);
@@ -3361,6 +3362,7 @@ mod tests {
             }
         }
         assert!(position(SIMPLE_PALETTES[0]).y < position(MATERIAL_PALETTES[0]).y);
+        assert!(position(MATERIAL_PALETTES[0]).y < position(ELEMENT_PALETTES[0]).y);
     }
 
     #[test]
@@ -3375,7 +3377,7 @@ mod tests {
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 18);
+        assert_eq!(Palette::ALL.len(), 20);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let out = settle(&mut a, &ctx, &mut time);
@@ -3462,7 +3464,7 @@ mod tests {
             )
         };
         let mut found = [false; Palette::ALL.len()];
-        let last = *MATERIAL_PALETTES.last().unwrap();
+        let last = *ELEMENT_PALETTES.last().unwrap();
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
             out.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Circle(c)

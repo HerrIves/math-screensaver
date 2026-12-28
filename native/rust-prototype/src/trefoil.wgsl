@@ -497,10 +497,56 @@ fn shade_yellow_arrow(age:f32, aa:f32, outer:f32, middle:f32, core:f32, value:f3
     let head=vec3<f32>(1.0,0.99,0.88)*(core*1.5+middle*0.85)*lamp;
     return (rail+(enamel+cabin)*train+head)*value;
 }
+// Wind is visible through suspended fine material, not through an opaque
+// tube. Both variants use only the existing antialiased ribbon and preserve
+// its exact visibility mask and geometry. Resolve longitudinal detail only
+// when the screen can sample it; distant lines keep continuous light.
+fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
+                       longitudinal_footprint:f32, value:f32, distance:f32,
+                       outer:f32, middle:f32, core:f32)->vec3<f32>{
+    let zephyr=p.geometry.w==14.0;
+    let resolved=1.0-smoothstep(0.25,1.35,longitudinal_footprint);
+    let time=p.right.w;
+    let phase=age*frequency-time*select(2.2,1.3,zephyr);
+    let flow=sin(phase)*resolved;
+    let edge=(1.0-smoothstep(0.56,0.96,abs(v.uv.x)))
+        *smoothstep(0.002,0.016,(outer+middle+core)*value);
+    let fresh=smoothstep(0.12,0.58,fade);
+    if zephyr {
+        // Laminar, cool, nearly transparent air: twin wisps slide sideways
+        // together as the continuous pale silver spine stays readable.
+        let drift=1.5*flow*fade;
+        let separation=(2.7+0.65*flow)*fade;
+        let d=abs(abs(distance-drift)-separation);
+        let filament=(1.0-smoothstep(0.28,1.55,d))*edge*fresh;
+        let mist=vec3<f32>(0.24,0.62,0.53)*(outer*2.15+middle*0.52);
+        let thread=vec3<f32>(0.79,1.0,0.91)*core*0.73;
+        let wisps=vec3<f32>(0.51,0.93,0.79)*filament*(0.39+0.06*flow);
+        return (mist+thread+wisps)*value;
+    }
+    // A dry gust moves a soft, wide dust ribbon and one finer ivory streak
+    // at asymmetric offsets. Long pulses are never a hard striped pattern;
+    // a low continuous amber thread is visible between moving gusts.
+    let gust=0.56+0.44*flow;
+    let skew=(1.3+2.5*flow)*fade;
+    let broad=(1.0-smoothstep(0.45,3.8,abs(distance-skew)))*edge*fresh;
+    let fine=(1.0-smoothstep(0.23,1.45,abs(distance+skew*0.65)))*edge*fresh;
+    let sand=vec3<f32>(0.60,0.32,0.12)*(outer*1.6+middle*0.72);
+    let thread=vec3<f32>(0.92,0.72,0.44)*core*0.68;
+    let plume=vec3<f32>(0.87,0.65,0.38)*broad*(0.14+0.32*gust);
+    let silk=vec3<f32>(1.0,0.91,0.71)*fine*(0.13+0.31*gust);
+    return (sand+thread+plume+silk)*value;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
     // varying primitive-kind branches, and only for the new materials.
+    var wind_footprint=0.0;
+    var wind_frequency=0.0;
+    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
+        wind_frequency=24.0*max(1.0,p.scene.w);
+        wind_footprint=fwidth(v.freshness)*wind_frequency;
+    }
     var arrow_footprint=0.0;
     if p.geometry.w==9.0 {arrow_footprint=clamp(fwidth(v.freshness)*120.0*p.scene.w,0.001,0.5);}
     var stardust_footprint=0.0;
@@ -662,6 +708,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     if p.geometry.w==9.0 {
         return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
+    }
+    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
+        let material=shade_wind_material(v,age,fade,wind_frequency,wind_footprint,value,distance,outer,middle,core);
+        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        return vec4<f32>(material,1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);

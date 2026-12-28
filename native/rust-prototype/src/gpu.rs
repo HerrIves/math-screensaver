@@ -328,9 +328,11 @@ pub enum Palette {
     StardustNebula,
     StardustTrail,
     YellowArrow,
+    WindZephyr,
+    WindSirocco,
 }
 impl Palette {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -349,6 +351,8 @@ impl Palette {
         Self::StardustNebula,
         Self::StardustTrail,
         Self::YellowArrow,
+        Self::WindZephyr,
+        Self::WindSirocco,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -370,6 +374,8 @@ impl Palette {
             Self::StardustNebula => "Stardust Nebula",
             Self::StardustTrail => "Stardust Trail",
             Self::YellowArrow => "Yellow Arrow",
+            Self::WindZephyr => "Wind Zephyr",
+            Self::WindSirocco => "Wind Sirocco",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -395,6 +401,8 @@ impl Palette {
             Self::StardustNebula => [179, 160, 240],
             Self::StardustTrail => [205, 184, 231],
             Self::YellowArrow => [255, 215, 34],
+            Self::WindZephyr => [156, 229, 200],
+            Self::WindSirocco => [223, 177, 115],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -410,6 +418,8 @@ impl Palette {
             Self::StardustNebula => 7.,
             Self::StardustTrail => 8.,
             Self::YellowArrow => 9.,
+            Self::WindZephyr => 14.,
+            Self::WindSirocco => 15.,
             _ => 0.,
         }
     }
@@ -1836,11 +1846,18 @@ mod tests {
             (Palette::StardustNebula, "Stardust Nebula", [179, 160, 240]),
             (Palette::StardustTrail, "Stardust Trail", [205, 184, 231]),
             (Palette::YellowArrow, "Yellow Arrow", [255, 215, 34]),
+            (Palette::WindZephyr, "Wind Zephyr", [156, 229, 200]),
+            (Palette::WindSirocco, "Wind Sirocco", [223, 177, 115]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
             assert_eq!(Palette::ALL[i], palette);
-            assert_eq!(palette.material_id(), i.saturating_sub(8) as f32);
+            let id = match palette {
+                Palette::WindZephyr => 14.,
+                Palette::WindSirocco => 15.,
+                _ => i.saturating_sub(8) as f32,
+            };
+            assert_eq!(palette.material_id(), id);
             assert_eq!(palette.label(), label);
             assert_eq!(palette.color(), egui::Color32::from_rgb(r, g, b));
             assert_eq!(
@@ -1856,7 +1873,7 @@ mod tests {
     }
 
     #[test]
-    fn neon_materials_submit_the_same_geometry_and_particles() {
+    fn neon_and_wind_materials_submit_the_same_geometry_and_particles() {
         use super::*;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
@@ -1874,6 +1891,8 @@ mod tests {
         let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut scenes = [
+            SceneGpu::new(&device, format),
+            SceneGpu::new(&device, format),
             SceneGpu::new(&device, format),
             SceneGpu::new(&device, format),
             SceneGpu::new(&device, format),
@@ -1907,11 +1926,13 @@ mod tests {
                 (Follow::Center, 16.),
                 (Follow::Chase, 64.),
             ] {
-                for (scene, palette) in
-                    scenes
-                        .iter_mut()
-                        .zip([Palette::Neon, Palette::NeonTube, Palette::NeonArc])
-                {
+                for (scene, palette) in scenes.iter_mut().zip([
+                    Palette::Neon,
+                    Palette::NeonTube,
+                    Palette::NeonArc,
+                    Palette::WindZephyr,
+                    Palette::WindSirocco,
+                ]) {
                     let mut camera = Camera::default();
                     camera.set_follow(follow);
                     camera.capture_zoom(zoom);
@@ -1931,6 +1952,8 @@ mod tests {
                 let expected = count(&scenes[0]);
                 assert_eq!(expected, count(&scenes[1]));
                 assert_eq!(expected, count(&scenes[2]));
+                assert_eq!(expected, count(&scenes[3]));
+                assert_eq!(expected, count(&scenes[4]));
                 eprintln!("NEON_COUNTS {} {:?} {}x segments={} vertices={} heads={} ambient={} indexed={} packed={}",formula.name,follow,zoom,expected.0,expected.1,expected.4,expected.5,expected.2,expected.3);
             }
         }
