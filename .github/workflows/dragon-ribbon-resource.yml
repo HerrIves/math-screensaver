@@ -1,0 +1,70 @@
+name: Spatial Dragon ribbon calibrated resource diagnostic
+on:
+  push:
+    branches:
+      - experiment/spatial-dragon-ribbon-resource
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/spatial-dragon-ribbon-resource'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Fixed 3AA and 5AB blocks for default Dragon Chase3.7
+        run: |
+          set -euo pipefail
+          mkdir -p fractal-performance
+          git show e9e7aa2a6dd2b52e2a0400e9f177862e37166455:ci/perf_gate.py > "$RUNNER_TEMP/fractal-gate.py"
+          git show e9e7aa2a6dd2b52e2a0400e9f177862e37166455:ci/perf_gate_harness.rs > "$RUNNER_TEMP/fractal-harness.rs"
+          cp "$RUNNER_TEMP/fractal-gate.py" "$RUNNER_TEMP/original-gate.py"
+          cp "$RUNNER_TEMP/fractal-harness.rs" "$RUNNER_TEMP/original-harness.rs"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import sys
+          from pathlib import Path
+          folder=Path(sys.argv[1])
+          driver=folder/"fractal-gate.py"
+          src=driver.read_text()
+          start=src.index("COMMON = [")
+          end=src.index("FRAMES = ",start)
+          src=src[:start]+'COMMON = ["dragon-chase37-fhd"]\nEXTREME = []\nCHRISTMAS = []\n'+src[end:]
+          start=src.index("FIRST = {")
+          end=src.index("\n\n\ndef command",start)
+          src=src[:start]+'''FIRST = {
+              "dragon-chase37-fhd": ["--curve", "Heighway dragon", "--garland", "--chase", "--capture-phase", "343.2", "--capture-zoom", "3.7", "--capture-size", "1920x1080"],
+          }'''+src[end:]
+          old='        if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):\n            break'
+          assert src.count(old)==1
+          src=src.replace(old,"        # Always complete five preregistered comparison blocks.")
+          driver.write_text(src)
+          h=folder/"fractal-harness.rs"
+          source=h.read_text()
+          marker="            __CHRISTMAS_CASE__"
+          assert source.count(marker)==1
+          h.write_text(source.replace(marker,'''            "koch-center1-fhd" => ("Koch snowflake", Follow::Center, 1., 1920,1080, Palette::Garland, PointEffect::Comet, 343.2),
+                      "dragon-chase37-fhd" => ("Heighway dragon", Follow::Chase, 3.7, 1920,1080, Palette::Garland, PointEffect::Comet, 343.2),
+          '''+marker))
+          PY
+          cp "$RUNNER_TEMP/fractal-gate.py" "$RUNNER_TEMP/fractal-harness.rs" fractal-performance/
+          diff -u "$RUNNER_TEMP/original-gate.py" "$RUNNER_TEMP/fractal-gate.py" > fractal-performance/diagnostic-driver.patch || test $? = 1
+          diff -u "$RUNNER_TEMP/original-harness.rs" "$RUNNER_TEMP/fractal-harness.rs" > fractal-performance/diagnostic-harness.patch || test $? = 1
+          # Supplemental only. Never substitutes for the target branch mandatory gate.
+          python3 "$RUNNER_TEMP/fractal-gate.py" --base e9e7aa2a6dd2b52e2a0400e9f177862e37166455 --head cc551956d8749432cf7b8031d7c2d40592718451 --base-ref experiment/r72-material-integration --harness "$RUNNER_TEMP/fractal-harness.rs" --out "$PWD/fractal-performance"
+      - name: Preserve all results including failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: dragon-ribbon-calibrated-resource
+          path: fractal-performance
+          retention-days: 3
+          if-no-files-found: warn
