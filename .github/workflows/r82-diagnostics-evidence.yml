@@ -1,0 +1,106 @@
+name: R82 diagnostics evidence (lab)
+on:
+  push:
+    branches: [lab/r82-diagnostics-evidence-v3]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Pinned Windows x64 tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          cargo test --release --locked --target x86_64-pc-windows-msvc load::windows_gpu::tests::nvml_units_and_unsupported_or_missing_functions_are_handled -- --exact --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  native-captures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Pinned native toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libxkbcommon-dev libx11-dev libwayland-dev
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt
+          rustup default 1.101.0
+          mkdir -p "$RUNNER_TEMP/results"
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)
+          test -n "$icd"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/runtime"
+          chmod 700 "$RUNNER_TEMP/runtime"
+      - name: Preserve exact rustfmt output
+        run: |
+          cargo fmt --manifest-path native/rust-prototype/Cargo.toml --all
+          git diff -- native/rust-prototype > "$RUNNER_TEMP/results/format.patch"
+      - name: Capture actual before/after native UI with explicitly synthetic inputs
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+          BASE: 0c9b293c474611d0c93606775efe5d491bcaeb92
+        run: |
+          git fetch --depth=1 origin "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          python3 - <<'PY'
+          import os,pathlib
+          roots=[(pathlib.Path(os.environ["RUNNER_TEMP"])/"base",False),(pathlib.Path.cwd(),True)]
+          for root,after in roots:
+              p=root/"native/rust-prototype/src/app.rs"
+              s=p.read_text()
+              start=s.index("    pub(crate) fn toggle_diagnostics(")
+              method_end=s.index("\n    /// Problems",start)
+              end=s.rfind("\n    }",start,method_end)
+              assert end>start
+              load_extra='''power_source: crate::load::PowerSource::NvidiaBoard,
+                              graphics_mhz: if missing {None} else {Some(1700)},
+                              memory_mhz: if missing {None} else {Some(7500)},
+                              board_energy_j: if missing {None} else {Some(42000.)},
+                              ''' if after else ""
+              gpu_extra='saver_peak: 45., saver_engine: crate::load::EngineKind::ThreeD, total_engine: crate::load::EngineKind::VideoDecode,' if after else ""
+              power='if missing {None} else {Some(126.5)}' if after else 'None'
+              patch='''
+                  // Lab only: actual native egui paint with a synthetic counter snapshot.
+                  if enabled {
+                      if let Ok(mode) = std::env::var("DIAG_LAB_FIXTURE") {
+                          let missing = mode == "missing";
+                          for _ in 0..20 {
+                              d.history.push(Reading {
+                                  fps: 60., target: 60., p95_ms: 16.7, gaps: 0,
+                                  load: crate::load::Load {
+                                      gpu: if missing {None} else {Some(crate::load::GpuLoad {
+                                          total: 60., saver: 0., windows: 18., %s
+                                      })},
+                                      gpu_watts: %s, cpu: Some(12.), memory_mb: Some(250.),
+                                      %s ..Default::default()
+                                  }
+                              });
+                          }
+                      }
+                  }
+              ''' % (gpu_extra,power,load_extra)
+              p.write_text(s[:end]+patch+s[end:])
+          PY
+          (cd "$RUNNER_TEMP/base/native/rust-prototype" && cargo build --release --locked)
+          mkdir -p "$RUNNER_TEMP/profiles/before" "$RUNNER_TEMP/profiles/after" "$RUNNER_TEMP/profiles/missing"
+          DIAG_LAB_FIXTURE=before "$CARGO_TARGET_DIR/release/math-saver-native" --profile "$RUNNER_TEMP/profiles/before" --capture "$RUNNER_TEMP/results/before.ppm" --capture-size 1280x720 --capture-phase 165 --capture-diagnostics --capture-frames 1
+          (cd native/rust-prototype && cargo build --release --locked)
+          DIAG_LAB_FIXTURE=after "$CARGO_TARGET_DIR/release/math-saver-native" --profile "$RUNNER_TEMP/profiles/after" --capture "$RUNNER_TEMP/results/after.ppm" --capture-size 1280x720 --capture-phase 165 --capture-diagnostics --capture-frames 1
+          DIAG_LAB_FIXTURE=missing "$CARGO_TARGET_DIR/release/math-saver-native" --profile "$RUNNER_TEMP/profiles/missing" --capture "$RUNNER_TEMP/results/missing.ppm" --capture-size 1280x720 --capture-phase 165 --capture-diagnostics --capture-frames 1
+          printf 'Actual native frames; synthetic 60%% busiest video engine, 45%% own 3D max, 126.5 W whole board; no physical NVIDIA measurement.\n' > "$RUNNER_TEMP/results/README.txt"
+          sha256sum "$RUNNER_TEMP/results/"*.ppm
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r82-native-synthetic-evidence
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: error
