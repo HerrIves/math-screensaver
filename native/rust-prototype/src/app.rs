@@ -4252,6 +4252,7 @@ mod tests {
             })
         };
         let mut clicked = false;
+        let mut selected_border = false;
         for i in 0..100 {
             let events = if i < 4 {
                 vec![]
@@ -4286,10 +4287,13 @@ mod tests {
                     for _ in 0..4 {
                         output = frame(vec![]);
                     }
-                    clicked = tile(&output, last).is_some_and(|(_, color)| color == ACCENT);
+                    clicked = true;
                 }
             }
-            if clicked && found.iter().all(|visible| *visible) {
+            if clicked {
+                selected_border |= tile(&output, last).is_some_and(|(_, color)| color == ACCENT);
+            }
+            if clicked && selected_border && found.iter().all(|visible| *visible) {
                 break;
             }
         }
@@ -4300,9 +4304,13 @@ mod tests {
         drop(frame);
         assert!(
             clicked,
-            "last material must be selectable and show its selected tile border"
+            "last material must be reachable for a pointer click"
         );
         assert_eq!(a.palette, last);
+        assert!(
+            selected_border,
+            "last material must show its selected tile border"
+        );
     }
     #[test]
     fn old_or_unknown_palette_defaults_to_gold_without_losing_formulas() {
