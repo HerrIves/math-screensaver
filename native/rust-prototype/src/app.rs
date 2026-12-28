@@ -1667,9 +1667,11 @@ impl App {
                     self.typing|=r.has_focus();
                     let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
                     let tree=self.christmas_tree_index;
+                    let map=self.builtins.iter().position(|e|e.formula.recurrence.as_ref().is_some_and(|r|r.kind==crate::curve::RecurrenceKind::SinCosMap));
                     let entries=tree.into_iter().map(|i|(Selection::Builtin(i),&self.builtins[i]))
-                        .chain(self.builtins.iter().enumerate().filter(|(i,_)|Some(*i)!=tree).map(|(i,e)|(Selection::Builtin(i),e)))
-                        .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)));
+                        .chain(self.builtins.iter().enumerate().filter(|(i,_)|Some(*i)!=tree && Some(*i)!=map).map(|(i,e)|(Selection::Builtin(i),e)))
+                        .chain(self.local.iter().enumerate().map(|(i,e)|(Selection::Local(i),e)))
+                        .chain(map.into_iter().map(|i|(Selection::Builtin(i),&self.builtins[i])));
                     let mut visible=0;
                     egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
                         egui::Grid::new("gallery-grid").num_columns(2).spacing(Vec2::splat(6.)).show(ui,|ui|{
