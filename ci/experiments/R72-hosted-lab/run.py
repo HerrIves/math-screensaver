@@ -11,6 +11,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path.cwd()
@@ -19,7 +20,12 @@ OUT = ROOT / "r72-evidence"
 OUT.mkdir(exist_ok=True)
 BASE = "e9e7aa2a6dd2b52e2a0400e9f177862e37166455"
 REFS = {"c1": "726d80677590b888f710de17927dc8050b181017",
-        "coherent": "53008b0273eea65dfb0b8e3a49128b14d1b19699"}
+        "coherent": "53008b0273eea65dfb0b8e3a49128b14d1b19699",
+        "silver-a": "130b8a5f43f1c895ac6769e2a5d6f5943716b402",
+        "stardust-glint": "bf5c92f5e0ca31c485485b7751c97e3ada0e6f13",
+        "silver-b": "c64e0086f25feb4611af32329d121e8adc9fc0f5",
+        "projection": "5b238215369f3add67a35257f3c46fa21243c129",
+        "camera-trig": "4cade51a91f00299fc7be65cdb34cdf8d4b08baa"}
 MODE = os.environ["R72_MODE"]
 NAME = os.environ["R72_CANDIDATE"]
 assert os.environ["R72_EXPECTED"] == REFS[NAME]
@@ -102,23 +108,51 @@ def build(key, name):
     save()
     return dest
 
-def capture(key, palette, case):
-    profile = OUT/f"profile-{key}-{case}-{palette.replace(' ','-')}"
+def fixture(profile, palette, case):
     profile.mkdir()
-    (profile/"curves.json").write_text(json.dumps({"curves":[],"palette":palette,"point_effect":"Comet","speed":0.6}))
+    effect = "Star" if case == "tree-chase64-wide" else "Comet"
+    data = {"curves": [], "palette": palette, "point_effect": effect, "speed": 0.6}
+    config = profile/"curves.json"
+    config.write_text(json.dumps(data))
     (profile/"tour-seen").write_bytes(b"")
-    out = OUT/f"{key}-{case}-{palette.replace(' ','-')}.ppm"
+    assert json.loads(config.read_text()) == data
+    return config, sha(config), effect
+
+def capture_args(exe, profile, out, case, focus=True):
     args = {"trefoil-orbit-fhd":["--curve","Trefoil","--capture-phase","165","--capture-zoom","1","--capture-size","1920x1080"],
             "tree-center16":["--curve","Christmas tree","--follow","--capture-phase","348","--capture-zoom","16","--capture-size","1920x1080"],
             "tree-chase16":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","16","--capture-size","1920x1080"],
             "tree-chase64-wide":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","64","--capture-size","3440x1440"]}[case]
-    label=f"capture-{key}-{case}-{palette.replace(' ','-')}"
-    r = run([str(bins[key]["app"]),"--profile",str(profile),"--focus",
-             "--capture",str(out),"--capture-frames","1",*args], TREES[key]/RUST,label,env,timeout=180,required=False)
+    return [str(exe),"--profile",str(profile),*(["--focus"] if focus else []),
+            "--capture",str(out),"--capture-frames","1",*args]
+
+def validate_ppm(path, case):
+    width,height=(3440,1440) if case=="tree-chase64-wide" else (1920,1080)
+    with path.open("rb") as f:
+        header=f.read(128)
+    match=re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\n",header)
+    if not match or (int(match[1]),int(match[2]))!=(width,height):
+        raise ValueError(f"capture does not have the requested {width}x{height} PPM header")
+    if path.stat().st_size != match.end()+width*height*3:
+        raise ValueError("incomplete or excess image payload")
+
+def capture(key, palette, case, focus=True):
+    mode = "focus" if focus else "normal"
+    tag = f"{key}-{case}-{palette.replace(' ','-')}-{mode}"
+    profile = OUT/f"profile-{tag}"
+    config, before, effect = fixture(profile, palette, case)
+    out = OUT/f"{tag}.ppm"
+    label=f"capture-{tag}"
+    r = run(capture_args(bins[key]["app"],profile,out,case,focus),
+            TREES[key]/RUST,label,env,timeout=180,required=False)
     adapter = next((line for line in r.stdout.splitlines() if "Offscreen adapter:" in line), "")
     supported = ("backend: Metal" in adapter) if MODE=="mac" else ("Vulkan" in adapter and "llvmpipe" in adapter.lower())
-    info={"returncode":r.returncode,"adapter":adapter,"backend_expected":supported}
+    after=sha(config)
+    info={"returncode":r.returncode,"adapter":adapter,"backend_expected":supported,
+          "palette":palette,"point_effect":effect,"focus":focus,"profile_sha_before":before,
+          "profile_sha_after":after,"profile_unchanged":before==after}
     if r.returncode==0 and out.is_file() and supported:
+        validate_ppm(out,case)
         info.update(sha256=sha(out), bytes=out.stat().st_size)
         # Keep raw actual PPM in artifacts for byte comparison.
     else:
@@ -155,6 +189,9 @@ def scene_measure(key, palette, case, label):
     if MODE=="linux":
         raw,stats=gate.timed([str(exe)],TREES[key]/RUST,scene_env,OUT/(label+".log"))
         res=gate.parse_scene(raw,[case])
+        for line in raw.splitlines():
+            if "GATE_RAW " in line or "GATE_ADAPTER " in line: print(label,line,flush=True)
+        print(label,"scene_process",json.dumps(stats),flush=True)
     else:
         start=time.monotonic()
         r=run(["/usr/bin/time","-lp",str(exe)],TREES[key]/RUST,label,scene_env,timeout=300)
@@ -169,6 +206,28 @@ def scene_measure(key, palette, case, label):
                "wall_seconds":time.monotonic()-start}
     res["metrics"].update({f"scene_process/{k}":stats[k] for k in ("cpu_seconds","rss_kib","wall_seconds")})
     res["process"]=stats
+    # Projection changes the actual uniform size. Separately time full-app
+    # first-image startup in every fixed A/A and A/B sample for that candidate.
+    if MODE=="linux" and NAME=="projection":
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            p=Path(folder)
+            profile=p/"profile"
+            config,before,effect=fixture(profile,palette,case)
+            image=p/"first.ppm"
+            txt,first=gate.timed(capture_args(bins[key]["app"],profile,image,case,False),
+                TREES[key]/RUST,env,OUT/(label+"-first.log"))
+            if "llvmpipe" not in txt.lower() or "Vulkan" not in txt or not image.is_file():
+                raise ValueError("first-image adapter/output unavailable")
+            validate_ppm(image,case)
+            if sha(config)!=before:
+                raise ValueError("synthetic capture profile unexpectedly changed")
+            first["image_sha256"]=sha(image)
+            first["profile_sha256"]=before
+            first["palette"]=palette
+            first["point_effect"]=effect
+            print(label,"first_image",json.dumps(first),flush=True)
+            res["metrics"].update({f"first/{case}/{k}":first[k] for k in ("cpu_seconds","rss_kib","wall_seconds")})
+            res["first_image"]=first
     return res
 
 def cpu_measure(key, label):
@@ -247,21 +306,43 @@ try:
         test_fail |= r.returncode!=0
         save()
     # Fixed independent candidate fixtures; intentionally not a whole-product resource pass.
-    workloads=([("Gold","trefoil-orbit-fhd"),("Garland","tree-chase64-wide")]
-               if NAME=="c1" else [("Stardust Nebula","tree-chase16"),("Stardust Trail","tree-chase64-wide")])
+    workloads={
+        "c1":[("Gold","trefoil-orbit-fhd"),("Garland","tree-chase64-wide")],
+        "coherent":[("Stardust Nebula","tree-chase16"),("Stardust Trail","tree-chase64-wide")],
+        "silver-a":[("Silver Mercury","trefoil-orbit-fhd"),("Silver Chrome","trefoil-orbit-fhd"),
+                    ("Silver Mercury","tree-center16"),("Silver Chrome","tree-chase64-wide"),
+                    ("Gold","trefoil-orbit-fhd")],
+        "silver-b":[("Silver Mercury","trefoil-orbit-fhd"),("Silver Chrome","trefoil-orbit-fhd"),
+                    ("Silver Mercury","tree-center16"),("Silver Chrome","tree-chase64-wide"),
+                    ("Gold","trefoil-orbit-fhd")],
+        "stardust-glint":[("Stardust Nebula","trefoil-orbit-fhd"),("Stardust Trail","trefoil-orbit-fhd"),
+                          ("Stardust Nebula","tree-center16"),("Stardust Trail","tree-chase64-wide"),
+                          ("Gold","trefoil-orbit-fhd")],
+        "projection":[("Gold","trefoil-orbit-fhd"),("Garland","tree-center16"),
+                      ("Silver Mercury","tree-chase16"),("Stardust Trail","tree-chase64-wide")],
+        "camera-trig":[("Gold","trefoil-orbit-fhd"),("Garland","tree-center16"),
+                       ("Gold","tree-chase16"),("Neon Arc","trefoil-orbit-fhd")],
+    }[NAME]
+    RECEIPT["fixed_workloads"]=workloads
     capture_ok=True
     capture_available=True
     parity_failed=False
     for palette,case in workloads:
-        a=capture("base",palette,case)
-        b=capture("candidate",palette,case)
-        equal=bool(a.get("sha256") and a.get("sha256")==b.get("sha256") and a["adapter"]==b["adapter"])
-        RECEIPT["captures"][f"parity-{palette}-{case}"]=equal
-        available=bool(a.get("sha256") and b.get("sha256"))
-        capture_available &= available
-        parity_failed |= available and not equal
-        capture_ok &= equal
-        save()
+        # Focused raster parity for every selected style. One extra ordinary UI
+        # capture for the first workload keeps focus-mask differences visible.
+        for focus in ([True,False] if (palette,case)==workloads[0] else [True]):
+            a=capture("base",palette,case,focus)
+            b=capture("candidate",palette,case,focus)
+            equal=bool(a.get("sha256") and a.get("sha256")==b.get("sha256")
+                       and a["adapter"]==b["adapter"]
+                       and a["profile_unchanged"] and b["profile_unchanged"])
+            mode="focus" if focus else "normal"
+            RECEIPT["captures"][f"parity-{palette}-{case}-{mode}"]=equal
+            available=bool(a.get("sha256") and b.get("sha256"))
+            capture_available &= available
+            parity_failed |= available and not equal
+            capture_ok &= equal
+            save()
     if MODE=="linux" or capture_ok:
         for key,tree in TREES.items():
             gate.install_harness(tree,fixed)
