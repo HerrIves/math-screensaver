@@ -1990,7 +1990,9 @@ mod tests {
         };
         let mut discarded = 0;
         let mut kept = 0;
-        for fade in [0.0_f32, 0.000001, 0.00001, 0.017, 0.10, 0.27, 0.5, 0.65, 0.85, 1.] {
+        for fade in [
+            0.0_f32, 0.000001, 0.00001, 0.017, 0.10, 0.27, 0.5, 0.65, 0.85, 1.,
+        ] {
             let cross = fade.max(0.00001);
             let aa = 0.90 * (1. - fade) + 0.54 * fade;
             let limit = 1.40 * cross + (6. * (4. * cross * cross + 0.81)).sqrt();
@@ -2031,9 +2033,11 @@ mod tests {
                                     * ((if chrome { 0.68 } else { 0.34 })
                                         + key * if chrome { 0.19 } else { 0.18 });
                                 for close in [0., 0.5, 1.] {
-                                    let lift = 1. + close * smooth(0.10, 0.65, fade)
-                                        * (1. - 0.44 * key)
-                                        * if chrome { 1.28 } else { 0.90 };
+                                    let lift = 1.
+                                        + close
+                                            * smooth(0.10, 0.65, fade)
+                                            * (1. - 0.44 * key)
+                                            * if chrome { 1.28 } else { 0.90 };
                                     for visibility in [0., 0.002, 0.5, 1.] {
                                         let gain = fade
                                             * visibility
