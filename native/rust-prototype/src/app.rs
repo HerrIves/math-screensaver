@@ -1551,24 +1551,17 @@ impl App {
                             }
                             ui.add_space(4.);
                             ui.label("Point effect");
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.;
-                                let size = Vec2::new((w - 6.) / 2., 36.);
-                                for effect in PointEffect::ALL[..2].iter().copied() {
-                                    let checked = self.point_effect == effect;
-                                    if effect_segment(ui, effect, checked, size) {
-                                        chosen = Some(effect);
+                            for row in PointEffect::ALL.chunks(2) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.;
+                                    let size = Vec2::new((w - 6.) / 2., 36.);
+                                    for effect in row.iter().copied() {
+                                        let checked = self.point_effect == effect;
+                                        if effect_segment(ui, effect, checked, size) {
+                                            chosen = Some(effect);
+                                        }
                                     }
-                                }
-                            });
-                            let christmas = PointEffect::ChristmasStar;
-                            if effect_segment(
-                                ui,
-                                christmas,
-                                self.point_effect == christmas,
-                                Vec2::new(w, 36.),
-                            ) {
-                                chosen = Some(christmas);
+                                });
                             }
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
@@ -2043,7 +2036,10 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         BORDER
     };
     painter.rect_stroke(r, 6., Stroke::new(1.0_f32, border));
-    let c = Pos2::new(r.left() + 28., r.center().y);
+    let c = Pos2::new(
+        r.left() + if r.width() < 150. { 18. } else { 28. },
+        r.center().y,
+    );
     painter.circle_filled(c, 6., Color32::from_rgba_unmultiplied(255, 189, 70, 65));
     painter.circle_filled(c, 2.8, TEXT);
     match effect {
@@ -2057,8 +2053,16 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
             }
         }
         PointEffect::Star => {
-            for d in [Vec2::new(9., -5.), Vec2::new(10., 0.), Vec2::new(7., 6.)] {
-                painter.line_segment([c, c + d], Stroke::new(1.0_f32, ACCENT));
+            for d in [Vec2::new(-10., -4.), Vec2::new(-12., 1.), Vec2::new(-7., 5.)] {
+                painter.line_segment(
+                    [c + Vec2::new(-1., 0.), c + d],
+                    Stroke::new(1.0_f32, ACCENT),
+                );
+            }
+        }
+        PointEffect::SparkFlint => {
+            for d in [Vec2::new(-9., -5.), Vec2::new(-7., 4.), Vec2::new(5., -4.)] {
+                painter.circle_filled(c + d, 1.2, ACCENT);
             }
         }
         PointEffect::ChristmasStar => {
@@ -2073,7 +2077,10 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         }
     }
     painter.text(
-        Pos2::new(r.left() + 48., r.center().y),
+        Pos2::new(
+            r.left() + if r.width() < 150. { 32. } else { 48. },
+            r.center().y,
+        ),
         egui::Align2::LEFT_CENTER,
         effect.label(),
         egui::FontId::proportional(14.),
@@ -4928,12 +4935,20 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let star = label_position(&out, "Spark");
+        let star = label_position(&out, "Spark Needle");
         click(&mut a, &ctx, &mut time, star);
         assert_eq!(a.point_effect, PointEffect::Star);
         assert_eq!(
             App::new(Some(path.clone()), true).unwrap().point_effect,
             PointEffect::Star
+        );
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        let flint = label_position(&out, "Spark Flint");
+        click(&mut a, &ctx, &mut time, flint);
+        assert_eq!(a.point_effect, PointEffect::SparkFlint);
+        assert_eq!(
+            App::new(Some(path.clone()), true).unwrap().point_effect,
+            PointEffect::SparkFlint
         );
         let out = frame(&mut a, &ctx, &mut time, vec![]);
         let christmas = label_position(&out, "Christmas Star");
@@ -4983,7 +4998,7 @@ mod tests {
         for _ in 0..3 {
             output = draw(&mut a, vec![]);
         }
-        for label in ["Comet", "Spark", "Christmas Star"] {
+        for label in ["Comet", "Spark Needle", "Spark Flint", "Christmas Star"] {
             let at = label_position(&output, label);
             assert!(
                 at.x >= 0. && at.x <= 320. && at.y >= 0. && at.y <= 240.,
@@ -4995,7 +5010,7 @@ mod tests {
             });
             assert!(visible, "{label} is clipped");
         }
-        let star = label_position(&output, "Spark");
+        let star = label_position(&output, "Spark Needle");
         draw(
             &mut a,
             vec![
@@ -5025,6 +5040,11 @@ mod tests {
             repeat: false,
             modifiers: Default::default(),
         };
+        draw(&mut a, vec![key(egui::Key::Tab, true)]);
+        draw(&mut a, vec![key(egui::Key::Tab, false)]);
+        draw(&mut a, vec![key(egui::Key::Space, true)]);
+        assert_eq!(a.point_effect, PointEffect::SparkFlint);
+        draw(&mut a, vec![key(egui::Key::Space, false)]);
         draw(&mut a, vec![key(egui::Key::Tab, true)]);
         draw(&mut a, vec![key(egui::Key::Tab, false)]);
         draw(&mut a, vec![key(egui::Key::Space, true)]);

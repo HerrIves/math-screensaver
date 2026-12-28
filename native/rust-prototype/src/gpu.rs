@@ -458,6 +458,7 @@ pub enum PointEffect {
     #[default]
     Comet,
     Star,
+    SparkFlint,
     ChristmasStar,
 }
 // Slow, independent optical diffraction-length modulation. Only the rays
@@ -476,14 +477,15 @@ fn christmas_ray_lengths(seconds: f32) -> [f32; 4] {
 }
 
 impl PointEffect {
-    pub const ALL: [Self; 3] = [Self::Comet, Self::Star, Self::ChristmasStar];
+    pub const ALL: [Self; 4] = [Self::Comet, Self::Star, Self::SparkFlint, Self::ChristmasStar];
     pub fn is_star(self) -> bool {
-        matches!(self, Self::Star | Self::ChristmasStar)
+        matches!(self, Self::Star | Self::SparkFlint | Self::ChristmasStar)
     }
     pub fn label(self) -> &'static str {
         match self {
             Self::Comet => "Comet",
-            Self::Star => "Spark",
+            Self::Star => "Spark Needle",
+            Self::SparkFlint => "Spark Flint",
             Self::ChristmasStar => "Christmas Star",
         }
     }
@@ -496,7 +498,8 @@ impl PointEffect {
     }
     pub fn from_label(value: Option<&str>) -> Self {
         match value {
-            Some("Spark" | "Star") => Self::Star,
+            Some("Spark Needle" | "Spark" | "Star") => Self::Star,
+            Some("Spark Flint") => Self::SparkFlint,
             Some("Christmas Star") => Self::ChristmasStar,
             _ => Self::Comet,
         }
@@ -669,10 +672,37 @@ struct StarSpark {
     born: f64,
     origin: Vec3,
     velocity: Vec3,
+    acceleration: Vec3,
+    trail: f32,
     lifetime: f64,
     energy: f32,
 }
 impl StarSpark {
+    fn ballistic(self, seconds: f32) -> Vec3 {
+        self.origin + self.velocity * seconds + self.acceleration * (0.5 * seconds * seconds)
+    }
+    fn molten_segment(
+        self,
+        time: f64,
+        start: f32,
+        end: f32,
+        tip: bool,
+    ) -> ([f32; 4], [f32; 4]) {
+        let seconds = (time - self.born).max(0.) as f32;
+        let age = (seconds / self.lifetime as f32).clamp(0., 1.);
+        let light = self.energy * smooth01(seconds / 0.045) * (1. - age).powf(1.15);
+        let tip_pos = self.ballistic(end);
+        let tail_pos = self.ballistic(start);
+        (
+            [tip_pos.x, tip_pos.y, tip_pos.z, light],
+            [
+                tail_pos.x,
+                tail_pos.y,
+                tail_pos.z,
+                age + if tip { 2. } else { 0. },
+            ],
+        )
+    }
     fn sample(self, time: f64) -> ([f32; 4], [f32; 4]) {
         let seconds = (time - self.born).max(0.) as f32;
         let age = (seconds / self.lifetime as f32).clamp(0., 1.);
@@ -701,16 +731,37 @@ impl Sparkler {
         let radius = (1. - z * z).max(0.).sqrt();
         let radial = Vec3::new(radius * angle.cos(), radius * angle.sin(), z);
         let speed = 0.88 + 0.90 * rand01(seed ^ 0x513a);
-        let (velocity, lifetime) = if effect == PointEffect::Star {
-            // Hot fragments leave the moving source in a forward fan, not
-            // on a screen-aligned ray. Keep the emission direction in world space.
+        let (velocity, acceleration, trail, lifetime) = if effect == PointEffect::Star {
+            // A welding pool ejects hot metal mostly behind and to the side
+            // of the advancing source. Store each emission in world coordinates;
+            // it does not rotate with the current path tangent.
             let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1)).normalize_or_zero();
-            let velocity = (radial * 1.10 + tangent * 0.92) * speed / zoom.max(1.);
-            let lifetime = 0.35 + 0.29 * f64::from(rand01(seed ^ 0x9b1d));
-            (velocity, lifetime)
+            let side = (radial - tangent * radial.dot(tangent)).normalize_or_zero();
+            let sweep = 0.18 + 1.05 * rand01(seed ^ 0x159d);
+            let velocity = (-tangent * 1.75 + side * sweep + radial * 0.15)
+                * (1.25 * speed / zoom.max(1.));
+            (
+                velocity,
+                Vec3::ZERO,
+                0.13 + 0.12 * rand01(seed ^ 0xa2f9),
+                0.39 + 0.28 * f64::from(rand01(seed ^ 0x9b1d)),
+            )
+        } else if effect == PointEffect::SparkFlint {
+            let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1)).normalize_or_zero();
+            let velocity = (radial * 1.30 - tangent * 0.45) * (1.05 * speed / zoom.max(1.));
+            // Sparse individual fragments cool while their world-space
+            // ballistic trajectory bends away from the contact point.
+            (
+                velocity,
+                Vec3::NEG_Y * (3.4 / zoom.max(1.)),
+                0.10 + 0.065 * rand01(seed ^ 0xa2f9),
+                0.34 + 0.28 * f64::from(rand01(seed ^ 0x9b1d)),
+            )
         } else {
             (
                 radial * speed / zoom.max(1.),
+                Vec3::ZERO,
+                0.,
                 0.50 + 0.32 * f64::from(rand01(seed ^ 0x9b1d)),
             )
         };
@@ -718,6 +769,8 @@ impl Sparkler {
             born: time,
             origin: curve.track(phase),
             velocity,
+            acceleration,
+            trail,
             lifetime,
             energy: 0.66 + 0.33 * rand01(seed ^ 0x8bc3),
         });
@@ -747,6 +800,11 @@ impl Sparkler {
             self.previous = None;
             self.effect = Some(effect);
         }
+        let interval = if effect == PointEffect::SparkFlint {
+            0.078
+        } else {
+            STAR_INTERVAL
+        };
         let previous = self
             .previous
             .filter(|(t, p, rev)| *rev == revision && time >= *t && time - *t < 1. && phase >= *p);
@@ -760,7 +818,7 @@ impl Sparkler {
                     zoom,
                     effect,
                 );
-                self.next += STAR_INTERVAL;
+                self.next += interval;
             }
         } else {
             self.sparks.clear();
@@ -775,17 +833,41 @@ impl Sparkler {
                     zoom,
                     effect,
                 );
-                self.next += STAR_INTERVAL;
+                self.next += interval;
             }
         }
         self.sparks.retain(|p| time - p.born < p.lifetime);
         self.previous = Some((time, phase, revision));
-        for ((pos, origin), spark) in positions
-            .iter_mut()
-            .zip(origins.iter_mut())
-            .zip(&self.sparks)
-        {
-            (*pos, *origin) = spark.sample(time);
+        if effect == PointEffect::ChristmasStar {
+            for ((pos, origin), spark) in positions
+                .iter_mut()
+                .zip(origins.iter_mut())
+                .zip(&self.sparks)
+            {
+                (*pos, *origin) = spark.sample(time);
+            }
+        } else {
+            // Needle: one true world-space trail segment per particle.
+            // Flint: two segments sample a curved ballistic flight; the
+            // final segment carries a glowing molten tip. Both fit 32 slots.
+            let flint = effect == PointEffect::SparkFlint;
+            let slots = if flint { 2 } else { 1 };
+            for (i, spark) in self.sparks.iter().take(STAR_SPARKS / slots).enumerate() {
+                let seconds = (time - spark.born).max(0.) as f32;
+                let start = (seconds - spark.trail).max(0.);
+                let midpoint = (start + seconds) * 0.5;
+                let first = spark.molten_segment(
+                    time,
+                    start,
+                    if flint { midpoint } else { seconds },
+                    false,
+                );
+                (positions[i * slots], origins[i * slots]) = first;
+                if flint {
+                    let last = spark.molten_segment(time, midpoint, seconds, true);
+                    (positions[i * slots + 1], origins[i * slots + 1]) = last;
+                }
+            }
         }
         (positions, origins)
     }
@@ -1527,6 +1609,7 @@ impl SceneGpu {
                     PointEffect::Comet => 0.,
                     PointEffect::ChristmasStar => 1.,
                     PointEffect::Star => 2.,
+                    PointEffect::SparkFlint => 3.,
                 },
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
@@ -3597,11 +3680,16 @@ mod tests {
         assert!(o.iter().all(|p| p[3] >= 0. && p[3] <= 1.));
     }
     #[test]
-    fn welding_sparks_are_forward_biased_short_lived_and_legacy_label_compatible() {
+    fn welding_sparks_are_backward_biased_short_lived_and_legacy_label_compatible() {
         use super::{PointEffect, Sparkler};
         assert_eq!(PointEffect::from_label(Some("Star")), PointEffect::Star);
         assert_eq!(PointEffect::from_label(Some("Spark")), PointEffect::Star);
-        assert_eq!(PointEffect::Star.label(), "Spark");
+        assert_eq!(PointEffect::Star.label(), "Spark Needle");
+        assert_eq!(
+            PointEffect::from_label(Some("Spark Flint")),
+            PointEffect::SparkFlint
+        );
+        assert_eq!(PointEffect::SparkFlint.profile_label(), "Spark Flint");
         assert_eq!(PointEffect::Star.profile_label(), "Star");
         let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
         let tangent = (curve.track(300.1) - curve.track(299.9)).normalize_or_zero();
@@ -3615,8 +3703,15 @@ mod tests {
             .map(|p| p.velocity.dot(tangent))
             .sum::<f32>()
             / 32.;
-        assert!(mean > 0.3);
-        assert!(sparkler.sparks.iter().all(|p| p.lifetime <= 0.641));
+        assert!(mean < -0.3);
+        assert!(sparkler.sparks.iter().all(|p| p.lifetime <= 0.671));
+        let (positions, origins) =
+            sparkler.update(&curve, 2, 300., 0.5, 16., PointEffect::SparkFlint, 0.6);
+        assert!(positions.iter().any(|p| p[3] > 0.));
+        let occupied = positions.iter().filter(|p| p[3] > 0.).count();
+        assert!(occupied <= 20, "Flint is sparse: {occupied}");
+        assert!(origins.iter().any(|p| p[3] >= 2.));
+        assert!(sparkler.sparks.iter().all(|p| p.acceleration.length() > 0.));
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
