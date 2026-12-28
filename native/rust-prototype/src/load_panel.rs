@@ -2,7 +2,7 @@
 //! A bright point is the present and its trail fades into the past.
 //! At rest the panel is narrow and has no background; it opens under the pointer.
 use crate::{
-    app::{BORDER, MUTED, PANEL, TEXT},
+    app::{BORDER, CONTROL_BG, INPUT_BG, MUTED, PANEL, TEXT},
     load::{Load, PowerSource},
 };
 use egui::{
@@ -49,7 +49,7 @@ const ROW_GAP: f32 = 18.;
 const LINE_H: f32 = 16.;
 /// Outer radius of the glow around the present point.
 const HEAD: f32 = 8.4;
-const OPAQUE: Color32 = Color32::from_rgb(14, 13, 11);
+const OPAQUE: Color32 = INPUT_BG;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -419,7 +419,7 @@ impl Plot<'_> {
                 for (r, a) in [(HEAD, 0.08), (5.8, 0.15), (3.7, 0.32)] {
                     p.circle_filled(last, r, light(self.color, a));
                 }
-                p.circle_filled(last, 2., Color32::from_rgb(255, 250, 238));
+                p.circle_filled(last, 2., Color32::from_rgb(244, 249, 255));
             }
         }
         let middle = floor - row.height / 2.;
@@ -461,7 +461,7 @@ fn tip(ctx: &egui::Context, panel: Rect, size: Vec2, paint: impl FnOnce(&Painter
     p.rect(
         rect,
         8.,
-        Color32::from_rgb(28, 26, 22),
+        CONTROL_BG,
         Stroke::new(1.0_f32, BORDER),
     );
     paint(&p, rect);

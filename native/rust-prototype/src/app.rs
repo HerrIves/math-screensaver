@@ -13,10 +13,38 @@ use crate::{
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
-pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
-pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
-pub(crate) const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
-const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(219, 224, 230);
+pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(27, 30, 34, 200);
+pub(crate) const BORDER: Color32 = Color32::from_rgb(65, 73, 80);
+const NEUTRAL_ACCENT: Color32 = Color32::from_rgb(203, 211, 219);
+pub(crate) const CONTROL_BG: Color32 = Color32::from_rgb(34, 38, 43);
+pub(crate) const INPUT_BG: Color32 = Color32::from_rgb(19, 22, 25);
+pub(crate) const ON_ACCENT: Color32 = Color32::from_rgb(16, 20, 23);
+const WARNING: Color32 = Color32::from_rgb(255, 190, 103);
+const THUMBNAIL: Color32 = Color32::from_rgb(173, 183, 194);
+/// Restrained palette accent for chrome, not the physical palette itself.
+/// Only the relatively dark hues are lifted towards white to maintain
+/// readable normal-sized text on the graphite selected fill.
+fn theme_accent(palette: Palette) -> Color32 {
+    let c = palette.color();
+    let [r, g, b, _] = c.to_array().map(u16::from);
+    if (r * 54 + g * 183 + b * 19) / 256 < 150 {
+        let lift = |v| ((v * 3 + 255) / 4) as u8;
+        Color32::from_rgb(lift(r), lift(g), lift(b))
+    } else {
+        c
+    }
+}
+fn selected_fill(accent: Color32) -> Color32 {
+    let [r, g, b, _] = accent.to_array().map(u16::from);
+    // Keep the fill near neutral. The border/text carry the palette accent.
+    let mix = |base, c| ((base * 15 + c) / 16) as u8;
+    Color32::from_rgb(mix(34, r), mix(38, g), mix(43, b))
+}
+fn ui_accent(ui: &egui::Ui) -> Color32 {
+    ui.visuals().selection.stroke.color
+}
+
 const SIMPLE_PALETTES: &[Palette] = &[
     Palette::Gold,
     Palette::Teal,
@@ -67,7 +95,7 @@ fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
         .find(|p| Some(p.label()) == name || Some(palette_name(*p)) == name)
 }
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
-pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(163, 173, 183);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Selection {
@@ -427,7 +455,11 @@ fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
         .color(MUTED),
     );
     if !benchmark.result.is_empty() {
-        let color = if benchmark.active() { ACCENT } else { MUTED };
+        let color = if benchmark.active() {
+            ui_accent(ui)
+        } else {
+            MUTED
+        };
         ui.label(RichText::new(&benchmark.result).color(color));
     }
 }
@@ -740,7 +772,7 @@ impl App {
     }
     fn tour_ui(&mut self, ctx: &egui::Context, targets: &Targets) {
         let Some(tour) = &mut self.tour else { return };
-        let out = tour.show(ctx, targets, &self.curve, self.palette.color());
+        let out = tour.show(ctx, targets, &self.curve, theme_accent(self.palette));
         if out.close {
             self.tour = None;
         }
@@ -1224,13 +1256,18 @@ impl App {
         visual.override_text_color = Some(TEXT);
         visual.window_fill = PANEL;
         visual.panel_fill = PANEL;
-        visual.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(28, 26, 22, 185);
+        visual.widgets.inactive.bg_fill = CONTROL_BG;
+        visual.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
         visual.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(45, 34, 22, 205);
+        visual.widgets.hovered.bg_fill = Color32::from_rgb(45, 52, 59);
+        visual.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, MUTED);
         visual.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(61, 44, 21, 220);
+        visual.widgets.active.bg_fill = Color32::from_rgb(45, 52, 59);
+        visual.widgets.active.bg_stroke = Stroke::new(1.0_f32, TEXT);
         visual.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.extreme_bg_color = Color32::from_rgba_unmultiplied(11, 11, 10, 170);
+        visual.extreme_bg_color = INPUT_BG;
+        visual.selection.bg_fill = selected_fill(NEUTRAL_ACCENT);
+        visual.selection.stroke = Stroke::new(1.0_f32, NEUTRAL_ACCENT);
         visual.window_stroke = Stroke::new(1.0_f32, BORDER);
         ctx.set_visuals(visual);
     }
@@ -1285,6 +1322,15 @@ impl App {
             // Hidden diagnostics do not allocate/lay out their text or graphs.
             self.fade_control(ctx, bottom_layout(screen, None).fade, opacity);
             return;
+        }
+        let accent = theme_accent(self.palette);
+        // Update style only when the visible palette changes. Hidden/idle
+        // rendering and the GPU material never visit or depend on this style.
+        if ctx.style().visuals.selection.stroke.color != accent {
+            ctx.style_mut(|style| {
+                style.visuals.selection.bg_fill = selected_fill(accent);
+                style.visuals.selection.stroke = Stroke::new(1.0_f32, accent);
+            });
         }
         let wanted = self.diagnostics.enabled.then(|| {
             self.diagnostics.history.height_for_width(
@@ -1729,7 +1775,7 @@ impl App {
                                 retry = self.save_problem_ui(ui);
                                 ui.add_space(4.);
                             } else if !self.message.is_empty() {
-                                ui.label(RichText::new(&self.message).color(ACCENT));
+                                ui.label(RichText::new(&self.message).color(ui_accent(ui)));
                             }
                             ui.add_space(4.);
                             ui.horizontal(|ui| {
@@ -1755,7 +1801,7 @@ impl App {
                                 ui.label("Palette");
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| ui.label(palette_name(self.palette)),
+                                    |ui| ui.label(RichText::new(palette_name(self.palette)).color(ui_accent(ui))),
                                 );
                             });
                             for row in [SIMPLE_PALETTES, MATERIAL_PALETTES, ELEMENT_PALETTES] {
@@ -1784,7 +1830,8 @@ impl App {
                             ui.scope(|ui| {
                                 ui.spacing_mut().slider_width = w;
                                 ui.spacing_mut().item_spacing.y = 0.;
-                                ui.visuals_mut().selection.bg_fill = ACCENT;
+                                let accent = ui_accent(ui);
+                                ui.visuals_mut().selection.bg_fill = accent;
                                 let slider = ui.add(
                                     egui::Slider::new(
                                         &mut speed,
@@ -1869,8 +1916,9 @@ impl App {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 14.;
+                                let accent = ui_accent(ui);
                                 let link = |text: &str| {
-                                    egui::Button::new(RichText::new(text).color(ACCENT))
+                                    egui::Button::new(RichText::new(text).color(accent))
                                         .frame(false)
                                         .min_size(Vec2::new(0., 26.))
                                 };
@@ -1939,8 +1987,8 @@ impl App {
     fn save_problem_ui(&self, ui: &mut egui::Ui) -> Option<bool> {
         let mut action = None;
         egui::Frame::none()
-            .fill(Color32::from_rgb(42, 26, 15))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(141, 90, 44)))
+            .fill(CONTROL_BG)
+            .stroke(Stroke::new(1.0_f32, BORDER))
             .rounding(8.)
             .inner_margin(10.)
             .show(ui, |ui| {
@@ -1978,13 +2026,13 @@ impl App {
                         "Your changes work now but will be lost when you close the screensaver.",
                     )
                 };
-                ui.label(RichText::new(title).strong().color(ACCENT));
+                ui.label(RichText::new(title).strong().color(WARNING));
                 ui.label(text);
                 if self.persistence_ok && self.pending_profile.is_some() {
                     let button = egui::Button::new(
-                        RichText::new("Try again").color(Color32::from_rgb(33, 22, 6)),
+                        RichText::new("Try again").color(ON_ACCENT),
                     )
-                    .fill(ACCENT);
+                    .fill(ui_accent(ui));
                     if ui.add_sized([84., 28.], button).clicked() {
                         action = Some(self.retry_new_file);
                     }
@@ -2107,9 +2155,9 @@ impl App {
                         }
                     });
                     }
-                    if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
+                    if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(ui_accent(ui)));}
                     if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
-                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
+                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(ON_ACCENT)).fill(ui_accent(ui))).clicked(){save=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
                     if let Some(proposal)=&self.export_json{
                         ui.separator();
@@ -2223,15 +2271,16 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         egui::WidgetInfo::selected(egui::WidgetType::RadioButton, checked, effect.label())
     });
     let active = checked || response.hovered() || response.has_focus();
+    let accent = ui_accent(ui);
     let painter = ui.painter();
     let fill = if active {
-        Color32::from_rgba_unmultiplied(38, 29, 19, 190)
+        selected_fill(accent)
     } else {
         PANEL
     };
     painter.rect_filled(r, 6., fill);
     let border = if checked {
-        ACCENT
+        accent
     } else if response.has_focus() {
         TEXT
     } else {
@@ -2242,15 +2291,20 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         r.left() + if r.width() < 150. { 18. } else { 28. },
         r.center().y,
     );
-    painter.circle_filled(c, 6., Color32::from_rgba_unmultiplied(255, 189, 70, 65));
-    painter.circle_filled(c, 2.8, TEXT);
+    let icon = match effect {
+        PointEffect::Comet => accent,
+        PointEffect::Star | PointEffect::SparkFlint => Color32::from_rgb(255, 172, 78),
+        PointEffect::ChristmasStar => Color32::from_rgb(173, 211, 255),
+    };
+    painter.circle_filled(c, 6., icon.gamma_multiply(0.25));
+    painter.circle_filled(c, 2.8, Color32::from_rgb(244, 249, 255));
     match effect {
         PointEffect::Comet => {
             for i in 1..=3 {
                 painter.circle_filled(
                     c - Vec2::new(i as f32 * 4.5, 0.),
                     (4 - i) as f32 * 0.45,
-                    ACCENT,
+                    icon,
                 );
             }
         }
@@ -2262,22 +2316,22 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
             ] {
                 painter.line_segment(
                     [c + Vec2::new(-1., 0.), c + d],
-                    Stroke::new(1.0_f32, ACCENT),
+                    Stroke::new(1.0_f32, icon),
                 );
             }
         }
         PointEffect::SparkFlint => {
             for d in [Vec2::new(-9., -5.), Vec2::new(-7., 4.), Vec2::new(5., -4.)] {
-                painter.circle_filled(c + d, 1.2, ACCENT);
+                painter.circle_filled(c + d, 1.2, icon);
             }
         }
         PointEffect::ChristmasStar => {
             for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
-                painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
+                painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, icon));
             }
             if effect == PointEffect::ChristmasStar {
                 for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
-                    painter.line_segment([c - d, c + d], Stroke::new(0.7_f32, ACCENT));
+                    painter.line_segment([c - d, c + d], Stroke::new(0.7_f32, icon));
                 }
             }
         }
@@ -2290,7 +2344,7 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         egui::Align2::LEFT_CENTER,
         effect.label(),
         egui::FontId::proportional(14.),
-        if checked { ACCENT } else { TEXT },
+        if checked { accent } else { TEXT },
     );
     if response.clicked() {
         response.request_focus();
@@ -2323,7 +2377,7 @@ fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> b
     }
     if selected {
         ui.painter()
-            .circle_stroke(c, 12., Stroke::new(1.0_f32, Color32::WHITE));
+            .circle_stroke(c, 12., Stroke::new(1.0_f32, theme_accent(palette)));
     }
     if response.hovered() || response.has_focus() {
         ui.painter()
@@ -2461,7 +2515,7 @@ impl FractalThumbnail {
             dpi: painter.ctx().pixels_per_point(),
             options: painter.ctx().tessellation_options(|o| *o),
         };
-        let color = Color32::from_rgb(215, 169, 99);
+        let color = THUMBNAIL;
         if key.options.debug_paint_clip_rects || key.options.debug_ignore_clip_rects {
             painter.add(miniature_curve_shape(r, curve, View::Xy, color, 4, key.dpi));
             return;
@@ -2643,14 +2697,14 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, entry.formula.name.clone())
     });
     let paint = ui.painter().with_clip_rect(r);
-    paint.rect_filled(r, 6., Color32::from_rgba_unmultiplied(15, 16, 16, 150));
+    paint.rect_filled(r, 6., CONTROL_BG);
     paint.rect_stroke(
         r,
         6.,
         Stroke::new(
             1.0_f32,
             if selected || response.hovered() || response.has_focus() {
-                Color32::from_rgb(237, 179, 83)
+                ui_accent(ui)
             } else {
                 BORDER
             },
@@ -2665,7 +2719,7 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
                 plot,
                 entry.curve(),
                 View::Xy,
-                Color32::from_rgb(215, 169, 99),
+                THUMBNAIL,
                 4,
                 ui.ctx().pixels_per_point(),
             ));
@@ -2676,7 +2730,7 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
             plot,
             entry.curve(),
             View::Iso,
-            Color32::from_rgb(215, 169, 99),
+            THUMBNAIL,
             false,
             4,
         );
@@ -3897,11 +3951,15 @@ mod tests {
         );
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, true)]);
         let focused = frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
+        assert_eq!(
+            ctx.style().visuals.selection.stroke.color,
+            theme_accent(Palette::Pink)
+        );
         let selected = swatch_pos(&focused, Palette::Pink);
         let next = swatch_pos(&focused, Palette::Neon);
-        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==Color32::WHITE)));
+        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==theme_accent(Palette::Pink))));
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && (r.rect.width()-25.).abs()<1. && r.stroke.color==Color32::WHITE)));
-        assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next && c.stroke.color==Color32::WHITE)));
+        assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next)));
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
         assert_eq!(a.palette, Palette::Neon);
         drop(a);
@@ -3910,6 +3968,41 @@ mod tests {
         assert_eq!(reopened.current_formula, chosen);
         assert_eq!(reopened.local.len(), 1);
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn graphite_accents_are_readable_for_every_material() {
+        fn luminance(c: Color32) -> f64 {
+            let channel = |v: u8| {
+                let v = f64::from(v) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+        }
+        let contrast = |a, b| {
+            let a = luminance(a);
+            let b = luminance(b);
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        assert!(contrast(TEXT, CONTROL_BG) >= 4.5);
+        assert!(contrast(MUTED, CONTROL_BG) >= 4.5);
+        for palette in Palette::ALL {
+            let accent = theme_accent(palette);
+            assert!(
+                contrast(accent, selected_fill(accent)) >= 4.5,
+                "{palette:?}: unreadable selected accent"
+            );
+            assert!(contrast(ON_ACCENT, accent) >= 4.5, "{palette:?}");
+        }
+        assert_eq!(theme_accent(Palette::Blue), Palette::Blue.color());
+        assert_eq!(theme_accent(Palette::Garland), Palette::Garland.color());
+        assert_eq!(
+            theme_accent(Palette::SilverChrome),
+            Palette::SilverChrome.color()
+        );
     }
     #[test]
     fn palette_display_aliases_preserve_storage_and_cover_both_rows() {
@@ -4119,7 +4212,7 @@ mod tests {
                         modifiers: Default::default(),
                     }]);
                     clicked = selected.shapes.iter().any(|s| matches!(&s.shape,
-                        egui::Shape::Circle(c) if c.radius == 12. && c.stroke.color == Color32::WHITE
+                        egui::Shape::Circle(c) if c.radius == 12. && c.stroke.color == theme_accent(last)
                             && c.center.distance(pos) < 1.));
                 }
             }
