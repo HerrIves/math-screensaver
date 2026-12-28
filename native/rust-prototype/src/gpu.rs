@@ -67,6 +67,7 @@ struct Frustum {
     scale: [f32; 2],
     margin: [f32; 2],
     perspective: bool,
+    w_offset: f32,
 }
 impl Frustum {
     fn outside(self, b: BlockBounds) -> bool {
@@ -86,17 +87,17 @@ impl Frustum {
         let mx = self.margin[0];
         let my = self.margin[1];
         if self.perspective {
-            if min_dot(-self.forward) > -0.199 {
+            if min_dot(-self.forward) > self.w_offset - 0.199 {
                 return true;
             }
             [
-                self.right * x - self.forward * mx,
-                -self.right * x - self.forward * mx,
-                self.up * y - self.forward * my,
-                -self.up * y - self.forward * my,
+                (self.right * x - self.forward * mx, mx),
+                (-self.right * x - self.forward * mx, mx),
+                (self.up * y - self.forward * my, my),
+                (-self.up * y - self.forward * my, my),
             ]
             .iter()
-            .any(|&axis| min_dot(axis) > 0.001)
+            .any(|&(axis, margin)| min_dot(axis) > margin * self.w_offset + 0.001)
         } else {
             min_dot(self.right * x) > mx + 0.001
                 || min_dot(-self.right * x) > mx + 0.001
@@ -1019,6 +1020,7 @@ struct Params {
     star_positions: [[f32; 4]; STAR_SPARKS],
     star_origins: [[f32; 4]; STAR_SPARKS],
     ambient_field: [[f32; 4]; AMBIENT_MAX],
+    transition: [f32; 4],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -1064,6 +1066,7 @@ impl SceneGpu {
                 star_positions: [[0.; 4]; STAR_SPARKS],
                 star_origins: [[0.; 4]; STAR_SPARKS],
                 ambient_field: [[0.; 4]; AMBIENT_MAX],
+                transition: [0.; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -1248,16 +1251,29 @@ impl SceneGpu {
         elapsed: f32,
     ) {
         let head = curve.track(camera.phase);
-        // Screen-space chord size also grows with physical resolution and perspective.
-        let screen_scale = if camera.zoom >= 1.5 || camera.follow == Follow::Chase {
-            (viewport.w.min(viewport.h) / 720.).max(1.)
+        let basis = if camera.follow == Follow::Chase {
+            Some(camera.basis(curve))
         } else {
-            1.
+            None
         };
-        let perspective_scale = if camera.follow == Follow::Chase {
+        let transition = camera.transition_pose(curve, head, basis);
+        // Screen-space chord size also grows with physical resolution and perspective.
+        let physical_scale = (viewport.w.min(viewport.h) / 720.).max(1.);
+        let perspective_scale = if let Some(pose) = transition {
+            1. + pose.perspective
+        } else if camera.follow == Follow::Chase {
             2.0
         } else {
             1.0
+        };
+        let screen_scale = if camera.zoom >= 1.5 {
+            physical_scale
+        } else if let Some(pose) = transition {
+            1. + (physical_scale - 1.) * pose.perspective
+        } else if camera.follow == Follow::Chase {
+            physical_scale
+        } else {
+            1.
         };
         let detail = camera.zoom * screen_scale * perspective_scale;
         let baseline = segments_for_zoom(detail);
@@ -1296,20 +1312,19 @@ impl SceneGpu {
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
         let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
-        let target = camera.center_target(head);
-        let basis = if camera.follow == Follow::Chase {
-            Some(camera.basis(curve))
+        let target = transition.map_or_else(|| camera.center_target(head), |p| p.focus);
+        let (right, vertical, forward, eye) = if let Some(pose) = transition {
+            (pose.right, pose.up, pose.back, pose.focus)
         } else {
-            None
+            basis
+                .map(|b| (b.right, b.vertical, b.forward, b.eye))
+                .unwrap_or((
+                    glam::Vec3::X,
+                    glam::Vec3::Y,
+                    glam::Vec3::Z,
+                    glam::Vec3::ZERO,
+                ))
         };
-        let (right, vertical, forward, eye) = basis
-            .map(|b| (b.right, b.vertical, b.forward, b.eye))
-            .unwrap_or((
-                glam::Vec3::X,
-                glam::Vec3::Y,
-                glam::Vec3::Z,
-                glam::Vec3::ZERO,
-            ));
         if segments >= 16_384 {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
@@ -1320,7 +1335,11 @@ impl SceneGpu {
                 3 => Vec3::new(r.z, r.x, r.y),
                 _ => r,
             };
-            let (right, up, forward, origin) = if camera.follow == Follow::Chase {
+            let (right, up, forward, origin) = if let Some(pose) = transition {
+                // w = offset + dot(forward, world - focus). This gives
+                // conservative affine culling for every intermediate plane.
+                (pose.right, pose.up, -pose.back * pose.perspective, pose.focus)
+            } else if camera.follow == Follow::Chase {
                 (right, vertical, forward, eye)
             } else {
                 (
@@ -1342,7 +1361,8 @@ impl SceneGpu {
                 forward,
                 scale,
                 margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
-                perspective: camera.follow == Follow::Chase,
+                perspective: transition.is_some() || camera.follow == Follow::Chase,
+                w_offset: transition.map_or(0., |p| 1. + 0.3 * p.perspective),
             };
             self.ranges = self.cache.visible_ranges(grid, frustum);
             self.packed_enabled = false;
@@ -1414,7 +1434,9 @@ impl SceneGpu {
             for (i, p) in projected.iter_mut().enumerate() {
                 let q = camera.phase - i as f64 * 2.2 * f64::from(camera.effective_speed() / 0.6);
                 let world = curve.track(q);
-                let v = if camera.follow == Follow::Chase {
+                let v = if let Some(pose) = transition {
+                    pose.camera(world)
+                } else if camera.follow == Follow::Chase {
                     let d = world - eye;
                     glam::Vec3::new(d.dot(right), d.dot(vertical), d.dot(forward))
                 } else {
@@ -1430,7 +1452,9 @@ impl SceneGpu {
                     glam::Vec3::new(x, cb * d.y - sb * z, sb * d.y + cb * z)
                 };
                 *p = glam::Vec2::new(v.x, v.y) * scale
-                    / if camera.follow == Follow::Chase {
+                    / if let Some(pose) = transition {
+                        pose.projection_w(v.z).max(0.20)
+                    } else if camera.follow == Follow::Chase {
                         v.z.max(0.20)
                     } else {
                         1.
@@ -1455,7 +1479,16 @@ impl SceneGpu {
         let drift = if viewport.ambient {
             self.distant_drift.update(
                 elapsed,
-                distant_shift(camera, curve, head, eye, right, vertical, forward),
+                if let Some(pose) = transition {
+                    let ortho_origin = camera.view.project_for_curve(pose.focus, curve).truncate();
+                    let chase_origin = Vec2::new(pose.focus.dot(pose.right), pose.focus.dot(pose.up));
+                    let origin = ortho_origin.lerp(chase_origin, pose.perspective);
+                    let turn = Vec2::new(camera.yaw.sin(), camera.pitch.sin())
+                        .lerp(Vec2::new(-pose.back.x, -pose.back.y), pose.perspective);
+                    -14. * turn - 7. * (origin / (Vec2::splat(2.) + origin.abs()))
+                } else {
+                    distant_shift(camera, curve, head, eye, right, vertical, forward)
+                },
             )
         } else {
             Vec2::ZERO
@@ -1520,6 +1553,7 @@ impl SceneGpu {
             star_positions,
             star_origins,
             ambient_field,
+            transition: transition.map_or([0.; 4], |p| [1., p.perspective, p.tracking, 0.]),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -2656,6 +2690,7 @@ mod tests {
             scale: [2., 2.],
             margin: [1.03, 1.03],
             perspective: false,
+            w_offset: 0.,
         };
         let bounds = |min, max| BlockBounds {
             min,
@@ -2718,6 +2753,7 @@ mod tests {
             scale: [1.; 2],
             margin: [1.; 2],
             perspective: false,
+            w_offset: 0.,
         };
         let offsets = cache.visible_minis(11, frustum);
         let visible: Vec<_> = offsets
