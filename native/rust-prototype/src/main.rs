@@ -337,7 +337,7 @@ mod pacing_tests {
         for rate in ExperimentFps::ALL {
             let mut camera = Camera::default();
             camera.enable_auto_tracking_from_current();
-            for _ in 0..49 {
+            for _ in 0..99 {
                 advance_playback(&mut camera, rate, 0.1, true, false);
             }
             assert_eq!(camera.follow, Follow::Orbit);

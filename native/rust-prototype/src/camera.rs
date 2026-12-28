@@ -112,6 +112,7 @@ pub struct Camera {
     speed: f32,
     chase: Option<(f64, Basis)>,
     auto_elapsed: Option<f64>,
+    auto_interval: u32,
     auto_pipeline_ready: bool,
     transition: Option<AutoTransition>,
     tracking_zoom: Option<f32>,
@@ -121,7 +122,12 @@ pub const MAX_ZOOM: f32 = 64.;
 pub const MIN_SPEED: f32 = 0.1;
 pub const MAX_SPEED: f32 = 2.;
 pub const DEFAULT_SPEED: f32 = 0.6;
-const AUTO_TRACK_SECONDS: f64 = 5.;
+pub const DEFAULT_AUTO_INTERVAL: u32 = 10;
+pub const MIN_AUTO_INTERVAL: u32 = 5;
+pub const MAX_AUTO_INTERVAL: u32 = 60;
+pub fn normalize_auto_interval(seconds: u32) -> u32 {
+    ((seconds.clamp(MIN_AUTO_INTERVAL, MAX_AUTO_INTERVAL) + 2) / 5) * 5
+}
 const TRANSITION_SECONDS: f32 = 1.5;
 fn smooth_transition(elapsed: f32) -> f32 {
     let t = (elapsed / TRANSITION_SECONDS).clamp(0., 1.);
@@ -148,6 +154,7 @@ impl Default for Camera {
             speed: DEFAULT_SPEED,
             chase: None,
             auto_elapsed: None,
+            auto_interval: DEFAULT_AUTO_INTERVAL,
             auto_pipeline_ready: true,
             transition: None,
             tracking_zoom: None,
@@ -203,6 +210,20 @@ impl Camera {
             });
         }
         self.tracking_zoom = zoom;
+    }
+    pub fn auto_interval(&self) -> u32 {
+        self.auto_interval
+    }
+    pub fn set_auto_interval(&mut self, seconds: u32) {
+        let seconds = normalize_auto_interval(seconds);
+        if seconds != self.auto_interval {
+            // Preserve dwell progress, including a pending shader and paused
+            // scene, rather than restart or cross a new boundary abruptly.
+            if let Some(elapsed) = &mut self.auto_elapsed {
+                *elapsed *= f64::from(seconds) / f64::from(self.auto_interval);
+            }
+            self.auto_interval = seconds;
+        }
     }
     pub fn auto_tracking(&self) -> bool {
         self.auto_elapsed.is_some()
@@ -461,15 +482,16 @@ impl Camera {
         let dt = dt.clamp(0., limit);
         if let Some(elapsed) = self.auto_elapsed {
             let elapsed = elapsed + wall_dt;
-            if elapsed >= AUTO_TRACK_SECONDS - 1e-6 && self.auto_pipeline_ready {
-                self.auto_elapsed = Some((elapsed - AUTO_TRACK_SECONDS).max(0.));
+            let interval = f64::from(self.auto_interval);
+            if elapsed >= interval - 1e-6 && self.auto_pipeline_ready {
+                self.auto_elapsed = Some((elapsed - interval).max(0.));
                 self.auto_switch(match self.follow {
                     Follow::Orbit => Follow::Center,
                     Follow::Center => Follow::Chase,
                     Follow::Chase => Follow::Orbit,
                 });
             } else {
-                self.auto_elapsed = Some(elapsed.min(AUTO_TRACK_SECONDS));
+                self.auto_elapsed = Some(elapsed.min(interval));
             }
         }
         if let Some(t) = &mut self.transition {
@@ -867,6 +889,7 @@ mod tests {
                                 c.initialize_speed(speed);
                                 c.phase = start;
                                 if auto {
+                                    c.set_auto_interval(5);
                                     c.enable_auto_tracking_from_current();
                                 }
                                 for frame in 0..=((if auto { 16. } else { 3. }) * hz) as usize {
@@ -1098,7 +1121,7 @@ mod tests {
         }
     }
     #[test]
-    fn auto_tracking_is_a_fourth_control_state_and_rotates_every_five_seconds() {
+    fn auto_tracking_is_a_fourth_control_state_and_rotates_every_ten_seconds() {
         let mut c = Camera::default();
         c.cycle_control();
         assert_eq!(c.follow, Follow::Center);
@@ -1107,9 +1130,10 @@ mod tests {
         c.cycle_control();
         assert!(c.auto_tracking());
         assert_eq!(c.follow, Follow::Chase, "enter Auto without reframing");
+        assert_eq!(c.auto_interval(), 10);
         for expected in [Follow::Orbit, Follow::Center, Follow::Chase] {
             let previous = c.follow;
-            for _ in 0..299 {
+            for _ in 0..599 {
                 c.advance(1. / 60., false);
                 assert_eq!(c.follow, previous);
             }
@@ -1127,6 +1151,56 @@ mod tests {
         c.enable_auto_tracking();
         c.choose_projection(View::Xy);
         assert!(!c.auto_tracking() && c.transition.is_none());
+    }
+    #[test]
+    fn auto_interval_bounds_exact_dwell_and_preserves_progress_on_change() {
+        for seconds in [5, 10, 60] {
+            let mut c = Camera::default();
+            c.set_auto_interval(seconds);
+            c.enable_auto_tracking();
+            for _ in 0..(seconds * 10 - 1) {
+                c.advance(0.1, false);
+                assert_eq!(c.follow, Follow::Orbit);
+            }
+            c.advance(0.1, false);
+            assert_eq!(c.follow, Follow::Center);
+            assert!(c.transition.is_some());
+        }
+        let mut c = Camera::default();
+        c.set_auto_interval(0);
+        assert_eq!(c.auto_interval(), 5);
+        c.set_auto_interval(999);
+        assert_eq!(c.auto_interval(), 60);
+        c.set_auto_interval(10);
+        c.enable_auto_tracking();
+        for _ in 0..40 {
+            c.advance(0.1, false);
+        }
+        let phase = c.phase;
+        let zoom = c.zoom;
+        let yaw = c.yaw;
+        c.set_auto_interval(20);
+        assert_eq!(c.phase, phase);
+        assert_eq!(c.zoom, zoom);
+        assert_eq!(c.yaw, yaw);
+        assert_eq!(c.follow, Follow::Orbit);
+        for _ in 0..119 {
+            c.advance(0.1, false);
+            assert_eq!(c.follow, Follow::Orbit);
+        }
+        c.advance(0.1, false);
+        assert_eq!(
+            c.follow,
+            Follow::Center,
+            "keep 40% dwell progress when changing interval"
+        );
+        let transition = c.transition.unwrap().elapsed;
+        c.set_auto_interval(5);
+        assert_eq!(
+            c.transition.unwrap().elapsed,
+            transition,
+            "transition duration unchanged"
+        );
     }
     fn projected_head(c: &mut Camera, curve: &Curve) -> (glam::Vec2, f32) {
         let head = curve.track(c.phase);
@@ -1165,6 +1239,7 @@ mod tests {
     fn auto_waits_for_optional_pipeline_without_reset_or_stopping_phase() {
         let mut c = Camera::default();
         c.set_follow(Follow::Chase);
+        c.set_auto_interval(5);
         c.enable_auto_tracking();
         let phase = c.phase;
         let zoom = c.zoom;
@@ -1197,6 +1272,7 @@ mod tests {
                     } else if name == "Heighway dragon" {
                         c.set_tracking_zoom(Some(3.7));
                     }
+                    c.set_auto_interval(5);
                     c.enable_auto_tracking_from_current();
                     let dt = 1. / hz as f32;
                     let (mut previous, _) = projected_head(&mut c, &curve);

@@ -4535,7 +4535,7 @@ mod tests {
         assert!(scene.transition_core.is_some());
         // One actual post-dwell transitional draw, then the original shader
         // is used again at manual interruption and the optional pair drops.
-        for _ in 0..300 {
+        for _ in 0..600 {
             camera.advance(1. / 60., false);
         }
         let transition_ms = frame(&mut scene, &mut camera, Palette::Gold);

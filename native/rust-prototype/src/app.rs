@@ -446,6 +446,7 @@ pub struct App {
     pub curve: Arc<Curve>,
     pub revision: u64,
     pub camera: Camera,
+    auto_interval_error: Option<String>,
     pub palette: Palette,
     pub point_effect: PointEffect,
     pub match_particle_palette: bool,
@@ -501,6 +502,13 @@ impl App {
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let mut camera = Camera::default();
         camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+        let auto_interval_error = match store.auto_interval() {
+            Ok(seconds) => {
+                camera.set_auto_interval(seconds);
+                None
+            }
+            Err(error) => Some(error),
+        };
         let palette = palette_from_profile(data.palette.as_deref()).unwrap_or(if fresh {
             Palette::Garland
         } else {
@@ -587,6 +595,7 @@ impl App {
             selected,
             revision: 1,
             camera,
+            auto_interval_error,
             palette,
             point_effect,
             match_particle_palette: data.match_particle_palette,
@@ -1748,6 +1757,8 @@ impl App {
         let mut match_particle_palette = self.match_particle_palette;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
+        let mut auto_interval = self.camera.auto_interval();
+        let mut auto_interval_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
         let mut experiment_fps = self.experiment_fps;
         let mut display = self.display.clone();
@@ -1867,6 +1878,28 @@ impl App {
                                     |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
                                 );
                             });
+                            ui.add_space(6.);
+                            ui.horizontal(|ui| {
+                                ui.label("Auto camera interval");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(format!("{auto_interval} s")));
+                            });
+                            ui.scope(|ui| {
+                                ui.spacing_mut().slider_width=w;
+                                ui.spacing_mut().item_spacing.y=0.;
+                                ui.visuals_mut().selection.bg_fill=ACCENT;
+                                let slider=ui.add(egui::Slider::new(&mut auto_interval,crate::camera::MIN_AUTO_INTERVAL..=crate::camera::MAX_AUTO_INTERVAL).step_by(5.).show_value(false).trailing_fill(true));
+                                slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));
+                                auto_interval_commit=slider.drag_stopped() || (slider.changed() && !slider.dragged());
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-auto-interval-rect"),slider.rect));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("5 s").size(11.5).color(MUTED));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|ui.label(RichText::new("60 s").size(11.5).color(MUTED)));
+                            });
+                            if let Some(error)=&self.auto_interval_error {
+                                ui.label(RichText::new(error).size(11.5).color(ACCENT));
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
@@ -1914,7 +1947,6 @@ impl App {
                                     // An unticked box needs a visible outline on the dark panel.
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
-                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                     ui.separator();
                                     if self.experiment_fps_available {
                                         frame_rate_ui(
@@ -1924,6 +1956,8 @@ impl App {
                                         );
                                     }
                                     max_fps_ui(ui, &mut self.benchmark, self.paused);
+                                    ui.separator();
+                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                 });
                             ui.separator();
                             ui.horizontal(|ui| {
@@ -1961,6 +1995,19 @@ impl App {
         }
         if speed_commit {
             self.remember_settings("speed");
+        }
+        if self.camera.auto_interval() != auto_interval {
+            self.camera.set_auto_interval(auto_interval);
+        }
+        if auto_interval_commit {
+            self.auto_interval_error = if self.persistence_ok {
+                self.store
+                    .set_auto_interval(auto_interval)
+                    .err()
+                    .map(|e| format!("Auto camera interval not saved: {e}"))
+            } else {
+                Some("Auto camera interval not saved: profile unavailable; session only.".into())
+            };
         }
         if display != self.display {
             self.choose_display(display);
@@ -3105,15 +3152,14 @@ mod tests {
         assert!(has_label(&out, "Frame rate (test)"));
         assert!(has_label(&out, "30 FPS"));
         let label = "Max FPS";
-        let pos = label_position(&out, label);
+        let pos = scroll_settings_to_label(&mut a, &ctx, &mut time, label);
         let profile_before = serde_json::to_value(a.data()).unwrap();
         click(&mut a, &ctx, &mut time, pos);
         assert!(a.benchmark.requested && !a.benchmark.active());
         assert_eq!(profile_before, serde_json::to_value(a.data()).unwrap());
         a.benchmark.start(Some("Immediate"));
         assert!(a.benchmark.active());
-        let out = frame(&mut a, &ctx, &mut time, vec![]);
-        let pos = label_position(&out, label);
+        let pos = scroll_settings_to_label(&mut a, &ctx, &mut time, label);
         click(&mut a, &ctx, &mut time, pos);
         if !a.benchmark.requested {
             a.benchmark.stop("unchecked");
@@ -3271,6 +3317,44 @@ mod tests {
             .iter()
             .any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label))
     }
+    fn visible_label_position(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
+        output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                let p = t.pos + t.galley.size() * 0.5;
+                s.clip_rect.contains(p).then_some(p)
+            }
+            _ => None,
+        })
+    }
+
+    fn scroll_settings_to_label(
+        a: &mut App,
+        ctx: &egui::Context,
+        t: &mut f64,
+        label: &str,
+    ) -> Pos2 {
+        // The extra real interval row may put lower Advanced fields below
+        // the viewport. Exercise the actual ScrollArea and only click visible,
+        // settled text rather than a clipped label or old coordinates.
+        for direction in [-1., 1.] {
+            for _ in 0..18 {
+                let out = settle(a, ctx, t);
+                if let Some(pos) = visible_label_position(&out, label) {
+                    return pos;
+                }
+                frame(
+                    a,
+                    ctx,
+                    t,
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(130., 400.)),
+                        egui::Event::Scroll(Vec2::new(0., direction * 65.)),
+                    ],
+                );
+            }
+        }
+        panic!("Settings label is not reachable by scrolling: {label}");
+    }
     /// Height of the complete panel, with both power readings.
     const WANTED: Option<f32> = Some(256.);
     fn assert_only_fade(output: &egui::FullOutput) {
@@ -3292,6 +3376,111 @@ mod tests {
         }
         assert!(visible > 0, "Fade must always remain available");
     }
+    #[test]
+    fn actual_auto_interval_slider_persists_and_advanced_order_matches_owner() {
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-r107-slider-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.camera.auto_interval(), 10);
+        a.settings = true;
+        a.experiment_fps_available = true;
+        a.benchmark.available = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 1050.));
+        let mut time = 0.;
+        let mut frame = |a: &mut App, events: Vec<egui::Event>| {
+            time += 0.1;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, vec![]);
+        }
+        assert!(
+            label_position(&out, "Movement speed").y
+                < label_position(&out, "Auto camera interval").y
+        );
+        let rect = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new("test-auto-interval-rect")))
+            .unwrap();
+        assert!(screen.contains_rect(rect));
+        let pos = Pos2::new(rect.right() - 3., rect.center().y);
+        frame(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        out = frame(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_eq!(a.camera.auto_interval(), 60);
+        assert_eq!(
+            App::new(Some(path.clone()), false)
+                .unwrap()
+                .camera
+                .auto_interval(),
+            60
+        );
+        let advanced = label_position(&out, "Advanced");
+        frame(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(advanced),
+                egui::Event::PointerButton {
+                    pos: advanced,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos: advanced,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for _ in 0..6 {
+            out = frame(&mut a, vec![]);
+        }
+        assert!(label_position(&out, "Show on").y < label_position(&out, "Frame rate (test)").y);
+        assert!(label_position(&out, "Frame rate (test)").y < label_position(&out, "Max FPS").y);
+        assert!(label_position(&out, "Max FPS").y < label_position(&out, "Show diagnostics").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
     #[test]
     fn paused_idle_only_schedules_visible_diagnostics_or_real_ui_activity() {
         use std::time::Duration;
@@ -4172,6 +4361,7 @@ mod tests {
     #[test]
     fn narrow_settings_scroll_reaches_every_palette_swatch() {
         let mut a = app();
+        a.palette = Palette::Gold;
         a.benchmark.available = true;
         a.settings = true;
         let ctx = egui::Context::default();
@@ -4205,7 +4395,7 @@ mod tests {
                 _ => None,
             })
         };
-        let mut clicked = false;
+        // First independently prove every palette remains reachable.
         for i in 0..24 {
             let events = if i < 4 {
                 vec![]
@@ -4219,32 +4409,48 @@ mod tests {
             for (j, palette) in Palette::ALL.iter().enumerate() {
                 found[j] |= swatch_pos(&output, *palette).is_some();
             }
-            if !clicked && swatch_pos(&output, last).is_some() {
-                let settled = frame(vec![]);
-                if let Some(pos) = swatch_pos(&settled, last) {
-                    frame(vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed: true,
-                            modifiers: Default::default(),
-                        },
-                    ]);
-                    let selected = frame(vec![egui::Event::PointerButton {
+        }
+        // Scroll back from the lower controls until the final swatch is
+        // visible after inertia settles. Its ring appears on the following
+        // real frame, not necessarily the mouse-release frame.
+        let mut clicked = false;
+        for _ in 0..30 {
+            let mut settled = egui::FullOutput::default();
+            for _ in 0..4 {
+                settled = frame(vec![]);
+            }
+            if let Some(pos) = swatch_pos(&settled, last) {
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
-                        pressed: false,
+                        pressed: true,
                         modifiers: Default::default(),
-                    }]);
-                    clicked = selected.shapes.iter().any(|s| matches!(&s.shape,
-                        egui::Shape::Circle(c) if c.radius == 12. && c.stroke.color == Color32::WHITE
-                            && c.center.distance(pos) < 1.));
+                    },
+                ]);
+                frame(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                }]);
+                let mut selected = egui::FullOutput::default();
+                for _ in 0..4 {
+                    selected = frame(vec![]);
+                }
+                if let Some(current) = swatch_pos(&selected, last) {
+                    clicked=selected.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c)
+                        if c.radius==12. && c.stroke.color==Color32::WHITE && c.center.distance(current)<1.));
+                }
+                if clicked {
+                    break;
                 }
             }
-            if clicked && found.iter().all(|visible| *visible) {
-                break;
-            }
+            frame(vec![
+                egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                egui::Event::Scroll(Vec2::new(0., 40.)),
+            ]);
         }
         assert!(
             found.into_iter().all(|visible| visible),
@@ -5037,26 +5243,15 @@ mod tests {
         let last = label_position(&out, "GitHub");
         assert!(last.y < 620., "links visible without scrolling: {last:?}");
         click(&mut a, &ctx, &mut t, label_position(&out, "Advanced"));
-        for _ in 0..4 {
-            out = frame(&mut a, &ctx, &mut t, vec![]);
-        }
-        click(
-            &mut a,
-            &ctx,
-            &mut t,
-            label_position(&out, "Show diagnostics"),
-        );
+        let pos = scroll_settings_to_label(&mut a, &ctx, &mut t, "Show diagnostics");
+        click(&mut a, &ctx, &mut t, pos);
         assert!(a.diagnostics.enabled);
         let out = settle(&mut a, &ctx, &mut t);
         let graph = label_position(&out, "GPU");
         let text = label_position(&out, "Measuring frame intervals…");
         assert!(text.x > graph.x + 150. && (text.y - graph.y).abs() < 60.);
-        click(
-            &mut a,
-            &ctx,
-            &mut t,
-            label_position(&out, "Show diagnostics"),
-        );
+        let pos = scroll_settings_to_label(&mut a, &ctx, &mut t, "Show diagnostics");
+        click(&mut a, &ctx, &mut t, pos);
         let out = settle(&mut a, &ctx, &mut t);
         assert!(!a.diagnostics.enabled);
         assert!(a.diagnostics.sampler.is_none());
