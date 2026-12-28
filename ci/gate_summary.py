@@ -18,7 +18,7 @@ STATUS = {
     GROWTH: "🔴 grew",
     UNCLEAR: "🟡 unclear",
     UNSTABLE: "🟡 too noisy to judge",
-    ONCE: "🟡 higher once only",
+    ONCE: "🟡 grew in one series only",
     "repeat_required": "🟡 not finished",
     "not_detectable_with_current_runner": "🟢 no growth seen",
     "not_confirmed_noise": "🟢 no growth seen",
@@ -120,6 +120,12 @@ def run_chart(value, kind):
     ]
 
 
+def grown_series(value):
+    """The chart of growth that did not repeat belongs to the series that grew."""
+    again = value.get("second_series")
+    return again if value["verdict"] == ONCE and again["verdict"] == GROWTH else value
+
+
 def noise_of(value):
     return value.get("aa_resolution_percent", 0.0)
 
@@ -137,7 +143,8 @@ def reason(value, kind):
     if value["verdict"] == ONCE:
         again = value["second_series"]
         return (f"{change} in the first series. The second series, measured right after it, shows "
-                f"{difference(again['median_delta'], kind)} ({again['delta_percent']:+.2f}%), so growth is not confirmed.")
+                f"{difference(again['median_delta'], kind)} ({again['delta_percent']:+.2f}%). Only one of them confirms growth, "
+                "so it does not count. The chart shows that series.")
     if value["verdict"] == UNCLEAR:
         middle = "" if value["median_delta"] > 0 else "The middle value did not grow. "
         return (f"{change}. {middle}Higher in {value['upward_blocks']} of {blocks} rounds; the noise is {noise}. "
@@ -173,7 +180,7 @@ def problem_section(heading, summary, metrics):
     for metric in metrics:
         value, kind = summary[metric], split(metric)[2]
         lines += [f"**{title(metric)}** (`{metric}`)", "", reason(value, kind), "",
-                  *run_chart(value, kind), ""]
+                  *run_chart(grown_series(value), kind), ""]
     return lines
 
 
@@ -182,7 +189,7 @@ def compare_section(name, summary):
     lines = [] if name == "base" else [f"## Extra comparison: {name}", ""]
     lines += problem_section("🔴 Confirmed growth", summary, by[GROWTH])
     lines += problem_section("🟡 Unclear: some rounds higher, some not", summary, by[UNCLEAR])
-    lines += problem_section("🟡 Higher once, not in the second series", summary, by[ONCE])
+    lines += problem_section("🟡 Grew in only one of the two series", summary, by[ONCE])
     # Noise is a property of the runner: one line each is enough.
     if by[UNSTABLE]:
         lines += ["### 🟡 Too noisy to judge", ""]
@@ -230,7 +237,7 @@ def render(evidence):
         why = (f"No growth is confirmed. {counts[UNCLEAR]} value(s) are unclear and {counts[UNSTABLE]} were too noisy "
                "to judge. This also happens when the program did not change.")
         if counts[ONCE]:
-            why += f" {counts[ONCE]} value(s) were higher once but not again."
+            why += f" {counts[ONCE]} value(s) grew in only one of the two series."
     else:
         head = "🟢 passed"
         why = "No value grew more than this runner can measure."

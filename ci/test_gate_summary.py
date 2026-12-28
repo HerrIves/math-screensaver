@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from gate_summary import change_bar, render, run_chart
-from perf_gate import block_order, calibrate_blocks, compare_calibrated
+from perf_gate import apply_second_series, block_order, calibrate_blocks, compare_calibrated
 
 MEMORY = "first/fhd-chase16/rss_kib"
 FRAME = "tree-chase16/gpu_p95_ms"
@@ -78,9 +78,21 @@ class SummaryTests(unittest.TestCase):
         again = evidence()["comparisons"]["base"]["summary"][MEMORY]
         summary[MEMORY].update(verdict="not_reproduced", second_series=again)
         text = render(data)
-        self.assertIn("🟡 Higher once, not in the second series", text)
-        self.assertIn("The second series, measured right after it, shows +0 KiB (+0.00%)", text)
-        self.assertIn("1 value(s) were higher once but not again", text)
+        self.assertIn("🟡 Grew in only one of the two series", text)
+        self.assertIn("The second series, measured right after it, shows +0 KiB (+0.00%). Only one of them confirms growth", text)
+        self.assertIn("1 value(s) grew in only one of the two series", text)
+        self.assertNotIn("🔴", text)
+
+    def test_growth_only_in_the_second_series_shows_that_series(self):
+        data = evidence(status="inconclusive_regression")
+        grown = evidence((160000, 160800))["comparisons"]["base"]["summary"]
+        summary = data["comparisons"]["base"]["summary"]
+        data["comparisons"]["base"]["summary"] = {
+            m: apply_second_series({m: v}, {m: grown[m]})[m] for m, v in summary.items()}
+        text = render(data)
+        self.assertIn("+0 KiB (+0.00%) in the first series", text)
+        self.assertIn("shows +800 KiB (+0.50%). Only one of them confirms growth", text)
+        self.assertIn("\n".join(run_chart(grown[MEMORY], "rss_kib")), text)
         self.assertNotIn("🔴", text)
 
     def test_identical_programs_need_no_measurement(self):
