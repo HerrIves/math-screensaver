@@ -580,7 +580,7 @@ impl DistantDrift {
 fn distant_shift(
     camera: &Camera,
     curve: &Curve,
-    head: Vec3,
+    center_target: Vec3,
     eye: Vec3,
     right: Vec3,
     up: Vec3,
@@ -592,9 +592,7 @@ fn distant_shift(
             Vec2::new(eye.dot(right), eye.dot(up)),
         )
     } else {
-        let origin = camera
-            .view
-            .project_for_curve(camera.center_target(head), curve);
+        let origin = camera.view.project_for_curve(center_target, curve);
         (
             Vec2::new(camera.yaw.sin(), camera.pitch.sin()),
             origin.truncate(),
@@ -1296,7 +1294,7 @@ impl SceneGpu {
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
         let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
-        let target = camera.center_target(head);
+        let target = camera.scene_center_target(curve, head);
         let basis = if camera.follow == Follow::Chase {
             Some(camera.basis(curve))
         } else {
@@ -1455,7 +1453,7 @@ impl SceneGpu {
         let drift = if viewport.ambient {
             self.distant_drift.update(
                 elapsed,
-                distant_shift(camera, curve, head, eye, right, vertical, forward),
+                distant_shift(camera, curve, target, eye, right, vertical, forward),
             )
         } else {
             Vec2::ZERO
@@ -3311,7 +3309,15 @@ mod tests {
             } else {
                 (Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z)
             };
-            let target = distant_shift(&camera, &curve, head, eye, right, up, forward);
+            let target = distant_shift(
+                &camera,
+                &curve,
+                camera.center_target(head),
+                eye,
+                right,
+                up,
+                forward,
+            );
             assert!(target.abs().max_element() <= 21.01);
             let drift = state.update(i as f32 / 60., target);
             assert!((drift - previous).abs().max_element() < 1.1);
