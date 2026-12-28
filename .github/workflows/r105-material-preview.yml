@@ -1,0 +1,96 @@
+name: R105 actual native material preview atlas
+on:
+  push:
+    branches: [lab/r105-material-preview-native]
+    paths: [.github/workflows/r105-material-preview.yml]
+permissions:
+  contents: read
+jobs:
+  atlas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 087413883a4a3ab0f13009dd1208081a2f45606e
+          persist-credentials: false
+      - name: Install official dependencies and pinned Rust
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Capture actual palette samples
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import hashlib,json,os,subprocess,math
+          from pathlib import Path
+          from PIL import Image,ImageDraw
+          ROOT=Path.cwd();OUT=ROOT/"material-preview";OUT.mkdir()
+          ENV=os.environ.copy()
+          icds=list(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"));assert len(icds)==1
+          ENV.update(WGPU_BACKEND="vulkan",VK_DRIVER_FILES=str(icds[0]),VK_ICD_FILENAMES=str(icds[0]))
+          os.sched_setaffinity(0,set(sorted(os.sched_getaffinity(0))[:2]))
+          ref="087413883a4a3ab0f13009dd1208081a2f45606e"
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==ref
+          app=ROOT/"native/rust-prototype"
+          subprocess.run(["cargo","+1.101.0","build","--release","--locked","--bin","math-saver-native"],cwd=app,env=ENV,check=True)
+          exe=app/"target/release/math-saver-native"
+          names=["Neon Tube","Neon Arc","Gold Satin","Gold Mirror","Silver Mercury","Silver Chrome","Stardust Nebula","Stardust Trail","Yellow Arrow","Fire Ember","Fire Molten","Water Caustic","Water Current","Wind Zephyr","Wind Sirocco","Electric Lightning","Electric Corona","Garland"]
+          ims=[];receipt={"base":ref,"palette_order":names,"native_size":"1920x1080","curve":"Trefoil","phase":165,"zoom":1,"effect":"Comet","focus":True,"captures":{}}
+          for i,name in enumerate(names):
+              p=OUT/f"profile-{i}";p.mkdir()
+              cfg=p/"curves.json";cfg.write_text(json.dumps({"curves":[],"palette":name,"point_effect":"Comet","speed":0.6}))
+              before=cfg.read_bytes();(p/"tour-seen").write_bytes(b"")
+              dest=OUT/f"{i:02}.ppm"
+              cmd=[str(exe),"--profile",str(p),"--capture",str(dest),"--curve","Trefoil","--capture-size","1920x1080","--capture-phase","165","--capture-zoom","1","--focus"]
+              r=subprocess.run(cmd,cwd=app,env=ENV,text=True,capture_output=True,check=True,timeout=240)
+              assert "llvmpipe" in (r.stdout+r.stderr).lower() and "Vulkan" in r.stderr
+              assert cfg.read_bytes()==before
+              im=Image.open(dest).convert("RGB");ims.append(im)
+              receipt["captures"][name]=hashlib.sha256(im.tobytes()).hexdigest()
+              dest.unlink()
+          # Same crop for every palette. Select a broad, mostly horizontal populated
+          # ribbon segment using normalized sample energy; exclude saturated point.
+          # Sample geometry in coarse 8px blocks, not the foreground point.
+          w,h=ims[0].size
+          reduced=[im.resize((w//8,h//8),Image.Resampling.BOX).convert("L") for im in ims]
+          rw,rh=reduced[0].size
+          # locate bright head from ordinary pale white core; exclude a 140px area.
+          head=max(((max(ims[0].getpixel((x,y))),x,y) for y in range(20,h-20,4) for x in range(20,w-20,4)),key=lambda t:t[0])
+          # use fixed search region over the top and left of the trefoil, away from the head.
+          # Max score of median normalized summed brightness, reward crossing width.
+          scores=[]
+          for y in range(22,rh-22,2):
+              for x in range(30,rw-30,2):
+                  X=x*8;Y=y*8
+                  if abs(X-head[1])<145 and abs(Y-head[2])<100:continue
+                  vals=[]
+                  for r in reduced:
+                      cells=[r.getpixel((xx,yy)) for xx in range(x-10,x+11) for yy in range(y-3,y+4)]
+                      vals.append(sum(cells))
+                  nz=sum(1 for v in vals if v>50)
+                  # choose a region containing all material types, not only bright ones
+                  score=sum(math.log1p(v) for v in vals)+nz*2
+                  scores.append((score,x,y))
+          _,x,y=max(scores)
+          rect=(x*8-84,y*8-28,x*8+84,y*8+28);receipt["crop"]=rect
+          cw,ch=96,28;atlas=Image.new("RGB",(cw*3,ch*6),"black")
+          sheet=Image.new("RGB",(3*300,6*100),(18,17,15));d=ImageDraw.Draw(sheet)
+          for i,(name,im) in enumerate(zip(names,ims)):
+              crop=im.crop(rect).resize((cw,ch),Image.Resampling.LANCZOS)
+              atlas.paste(crop,((i%3)*cw,(i//3)*ch))
+              preview=crop.resize((288,84),Image.Resampling.NEAREST);xx=(i%3)*300;yy=(i//3)*100
+              sheet.paste(preview,(xx,yy+16));d.text((xx+4,yy),name,fill="white")
+          atlas.save(OUT/"atlas.png");sheet.save(OUT/"atlas-contact.png")
+          raw=atlas.tobytes();(OUT/"material-atlas.rgb").write_bytes(raw)
+          receipt["atlas_size"]=[cw*3,ch*6];receipt["atlas_sha256"]=hashlib.sha256(raw).hexdigest()
+          (OUT/"receipt.json").write_text(json.dumps(receipt,indent=2))
+          print(json.dumps(receipt),flush=True)
+          
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r105-material-atlas
+          path: material-preview
+          retention-days: 3
