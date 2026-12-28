@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: c87cd110859903be1ce035d567c757a448b72f64
+          ref: 21cd89f23e2aeb828b1e43534e11709761730125
           fetch-depth: 0
       - run: |
           sudo apt-get update
@@ -112,7 +112,7 @@ jobs:
                   a=capture(palette,effect,'base','on',1,focus=False)
                   b=capture(palette,effect,'head','on',1,focus=False)
                   assert np.array_equal(a,b),('visible ambient/other mismatch',palette,effect)
-          (p/'receipt.json').write_text(json.dumps({'base':'087413883a4a3ab0f13009dd1208081a2f45606e','head':'c87cd110859903be1ce035d567c757a448b72f64','spark_pairs':result,'other_on':other,'motion':motion,'ambient_visible_pairs':4},indent=2))
+          (p/'receipt.json').write_text(json.dumps({'base':'087413883a4a3ab0f13009dd1208081a2f45606e','head':'21cd89f23e2aeb828b1e43534e11709761730125','spark_pairs':result,'other_on':other,'motion':motion,'ambient_visible_pairs':4},indent=2))
           print('OFF identical',len(result),'Other enabled identical',len(other),'Simple ON identical',sum(r['changed']==0 for r in result))
           # Actual native unretouched same-phase 1:1 crops.
           for group,items in [('base',palettes[:9]),('materials',palettes[9:18]),('elements',palettes[18:])]:
@@ -145,7 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: c87cd110859903be1ce035d567c757a448b72f64
+          ref: 21cd89f23e2aeb828b1e43534e11709761730125
           fetch-depth: 0
       - run: |
           sudo apt-get update
@@ -161,7 +161,7 @@ jobs:
           repo=Path.cwd()
           output=Path(os.environ['RUNNER_TEMP'])/'r112-timing';output.mkdir()
           base='087413883a4a3ab0f13009dd1208081a2f45606e'
-          head='c87cd110859903be1ce035d567c757a448b72f64'
+          head='21cd89f23e2aeb828b1e43534e11709761730125'
           fixed=(repo/'ci/perf_gate_harness.rs').read_text().replace('let mut scene = SceneGpu::new(&device,format);','let mut scene = SceneGpu::new(&device,format); scene.set_particle_palette(true);').replace('PointEffect::Star,','PointEffect::from_label(Some(&std::env::var("SPARK_LABEL").unwrap())),')
           assert 'set_particle_palette' in fixed and 'SPARK_LABEL' in fixed
           affinity=sorted(os.sched_getaffinity(0))[:2];os.sched_setaffinity(0,set(affinity))
