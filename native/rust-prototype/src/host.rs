@@ -91,9 +91,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             "--adapter-vendor" => {
                 i += 1;
-                let vendor = args
-                    .get(i)
-                    .ok_or("Missing adapter vendor: nvidia")?;
+                let vendor = args.get(i).ok_or("Missing adapter vendor: nvidia")?;
                 if !vendor.eq_ignore_ascii_case("nvidia") {
                     return Err("Unknown adapter vendor: use nvidia".into());
                 }
@@ -962,7 +960,10 @@ mod tests {
             ("DX12", BackendChoice::Dx12),
             ("vulkan", BackendChoice::Vulkan),
         ] {
-            assert_eq!(parse(&["--window", "--backend", name]).unwrap().backend, choice);
+            assert_eq!(
+                parse(&["--window", "--backend", name]).unwrap().backend,
+                choice
+            );
             assert_eq!(
                 parse(&["--capture", "frame.ppm", "--backend", name])
                     .unwrap()
@@ -973,9 +974,11 @@ mod tests {
         assert!(parse(&["--backend"]).is_err());
         assert!(parse(&["--backend", "cuda"]).is_err());
         assert!(!parse(&[]).unwrap().adapter_nvidia);
-        assert!(parse(&["--backend", "dx12", "--adapter-vendor", "NVIDIA"])
-            .unwrap()
-            .adapter_nvidia);
+        assert!(
+            parse(&["--backend", "dx12", "--adapter-vendor", "NVIDIA"])
+                .unwrap()
+                .adapter_nvidia
+        );
         assert!(parse(&["--adapter-vendor", "nvidia"]).is_err());
         assert!(parse(&["--backend", "vulkan", "--adapter-vendor"]).is_err());
         assert!(parse(&["--backend", "vulkan", "--adapter-vendor", "intel"]).is_err());
