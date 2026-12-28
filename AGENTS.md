@@ -311,9 +311,15 @@ measure persisted nondefault startup and actual palette selection from input
 through render submission and completion. Do not shift compilation cost into
 an interactive path to make the steady-state benchmark look faster. Avoid
 additional retained pipelines unless their memory, startup, switching latency
-and physical-adapter behavior are measured. Reject a design that causes
-repeatable visible stalls or increased resource use even when shader source
-or raster output matches. Keep rejected alternatives and raw observations in
+and physical-adapter behavior are measured. Even an unchanged pipeline count
+can increase compilation and retained memory when the pipelines use separate
+shader modules. [Material-family experiment #73](https://github.com/HerrIves/math-screensaver/pull/73)
+reused two existing slots, retained exact native frames and tested all 144
+cross-family switches, yet cold creation increased 74.5%, first-image wall
+time 25.7–27.5% and peak RSS 3.7–4.2% on calibrated software Vulkan. It was
+rejected before steady-state timing; do not infer a steady GPU win. Reject a
+design that causes repeatable visible stalls or increased resource use even
+when shader source or raster output matches. Keep rejected alternatives and raw observations in
 the experiment record; this rule does not relax the mandatory resource gate.
 
 For ordered caches, profile real incremental update and eviction paths, not
