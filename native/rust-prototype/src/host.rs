@@ -961,9 +961,8 @@ mod tests {
     use super::*;
     #[test]
     fn experiment_fps_is_explicit_and_never_changes_default_policy() {
-        let parse = |args: &[&str]| {
-            parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-        };
+        let parse =
+            |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let current = parse(&[]).unwrap().experiment_fps;
         assert_eq!(current, ExperimentFps::Current);
         assert_eq!(current.timer_hz(false), Some(30));
@@ -979,12 +978,30 @@ mod tests {
             assert_eq!(got.timer_hz(true), timer);
         }
         let opt = parse(&[
-            "--experiment-fps", "display", "--capture", "f.ppm", "--capture-refresh-hz", "100",
-        ]).unwrap();
-        assert_eq!(opt.experiment_fps.capture_hz(opt.capture_refresh_hz.unwrap()), 100);
+            "--experiment-fps",
+            "display",
+            "--capture",
+            "f.ppm",
+            "--capture-refresh-hz",
+            "100",
+        ])
+        .unwrap();
+        assert_eq!(
+            opt.experiment_fps
+                .capture_hz(opt.capture_refresh_hz.unwrap()),
+            100
+        );
         assert!(parse(&["--experiment-fps", "0"]).is_err());
         assert!(parse(&["--capture-refresh-hz", "100"]).is_err());
-        assert!(parse(&["--experiment-fps", "30", "--capture", "f.ppm", "--capture-refresh-hz", "100"]).is_err());
+        assert!(parse(&[
+            "--experiment-fps",
+            "30",
+            "--capture",
+            "f.ppm",
+            "--capture-refresh-hz",
+            "100"
+        ])
+        .is_err());
     }
     #[test]
     fn idle_capture_requires_capture_and_finite_bounded_time() {

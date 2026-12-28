@@ -121,7 +121,9 @@ fn capture(
                         egui::Pos2::ZERO,
                         egui::Vec2::new(w as f32, h as f32),
                     )),
-                    time: Some(0.6 + idle.unwrap_or(0.) + f64::from(frame_index) / f64::from(capture_hz)),
+                    time: Some(
+                        0.6 + idle.unwrap_or(0.) + f64::from(frame_index) / f64::from(capture_hz),
+                    ),
                     ..Default::default()
                 },
                 |ctx| app.ui(ctx),
@@ -717,9 +719,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let timer_hz = rate.timer_hz(app.full_rate());
                 if active_experiment != rate {
                     active_experiment = rate;
-                    next = timer_hz.map_or(now, |hz| {
-                        last + Duration::from_secs_f64(1. / f64::from(hz))
-                    });
+                    next = timer_hz
+                        .map_or(now, |hz| last + Duration::from_secs_f64(1. / f64::from(hz)));
                     app.reset_present_clock();
                 }
                 if occluded || !drawable {

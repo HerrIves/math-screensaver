@@ -736,7 +736,9 @@ impl App {
         self.diagnostics.enabled
     }
     pub fn record_present(&mut self, elapsed: f64) {
-        let target = self.experiment_fps.target(self.refresh_hz, self.full_rate());
+        let target = self
+            .experiment_fps
+            .target(self.refresh_hz, self.full_rate());
         let d = &mut self.diagnostics;
         if !d.enabled {
             return;
@@ -1587,7 +1589,9 @@ impl App {
                                             );
                                         }
                                     });
-                                ui.label(RichText::new("This session only").size(11.5).color(MUTED));
+                                ui.label(
+                                    RichText::new("This session only").size(11.5).color(MUTED),
+                                );
                             }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
