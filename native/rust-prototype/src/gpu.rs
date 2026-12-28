@@ -1301,15 +1301,18 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
-        let (segments, grid, step, dragon_epsilon) = if let Some(iterations) = curve.recurrence_steps {
+        let (segments, grid, step, dragon_epsilon) = if let Some(iterations) =
+            curve.recurrence_steps
+        {
             let original = recurrence_segments(baseline, iterations);
             // Preserve the original near-corner support at the current
             // projection/zoom bucket. Interior straight spans can collapse
             // without moving any real corner or changing the path.
-            let (segments, epsilon) = if curve.spatial_dragon
-                && original > iterations as u32 * 4
-            {
-                (iterations as u32 * 4, iterations as f64 / f64::from(original))
+            let (segments, epsilon) = if curve.spatial_dragon && original > iterations as u32 * 4 {
+                (
+                    iterations as u32 * 4,
+                    iterations as f64 / f64::from(original),
+                )
             } else {
                 (original, 0.)
             };
@@ -1333,7 +1336,8 @@ impl SceneGpu {
         };
         let cache_start = std::time::Instant::now();
         let (offset, slot, points, full) = if dragon_epsilon > 0. {
-            self.cache.update_ribbon(curve, grid, segments, revision, step, dragon_epsilon)
+            self.cache
+                .update_ribbon(curve, grid, segments, revision, step, dragon_epsilon)
         } else {
             self.cache.update(curve, grid, segments, revision, step)
         };
