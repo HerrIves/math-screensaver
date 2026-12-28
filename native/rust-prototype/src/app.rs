@@ -1095,7 +1095,13 @@ impl App {
         ctx.set_visuals(visual);
     }
     fn overlay_opacity(&mut self, ctx: &egui::Context) -> f32 {
-        if self.fade_always || self.focus || self.editor || self.settings || self.menu || self.tour.is_some() {
+        if self.fade_always
+            || self.focus
+            || self.editor
+            || self.settings
+            || self.menu
+            || self.tour.is_some()
+        {
             self.last_ui_activity = None;
             return 1.;
         }
@@ -1361,19 +1367,29 @@ impl App {
             .show(ctx, |ui| {
                 let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
                 response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::WidgetType::Button, self.menu || self.settings, "Menu")
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        self.menu || self.settings,
+                        "Menu",
+                    )
                 });
                 let color = overlay_tint(
-                    if self.menu || self.settings || response.hovered() || response.has_focus() { TEXT } else { overlay },
+                    if self.menu || self.settings || response.hovered() || response.has_focus() {
+                        TEXT
+                    } else {
+                        overlay
+                    },
                     opacity,
                 );
                 let c = r.center();
                 let stroke = Stroke::new(1.3, color);
                 for y in [-5., 0., 5.] {
-                    ui.painter().line_segment([c + Vec2::new(-8., y), c + Vec2::new(8., y)], stroke);
+                    ui.painter()
+                        .line_segment([c + Vec2::new(-8., y), c + Vec2::new(8., y)], stroke);
                 }
                 if response.has_focus() {
-                    ui.painter().rect_stroke(r.shrink(1.), 4., Stroke::new(0.9, color));
+                    ui.painter()
+                        .rect_stroke(r.shrink(1.), 4., Stroke::new(0.9, color));
                 }
                 if response.on_hover_text("Menu").clicked() {
                     if self.settings {
@@ -1394,18 +1410,29 @@ impl App {
             .fixed_pos(Pos2::new(screen.width() * 0.02, y))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                egui::Frame::none().fill(PANEL).stroke(Stroke::new(1., BORDER))
-                    .rounding(12.).inner_margin(12.).show(ui, |ui| {
+                egui::Frame::none()
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1., BORDER))
+                    .rounding(12.)
+                    .inner_margin(12.)
+                    .show(ui, |ui| {
                         ui.set_width(w);
                         ui.horizontal(|ui| {
                             ui.heading("Menu");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                close = ui.button("×").on_hover_text("Close menu").clicked();
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    close = ui.button("×").on_hover_text("Close menu").clicked();
+                                },
+                            );
                         });
                         ui.add_space(4.);
-                        collection = ui.add_sized([w, 36.], egui::Button::new("Collection")).clicked();
-                        settings = ui.add_sized([w, 36.], egui::Button::new("Settings")).clicked();
+                        collection = ui
+                            .add_sized([w, 36.], egui::Button::new("Collection"))
+                            .clicked();
+                        settings = ui
+                            .add_sized([w, 36.], egui::Button::new("Settings"))
+                            .clicked();
                     });
             });
         if collection {
@@ -4355,7 +4382,11 @@ mod tests {
                         }
                     }
                     egui::Shape::LineSegment { points, stroke }
-                        if points.iter().all(|p| Rect::from_min_size(Pos2::new(51.2, 14.4), Vec2::splat(30.)).contains(*p)) => {
+                        if points.iter().all(|p| {
+                            Rect::from_min_size(Pos2::new(51.2, 14.4), Vec2::splat(30.))
+                                .contains(*p)
+                        }) =>
+                    {
                         icons += 1;
                         assert_eq!(stroke.color, color, "{palette:?}: menu");
                     }
@@ -4941,7 +4972,10 @@ mod tests {
         assert!(has_label(&menu, "Collection") && has_label(&menu, "Settings"));
         t += 60.;
         let menu = frame(&mut a, &ctx, &mut t, vec![]);
-        assert!(has_label(&menu, "Collection"), "open menu must not fade away");
+        assert!(
+            has_label(&menu, "Collection"),
+            "open menu must not fade away"
+        );
         click(&mut a, &ctx, &mut t, label_position(&menu, "Collection"));
         let gallery = settle(&mut a, &ctx, &mut t);
         assert!(a.editor && !a.menu && !a.settings);
@@ -4972,7 +5006,10 @@ mod tests {
         frame(&mut a, &ctx, &mut t, vec![]);
         t += 60.;
         let auto = frame(&mut a, &ctx, &mut t, vec![]);
-        assert!(auto.shapes.iter().all(|s| matches!(s.shape, egui::Shape::Noop)));
+        assert!(auto
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
     }
     #[test]
     fn unified_menu_compact_pointer_targets_are_visible() {
@@ -4983,28 +5020,63 @@ mod tests {
         let mut t = 0.;
         let mut draw = |a: &mut App, events: Vec<egui::Event>| {
             t += 0.2;
-            ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ctx| a.ui(ctx))
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
         };
-        let pointer = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        for _ in 0..4 { draw(&mut a, vec![]); }
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for _ in 0..4 {
+            draw(&mut a, vec![]);
+        }
         let menu = Pos2::new(27.8, 19.8);
-        draw(&mut a, vec![egui::Event::PointerMoved(menu), pointer(menu, true)]);
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(menu), pointer(menu, true)],
+        );
         draw(&mut a, vec![pointer(menu, false)]);
         let mut out = egui::FullOutput::default();
-        for _ in 0..4 { out = draw(&mut a, vec![]); }
+        for _ in 0..4 {
+            out = draw(&mut a, vec![]);
+        }
         assert!(a.menu);
         for label in ["Collection", "Settings"] {
             let at = label_position(&out, label);
-            assert!(screen.contains(at) && out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == label) && s.clip_rect.contains(at)), "{label}");
+            assert!(
+                screen.contains(at)
+                    && out.shapes.iter().any(
+                        |s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == label)
+                            && s.clip_rect.contains(at)
+                    ),
+                "{label}"
+            );
         }
         let at = label_position(&out, "Settings");
-        draw(&mut a, vec![egui::Event::PointerMoved(at), pointer(at, true)]);
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(at), pointer(at, true)],
+        );
         draw(&mut a, vec![pointer(at, false)]);
-        for _ in 0..4 { out = draw(&mut a, vec![]); }
+        for _ in 0..4 {
+            out = draw(&mut a, vec![]);
+        }
         assert!(a.settings);
         let back = label_position(&out, "‹ Menu");
         assert!(screen.contains(back));
-        draw(&mut a, vec![egui::Event::PointerMoved(back), pointer(back, true)]);
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(back), pointer(back, true)],
+        );
         draw(&mut a, vec![pointer(back, false)]);
         assert!(a.menu && !a.settings);
     }
