@@ -493,7 +493,16 @@ pub fn export_stable_compatible_profile(source: &Path, destination: &Path) -> Re
 }
 const EXTENSION_JOURNAL: &str = "curves-extensions-v1.json";
 const EXTENSION_REQUIRED: &str = "curves-extensions-v1.required";
+// Full committed and pending profiles plus either one valid prior profile or
+// a 2x exact byte witness of a bounded unreadable original, with JSON overhead.
 const MAX_EXTENSION_BYTES: u64 = 5 * MAX_BYTES;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum UnreadableOriginal {
+    ExactHex(String),
+    Unverifiable,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -503,6 +512,8 @@ struct ExtensionRecord {
     // Required only for an unpublished transaction. An old writer may have
     // edited curves.json in place since this transaction was staged.
     before: Option<LocalData>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unreadable_before: Option<UnreadableOriginal>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -674,6 +685,47 @@ fn extension_exists(dir: &Path) -> bool {
     })
 }
 
+fn unreadable_original_witness(dir: &Path) -> UnreadableOriginal {
+    let path = dir.join("curves.json");
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file() && m.len() <= MAX_BYTES) {
+        return UnreadableOriginal::Unverifiable;
+    }
+    let Ok(file) = fs::File::open(&path) else {
+        return UnreadableOriginal::Unverifiable;
+    };
+    let mut bytes = Vec::new();
+    if file.take(MAX_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_BYTES {
+        return UnreadableOriginal::Unverifiable;
+    }
+    // Exact equality, not a non-cryptographic checksum. This witness remains
+    // inside the private profile journal and is never included in an error.
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    for b in bytes {
+        hex.push(DIGITS[(b >> 4) as usize] as char);
+        hex.push(DIGITS[(b & 15) as usize] as char);
+    }
+    UnreadableOriginal::ExactHex(hex)
+}
+
+fn recover_unreadable_pending<'a>(
+    dir: &Path,
+    journal: &'a ExtensionJournal,
+) -> Option<&'a ExtensionRecord> {
+    if journal.committed.is_some() {
+        return None;
+    }
+    let pending = journal.pending.as_ref()?;
+    let witness = pending.unreadable_before.as_ref()?;
+    if !matches!(witness, UnreadableOriginal::ExactHex(_))
+        || !matches!(fs::symlink_metadata(dir.join(&pending.generation)),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+        || unreadable_original_witness(dir) != *witness
+    {
+        return None;
+    }
+    Some(pending)
+}
+
 fn read_extension(dir: &Path) -> Result<Option<ExtensionJournal>, String> {
     if !extension_exists(dir) {
         return Ok(None);
@@ -711,9 +763,29 @@ fn read_extension(dir: &Path) -> Result<Option<ExtensionJournal>, String> {
             return Err(error());
         }
         validate_extension_data(&record.full)?;
+        if record.before.is_some() && record.unreadable_before.is_some() {
+            return Err(error());
+        }
+        if let Some(UnreadableOriginal::ExactHex(hex)) = &record.unreadable_before {
+            if hex.len() as u64 > 2 * MAX_BYTES
+                || hex.len() % 2 != 0
+                || !hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            {
+                return Err(error());
+            }
+        }
         if let Some(before) = &record.before {
             validate_extension_data(before)?;
         }
+    }
+    if journal
+        .committed
+        .as_ref()
+        .is_some_and(|r| r.unreadable_before.is_some())
+    {
+        return Err(error());
     }
     Ok(Some(journal))
 }
@@ -804,10 +876,13 @@ fn resolve_extension(
                 }
                 let mut record = pending.clone();
                 record.before = None;
+                record.unreadable_before = None;
                 committed = Some(record);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if disk.map(|(data, _)| data) == pending.before.as_ref() {
+                if pending.unreadable_before.is_none()
+                    && disk.map(|(data, _)| data) == pending.before.as_ref()
+                {
                     return Ok((pending.full.clone(), committed));
                 }
                 return Err("Incomplete compatibility save conflicts with an older edit; existing profiles kept.".into());
@@ -913,15 +988,26 @@ impl Store {
         Ok(LocalData::default())
     }
     fn read_newest(&self) -> Result<Option<(LocalData, PathBuf)>, String> {
-        let raw = Self::read_newest_in(&self.dir, self.import_from.is_some())?;
+        let raw = Self::read_newest_in(&self.dir, self.import_from.is_some());
         if let Some(journal) = read_extension(&self.dir)? {
+            let raw = match raw {
+                Ok(raw) => raw,
+                Err(_) => {
+                    let pending = recover_unreadable_pending(&self.dir, &journal)
+                        .ok_or("Incomplete recovery source changed or cannot be verified; existing profiles kept.")?;
+                    return Ok(Some((
+                        pending.full.clone(),
+                        self.dir.join(EXTENSION_JOURNAL),
+                    )));
+                }
+            };
             let (full, _) = resolve_extension(&self.dir, &journal, raw.as_ref())?;
             let path = raw
                 .map(|(_, path)| path)
                 .unwrap_or_else(|| self.dir.join(EXTENSION_JOURNAL));
             return Ok(Some((full, path)));
         }
-        Ok(raw)
+        raw
     }
     fn read_newest_in(
         dir: &Path,
@@ -1021,24 +1107,36 @@ impl Store {
         explicit_new: bool,
     ) -> Result<(), SaveFailure> {
         validate_extension_data(data).map_err(SaveFailure::plain)?;
-        let raw = match Self::read_newest_in(&self.dir, self.import_from.is_some()) {
-            Ok(raw) => raw,
-            // The same explicit recovery action as the historical writer:
-            // reserve a new generation, never repair/replace the bad original.
-            // A present extension journal is never bypassed.
-            Err(_) if explicit_new && !extension_exists(&self.dir) => None,
-            Err(e) => return Err(SaveFailure::plain(e)),
-        };
-        let committed = match read_extension(&self.dir).map_err(SaveFailure::plain)? {
-            Some(journal) => {
+        let journal = read_extension(&self.dir).map_err(SaveFailure::plain)?;
+        let (raw, unreadable_before) =
+            match Self::read_newest_in(&self.dir, self.import_from.is_some()) {
+                Ok(raw) => (raw, None),
+                // Same explicit recovery action as the historical writer.
+                Err(_) if explicit_new && journal.is_none() && !extension_exists(&self.dir) => {
+                    (None, Some(unreadable_original_witness(&self.dir)))
+                }
+                Err(e) => {
+                    let pending = journal
+                        .as_ref()
+                        .and_then(|j| recover_unreadable_pending(&self.dir, j))
+                        .ok_or_else(|| SaveFailure::plain(e))?;
+                    (None, pending.unreadable_before.clone())
+                }
+            };
+        let committed = match journal {
+            Some(journal) if unreadable_before.is_none() => {
                 resolve_extension(&self.dir, &journal, raw.as_ref())
                     .map_err(SaveFailure::plain)?
                     .1
             }
-            None => None,
+            Some(_) | None => None,
         };
+        // Same valid-generation rule as the historical writer. Corrupt
+        // recovery files (including a maximum counter) never reserve a new
+        // counter or authorize replacing those files.
         let latest = generations(&self.dir)
-            .first()
+            .iter()
+            .find(|(_, path)| read_profile(path, true).is_ok())
             .map(|(key, _)| key.0)
             .unwrap_or(0);
         let epoch = stamp().max(
@@ -1051,6 +1149,7 @@ impl Store {
             generation: generation.clone(),
             full: data.clone(),
             before: raw.map(|(d, _)| d),
+            unreadable_before,
         };
         let staged = ExtensionJournal {
             committed,
@@ -1099,6 +1198,7 @@ impl Store {
             sync_profile_dir(&self.dir).map_err(|e|SaveFailure::plain(format!("Compatible generation published; directory sync failed: {e}. Extended snapshot kept.")))?;
             let mut committed = pending;
             committed.before = None;
+            committed.unreadable_before = None;
             write_extension(
                 &self.dir,
                 &ExtensionJournal {
@@ -1613,6 +1713,114 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn interrupted_explicit_recovery_from_corrupt_original_resumes_safely() {
+        let (root, store) = compat_root();
+        fs::create_dir_all(&store.dir).unwrap();
+        let original = store.dir.join("curves.json");
+        let bytes = b"{broken recovery source";
+        fs::write(&original, bytes).unwrap();
+        let full = compat_fixture();
+        let generation = format!(
+            "curves-v1-{:039}-{:010}-000.json",
+            stamp(),
+            std::process::id()
+        );
+        write_extension(
+            &store.dir,
+            &ExtensionJournal {
+                committed: None,
+                pending: Some(ExtensionRecord {
+                    generation,
+                    full: full.clone(),
+                    before: None,
+                    unreadable_before: Some(unreadable_original_witness(&store.dir)),
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        store.save(&full).unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(generations(&store.dir).len(), 1);
+        let journal = read_extension(&store.dir).unwrap().unwrap();
+        assert!(journal.pending.is_none());
+        assert!(journal.committed.unwrap().unreadable_before.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn interrupted_unreadable_recovery_conflict_or_unverifiable_source_fails_closed() {
+        for case in 0..4 {
+            let (root, store) = compat_root();
+            fs::create_dir_all(&store.dir).unwrap();
+            let original = store.dir.join("curves.json");
+            match case {
+                2 => fs::write(&original, vec![b'x'; MAX_BYTES as usize + 1]).unwrap(),
+                3 => fs::create_dir(&original).unwrap(),
+                _ => fs::write(&original, b"{broken recovery source").unwrap(),
+            }
+            let full = compat_fixture();
+            let generation = format!(
+                "curves-v1-{:039}-{:010}-000.json",
+                stamp(),
+                std::process::id()
+            );
+            let witness = unreadable_original_witness(&store.dir);
+            if case >= 2 {
+                assert_eq!(witness, UnreadableOriginal::Unverifiable);
+            }
+            write_extension(
+                &store.dir,
+                &ExtensionJournal {
+                    committed: None,
+                    pending: Some(ExtensionRecord {
+                        generation,
+                        full: full.clone(),
+                        before: None,
+                        unreadable_before: Some(witness),
+                    }),
+                },
+            )
+            .unwrap();
+            if case == 0 {
+                fs::write(&original, b"{different broken source").unwrap();
+            }
+            if case == 1 {
+                fs::write(
+                    &original,
+                    serde_json::to_vec_pretty(&LocalData::default()).unwrap(),
+                )
+                .unwrap();
+            }
+            let journal_path = store.dir.join(EXTENSION_JOURNAL);
+            let staged = fs::read(&journal_path).unwrap();
+            let before = fs::read(&original).ok();
+            assert!(store.load().is_err());
+            assert!(store.save(&full).is_err());
+            assert!(store.save_to_new_profile(&full).is_err());
+            assert_eq!(fs::read(&journal_path).unwrap(), staged);
+            assert_eq!(fs::read(&original).ok(), before);
+            assert!(generations(&store.dir).is_empty());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test]
+    fn invalid_maximum_generation_name_does_not_block_extension() {
+        let (root, store) = compat_root();
+        store.save(&LocalData::default()).unwrap();
+        let invalid = store.dir.join(format!(
+            "curves-v1-{:039}-{:010}-000.json",
+            u128::MAX,
+            std::process::id()
+        ));
+        fs::write(&invalid, b"{broken highest generation").unwrap();
+        let full = compat_fixture();
+        store.save(&full).unwrap();
+        assert_eq!(store.load().unwrap(), full);
+        assert_eq!(fs::read(&invalid).unwrap(), b"{broken highest generation");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn staged_extension_recovers_or_fails_closed_after_older_conflict() {
         let (root, store) = compat_root();
         let before = LocalData {
@@ -1632,6 +1840,7 @@ mod tests {
                 generation: generation.clone(),
                 full: full.clone(),
                 before: Some(before.clone()),
+                unreadable_before: None,
             }),
         };
         write_extension(&store.dir, &staged).unwrap();

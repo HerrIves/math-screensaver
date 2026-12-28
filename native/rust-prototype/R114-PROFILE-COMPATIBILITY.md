@@ -37,8 +37,14 @@ historical reader fails and refuses a save, but leaves original bytes intact.
   new file from a corrupt pre-extension original is still allowed to publish
   a new compatible generation and extension, without repairing the original.
   If that first recovery is interrupted before projection publication, retain
-  the pending extension and fail closed rather than automatically replacing an
-  unreadable source. No explicit recovery bypasses a present invalid extension.
+  a bounded exact-byte witness (hex, at most 2 MiB) of the corrupt regular
+  original in the private journal, never in logs. Recover pending full data
+  only when the original is still unreadable and exactly unchanged, with
+  no conflicting valid generation. Clear the witness on commit. Changed,
+  removed, oversized or inaccessible originals fail closed. No explicit
+  recovery bypasses a present invalid extension. Invalid generation files
+  never reserve counters; select the highest validated recovery generation,
+  as in the older writer, and never overwrite unrelated files.
 - After an interrupted staged save: if its exact matching projection exists,
   restore the full record; if not, and the previous raw snapshot is unchanged,
   recover pending full data for the next current save. If an older writer
