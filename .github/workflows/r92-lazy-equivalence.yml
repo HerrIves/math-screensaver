@@ -1,0 +1,148 @@
+name: R92 lazy-pipeline equivalence and activation
+on:
+  push:
+    branches: [lab/r92-lazy-equivalence]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [representative]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d371b14140844b5c5551a630d133fc630ca73e5a
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7b11be8f655c9fc031195eb466c8050ceadad3ca
+          path: head
+          persist-credentials: false
+      - name: Native software Vulkan dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil ffmpeg
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Native actual render path (instrument capture only)
+        shell: bash
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence runtime profile scratch
+          chmod 700 runtime
+          export XDG_RUNTIME_DIR="$PWD/runtime" WGPU_BACKEND=vulkan
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n1)"
+          export VK_DRIVER_FILES="$VK_ICD_FILENAMES"
+          printf '%s\n' '{"speed":0.6,"palette":"Gold","point_effect":"Comet"}' > profile/curves.json
+          touch profile/tour-seen
+          test "$(git -C head hash-object native/rust-prototype/src/trefoil.wgsl)" = e63786e490774000e8f5a786e3ae2aabc74d3887
+          for n in base head; do
+            git -C "$n" rev-parse HEAD >> evidence/revisions.txt
+            python3 - "$n" <<'PY'
+          from pathlib import Path
+          import sys
+          root = Path(sys.argv[1]) / 'native/rust-prototype/src'
+          p = root / 'host.rs'
+          s = p.read_text()
+          assert s.count('if !(1..=360).contains(&n)') == 1
+          p.write_text(s.replace('if !(1..=360).contains(&n)', 'if !(1..=720).contains(&n)'))
+          p = root / 'main.rs'
+          s = p.read_text()
+          a = '        let bytes_per_row = w * 4;'
+          assert s.count(a) == 1
+          p.write_text(s.replace(a, '''        let skip = std::env::var("R92_SKIP_CAPTURE").ok()
+                      .and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+                  if frame_index < skip {
+                      device.poll(wgpu::Maintain::Wait);
+                      continue;
+                  }
+          ''' + a))
+          PY
+            git -C "$n" diff -- native/rust-prototype/src/{host,main}.rs > "evidence/$n-capture-only.patch"
+            export CARGO_TARGET_DIR="$PWD/target"
+            cargo +1.101.0 build --release --locked --manifest-path "$n/native/rust-prototype/Cargo.toml"
+            cp target/release/math-saver-native "scratch/$n"
+          done
+          cargo +1.101.0 test --release --locked --manifest-path head/native/rust-prototype/Cargo.toml gpu::tests::auto_pipeline_compiles_while_steady_frames_continue -- --exact --nocapture --test-threads=1 2>&1 | tee evidence/activation.log
+          python3 - <<'PY'
+          from PIL import Image,ImageChops,ImageStat,ImageDraw
+          from pathlib import Path
+          import os,subprocess,csv,math,time,statistics
+          group=os.environ['GROUP']
+          cases={
+            'representative': [('Trefoil','Chase',100,3.7),('Koch snowflake','Orbit',60,1.),('Heighway dragon','Center',30,3.7),('Heighway dragon','Chase',60,3.7)]
+          }[group]
+          ev=Path('evidence')
+          results=[]
+          for curve,mode,hz,zoom in cases:
+            tag=f'{curve.replace(" ","-").lower()}-{mode.lower()}-{hz}hz'
+            args=['--profile',str(Path('profile').resolve()),'--curve',curve,'--capture-size','640x360','--capture-phase','719.5','--capture-zoom',str(zoom),'--focus','--experiment-fps',str(hz) if hz < 100 else 'display']
+            if hz==100: args+=['--capture-refresh-hz','100']
+            if mode=='Center': args+=['--follow']
+            if mode=='Chase': args+=['--chase']
+            # Manual baseline pair: same controls; confirms unchanged endpoint render.
+            for v in ['base','head']:
+              with open(ev/f'{tag}-{v}-manual.log','w') as log:
+                subprocess.run([f'./scratch/{v}',*args,'--capture',f'scratch/{v}-manual.ppm'],stdout=log,stderr=subprocess.STDOUT,check=True)
+            bm=Image.open('scratch/base-manual.ppm').convert('RGB'); hm=Image.open('scratch/head-manual.ppm').convert('RGB')
+            manual_diff=ImageChops.difference(bm,hm).getbbox() is None
+            skip=round(4.7*hz); frames=round(6.7*hz)+1
+            prev={}
+            metrics={}
+            for v in ['base','head']:
+              env=dict(os.environ,R92_SKIP_CAPTURE=str(skip))
+              start=time.monotonic()
+              with open(ev/f'{tag}-{v}-motion.log','w') as log:
+                subprocess.run(['/usr/bin/time','-v',f'./scratch/{v}',*args,'--auto-track','--capture-frames',str(frames),'--capture',f'scratch/{v}.ppm'],env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=420)
+              metrics[v]={'wall_seconds':time.monotonic()-start,'mean_mae':0,'max_mae':0,'boundary_mae':0}
+              diffs=[]
+              for i in range(skip,frames):
+                im=Image.open(f'scratch/{v}-{i:03}.ppm').convert('RGB')
+                if i>skip:
+                  mae=sum(ImageStat.Stat(ImageChops.difference(prev[v],im)).mean)/3
+                  diffs.append(mae)
+                  if abs(i/hz-5)<0.15: metrics[v]['boundary_mae']=max(mae,metrics[v]['boundary_mae'])
+                prev[v]=im
+              metrics[v]['mean_mae']=statistics.mean(diffs)
+              metrics[v]['max_mae']=max(diffs)
+            identical_count=sum(Path(f'scratch/base-{i:03}.ppm').read_bytes()==Path(f'scratch/head-{i:03}.ppm').read_bytes() for i in range(skip,frames))
+            print(tag,'exact native frame equality',identical_count,'/',frames-skip,flush=True)
+            # Same elapsed time with nearest native frame, six static comparison points.
+            stamps=[4.8,5.,5.2,5.6,6.1,6.6]
+            board=Image.new('RGB',(640*2,400*len(stamps)+40),(20,20,20))
+            d=ImageDraw.Draw(board);d.text((10,10),f'{tag}: first R92 (left), lazy R92 (right), start {zoom}x',fill='white')
+            for j,t in enumerate(stamps):
+              i=round(t*hz); y=40+400*j
+              d.text((10,y),f'Elapsed {i/hz:.3f}s',fill='white')
+              a=Image.open(f'scratch/base-{i:03}.ppm').convert('RGB');b=Image.open(f'scratch/head-{i:03}.ppm').convert('RGB')
+              board.paste(a,(0,y+25));board.paste(b,(640,y+25))
+            board.save(ev/f'{tag}.png')
+            # Lossless H.264 RGB actual raster frames, displayed at 30 samples/sec.
+            seq=Path('scratch/movie');seq.mkdir(exist_ok=True)
+            for k in range(61):
+              i=round((4.7+k/30)*hz)
+              a=Image.open(f'scratch/base-{i:03}.ppm').convert('RGB');b=Image.open(f'scratch/head-{i:03}.ppm').convert('RGB')
+              pair=Image.new('RGB',(1280,380),(20,20,20)); pair.paste(a,(0,20));pair.paste(b,(640,20))
+              ImageDraw.Draw(pair).text((7,3),f'BASE | {tag} | {i/hz:.3f}s                                      DIRECT',fill='white')
+              pair.save(seq/f'{k:03}.png')
+            subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-framerate','30','-i',str(seq/'%03d.png'),'-c:v','libx264rgb','-crf','0','-preset','fast',str(ev/f'{tag}.mp4')],check=True)
+            for p in seq.glob('*.png'): p.unlink()
+            for p in Path('scratch').glob('*.ppm'): p.unlink()
+            for v in ['base','head']:
+              results.append(dict(scenario=tag,curve=curve,start_mode=mode,hz=hz,start_zoom=zoom,manual_pixel_identical=manual_diff,motion_identical_frames=identical_count,motion_total_frames=frames-skip,revision=v,**metrics[v]))
+            with open(ev/'metrics.csv','w') as f:
+              w=csv.DictWriter(f,fieldnames=results[0].keys());w.writeheader();w.writerows(results)
+            print(tag,'manual parity',manual_diff,'motion MAE',metrics,flush=True)
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r92-lazy-proof-${{ matrix.group }}
+          path: evidence
+          retention-days: 7
