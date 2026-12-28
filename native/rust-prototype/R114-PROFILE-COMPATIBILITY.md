@@ -33,7 +33,12 @@ historical reader fails and refuses a save, but leaves original bytes intact.
   projection publication. Publishing the generation is the commit boundary;
   the final journal rename drops the prior snapshot. Flush files and directory
   where supported; Windows publication uses write-through/no cross-volume copy.
-  Never remove the original to repair compatibility.
+  Never remove the original to repair compatibility. An explicit Save to a
+  new file from a corrupt pre-extension original is still allowed to publish
+  a new compatible generation and extension, without repairing the original.
+  If that first recovery is interrupted before projection publication, retain
+  the pending extension and fail closed rather than automatically replacing an
+  unreadable source. No explicit recovery bypasses a present invalid extension.
 - After an interrupted staged save: if its exact matching projection exists,
   restore the full record; if not, and the previous raw snapshot is unchanged,
   recover pending full data for the next current save. If an older writer

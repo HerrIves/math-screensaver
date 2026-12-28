@@ -1001,7 +1001,7 @@ impl Store {
             || needs_extension(&data, &projection)
             || previously_incompatible
         {
-            self.save_extended(&data, &projection)?;
+            self.save_extended(&data, &projection, explicit_new)?;
         } else {
             self.save_impl(
                 &projection,
@@ -1014,10 +1014,21 @@ impl Store {
         *self.base.borrow_mut() = data.curves.clone();
         Ok(data)
     }
-    fn save_extended(&self, data: &LocalData, projection: &LocalData) -> Result<(), SaveFailure> {
+    fn save_extended(
+        &self,
+        data: &LocalData,
+        projection: &LocalData,
+        explicit_new: bool,
+    ) -> Result<(), SaveFailure> {
         validate_extension_data(data).map_err(SaveFailure::plain)?;
-        let raw = Self::read_newest_in(&self.dir, self.import_from.is_some())
-            .map_err(SaveFailure::plain)?;
+        let raw = match Self::read_newest_in(&self.dir, self.import_from.is_some()) {
+            Ok(raw) => raw,
+            // The same explicit recovery action as the historical writer:
+            // reserve a new generation, never repair/replace the bad original.
+            // A present extension journal is never bypassed.
+            Err(_) if explicit_new && !extension_exists(&self.dir) => None,
+            Err(e) => return Err(SaveFailure::plain(e)),
+        };
         let committed = match read_extension(&self.dir).map_err(SaveFailure::plain)? {
             Some(journal) => {
                 resolve_extension(&self.dir, &journal, raw.as_ref())
@@ -1578,6 +1589,27 @@ mod tests {
             Store::read_newest_in(&store.dir, true).unwrap().unwrap().0,
             compatible_projection(&full).unwrap()
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn explicit_new_extended_recovery_keeps_corrupted_pre_extension_original() {
+        let (root, store) = compat_root();
+        fs::create_dir_all(&store.dir).unwrap();
+        let original = store.dir.join("curves.json");
+        let bytes = b"{broken pre-extension collection";
+        fs::write(&original, bytes).unwrap();
+        let full = compat_fixture();
+        assert!(store.load().is_err());
+        assert!(store.save(&full).is_err());
+        assert!(!extension_exists(&store.dir));
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(store.save_to_new_profile(&full).unwrap(), full);
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(
+            Store::read_newest_in(&store.dir, true).unwrap().unwrap().0,
+            compatible_projection(&full).unwrap()
+        );
+        assert_eq!(store.load().unwrap(), full);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
