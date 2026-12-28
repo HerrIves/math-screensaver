@@ -1078,7 +1078,11 @@ mod tests {
             "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
         ];
         let (panel, rest) = paint_width(&ctx, &h, &notes, None, width);
-        let first = texts(&rest).into_iter().find(|(t, _)| t == "One").unwrap().1;
+        let first = texts(&rest)
+            .into_iter()
+            .find(|(t, _)| t == "One")
+            .unwrap()
+            .1;
         assert!((first.center().y - panel.top() - 18.).abs() < 0.01);
         assert_clean(at_rest(panel), &rest, "tall text remains inside the panel");
     }
