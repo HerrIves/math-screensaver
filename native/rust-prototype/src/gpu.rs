@@ -26,6 +26,7 @@ struct PathCache {
     end: i64,
     segments: u32,
     revision: Option<u64>,
+    dragon_epsilon: f64,
     bounds: BTreeMap<i64, BlockBounds>,
     fine: BTreeMap<i64, BlockBounds>,
 }
@@ -123,10 +124,22 @@ impl PathCache {
         revision: u64,
         step: f64,
     ) -> (u32, u32, Vec<[f32; 4]>, bool) {
+        self.update_ribbon(curve, grid, segments, revision, step, 0.)
+    }
+    fn update_ribbon(
+        &mut self,
+        curve: &Curve,
+        grid: i64,
+        segments: u32,
+        revision: u64,
+        step: f64,
+        dragon_epsilon: f64,
+    ) -> (u32, u32, Vec<[f32; 4]>, bool) {
         let cap = i64::from(Self::capacity(segments));
         let needed_start = grid - i64::from(segments) - 1;
         let needed_end = grid + 2;
         let full = self.segments != segments
+            || self.dragon_epsilon != dragon_epsilon
             || self.revision != Some(revision)
             || needed_start < self.end - cap + 1
             || needed_end > self.end + cap / 2;
@@ -136,6 +149,7 @@ impl PathCache {
             self.origin = needed_start;
             self.segments = segments;
             self.revision = Some(revision);
+            self.dragon_epsilon = dragon_epsilon;
             self.end = needed_start + cap - 1;
             (needed_start, cap)
         } else if needed_end > self.end {
@@ -148,7 +162,12 @@ impl PathCache {
         let slot = self.slot(first);
         let points: Vec<[f32; 4]> = (0..count)
             .map(|i| {
-                let phase = curve.mesh_phase((first + i) as f64 * step);
+                let coordinate = (first + i) as f64 * step;
+                let phase = if dragon_epsilon > 0. {
+                    curve.dragon_ribbon_phase(coordinate, false, dragon_epsilon)
+                } else {
+                    curve.mesh_phase(coordinate)
+                };
                 let p = curve.track(phase);
                 [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
             })
@@ -1282,26 +1301,42 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
-        let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let target = if curve.spatial_dragon {
-                baseline.min(iterations as u32 * 4)
+        let (segments, grid, step, dragon_epsilon) = if let Some(iterations) = curve.recurrence_steps {
+            let original = recurrence_segments(baseline, iterations);
+            // Preserve the original near-corner support at the current
+            // projection/zoom bucket. Interior straight spans can collapse
+            // without moving any real corner or changing the path.
+            let (segments, epsilon) = if curve.spatial_dragon
+                && original > iterations as u32 * 4
+            {
+                (iterations as u32 * 4, iterations as f64 / f64::from(original))
             } else {
-                baseline
+                (original, 0.)
             };
-            let segments = recurrence_segments(target, iterations);
-            let coordinate = if curve.spatial_dragon {
-                curve.mesh_coordinate(camera.phase)
+            let coordinate = if epsilon > 0. {
+                curve.dragon_ribbon_phase(camera.phase, true, epsilon)
             } else {
                 camera.phase
             };
             let (grid, step) = phase_grid_with_history(coordinate, segments, 720.);
-            (segments, grid, step)
+            (segments, grid, step, epsilon)
         } else {
             let (grid, step) = phase_grid(curve.mesh_coordinate(camera.phase), continuous_detail);
-            (continuous_detail, grid, step)
+            (continuous_detail, grid, step, 0.)
+        };
+        let sample_phase = |coordinate| {
+            if dragon_epsilon > 0. {
+                curve.dragon_ribbon_phase(coordinate, false, dragon_epsilon)
+            } else {
+                curve.mesh_phase(coordinate)
+            }
         };
         let cache_start = std::time::Instant::now();
-        let (offset, slot, points, full) = self.cache.update(curve, grid, segments, revision, step);
+        let (offset, slot, points, full) = if dragon_epsilon > 0. {
+            self.cache.update_ribbon(curve, grid, segments, revision, step, dragon_epsilon)
+        } else {
+            self.cache.update(curve, grid, segments, revision, step)
+        };
         if !points.is_empty() {
             let capacity = PathCache::capacity(segments) as usize;
             let first = points.len().min(capacity - slot as usize);
@@ -1324,7 +1359,7 @@ impl SceneGpu {
         // Extra segment joins the last anchored grid sample to the precise head.
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
-        let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
+        let fraction = (camera.phase - sample_phase(grid as f64 * step)).max(0.) as f32;
         let target = if camera.follow == Follow::Center {
             head
         } else {
@@ -1418,7 +1453,7 @@ impl SceneGpu {
         let mut hi = segments;
         while lo < hi {
             let mid = lo + (hi - lo + 1) / 2;
-            if curve.mesh_phase((start + i64::from(mid)) as f64 * step) <= cutoff {
+            if sample_phase((start + i64::from(mid)) as f64 * step) <= cutoff {
                 lo = mid;
             } else {
                 hi = mid - 1;
@@ -1546,7 +1581,11 @@ impl SceneGpu {
             appearance,
             spark_ages: self.comet.spark_ages(elapsed),
             geometry: [
-                if curve.has_mesh_warp() { 1. } else { 0. },
+                if curve.has_mesh_warp() || dragon_epsilon > 0. {
+                    1.
+                } else {
+                    0.
+                },
                 if self.packed_enabled { 1. } else { 0. },
                 if point_effect == PointEffect::Star {
                     ordinary_star_head_gain(camera.zoom)

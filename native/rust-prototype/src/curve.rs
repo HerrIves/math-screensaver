@@ -448,30 +448,30 @@ impl Curve {
         self.mesh_inverse[N] = 720.;
     }
     pub fn has_mesh_warp(&self) -> bool {
-        self.spatial_dragon || !self.mesh_inverse.is_empty()
+        !self.mesh_inverse.is_empty()
     }
     // Discrete Dragon edges are exactly straight. Four support segments keep
     // the bevel close to real corners while retaining the whole centerline.
     // The true phase is still interpolated by the existing warped ribbon path.
-    fn dragon_ribbon_phase(&self, q: f64, inverse: bool) -> f64 {
+    pub(crate) fn dragon_ribbon_phase(&self, q: f64, inverse: bool, epsilon: f64) -> f64 {
         let edge = 720. / self.recurrence_steps.expect("discrete spatial dragon") as f64;
         let u = q / edge;
         let whole = u.floor();
         let t = u - whole;
         let mapped = if inverse {
-            if t < 0.0625 {
-                t * 4.
-            } else if t > 0.9375 {
-                0.75 + (t - 0.9375) * 4.
+            if t < epsilon {
+                t / (4. * epsilon)
+            } else if t > 1. - epsilon {
+                0.75 + (t - (1. - epsilon)) / (4. * epsilon)
             } else {
-                0.25 + (t - 0.0625) / 1.75
+                0.25 + (t - epsilon) / (2. * (1. - 2. * epsilon))
             }
         } else if t < 0.25 {
-            t * 0.25
+            t * 4. * epsilon
         } else if t > 0.75 {
-            0.9375 + (t - 0.75) * 0.25
+            1. - epsilon + (t - 0.75) * 4. * epsilon
         } else {
-            0.0625 + (t - 0.25) * 1.75
+            epsilon + (t - 0.25) * 2. * (1. - 2. * epsilon)
         };
         (whole + mapped) * edge
     }
@@ -491,15 +491,9 @@ impl Curve {
         turns * period + if flip { 1440. - mapped } else { mapped }
     }
     pub fn mesh_phase(&self, coordinate: f64) -> f64 {
-        if self.spatial_dragon {
-            return self.dragon_ribbon_phase(coordinate, false);
-        }
         self.map_mesh(coordinate, &self.mesh_inverse)
     }
     pub fn mesh_coordinate(&self, phase: f64) -> f64 {
-        if self.spatial_dragon {
-            return self.dragon_ribbon_phase(phase, true);
-        }
         if self.mesh_inverse.is_empty() {
             return phase;
         }
@@ -1057,21 +1051,23 @@ mod tests {
         assert!(c.spatial_dragon);
         let n = c.recurrence_steps.unwrap();
         let edge = 720. / n as f64;
-        for i in 0..n {
-            for (u, t) in [
-                (0., 0.),
-                (0.25, 0.0625),
-                (0.5, 0.5),
-                (0.75, 0.9375),
-                (1., 1.),
-            ] {
-                let mesh = (i as f64 + u) * edge;
-                let phase = c.mesh_phase(mesh);
-                assert!((phase - (i as f64 + t) * edge).abs() < 1e-8);
-                assert!((c.mesh_coordinate(phase) - mesh).abs() < 1e-8);
-                let actual = c.track(phase);
-                let expected = c.points[i].lerp(c.points[i + 1], t as f32);
-                assert!(actual.distance(expected) < 2e-6);
+        for epsilon in [1. / 8., 1. / 16., 1. / 32., 1. / 64., 1. / 128.] {
+            for i in 0..n {
+                for (u, t) in [
+                    (0., 0.),
+                    (0.25, epsilon),
+                    (0.5, 0.5),
+                    (0.75, 1. - epsilon),
+                    (1., 1.),
+                ] {
+                    let mesh = (i as f64 + u) * edge;
+                    let phase = c.dragon_ribbon_phase(mesh, false, epsilon);
+                    assert!((phase - (i as f64 + t) * edge).abs() < 1e-8);
+                    assert!((c.dragon_ribbon_phase(phase, true, epsilon) - mesh).abs() < 1e-8);
+                    let actual = c.track(phase);
+                    let expected = c.points[i].lerp(c.points[i + 1], t as f32);
+                    assert!(actual.distance(expected) < 2e-6);
+                }
             }
         }
     }
