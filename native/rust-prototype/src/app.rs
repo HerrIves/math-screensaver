@@ -1556,7 +1556,13 @@ impl App {
                                 ui.label(RichText::new(&self.message).color(ACCENT));
                             }
                             ui.add_space(4.);
-                            ui.label("Point effect");
+                            ui.horizontal(|ui| {
+                                ui.label("Point effect");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.checkbox(&mut match_particle_palette, "Match particles to palette")
+                                        .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
+                                });
+                            });
                             for row in PointEffect::ALL.chunks(2) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.;
@@ -1569,8 +1575,6 @@ impl App {
                                     }
                                 });
                             }
-                            ui.checkbox(&mut match_particle_palette, "Match particles to palette")
-                                .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Palette");
