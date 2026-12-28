@@ -1713,14 +1713,12 @@ impl BackendChoice {
         }
     }
 
-    fn validate_device(
-        self,
-        backend: wgpu::Backend,
-        kind: wgpu::DeviceType,
-    ) -> Result<(), String> {
+    fn validate_device(self, backend: wgpu::Backend, kind: wgpu::DeviceType) -> Result<(), String> {
         if let Some((_, requested)) = self.requested() {
             if backend != requested {
-                return Err(format!("Requested {requested:?}, got {backend:?}; no fallback"));
+                return Err(format!(
+                    "Requested {requested:?}, got {backend:?}; no fallback"
+                ));
             }
             if !matches!(
                 kind,
@@ -1766,8 +1764,15 @@ impl BackendChoice {
         Ok(adapter)
     }
 
-    fn is_nvidia_candidate(self, vendor: u32, backend: wgpu::Backend, kind: wgpu::DeviceType) -> bool {
-        vendor == 0x10de && self.requested().is_some() && self.validate_device(backend, kind).is_ok()
+    fn is_nvidia_candidate(
+        self,
+        vendor: u32,
+        backend: wgpu::Backend,
+        kind: wgpu::DeviceType,
+    ) -> bool {
+        vendor == 0x10de
+            && self.requested().is_some()
+            && self.validate_device(backend, kind).is_ok()
     }
 
     fn unique_nvidia<T>(self, mut candidates: impl Iterator<Item = T>) -> Result<T, String> {
@@ -1921,13 +1926,29 @@ mod tests {
         use wgpu::{Backend, Backends, DeviceType};
         assert_eq!(BackendChoice::Auto.requested(), None);
         for (choice, bits, requested, different) in [
-            (BackendChoice::Dx12, Backends::DX12, Backend::Dx12, Backend::Vulkan),
-            (BackendChoice::Vulkan, Backends::VULKAN, Backend::Vulkan, Backend::Dx12),
+            (
+                BackendChoice::Dx12,
+                Backends::DX12,
+                Backend::Dx12,
+                Backend::Vulkan,
+            ),
+            (
+                BackendChoice::Vulkan,
+                Backends::VULKAN,
+                Backend::Vulkan,
+                Backend::Dx12,
+            ),
         ] {
             assert_eq!(choice.requested(), Some((bits, requested)));
-            assert!(choice.validate_device(requested, DeviceType::DiscreteGpu).is_ok());
-            assert!(choice.validate_device(requested, DeviceType::IntegratedGpu).is_ok());
-            assert!(choice.validate_device(different, DeviceType::DiscreteGpu).is_err());
+            assert!(choice
+                .validate_device(requested, DeviceType::DiscreteGpu)
+                .is_ok());
+            assert!(choice
+                .validate_device(requested, DeviceType::IntegratedGpu)
+                .is_ok());
+            assert!(choice
+                .validate_device(different, DeviceType::DiscreteGpu)
+                .is_err());
             for kind in [DeviceType::Cpu, DeviceType::VirtualGpu, DeviceType::Other] {
                 assert!(choice.validate_device(requested, kind).is_err());
             }
