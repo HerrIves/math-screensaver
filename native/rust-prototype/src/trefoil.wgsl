@@ -806,7 +806,7 @@ fn spark_material_color(rgb:vec3<f32>,seed:f32,heat:f32)->vec3<f32>{
                 hot=mix(vec3<f32>(0.79,0.83,1.0),vec3<f32>(0.61,1.0,1.0),seed);
             }
             // Satin / mirror retain bronze-to-champagne conductor shading.
-            case 3u:{cool=vec3<f32>(0.98,0.56,0.14);hot=vec3<f32>(1.0,0.85,0.58);}
+            case 3u:{cool=vec3<f32>(0.98,0.42,0.09);hot=vec3<f32>(1.0,0.76,0.38);}
             case 4u:{cool=vec3<f32>(0.82,0.44,0.11);hot=vec3<f32>(1.0,0.96,0.85);}
             case 5u:{cool=vec3<f32>(0.70,0.80,0.91);hot=vec3<f32>(0.96,0.98,1.0);}
             case 6u:{cool=vec3<f32>(0.53,0.59,0.66);hot=vec3<f32>(0.96,0.98,1.0);}
@@ -824,10 +824,10 @@ fn spark_material_color(rgb:vec3<f32>,seed:f32,heat:f32)->vec3<f32>{
             case 10u:{cool=vec3<f32>(1.0,0.20,0.009);hot=vec3<f32>(1.0,0.65,0.13);}
             case 11u:{cool=vec3<f32>(1.0,0.085,0.005);hot=vec3<f32>(1.0,0.83,0.31);}
             case 12u:{cool=vec3<f32>(0.65,0.81,1.0);hot=vec3<f32>(0.96,0.98,1.0);}
-            case 13u:{cool=vec3<f32>(0.11,0.27,0.42);hot=vec3<f32>(0.92,0.97,1.0);}
+            case 13u:{cool=vec3<f32>(0.14,0.37,1.0);hot=vec3<f32>(0.72,0.86,1.0);}
             // Zephyr near-neutral cold scatter; Sirocco pale sand haze.
             case 14u:{cool=vec3<f32>(0.82,0.88,0.96);hot=vec3<f32>(0.96,0.98,1.0);}
-            case 15u:{cool=vec3<f32>(0.64,0.49,0.36);hot=vec3<f32>(0.94,0.84,0.69);}
+            case 15u:{cool=vec3<f32>(0.72,0.59,0.40);hot=vec3<f32>(0.94,0.85,0.67);}
             // Existing electrical visual material colors, not geometry.
             case 16u:{cool=vec3<f32>(0.12,0.36,1.0);hot=vec3<f32>(0.77,0.92,1.0);}
             case 17u:{cool=vec3<f32>(0.48,0.24,1.0);hot=vec3<f32>(0.82,0.70,1.0);}
