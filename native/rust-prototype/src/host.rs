@@ -19,6 +19,7 @@ pub enum Mode {
 pub struct Options {
     pub mode: Mode,
     pub backend: crate::gpu::BackendChoice,
+    pub adapter_nvidia: bool,
     pub seconds: Option<u64>,
     pub profile: Option<std::path::PathBuf>,
     pub follow: bool,
@@ -44,6 +45,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut opt = Options {
         mode: Mode::Fullscreen,
         backend: crate::gpu::BackendChoice::Auto,
+        adapter_nvidia: false,
         seconds: None,
         profile: None,
         follow: false,
@@ -86,6 +88,16 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     "vulkan" => crate::gpu::BackendChoice::Vulkan,
                     _ => return Err("Unknown backend: use auto, dx12 or vulkan".into()),
                 };
+            }
+            "--adapter-vendor" => {
+                i += 1;
+                let vendor = args
+                    .get(i)
+                    .ok_or("Missing adapter vendor: nvidia")?;
+                if !vendor.eq_ignore_ascii_case("nvidia") {
+                    return Err("Unknown adapter vendor: use nvidia".into());
+                }
+                opt.adapter_nvidia = true;
             }
             "--follow" => opt.follow = true,
             "--auto-track" => opt.auto_track = true,
@@ -212,6 +224,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         if let Ok(h) = std::env::var("XSCREENSAVER_WINDOW") {
             opt.mode = Mode::Preview(parse_handle(&h)?);
         }
+    }
+    if opt.adapter_nvidia && opt.backend == crate::gpu::BackendChoice::Auto {
+        return Err("--adapter-vendor requires --backend dx12 or vulkan".into());
     }
     if (opt.capture_diagnostics || opt.capture_palette || opt.capture_size.is_some())
         && opt.capture.is_none()
@@ -957,6 +972,13 @@ mod tests {
         }
         assert!(parse(&["--backend"]).is_err());
         assert!(parse(&["--backend", "cuda"]).is_err());
+        assert!(!parse(&[]).unwrap().adapter_nvidia);
+        assert!(parse(&["--backend", "dx12", "--adapter-vendor", "NVIDIA"])
+            .unwrap()
+            .adapter_nvidia);
+        assert!(parse(&["--adapter-vendor", "nvidia"]).is_err());
+        assert!(parse(&["--backend", "vulkan", "--adapter-vendor"]).is_err());
+        assert!(parse(&["--backend", "vulkan", "--adapter-vendor", "intel"]).is_err());
     }
     #[test]
     fn args_and_parent_are_validated() {
