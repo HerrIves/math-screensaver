@@ -474,7 +474,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.benchmark.stop("window occluded");
                             if max_fps_active {
                                 renderer.set_benchmark_stage(false, false);
-                            max_fps_active = false;
+                                max_fps_active = false;
                             }
                         }
                         occluded = value;
@@ -490,7 +490,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 app.benchmark.stop("Escape");
                                 if max_fps_active {
                                     renderer.set_benchmark_stage(false, false);
-                            max_fps_active = false;
+                                    max_fps_active = false;
                                     app.reset_present_clock();
                                 }
                             } else {
@@ -594,8 +594,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.benchmark.stop("unchecked");
                         }
                         if app.benchmark.active() != max_fps_active {
-                            max_fps_active = app.benchmark.active();
-                            renderer.set_benchmark_stage(max_fps_active, max_fps_active);
+                            let desired = app.benchmark.active();
+                            max_fps_active = renderer.set_benchmark_stage(desired, desired);
+                            if desired && !max_fps_active {
+                                app.benchmark.stop("non-FIFO mode unavailable");
+                            }
                             app.reset_present_clock();
                         }
                         let [w, h] = renderer.dimensions();
@@ -634,7 +637,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 app.benchmark.stop("surface lost");
                                 if max_fps_active {
                                     renderer.set_benchmark_stage(false, false);
-                            max_fps_active = false;
+                                    max_fps_active = false;
                                 }
                                 app.surface_error("Lost/outdated surface");
                                 app.reset_present_clock();
@@ -648,7 +651,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 app.benchmark.stop("surface timeout");
                                 if max_fps_active {
                                     renderer.set_benchmark_stage(false, false);
-                            max_fps_active = false;
+                                    max_fps_active = false;
                                     app.reset_present_clock();
                                 }
                                 app.surface_error("Surface timeout");
