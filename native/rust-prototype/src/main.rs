@@ -11,7 +11,7 @@ mod math_layout;
 mod storage;
 mod tour;
 
-use app::{benchmark::Stage, App};
+use app::App;
 use camera::Follow;
 use gpu::{Renderer, Viewport};
 use host::Mode;
@@ -237,7 +237,7 @@ mod pacing_tests {
         );
     }
 }
-fn benchmark_scene_signature(app: &App) -> (u64, gpu::Palette, gpu::PointEffect, camera::View, Follow, [u64; 9]) {
+fn benchmark_scene_signature(app: &App) -> (u64, gpu::Palette, gpu::PointEffect, camera::View, Follow, [u32; 7]) {
     (
         app.revision,
         app.palette,
@@ -245,15 +245,13 @@ fn benchmark_scene_signature(app: &App) -> (u64, gpu::Palette, gpu::PointEffect,
         app.camera.view,
         app.camera.follow,
         [
-            app.camera.zoom.to_bits() as u64,
-            app.camera.yaw.to_bits() as u64,
-            app.camera.pitch.to_bits() as u64,
-            app.camera.phase.to_bits(),
-            app.camera.speed().to_bits() as u64,
-            app.editor as u64,
-            app.focus as u64,
-            app.settings as u64,
-            app.diagnostics_enabled() as u64,
+            app.camera.zoom.to_bits(),
+            app.camera.speed().to_bits(),
+            app.camera.auto_tracking() as u32,
+            app.editor as u32,
+            app.focus as u32,
+            app.settings as u32,
+            app.diagnostics_enabled() as u32,
         ],
     )
 }
@@ -409,7 +407,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut modifiers = ModifiersState::default();
     let mut shortcuts = Vec::new();
     let mut benchmark_signature = None;
-    let mut benchmark_stage = None;
+    let mut max_fps_active = false;
     event_loop.run(move |event, target| {
         match event {
             Event::WindowEvent { window_id, event } if window_id != window.id() => {
@@ -452,8 +450,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     WindowEvent::CloseRequested | WindowEvent::Destroyed => target.exit(),
                     WindowEvent::Focused(false) => {
                         app.benchmark.stop("focus lost");
-                        if benchmark_stage.take().is_some() {
+                        if max_fps_active {
                             renderer.set_benchmark_stage(false, false);
+                            max_fps_active = false;
                             app.reset_present_clock();
                         }
                         drag = false;
@@ -461,8 +460,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     WindowEvent::Resized(size) => {
                         app.benchmark.stop("display resized");
-                        if benchmark_stage.take().is_some() {
+                        if max_fps_active {
                             renderer.set_benchmark_stage(false, false);
+                            max_fps_active = false;
                         }
                         drawable = size.width > 0 && size.height > 0;
                         renderer.resize(size);
@@ -472,8 +472,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     WindowEvent::Occluded(value) => {
                         if value {
                             app.benchmark.stop("window occluded");
-                            if benchmark_stage.take().is_some() {
+                            if max_fps_active {
                                 renderer.set_benchmark_stage(false, false);
+                            max_fps_active = false;
                             }
                         }
                         occluded = value;
@@ -487,8 +488,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if event.logical_key == Key::Named(NamedKey::Escape) {
                             if app.benchmark.active() || app.benchmark.requested {
                                 app.benchmark.stop("Escape");
-                                if benchmark_stage.take().is_some() {
+                                if max_fps_active {
                                     renderer.set_benchmark_stage(false, false);
+                            max_fps_active = false;
                                     app.reset_present_clock();
                                 }
                             } else {
@@ -562,12 +564,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     WindowEvent::RedrawRequested if !occluded && drawable => {
                         let now = Instant::now();
-                        if !app.benchmark.active() {
-                            app.camera.advance(
-                                now.duration_since(last).as_secs_f32(),
-                                !drag && !app.editor,
-                            );
-                        }
+                        app.camera
+                            .advance(now.duration_since(last).as_secs_f32(), !drag && !app.editor);
                         last = now;
                         let input = state.take_egui_input(window.as_ref());
                         let mut output = context.run(input, |ctx| app.ui(ctx));
@@ -579,26 +577,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             window.as_ref(),
                             std::mem::take(&mut output.platform_output),
                         );
-                        let elapsed = start.elapsed().as_secs_f64();
-                        if app.benchmark.requested && !app.benchmark.active() {
-                            if app.settings && !app.editor && !app.focus {
-                                app.benchmark.start(elapsed, renderer.benchmark_mode_name());
-                                benchmark_signature = Some(benchmark_scene_signature(&app));
-                            } else {
-                                app.benchmark.stop("settings unavailable");
-                            }
-                        }
-                        if app.benchmark.active()
-                            && benchmark_signature != Some(benchmark_scene_signature(&app))
+                        let signature = if app.benchmark.available
+                            && (app.settings || app.benchmark.active())
                         {
-                            app.benchmark.stop("scene or interface changed");
+                            Some(benchmark_scene_signature(&app))
+                        } else {
+                            None
+                        };
+                        if signature != benchmark_signature {
+                            app.benchmark.reset_comparison();
+                            benchmark_signature = signature;
                         }
-                        app.benchmark.tick(elapsed);
-                        let stage = app.benchmark.stage();
-                        if stage != benchmark_stage {
-                            renderer.set_benchmark_stage(stage.is_some(), stage == Some(Stage::Capacity));
+                        if app.benchmark.requested && !app.benchmark.active() {
+                            app.benchmark.start(renderer.benchmark_mode_name());
+                        } else if !app.benchmark.requested && app.benchmark.active() {
+                            app.benchmark.stop("unchecked");
+                        }
+                        if app.benchmark.active() != max_fps_active {
+                            max_fps_active = app.benchmark.active();
+                            renderer.set_benchmark_stage(max_fps_active, max_fps_active);
                             app.reset_present_clock();
-                            benchmark_stage = stage;
                         }
                         let [w, h] = renderer.dimensions();
                         let vp = Viewport::for_scene(
@@ -616,25 +614,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.palette,
                             app.point_effect,
                             vp,
-                            app.benchmark.snapshot_time().unwrap_or_else(|| start.elapsed().as_secs_f32()),
+                            start.elapsed().as_secs_f32(),
                         );
-                        let cache_event = renderer.scene.take_cache_event();
-                        if !app.benchmark.active() {
-                            app.record_cache_update(cache_event);
-                        }
+                        app.record_cache_update(renderer.scene.take_cache_event());
                         match renderer.render(vp, &context, output) {
                             Ok(()) => {
                                 frames += 1;
-                                if app.benchmark.active() {
-                                    app.benchmark.present(start.elapsed().as_secs_f64(), renderer.take_benchmark_gpu_ms());
-                                } else {
-                                    app.record_present(start.elapsed().as_secs_f64());
+                                let elapsed = start.elapsed().as_secs_f64();
+                                app.record_present(elapsed);
+                                if app.benchmark.available && (app.settings || app.benchmark.active()) {
+                                    app.benchmark.present(
+                                        elapsed,
+                                        app.settings,
+                                        renderer.take_benchmark_gpu_ms(),
+                                    );
                                 }
                             }
                             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                                 app.benchmark.stop("surface lost");
-                                if benchmark_stage.take().is_some() {
+                                if max_fps_active {
                                     renderer.set_benchmark_stage(false, false);
+                            max_fps_active = false;
                                 }
                                 app.surface_error("Lost/outdated surface");
                                 app.reset_present_clock();
@@ -646,8 +646,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             Err(wgpu::SurfaceError::Timeout) => {
                                 app.benchmark.stop("surface timeout");
-                                if benchmark_stage.take().is_some() {
+                                if max_fps_active {
                                     renderer.set_benchmark_stage(false, false);
+                            max_fps_active = false;
                                     app.reset_present_clock();
                                 }
                                 app.surface_error("Surface timeout");
@@ -700,7 +701,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     next = now;
                     target
                         .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
-                } else if benchmark_stage == Some(Stage::Capacity) || app.full_rate() {
+                } else if max_fps_active || app.full_rate() {
                     // FIFO presentation already paces to the actual display cadence.
                     // A second fixed 60 Hz timer races vblank and can miss alternating intervals.
                     window.request_redraw();
