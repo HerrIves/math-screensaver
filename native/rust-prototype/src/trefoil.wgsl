@@ -125,13 +125,15 @@ fn vertex(i:u32)->VertexOut{
         // to the curve or subjected to camera culling.
         if spark>=47u {
             let k=spark-47u;let star=p.ambient_field[k];
-            out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
-            // A negative light slot is reserved exclusively for a Garland
-            // burst during its otherwise-dark interval. Same quad footprint.
+            // Only a rare Garland burst uses the existing maximum star
+            // radius (5.2 px), so even the smallest anchor has room for
+            // distinct miniature rays. Ordinary stars keep exact size.
             let burst=star.z<0.0;
+            let size=select(star.w,5.2,burst);
+            out.pos=vec4<f32>(star.xy+uv*size*pixel(),0.5,1.0);
             if star.z==0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
             out.uv=uv;out.freshness=abs(star.z);out.depth=f32(k%3u)/2.0;
-            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
+            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=size;out.camera_z=1.0;return out;
         }
         let head=camera(p.head.xyz);
         if spark == 0u {
@@ -743,10 +745,10 @@ fn festive_glint_color(k:u32)->vec3<f32>{
 // anchors, textures, draw passes or uniform data.
 fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let age=v.freshness;
-    let rise=smoothstep(0.0,0.22,age);
+    let rise=smoothstep(0.0,0.32,age);
     let fade=1.0-smoothstep(0.48,1.0,age);
     let radius=0.14+0.70*age;
-    let inner=max(0.0,radius-(0.16+0.18*(1.0-age)));
+    let inner=max(0.0,radius-(0.22+0.24*(1.0-age)));
     let xy=abs(v.uv);
     let axial=max(xy.x,xy.y);
     let diagonal=(xy.x+xy.y)*0.70710678;
@@ -754,7 +756,7 @@ fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let diagonal_end=max(max(inner-diagonal,diagonal-radius),0.0);
     let cross_axis=min(xy.x,xy.y);
     let cross_diag=abs(xy.x-xy.y)*0.70710678;
-    let aa=max(0.17,1.08/max(v.radius,1.0));
+    let aa=max(0.17,1.30/max(v.radius,1.0));
     let inv=1.0/(aa*aa);
     let a=clamp(1.0-(axial_end*axial_end+cross_axis*cross_axis)*inv,0.0,1.0);
     let b=clamp(1.0-(diagonal_end*diagonal_end+cross_diag*cross_diag)*inv,0.0,1.0);
@@ -763,7 +765,12 @@ fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let color=festive_glint_color(u32(v.spot)-6u);
     let alternate=festive_glint_color(u32(v.spot)-4u);
     let edge=1.0-smoothstep(0.74,0.98,length(v.uv));
-    return (color*a*a*0.92+alternate*b*b*0.76+vec3<f32>(1.0,0.96,0.83)*core*0.48)*rise*fade*edge;
+    // Per-channel maximum prevents overlapping bright rays from blooming
+    // into a saturated white dot. The smooth compact profile maintains
+    // subpixel continuity as sparks travel outward.
+    let light=max(color*a*a*(3.0-2.0*a)*0.82,alternate*b*b*(3.0-2.0*b)*0.73);
+    let nucleus=vec3<f32>(1.0,0.96,0.83)*core*0.34;
+    return max(light,nucleus)*rise*fade*edge;
 }
 // The option changes hue only: hold the strongest original channel constant.
 // Off is the exact original RGB; no particle or ribbon work is added.
