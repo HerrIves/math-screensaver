@@ -1,0 +1,70 @@
+name: Reduced precision lab (experiment only)
+on:
+  push:
+    branches: [claude/reduced-precision-lab]
+permissions:
+  contents: read
+concurrency:
+  group: reduced-precision-lab
+  cancel-in-progress: true
+env:
+  BASE: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+  PYTHONUTF8: "1"
+jobs:
+  lab:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner
+    name: ${{ matrix.task }} ${{ matrix.candidate.name }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        task: [pairs, timing]
+        candidate:
+          - { name: depth16, ref: ff80dd0adbfd79120e9fa430e8661c3301072186 }
+          - { name: particles, ref: 9b1c8a9ff920a079f953e874f5a54686ba4b03c1 }
+        include:
+          - { os: ubuntu-24.04, task: fp16, candidate: { name: arithmetic, ref: "" } }
+          - { os: macos-15, task: fp16, candidate: { name: arithmetic, ref: "" } }
+          - { os: windows-2025, task: fp16, candidate: { name: arithmetic, ref: "" } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { path: lab, persist-credentials: false }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { path: base, ref: "${{ env.BASE }}", persist-credentials: false }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: matrix.task != 'fp16'
+        with: { path: candidate, ref: "${{ matrix.candidate.ref }}", persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with: { python-version: "3.12" }
+      - name: Install Ubuntu graphics packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+      - name: Fetch Microsoft's shader compiler (f16 on DX12 needs it)
+        if: runner.os == 'Windows' && matrix.task == 'fp16'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v1.8.2505 -R microsoft/DirectXShaderCompiler -p 'dxc_*.zip' -O dxc.zip
+          sha256sum dxc.zip
+          7z x -y -odxc dxc.zip > /dev/null
+          ls -l dxc/bin/x64/*.dll
+          echo "LAB_DXC=$(cygpath -w "$PWD/dxc/bin/x64/dxcompiler.dll")" >> "$GITHUB_ENV"
+      - run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          python -m pip install -q numpy==2.2.6 pillow==11.3.0
+      - name: Run
+        env: { LAB_OUT: "${{ github.workspace }}/lab-out" }
+        run: python lab/ci/experiments/reduced-precision/lab.py ${{ matrix.task }} base ${{ matrix.task != 'fp16' && 'candidate' || '' }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: ${{ matrix.task }}-${{ matrix.candidate.name }}-${{ matrix.os }}
+          path: lab-out
+          retention-days: 14
+          if-no-files-found: warn
