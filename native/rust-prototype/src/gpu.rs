@@ -711,11 +711,12 @@ fn ambient_field(
         let cycle = t * star.inverse_period + star.phase;
         let fraction = cycle.fract();
         let age = (fraction / 0.75) as f32;
-        // Same active duty cycle and footprint as the prior ambient pass;
-        // retain most starlight with a brief, gently eased, independent flare.
+        // A faint resting glint with a perceptible, independently timed
+        // bright pulse. Smooth rise and fall, unchanged duty cycle and
+        // footprint; the sky's average light is not increased.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
-        let flare = smooth01(1. - (age - star.flare_center).abs() / 0.12);
-        let mut light = star.peak * envelope * (0.72 + 0.28 * flare);
+        let flare = smooth01(1. - (age - star.flare_center).abs() / 0.10);
+        let mut light = star.peak * envelope * (0.40 + 1.85 * flare);
         // A rare Garland burst occupies the end of the existing dark interval.
         // Encode signed progress in the otherwise-zero light slot: same
         // four-float ABI, anchors, count and quad size, no new particle state.
@@ -4031,7 +4032,7 @@ mod tests {
         assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
-            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.44));
+            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.98));
         let mut previous = ambient_field(0., vp, Vec2::ZERO, false).0;
         let mut flare_counts = [0; AMBIENT_MAX];
         let mut light_sum = 0_f64;
@@ -4047,15 +4048,15 @@ mod tests {
             {
                 // No random teleport, even at the exact cycle wrap.
                 assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
-                assert!((a[2] - b[2]).abs() < 0.015);
+                assert!((a[2] - b[2]).abs() < 0.035);
                 let star = DISTANT_STARS[j];
                 let age = ((f64::from(i as f32 / 60.) * star.inverse_period + star.phase).fract()
                     / 0.75) as f32;
                 let prior = star.peak * smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
-                assert!(b[2] >= 0.72 * prior - 1e-6 && b[2] <= prior + 1e-6);
+                assert!(b[2] >= 0.40 * prior - 1e-6 && b[2] <= 2.25 * prior + 1e-6);
                 light_sum += f64::from(b[2]);
                 prior_envelope_sum += f64::from(prior);
-                if b[2] > prior * 0.72 + 0.03 {
+                if b[2] > prior * 0.40 + 0.10 {
                     flare_counts[j] += 1;
                     active_flares += 1;
                 }
@@ -4071,9 +4072,8 @@ mod tests {
                 .count()
                 > 25
         );
-        // Retain a substantial fraction of the undimmed prior envelope;
-        // the rare additional pulse never exceeds that original peak.
-        assert!((0.72..=0.85).contains(&(light_sum / prior_envelope_sum)));
+        // Brighter isolated peaks, but less average sky light than before.
+        assert!((0.58..=0.75).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
         assert_eq!(ambient_field(3., clean, Vec2::ZERO, false).1, 0);
     }
@@ -4102,7 +4102,7 @@ mod tests {
                     assert!((0. ..=1.).contains(&age));
                     if last[k] >= 0. {
                         starts += 1;
-                        assert!(smooth01(age / 0.16) < 0.06);
+                        assert!(smooth01(age / 0.22) < 0.06);
                     } else {
                         assert!((b[2] - last[k]).abs() < 0.025);
                     }
@@ -4110,7 +4110,7 @@ mod tests {
                 } else {
                     assert_eq!(a[2], b[2]);
                     if last[k] < 0. {
-                        assert!(smooth01((1. + last[k]) / 0.35) < 0.04);
+                        assert!(smooth01((1. + last[k]) / 0.52) < 0.04);
                     }
                 }
                 last[k] = b[2];

@@ -125,13 +125,15 @@ fn vertex(i:u32)->VertexOut{
         // to the curve or subjected to camera culling.
         if spark>=47u {
             let k=spark-47u;let star=p.ambient_field[k];
-            out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
-            // A negative light slot is reserved exclusively for a Garland
-            // burst during its otherwise-dark interval. Same quad footprint.
+            // Only a rare Garland burst uses the existing maximum star
+            // radius (5.2 px), so even the smallest anchor has room for
+            // distinct miniature rays. Ordinary stars keep exact size.
             let burst=star.z<0.0;
+            let size=select(star.w,5.2,burst);
+            out.pos=vec4<f32>(star.xy+uv*size*pixel(),0.5,1.0);
             if star.z==0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
             out.uv=uv;out.freshness=abs(star.z);out.depth=f32(k%3u)/2.0;
-            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
+            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=size;out.camera_z=1.0;return out;
         }
         let head=camera(p.head.xyz);
         if spark == 0u {
@@ -737,29 +739,38 @@ fn festive_glint_color(k:u32)->vec3<f32>{
         default: {return vec3<f32>(1.0,0.48,0.77);}
     }
 }
-// Eight soft expanding spark points; computed inside one existing ambient
-// quad only during a rare burst. No extra instances or amplified footprint.
+// Soft expanding miniature fireworks, evaluated only in the same rare
+// signed ambient quad. Fold eight rays into two coordinate pairs. Compact
+// quadratic kernels replace three exponentials without extra geometry,
+// anchors, textures, draw passes or uniform data.
 fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let age=v.freshness;
-    let rise=smoothstep(0.0,0.16,age);
-    let fade=1.0-smoothstep(0.55,1.0,age);
-    let radius=0.12+0.62*age;
+    let rise=smoothstep(0.0,0.32,age);
+    let fade=1.0-smoothstep(0.48,1.0,age);
+    let radius=0.14+0.70*age;
+    let inner=max(0.0,radius-(0.22+0.24*(1.0-age)));
     let xy=abs(v.uv);
-    let axial=min(dot(vec2<f32>(xy.x-radius,xy.y),vec2<f32>(xy.x-radius,xy.y)),
-                  dot(vec2<f32>(xy.x,xy.y-radius),vec2<f32>(xy.x,xy.y-radius)));
-    let diag=xy-vec2<f32>(radius*0.70710678);
-    let diagonal=dot(diag,diag);
-    let aa=max(0.16,0.72/max(v.radius,1.0));
+    let axial=max(xy.x,xy.y);
+    let diagonal=(xy.x+xy.y)*0.70710678;
+    let axial_end=max(max(inner-axial,axial-radius),0.0);
+    let diagonal_end=max(max(inner-diagonal,diagonal-radius),0.0);
+    let cross_axis=min(xy.x,xy.y);
+    let cross_diag=abs(xy.x-xy.y)*0.70710678;
+    let aa=max(0.17,1.30/max(v.radius,1.0));
     let inv=1.0/(aa*aa);
-    let a=exp(-axial*inv*1.6);
-    let b=exp(-diagonal*inv*1.6);
-    let core=exp(-dot(v.uv,v.uv)*7.0)*(1.0-smoothstep(0.1,0.48,age));
+    let a=clamp(1.0-(axial_end*axial_end+cross_axis*cross_axis)*inv,0.0,1.0);
+    let b=clamp(1.0-(diagonal_end*diagonal_end+cross_diag*cross_diag)*inv,0.0,1.0);
+    let center=clamp(1.0-dot(v.uv,v.uv)*7.0,0.0,1.0);
+    let core=center*center*(1.0-smoothstep(0.1,0.48,age));
     let color=festive_glint_color(u32(v.spot)-6u);
     let alternate=festive_glint_color(u32(v.spot)-4u);
-    // Keep brightness and spatial support comparable to existing distant
-    // glints; near the quad edge the spark trails disappear smoothly.
     let edge=1.0-smoothstep(0.74,0.98,length(v.uv));
-    return (color*a*0.23+alternate*b*0.18+vec3<f32>(1.0,0.96,0.83)*core*0.24)*rise*fade*edge;
+    // Per-channel maximum prevents overlapping bright rays from blooming
+    // into a saturated white dot. The smooth compact profile maintains
+    // subpixel continuity as sparks travel outward.
+    let light=max(color*a*a*(3.0-2.0*a)*0.82,alternate*b*b*(3.0-2.0*b)*0.73);
+    let nucleus=vec3<f32>(1.0,0.96,0.83)*core*0.34;
+    return max(light,nucleus)*rise*fade*edge;
 }
 // The option changes hue only: hold the strongest original channel constant.
 // Off is the exact original RGB; no particle or ribbon work is added.
