@@ -306,12 +306,7 @@ fn vertex(i:u32)->VertexOut{
     }
     let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
     let f=pow(clamp(freshness,0.0,1.0),1.5);
-    var width=max(12.0*f,1.2*f+2.4)*bevel;
-    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
-        // At dense/cullable views stay inside the existing conservative 16px
-        // projected padding. Low-density Orbit can use an airy wider veil.
-        width=select(width*1.85,width*1.25,segments>=16384u);
-    }
+    let width=max(12.0*f,1.2*f+2.4)*bevel;
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
     // Existing ribbon uv.y is otherwise unused. A signed screen-normal
@@ -566,8 +561,9 @@ fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middl
 // fixed geometry and conservative dense-view/oldest-history cull bounds;
 // feather subpixel strands.
 fn wind_strand(x:f32, center:f32, width:f32, aa:f32)->f32{
-    let footprint=max(width,aa);
-    return (1.0-smoothstep(0.0,footprint*1.6,abs(x-center)))*(width/footprint);
+    let inv=1.0/max(width,aa);
+    let t=max(0.0,1.0-abs(x-center)*inv*0.625);
+    return t*t*width*inv;
 }
 fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
                        longitudinal_footprint:f32, value:f32)->vec3<f32>{
@@ -583,12 +579,12 @@ fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
         // desaturated; the broad veil is never a solid body.
         let a=sin(along-time*0.42);
         let b=sin(along*1.62+time*0.25+1.1);
-        let c=sin(along*0.73-time*0.31+2.7);
+        let c=a*b;
         let fold=0.55+0.45*b;
-        let s0=wind_strand(x,-0.30+0.28*a,0.10+0.045*fold,aa);
-        let s1=wind_strand(x,0.29+0.32*b,0.072+0.05*(1.0-fold),aa);
-        let s2=wind_strand(x,0.05+0.46*c,0.048,aa);
-        let veil=0.095*(1.0-x*x)*(0.65+0.35*a);
+        let s0=wind_strand(x,-0.44+0.30*a,0.13+0.045*fold,aa);
+        let s1=wind_strand(x,0.42+0.34*b,0.105+0.05*(1.0-fold),aa);
+        let s2=wind_strand(x,0.05+0.49*c,0.065,aa);
+        let veil=0.105*(1.0-x*x)*(0.65+0.35*a);
         let scatter=(0.45*s0+0.36*s1+0.27*s2)*resolved+veil;
         let unresolved=0.16*wind_strand(x,0.0,0.25,aa)*(1.0-resolved);
         return vec3<f32>(0.82,0.88,0.96)*(scatter+unresolved)*value*envelope;
@@ -596,14 +592,16 @@ fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
     // Dry wind: pale fine sandy fibers and irregular, well-separated
     // advecting elongated flecks, without new particles or a Gold core.
     let gust=sin(along*0.69-time*0.85);
-    let drift=sin(along*1.55-time*0.37+1.8);
+    let drift=2.0*gust*gust-1.0;
     let dust_phase=along*2.7+time*1.35;
     let cell=floor(dust_phase);
     let h=fract(cell*0.61803399+0.381966);
     let grain_x=(h-0.5)*1.48+0.08*gust;
     let grain_u=fract(dust_phase);
     let grain_len=0.14+0.16*h;
-    let grain_gate=(1.0-smoothstep(grain_len*0.25,grain_len,abs(grain_u-0.5)))*smoothstep(0.28,0.62,h);
+    let grain_window=max(0.0,1.0-abs(grain_u-0.5)/grain_len);
+    let grain_gate=grain_window*grain_window*clamp((h-0.28)*2.94,0.0,1.0)
+        *clamp(1.0-longitudinal_footprint*4.0,0.0,1.0);
     let fleck=wind_strand(x,grain_x,0.035+0.025*h,aa)*grain_gate;
     let fiber=wind_strand(x,-0.16+0.37*gust,0.050,aa);
     let fiber2=wind_strand(x,0.24+0.25*drift,0.036,aa);
