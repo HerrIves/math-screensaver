@@ -1,4 +1,4 @@
-name: Fractal camera native comparison
+name: Fractal camera slow-speed refinement comparison
 on:
   push:
     branches:
@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 8631c837507b0287db0a296359e3013efa9b69a8
+          ref: e47295cd2c56a32779cbab8ffa4f4550408bc39a
           path: after
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -40,12 +40,12 @@ jobs:
       - name: Native matched motion and full-render work on exact baseline and candidate
         run: |
           set -euo pipefail
-          /usr/bin/python3 lab/ci/experiments/fractal-camera-lab.py
+          /usr/bin/python3 lab/ci/experiments/fractal-camera-slow.py
       - name: Preserve motion and resource receipts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Fractal-camera-paired-evidence
+          name: Fractal-camera-slow-speed-evidence
           path: r90-evidence
           retention-days: 3
           if-no-files-found: warn
