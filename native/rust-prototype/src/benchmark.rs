@@ -73,10 +73,8 @@ impl Benchmark {
     pub fn reset_comparison(&mut self) {
         self.normal = Sample::default();
         self.normal_latest = None;
-        self.capacity = Sample::default();
-        if self.active {
-            self.result = "Max FPS active. Scene changed; collecting a new sample…".into();
-        }
+        // Keep live FPS through moving/zooming scenes; invalidate only the
+        // earlier normal comparison when its workload is no longer comparable.
     }
     /// Observes successful presentations only; never changes the render schedule.
     /// Baseline is sampled only while Settings is open. No idle benchmark work.
