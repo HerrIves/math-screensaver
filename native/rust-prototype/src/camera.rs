@@ -101,6 +101,7 @@ pub struct Camera {
     speed: f32,
     chase: Option<(f64, Basis)>,
     auto_elapsed: Option<f64>,
+    auto_pipeline_ready: bool,
     transition: Option<AutoTransition>,
     tracking_zoom: Option<f32>,
 }
@@ -135,6 +136,7 @@ impl Default for Camera {
             speed: DEFAULT_SPEED,
             chase: None,
             auto_elapsed: None,
+            auto_pipeline_ready: true,
             transition: None,
             tracking_zoom: None,
         }
@@ -189,6 +191,15 @@ impl Camera {
     pub fn enable_auto_tracking_from_current(&mut self) {
         self.transition = None;
         self.auto_elapsed = Some(0.);
+        self.auto_pipeline_ready = true;
+    }
+    pub fn set_auto_pipeline_ready(&mut self, ready: bool) {
+        self.auto_pipeline_ready = ready;
+    }
+    pub fn cancel_auto_pipeline(&mut self) {
+        self.auto_elapsed = None;
+        self.transition = None;
+        self.auto_pipeline_ready = true;
     }
     pub fn enable_auto_tracking(&mut self) {
         self.enable_auto_tracking_from_current();
@@ -404,7 +415,7 @@ impl Camera {
         let dt = dt.clamp(0., limit);
         if let Some(elapsed) = self.auto_elapsed {
             let elapsed = elapsed + wall_dt;
-            if elapsed >= AUTO_TRACK_SECONDS - 1e-6 {
+            if elapsed >= AUTO_TRACK_SECONDS - 1e-6 && self.auto_pipeline_ready {
                 self.auto_elapsed = Some((elapsed - AUTO_TRACK_SECONDS).max(0.));
                 self.auto_switch(match self.follow {
                     Follow::Orbit => Follow::Center,
@@ -412,7 +423,7 @@ impl Camera {
                     Follow::Chase => Follow::Orbit,
                 });
             } else {
-                self.auto_elapsed = Some(elapsed);
+                self.auto_elapsed = Some(elapsed.min(AUTO_TRACK_SECONDS));
             }
         }
         if let Some(t) = &mut self.transition {
@@ -739,6 +750,27 @@ mod tests {
             let z = -sa * d.x + ca * d.z;
             (glam::Vec2::new(x, cb * d.y - sb * z) * c.zoom / 3.65, 1.)
         }
+    }
+    #[test]
+    fn auto_waits_for_optional_pipeline_without_reset_or_stopping_phase() {
+        let mut c = Camera::default();
+        c.set_follow(Follow::Chase);
+        c.enable_auto_tracking();
+        let phase = c.phase;
+        let zoom = c.zoom;
+        c.set_auto_pipeline_ready(false);
+        for _ in 0..360 {
+            c.advance(1. / 60., false);
+        }
+        assert_eq!(c.follow, Follow::Chase);
+        assert!(c.phase > phase);
+        assert_eq!(c.zoom, zoom);
+        assert!(c.transition.is_none());
+        c.set_auto_pipeline_ready(true);
+        c.advance(1. / 60., false);
+        assert_eq!(c.follow, Follow::Orbit);
+        assert!(c.transition.is_some());
+        assert!((c.zoom / zoom - 1.).abs() < 0.01);
     }
     #[test]
     fn direct_transitions_keep_the_head_safe_through_wraps_and_frame_rates() {
