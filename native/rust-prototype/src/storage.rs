@@ -117,6 +117,12 @@ pub struct LocalData {
     pub point_effect: Option<String>,
     #[serde(
         default,
+        skip_serializing_if = "is_false",
+        deserialize_with = "read_bool"
+    )]
+    pub match_particle_palette: bool,
+    #[serde(
+        default,
         deserialize_with = "read_speed",
         skip_serializing_if = "Option::is_none"
     )]
@@ -131,6 +137,14 @@ pub struct LocalData {
     /// the next save. The choice is a separate file now, see `Store::tour_seen`.
     #[serde(default, skip_serializing, rename = "tour_seen")]
     pub old_tour_seen: serde::de::IgnoredAny,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+fn read_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_bool()
+        .unwrap_or(false))
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -1317,6 +1331,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
+            match_particle_palette: false,
             old_tour_seen: Default::default(),
         };
         store.save(&local).unwrap();
@@ -1508,6 +1523,7 @@ mod tests {
             point_effect: Some("Star".into()),
             speed: Some(0.75),
             display: Some("id:monitor-b".into()),
+            match_particle_palette: false,
             old_tour_seen: Default::default(),
         };
         store.save(&data).unwrap();

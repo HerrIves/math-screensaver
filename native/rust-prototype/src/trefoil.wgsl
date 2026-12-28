@@ -4,7 +4,7 @@ struct Params {
     focus: vec4<f32>,       // centered target, open flag
     tint: vec4<f32>,        // RGB, garland flag
     right: vec4<f32>,       // chase right, elapsed seconds
-    vertical: vec4<f32>, // chase vertical xyz; w point effect (0 comet, 1 Christmas Star, 2 ordinary Star)
+    vertical: vec4<f32>, // chase vertical xyz; w integer effect (0..3), +0.125 particle palette tint
     forward: vec4<f32>, // xyz chase forward, w phase remainder in grid cell
     eye: vec4<f32>, // xyz chase eye, w segment count
     head: vec4<f32>, // CPU path center, w offset into cached world samples
@@ -758,6 +758,15 @@ fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let edge=1.0-smoothstep(0.74,0.98,length(v.uv));
     return (color*a*0.23+alternate*b*0.18+vec3<f32>(1.0,0.96,0.83)*core*0.24)*rise*fade*edge;
 }
+// The option changes hue only: hold the strongest original channel constant.
+// Off is the exact original RGB; no particle or ribbon work is added.
+fn particle_color(rgb:vec3<f32>)->vec3<f32>{
+    if fract(p.vertical.w)<0.0625 {return rgb;}
+    var theme=p.tint.xyz;
+    if p.tint.w>0.5 {theme=lights(p.scene.x);}
+    let peak=max(max(rgb.r,rgb.g),rgb.b);
+    return theme*(peak/max(max(max(theme.r,theme.g),theme.b),0.001));
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
@@ -868,7 +877,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let bright=mix(vec3<f32>(0.92,0.22,0.015),vec3<f32>(1.0,0.94,0.61),1.0-v.depth);
             light+=bright*cap*v.freshness*2.15;
         }
-        return vec4<f32>(light,1.0);
+        return vec4<f32>(particle_color(light),1.0);
     }
     if v.kind==6u {
         if p.vertical.w>1.5 {
@@ -876,13 +885,13 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let xy=v.uv*v.uv;
             let copper=mix(vec3<f32>(1.0,0.23,0.025),vec3<f32>(1.0,0.91,0.60),1.0-v.depth);
             let light=(0.20*exp(-xy.x*1.9-xy.y*3.3)+1.16*exp(-xy.x*3.1-xy.y*8.5))*v.freshness;
-            return vec4<f32>(copper*light,1.0);
+            return vec4<f32>(particle_color(copper*light),1.0);
         }
         let d=dot(v.uv,v.uv);
         let warm=mix(vec3<f32>(1.0,0.90,0.70),vec3<f32>(0.70,0.87,1.0),v.spot*0.65);
         let ink=mix(p.tint.xyz,warm,0.70);
         let light=(0.33*exp(-d*2.8)+1.08*exp(-d*6.0))*v.freshness;
-        return vec4<f32>(ink*light,1.0);
+        return vec4<f32>(particle_color(ink*light),1.0);
     }
     if v.kind==5u{
         let d=dot(v.uv,v.uv);
@@ -895,9 +904,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let nebula=p.geometry.w<7.5;
             let dust=mix(vec3<f32>(0.34,0.46,0.98),vec3<f32>(0.98,0.50,0.72),1.0-v.depth);
             let gain=select(0.56,0.87,nebula);
-            return vec4<f32>(dust*light*gain,1.0);
+            return vec4<f32>(particle_color(dust*light*gain),1.0);
         }
-        return vec4<f32>(ink*light,1.0);
+        return vec4<f32>(particle_color(ink*light),1.0);
     }
     if v.kind==4u{
         if p.vertical.w>0.5{discard;}
@@ -913,11 +922,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
                 // synthetic screen-space particle position is introduced.
                 let linger=(0.62*exp(-d*5.2)+0.15*exp(-d*2.7))
                     *mix(v.freshness,sqrt(max(0.0,v.freshness)),0.50)*near_visibility;
-                return vec4<f32>(pearl*linger*1.10,1.0);
+                return vec4<f32>(particle_color(pearl*linger*1.10),1.0);
             }
-            return vec4<f32>(pearl*light*0.68,1.0);
+            return vec4<f32>(particle_color(pearl*light*0.68),1.0);
         }
-        return vec4<f32>(ink*light,1.0);
+        return vec4<f32>(particle_color(ink*light),1.0);
     }
     let age=1.0-v.freshness;
     if age<0.0||age>=1.0{discard;}

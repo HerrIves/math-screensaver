@@ -505,6 +505,17 @@ impl PointEffect {
         Self::SparkFlint,
         Self::ChristmasStar,
     ];
+    // Integer mode remains 0..3, optional exact binary fraction never crosses
+    // any existing half-integer shader selection threshold.
+    fn shader_mode(self, match_palette: bool) -> f32 {
+        let mode = match self {
+            Self::Comet => 0.,
+            Self::ChristmasStar => 1.,
+            Self::Star => 2.,
+            Self::SparkFlint => 3.,
+        };
+        mode + if match_palette { 0.125 } else { 0. }
+    }
     pub fn is_star(self) -> bool {
         matches!(self, Self::Star | Self::SparkFlint | Self::ChristmasStar)
     }
@@ -1270,6 +1281,7 @@ pub struct SceneGpu {
     ranges: Vec<Range<u32>>,
     comet: Comet,
     sparkler: Sparkler,
+    match_particle_palette: bool,
     head_count: u32,
     ambient_count: u32,
     distant_drift: DistantDrift,
@@ -1428,6 +1440,7 @@ impl SceneGpu {
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
             sparkler: Sparkler::default(),
+            match_particle_palette: false,
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
             distant_drift: DistantDrift::default(),
@@ -1490,6 +1503,9 @@ impl SceneGpu {
             self.transition_loading = Some(rx);
         }
         Ok(false)
+    }
+    pub fn set_particle_palette(&mut self, enabled: bool) {
+        self.match_particle_palette = enabled;
     }
     pub fn prepare(
         &mut self,
@@ -1791,12 +1807,7 @@ impl SceneGpu {
                 vertical.x,
                 vertical.y,
                 vertical.z,
-                match point_effect {
-                    PointEffect::Comet => 0.,
-                    PointEffect::ChristmasStar => 1.,
-                    PointEffect::Star => 2.,
-                    PointEffect::SparkFlint => 3.,
-                },
+                point_effect.shader_mode(self.match_particle_palette),
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
@@ -3934,6 +3945,25 @@ mod tests {
         let (empty, _) = s.update(&curve, 1, 720.2, 0.02, 64., PointEffect::Comet, 0.6);
         assert!(empty.iter().all(|p| *p == [0.; 4]));
         assert!(o.iter().all(|p| p[3] >= 0. && p[3] <= 1.));
+    }
+    #[test]
+    fn particle_palette_fraction_never_changes_effect_mode() {
+        use super::PointEffect;
+        for (effect, expected) in [
+            (PointEffect::Comet, 0.),
+            (PointEffect::ChristmasStar, 1.),
+            (PointEffect::Star, 2.),
+            (PointEffect::SparkFlint, 3.),
+        ] {
+            let off = effect.shader_mode(false);
+            let on = effect.shader_mode(true);
+            assert_eq!(off, expected);
+            assert_eq!(on.fract(), 0.125);
+            assert_eq!(on.round(), expected);
+            for threshold in [0.5, 1.5, 2.5] {
+                assert_eq!(off > threshold, on > threshold);
+            }
+        }
     }
     #[test]
     fn welding_sparks_are_backward_biased_short_lived_and_legacy_label_compatible() {
