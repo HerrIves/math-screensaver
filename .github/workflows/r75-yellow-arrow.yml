@@ -1,0 +1,42 @@
+name: R75 Yellow Arrow native visual comparison (experimental)
+on:
+  push:
+    branches:
+      - experiment/r75-yellow-arrow
+permissions:
+  contents: read
+jobs:
+  visual:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r75-yellow-arrow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Compare native captures and legacy palette parity
+        env:
+          CANDIDATE_SHA: ${{ github.sha }}
+        run: /usr/bin/python3 candidate/ci/experiments/R75-yellow-arrow.py
+      - name: Retain evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r75-yellow-arrow-native-evidence
+          path: yellow-evidence
+          retention-days: 3
+          if-no-files-found: warn
