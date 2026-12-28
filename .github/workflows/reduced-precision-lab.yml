@@ -21,9 +21,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Earlier runs: 52313699551 (depth16, first particle head), 52314859686 (fp16, particles).
+        # Earlier runs: 52313699551, 52314859686. Their Mac jobs, and the one of 52316684123,
+        # never got a machine, so the Mac entries below are first measurements, not repeats.
         include:
+          - { os: ubuntu-24.04, task: memory, candidate: { name: depth16, ref: ff80dd0adbfd79120e9fa430e8661c3301072186 } }
+          - { os: windows-2025, task: timing, candidate: { name: particles, ref: 6ee437177b42c69fb3a6738a3d91ac1f7ca449a6 } }
+          - { os: macos-15, task: pairs, candidate: { name: depth16, ref: ff80dd0adbfd79120e9fa430e8661c3301072186 } }
           - { os: macos-15, task: timing, candidate: { name: depth16, ref: ff80dd0adbfd79120e9fa430e8661c3301072186 } }
+          - { os: macos-15, task: pairs, candidate: { name: particles, ref: 6ee437177b42c69fb3a6738a3d91ac1f7ca449a6 } }
+          - { os: macos-15, task: timing, candidate: { name: particles, ref: 6ee437177b42c69fb3a6738a3d91ac1f7ca449a6 } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:

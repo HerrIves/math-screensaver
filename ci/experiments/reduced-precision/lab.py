@@ -3,6 +3,7 @@
 
   lab.py pairs   BASE_TREE CANDIDATE_TREE   matched frames of the real program
   lab.py timing  BASE_TREE CANDIDATE_TREE   A/A then A/B at 3840x2160
+  lab.py memory  BASE_TREE CANDIDATE_TREE   peak memory of the gate's own scene list (Linux)
   lab.py fp16    BASE_TREE                  f32 / control / f16 on wgpu 27
 
 Calibration, block order and verdicts are imported from the gate of the base tree and
@@ -349,6 +350,47 @@ def timing(base, candidate):
            run_first, f"{SYSTEM}, base {builds['base']['commit'][:8]}, candidate {builds['candidate']['commit'][:8]}")
 
 
+# ---------------------------------------------------------------- why peak memory jumps
+GATE_CASES = ["trefoil-orbit-fhd",
+              "tree-orbit-wide",
+              "tree-center16",
+              "tree-chase3-wide",
+              "tree-chase16",
+              "map-chase16",
+              "tree-center32-wide",
+              "tree-chase64",
+              "tree-chase64-wide",
+              "tree-christmas64"]
+
+
+def memory(base, candidate):
+    """Same scenes as the gate, with glibc's adaptive mmap threshold on and off.
+
+    A fixed threshold returns every freed large block to the system, so the peak no longer
+    depends on which freed blocks the heap happens to reuse.
+    """
+    gate = load_gate(base)
+    fixed = scene_harness(base)
+    scenes = {}
+    for key, tree in (("base", base), ("candidate", candidate)):
+        gate.install_harness(tree, fixed)
+        scenes[key] = build(tree / RUST, "math-saver-resource-gate", f"scene-{key}")
+    setup_linux(base)
+    lists = {"all": GATE_CASES, **{c: [c] for c in ("trefoil-orbit-fhd", "tree-orbit-wide")}}
+    record = {"base": head(base), "candidate": head(candidate), "rss_mib": {}}
+    for malloc, extra in (("adaptive", {}), ("fixed", {"MALLOC_MMAP_THRESHOLD_": "131072"})):
+        for name, cases in lists.items():
+            env = {**ENV, **extra, "PERF_GATE_CASES": ",".join(cases), "PERF_GATE_FRAMES": "48"}
+            values = {"base": [], "candidate": []}
+            for i in range(10 if name == "all" else 6):
+                for key in (("base", "candidate") if i % 2 == 0 else ("candidate", "base")):
+                    _, stats = measured([scenes[key]], OUT, env, OUT / f"{malloc}-{name}-{key}-{i}.log")
+                    values[key].append(round(stats["rss_kib"] / 1024, 1))
+            record["rss_mib"][f"{malloc}/{name}"] = values
+            summary(f"- {malloc}/{name}: base {values['base']} candidate {values['candidate']}")
+            (OUT / "memory.json").write_text(json.dumps(record, indent=1))
+
+
 # ---------------------------------------------------------------- 16-bit arithmetic
 FP16_STILLS = {"trefoil-orbit-4k": 1, "tree-center64-4k": 1, "tree-chase64-4k": 24, "trefoil-orbit-fhd": 24,
                "map-chase16": 1, "mercury-center16": 1, "chrome-orbit-fhd": 1, "satin-orbit-fhd": 1,
@@ -425,4 +467,4 @@ def fp16(base):
 
 if __name__ == "__main__":
     trees = [Path(p).resolve() for p in sys.argv[2:]]
-    {"pairs": pairs, "timing": timing, "fp16": fp16}[sys.argv[1]](*trees)
+    {"pairs": pairs, "timing": timing, "memory": memory, "fp16": fp16}[sys.argv[1]](*trees)
