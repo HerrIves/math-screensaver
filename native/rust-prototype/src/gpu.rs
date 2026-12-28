@@ -79,7 +79,7 @@ impl Frustum {
         let center = (b.min + b.max) * 0.5 - self.origin;
         let extent = (b.max - b.min) * 0.5;
         let min_dot = |axis: Vec3| axis.dot(center) - axis.abs().dot(extent);
-        // Keep a margin beyond the shader's maximum 12px ribbon width and
+        // Keep a margin beyond the shader's 12px ribbon width (14px for fire) and
         // float error; reject only blocks strictly outside a common plane.
         let x = self.scale[0];
         let y = self.scale[1];
@@ -3151,6 +3151,40 @@ mod tests {
             "Silver three distinct native readbacks; identical draw work: {:?}",
             silver_work[0]
         );
+        // Physical fire branches use a wider but still conservatively
+        // padded ribbon. Validate native readback before/after removing
+        // oldest-tail culling for both new materials.
+        let mut fire_images = Vec::new();
+        for palette in [Palette::FireEmber, Palette::FireMolten] {
+            let mut scene = SceneGpu::new(&device, format);
+            let mut camera = Camera::default();
+            camera.phase = 355.;
+            camera.set_follow(Follow::Orbit);
+            camera.capture_zoom(1.);
+            scene.prepare(
+                &queue,
+                &curve,
+                1,
+                &mut camera,
+                palette,
+                PointEffect::Comet,
+                vp,
+                0.,
+            );
+            scene.head_count = 0;
+            scene.ambient_count = 0;
+            let image = render(&scene);
+            assert!(!scene.packed_enabled);
+            scene.ranges = vec![0..scene.cache.segments + 1];
+            assert_eq!(
+                image,
+                render(&scene),
+                "{palette:?} fire cull changed pixels"
+            );
+            assert!(image.chunks_exact(4).any(|p| p[0] > 8));
+            fire_images.push(image);
+        }
+        assert_ne!(fire_images[0], fire_images[1]);
         // R42: inspect the real diffraction head on its own, without
         // overlaying ribbons, particles or ambient glints.
         fresh.ranges.clear();
