@@ -284,6 +284,30 @@ fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bo
 #[path = "benchmark.rs"]
 pub mod benchmark;
 
+fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
+    ui.add_enabled(
+        benchmark.available,
+        egui::Checkbox::new(&mut benchmark.requested, "Max FPS"),
+    );
+    ui.label(
+        RichText::new(if benchmark.available {
+            "Attempt uncapped presentation. Uncheck or Esc to stop."
+        } else {
+            "Available in the standalone desktop renderer."
+        })
+        .size(11.5)
+        .color(MUTED),
+    );
+    if !benchmark.result.is_empty() {
+        let color = if benchmark.active() {
+            ACCENT
+        } else {
+            MUTED
+        };
+        ui.label(RichText::new(&benchmark.result).color(color));
+    }
+}
+
 pub struct App {
     builtins: Vec<Entry>,
     christmas_tree_index: Option<usize>,
@@ -1576,28 +1600,13 @@ impl App {
                                 );
                             });
                             ui.separator();
-                            ui.add_enabled(
-                                self.benchmark.available,
-                                egui::Checkbox::new(&mut self.benchmark.requested, "Max FPS"),
-                            );
-                            ui.label(
-                                RichText::new(if self.benchmark.available {
-                                    "Attempt uncapped presentation. Uncheck or Esc to stop."
-                                } else {
-                                    "Available in the standalone desktop renderer."
-                                })
-                                .size(11.5)
-                                .color(MUTED),
-                            );
-                            if !self.benchmark.result.is_empty() {
-                                let color = if self.benchmark.active() {
-                                    ACCENT
-                                } else {
-                                    MUTED
-                                };
-                                ui.label(RichText::new(&self.benchmark.result).color(color));
+                            // At compact heights the optional benchmark belongs
+                            // inside Advanced; do not extend the palette scroll
+                            // region unless the owner explicitly opens it.
+                            if !compact {
+                                max_fps_ui(ui, &mut self.benchmark);
+                                ui.separator();
                             }
-                            ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
                                 .default_open(diagnostic_enabled)
@@ -1645,6 +1654,10 @@ impl App {
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
                                     ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                                    if compact {
+                                        ui.separator();
+                                        max_fps_ui(ui, &mut self.benchmark);
+                                    }
                                 });
                             ui.separator();
                             ui.horizontal(|ui| {
@@ -3501,6 +3514,7 @@ mod tests {
     #[test]
     fn narrow_settings_scroll_reaches_every_palette_swatch() {
         let mut a = app();
+        a.benchmark.available = true;
         a.settings = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
