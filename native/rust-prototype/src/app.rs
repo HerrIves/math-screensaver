@@ -4110,14 +4110,20 @@ mod tests {
 
     #[test]
     fn native_material_atlas_has_eighteen_distinct_nonempty_cells() {
-        let image=material_atlas_image();
-        assert_eq!(image.size,[MATERIAL_ATLAS_W,MATERIAL_ATLAS_H]);
-        let mut cells=Vec::new();
+        let image = material_atlas_image();
+        assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
+        let mut cells = Vec::new();
         for index in 0..18 {
-            let x=(index%3)*96;
-            let y=(index/3)*28;
-            let cell:Vec<_>=(y..y+28).flat_map(|row|image.pixels[row*MATERIAL_ATLAS_W+x..row*MATERIAL_ATLAS_W+x+96].iter().copied()).collect();
-            assert!(cell.iter().any(|c|*c!=Color32::BLACK));
+            let x = (index % 3) * 96;
+            let y = (index / 3) * 28;
+            let cell: Vec<_> = (y..y + 28)
+                .flat_map(|row| {
+                    image.pixels[row * MATERIAL_ATLAS_W + x..row * MATERIAL_ATLAS_W + x + 96]
+                        .iter()
+                        .copied()
+                })
+                .collect();
+            assert!(cell.iter().any(|c| *c != Color32::BLACK));
             assert!(!cells.contains(&cell));
             cells.push(cell);
         }
@@ -4561,38 +4567,74 @@ mod tests {
     }
     #[test]
     fn settings_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
-        for dimensions in [Vec2::new(640.,360.),Vec2::new(320.,240.)] {
-            let mut a=app();
+        for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
+            let mut a = app();
             a.toggle_diagnostics(true);
-            a.settings=true;
-            let ctx=egui::Context::default();
+            a.settings = true;
+            let ctx = egui::Context::default();
             App::apply_style(&ctx);
-            let screen=Rect::from_min_size(Pos2::ZERO,dimensions);
-            let b=bottom_layout(screen,WANTED);
-            let mut t=0.;
-            let mut draw=|events:Vec<egui::Event>|{t+=0.2;ctx.run(egui::RawInput {screen_rect:Some(screen),time:Some(t),events,..Default::default()},|ctx|a.ui(ctx))};
-            let mut out=egui::FullOutput::default();
-            for _ in 0..4{out=draw(vec![]);}
-            let visible = |o:&egui::FullOutput| o.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==10. && s.clip_rect.contains(c.center)));
-            for direction in [-1.,1.] {
-                for _ in 0..50 {
-                    if visible(&out){break;}
-                    draw(vec![egui::Event::PointerMoved(Pos2::new(130.,180.)),egui::Event::Scroll(Vec2::new(0.,direction*40.))]);
-                    for _ in 0..4{out=draw(vec![]);}
-                }
-                if visible(&out){break;}
+            let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
+            let b = bottom_layout(screen, WANTED);
+            let mut t = 0.;
+            let mut draw = |events: Vec<egui::Event>| {
+                t += 0.2;
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(t),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| a.ui(ctx),
+                )
+            };
+            let mut out = egui::FullOutput::default();
+            for _ in 0..4 {
+                out = draw(vec![]);
             }
-            let circles:Vec<_>=out.shapes.iter().filter_map(|s|match &s.shape{
-                egui::Shape::Circle(c) if c.radius==10.=>{
-                    let painted=Rect::from_center_size(c.center,Vec2::splat(22.)).intersect(s.clip_rect);
-                    painted.is_positive().then_some(painted)
+            let visible = |o: &egui::FullOutput| {
+                o.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==10. && s.clip_rect.contains(c.center)))
+            };
+            for direction in [-1., 1.] {
+                for _ in 0..50 {
+                    if visible(&out) {
+                        break;
+                    }
+                    draw(vec![
+                        egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                        egui::Event::Scroll(Vec2::new(0., direction * 40.)),
+                    ]);
+                    for _ in 0..4 {
+                        out = draw(vec![]);
+                    }
                 }
-                _=>None,
-            }).collect();
-            assert!(!circles.is_empty(),"at least one palette is reachable at {dimensions:?}");
-            assert!(circles.iter().all(|r|screen.contains_rect(*r)));
-            if dimensions.y>=360.{
-                assert!(circles.iter().all(|r|!b.diagnostics.intersects(*r)),"painted swatch {circles:?} overlaps diagnostics {:?}",b.diagnostics);
+                if visible(&out) {
+                    break;
+                }
+            }
+            let circles: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 10. => {
+                        let painted = Rect::from_center_size(c.center, Vec2::splat(22.))
+                            .intersect(s.clip_rect);
+                        painted.is_positive().then_some(painted)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                !circles.is_empty(),
+                "at least one palette is reachable at {dimensions:?}"
+            );
+            assert!(circles.iter().all(|r| screen.contains_rect(*r)));
+            if dimensions.y >= 360. {
+                assert!(
+                    circles.iter().all(|r| !b.diagnostics.intersects(*r)),
+                    "painted swatch {circles:?} overlaps diagnostics {:?}",
+                    b.diagnostics
+                );
             }
         }
     }
@@ -5499,7 +5541,7 @@ mod tests {
         click(&mut a, &ctx, &mut t, label_position(&gallery, "Settings"));
         let settings = settle(&mut a, &ctx, &mut t);
         assert!(a.settings && !a.editor);
-        let texture_id=a.material_preview.as_ref().unwrap().id();
+        let texture_id = a.material_preview.as_ref().unwrap().id();
         assert_eq!(a.draft, draft);
         assert!(a.export_json.is_some());
         assert!(has_label(&settings, "Match particles to palette"));
@@ -5529,9 +5571,13 @@ mod tests {
         click(&mut a, &ctx, &mut t, label_position(&settings, "×"));
         assert!(!a.editor && !a.settings && !a.draft_session);
         assert!(a.export_json.is_none());
-        let closed=settle(&mut a,&ctx,&mut t);
-        assert!(closed.textures_delta.set.iter().all(|(id,_)|*id!=texture_id));
-        assert_eq!(a.material_preview.as_ref().unwrap().id(),texture_id);
+        let closed = settle(&mut a, &ctx, &mut t);
+        assert!(closed
+            .textures_delta
+            .set
+            .iter()
+            .all(|(id, _)| *id != texture_id));
+        assert_eq!(a.material_preview.as_ref().unwrap().id(), texture_id);
         a.fade_always = true;
         click(&mut a, &ctx, &mut t, menu_pos);
         assert!(a.editor && !a.settings);
