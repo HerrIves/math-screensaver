@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, call
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude, needs_second_series, apply_second_series, run_comparison, identical_programs
 
 
 def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
@@ -220,6 +220,85 @@ class CompareTests(unittest.TestCase):
         shown, code = result(["base:x/rss_kib"], ["base:x/gpu_p95_ms"])
         self.assertEqual(code, "Confirmed resource increase: base:x/rss_kib")
         self.assertIn("base:x/gpu_p95_ms", shown)
+
+    def test_growth_counts_only_when_an_independent_second_series_repeats_it(self):
+        cal = calibrate_blocks(balanced([block([100,100],[100.1,100.1])] * 3))
+        up = compare_calibrated(balanced([block([100,100],[101,101])] * 5), cal)
+        flat = compare_calibrated(balanced([block([100,100],[100,100])] * 5), cal)
+        self.assertEqual(needs_second_series(up), ["x/gpu_p95_ms"])
+        self.assertEqual(needs_second_series(flat), [])
+        for again, verdict in ((up, "confirmed_regression"), (flat, "not_reproduced")):
+            result = apply_second_series(up, again)
+            self.assertEqual(result["x/gpu_p95_ms"]["verdict"], verdict)
+            # Both series stay in the receipt, whatever the verdict is.
+            self.assertEqual(result["x/gpu_p95_ms"]["first_series"]["verdict"], "confirmed_regression")
+            self.assertEqual(result["x/gpu_p95_ms"]["second_series"], again["x/gpu_p95_ms"])
+        # Growth seen only by the second series is visible, but never fails the run.
+        self.assertEqual(apply_second_series(flat, up)["x/gpu_p95_ms"]["verdict"], "not_reproduced")
+        self.assertEqual(apply_second_series(flat, flat), flat)
+
+    def test_geometry_growth_needs_no_second_series(self):
+        cal = calibrate_blocks(balanced([block([10,10],[10,10])] * 3))
+        more = compare_calibrated(balanced([block([10,10],[10,10],100,101)] * 2), cal)
+        self.assertEqual(needs_second_series(more), [])
+        self.assertEqual(more["x/submitted_segments"]["verdict"], "confirmed_regression")
+
+    def second_series_run(self, first, second, same_program=None):
+        cal = calibrate_blocks(balanced([same_program or block([100,100],[100.1,100.1])] * 3))
+        series = {"base": balanced([first] * 5), "base_second_series": balanced([second] * 5)}
+        def collect(builds, cases, root, env, output, name, first_images, receipt, blocks):
+            blocks.append(series[name][len(blocks)])
+            receipt["comparisons"][name]["runs"] = list(blocks)
+        with tempfile.TemporaryDirectory() as tmp, patch("perf_gate.collect_block", collect), \
+                contextlib.redirect_stdout(io.StringIO()):
+            receipt = {"comparisons": {"base": {}}}
+            return run_comparison({}, ["x"], None, {}, Path(tmp), "base", True, receipt, cal), receipt
+
+    def test_run_measures_again_and_fails_only_on_repeated_growth(self):
+        up, flat = block([100,100],[101,101]), block([100,100],[100,100])
+        failed, receipt = self.second_series_run(up, up)
+        self.assertEqual(failed, {"confirmed": ["x/gpu_p95_ms"], "inconclusive": []})
+        self.assertEqual(len(receipt["comparisons"]["base_second_series"]["runs"]), 5)
+        failed, receipt = self.second_series_run(up, flat)
+        self.assertEqual(failed, {"confirmed": [], "inconclusive": ["x/gpu_p95_ms"]})
+        failed, receipt = self.second_series_run(flat, up)
+        self.assertEqual(failed, {"confirmed": [], "inconclusive": []})
+        self.assertNotIn("base_second_series", receipt["comparisons"])
+
+    def test_geometry_that_changes_between_the_series_fails(self):
+        def timing(candidate, submitted):
+            return block([100,100], candidate, 100, submitted)
+        up, flat = [101,101], [100,100]
+        # Growth only in the second series, growth only in the first one, less work
+        # in the second one: the count of one program must never change.
+        for first, second in ((100, 101), (101, 100), (100, 99)):
+            with self.subTest(first=first, second=second), \
+                    self.assertRaisesRegex(ValueError, "x/submitted_segments.*between the two series"):
+                self.second_series_run(timing(up, first), timing(flat, second))
+        failed, _ = self.second_series_run(timing(up, 101), timing(flat, 101))
+        self.assertEqual(failed, {"confirmed": ["x/submitted_segments"], "inconclusive": ["x/gpu_p95_ms"]})
+        failed, _ = self.second_series_run(timing(up, 99), timing(flat, 99))
+        self.assertEqual(failed, {"confirmed": [], "inconclusive": ["x/gpu_p95_ms"]})
+
+    def test_growth_only_in_the_second_series_is_a_warning(self):
+        def two(first_metric, second_metric):
+            b = block([100,100], [first_metric]*2)
+            for run in b:
+                run["result"]["metrics"]["x/wall_p95_ms"] = (
+                    100 if run["variant"] == "base" else second_metric)
+            return b
+        failed, receipt = self.second_series_run(two(101, 100), two(100, 101), two(100.1, 100.1))
+        self.assertEqual(failed, {"confirmed": [], "inconclusive": ["x/gpu_p95_ms", "x/wall_p95_ms"]})
+        late = receipt["comparisons"]["base"]["summary"]["x/wall_p95_ms"]
+        self.assertEqual(late["second_series"]["verdict"], "confirmed_regression")
+
+    def test_only_byte_identical_programs_need_no_measurement(self):
+        a = {"scene_sha256": "s", "app_sha256": "a"}
+        self.assertTrue(identical_programs(a, dict(a)))
+        self.assertFalse(identical_programs(a, {**a, "app_sha256": "b"}))
+        self.assertFalse(identical_programs(a, {**a, "scene_sha256": "b"}))
+        with self.assertRaises(KeyError):
+            identical_programs(a, {"scene_sha256": "s"})
 
     def test_rss_accuracy_limit_and_prepare_diagnostic_only(self):
         def rename(blocks, key):

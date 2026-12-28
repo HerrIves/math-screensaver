@@ -297,7 +297,13 @@ def build(repo, ref, root, fixed, env):
     install_harness(tree, fixed)
     scene = executable(["build", "--bin", "math-saver-resource-gate"], "scene")
     return {"tree": tree, "scene": scene, "app": app, "ref": ref,
-            "scene_sha256": hashlib.sha256(scene.read_bytes()).hexdigest()}
+            "scene_sha256": hashlib.sha256(scene.read_bytes()).hexdigest(),
+            "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest()}
+
+
+def identical_programs(a, b):
+    """Byte-identical executables cannot use different resources: nothing to measure."""
+    return all(a[key] == b[key] for key in ("scene_sha256", "app_sha256"))
 
 
 def measure(builds, variant, cases, root, env, output, label, with_first=True):
@@ -529,21 +535,34 @@ def run_calibration(build, cases, root, env, output, name, first, receipt):
     return calibration
 
 
-def run_comparison(builds, cases, root, env, output, name, first, receipt, calibration):
-    blocks = []
-    for i in range(5):
-        collect_block(builds, cases, root, env, output, name, first, receipt, blocks)
-        summary = compare_calibrated(blocks, calibration)
-        receipt["comparisons"][name]["summary"] = summary
-        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
-        if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):
-            break
-    failed = {
-        "confirmed": [metric for metric, value in summary.items()
-                      if value["verdict"] == "confirmed_regression"],
-        "inconclusive": [metric for metric, value in summary.items()
-                         if value["verdict"] in ("inconclusive_regression", "measurement_unreliable")],
-    }
+def needs_second_series(summary):
+    """Timing and memory metrics confirmed once. Exact geometry needs no repetition."""
+    return [metric for metric, value in summary.items()
+            if value["verdict"] == "confirmed_regression" and not metric.endswith(EXACT_SUFFIX)]
+
+
+def apply_second_series(summary, again):
+    """Growth is confirmed only if a fresh, complete series confirms it by the same rule.
+
+    A run tests about 100 metrics, so one series alone confirms a random
+    difference in roughly every seventh run. The second series is fixed in
+    advance and automatic. Growth in only one of the two is a warning.
+    Geometry is exact: the same program must submit the same work in both.
+    """
+    result = dict(summary)
+    for metric, value in summary.items():
+        if metric.endswith(EXACT_SUFFIX):
+            if any(value[side] != again[metric][side] for side in ("baseline", "candidate")):
+                raise ValueError(f"{metric}: fixed geometry changed between the two series")
+            continue
+        confirmed = [s["verdict"] == "confirmed_regression" for s in (value, again[metric])]
+        if any(confirmed):
+            result[metric] = {**value, "first_series": value, "second_series": again[metric],
+                              "verdict": "confirmed_regression" if all(confirmed) else "not_reproduced"}
+    return result
+
+
+def print_summary(name, summary):
     for metric, value in summary.items():
         resolution = (f", observed A/A resolution={value['aa_resolution_percent']:.4f}%, "
                       f"beyond={value['beyond_resolution_blocks']}" if "aa_resolution_percent" in value
@@ -553,6 +572,41 @@ def run_comparison(builds, cases, root, env, output, name, first, receipt, calib
               f"delta={value['median_delta']:.6g}, robust MAD={value['robust_variation']:.6g}, "
               f"upward={value['upward_blocks']}, disjoint={value['disjoint_higher_blocks']}"
               f"{resolution}", flush=True)
+
+
+def run_comparison(builds, cases, root, env, output, name, first, receipt, calibration):
+    blocks = []
+    for i in range(5):
+        collect_block(builds, cases, root, env, output, name, first, receipt, blocks)
+        summary = compare_calibrated(blocks, calibration)
+        receipt["comparisons"][name]["summary"] = summary
+        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
+        if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):
+            break
+    suspected = needs_second_series(summary)
+    if suspected:
+        second = name + "_second_series"
+        print(f"{name}: measuring again before a verdict on {', '.join(suspected)}", flush=True)
+        receipt["comparisons"][second] = {"repeats": name, "metrics": suspected}
+        again_blocks = []
+        for _ in range(5):
+            collect_block(builds, cases, root, env, output, second, first, receipt, again_blocks)
+        again = compare_calibrated(again_blocks, calibration)
+        # Not under "summary": these verdicts are evidence, not results of the run.
+        receipt["comparisons"][second]["second_series_summary"] = again
+        summary = apply_second_series(summary, again)
+        print_summary(second, {metric: again[metric] for metric, value in summary.items()
+                               if "second_series" in value})
+        receipt["comparisons"][name]["summary"] = summary
+        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
+    failed = {
+        "confirmed": [metric for metric, value in summary.items()
+                      if value["verdict"] == "confirmed_regression"],
+        "inconclusive": [metric for metric, value in summary.items()
+                         if value["verdict"] in ("inconclusive_regression", "measurement_unreliable",
+                                            "not_reproduced")],
+    }
+    print_summary(name, summary)
     return failed
 
 
@@ -653,6 +707,16 @@ def main():
             for ref in dict.fromkeys([head] + [ref for _, ref, _, _ in comparisons]):
                 builds[ref] = build(repo, ref, root, fixed, env)
             for name, ref, cases, first in comparisons:
+                if identical_programs(builds[ref], builds[head]):
+                    receipt["comparisons"][name] = {
+                        "base": ref, "cases": cases, "status": "identical_programs",
+                        "scene_sha256": builds[head]["scene_sha256"],
+                        "app_sha256": builds[head]["app_sha256"],
+                    }
+                    print(f"{name}: both programs are byte-identical, nothing to measure "
+                          f"(scene {builds[head]['scene_sha256']}, app {builds[head]['app_sha256']})",
+                          flush=True)
+                    continue
                 calibration_name = name + "_calibration_aa"
                 receipt["comparisons"][calibration_name] = {
                     "base": ref, "candidate": ref, "cases": cases,
@@ -665,6 +729,8 @@ def main():
                     "calibration": calibration_name,
                     "baseline_scene_sha256": builds[ref]["scene_sha256"],
                     "candidate_scene_sha256": builds[head]["scene_sha256"],
+                    "baseline_app_sha256": builds[ref]["app_sha256"],
+                    "candidate_app_sha256": builds[head]["app_sha256"],
                 }
                 result = run_comparison(
                     {"base": builds[ref], "candidate": builds[head]},
