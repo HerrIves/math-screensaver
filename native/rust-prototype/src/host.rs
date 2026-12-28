@@ -15,13 +15,58 @@ pub enum Mode {
     Window,
     Preview(isize),
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExperimentFps {
+    #[default]
+    Current,
+    Thirty,
+    Sixty,
+    Display,
+}
+impl ExperimentFps {
+    pub const ALL: [Self; 4] = [Self::Current, Self::Thirty, Self::Sixty, Self::Display];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Current => "Current (automatic)",
+            Self::Thirty => "30 FPS",
+            Self::Sixty => "60 FPS",
+            Self::Display => "Display rate",
+        }
+    }
+    pub fn timer_hz(self, full_rate: bool) -> Option<u32> {
+        match self {
+            Self::Current if full_rate => None,
+            Self::Current | Self::Thirty => Some(30),
+            Self::Sixty => Some(60),
+            Self::Display => None,
+        }
+    }
+    pub fn target(self, display_hz: f32, full_rate: bool) -> f32 {
+        match self.timer_hz(full_rate) {
+            Some(hz) if self == Self::Current => hz as f32,
+            Some(hz) => (hz as f32).min(display_hz),
+            None => display_hz,
+        }
+    }
+    pub fn capture_hz(self, display_hz: u32) -> u32 {
+        match self {
+            Self::Current | Self::Sixty => 60,
+            Self::Thirty => 30,
+            Self::Display => display_hz,
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Options {
     pub mode: Mode,
+    pub backend: crate::gpu::BackendChoice,
+    pub adapter_nvidia: bool,
     pub seconds: Option<u64>,
     pub profile: Option<std::path::PathBuf>,
     pub follow: bool,
     pub auto_track: bool,
+    pub experiment_fps: ExperimentFps,
+    pub capture_refresh_hz: Option<u32>,
     pub focus: bool,
     pub help: bool,
     pub capture: Option<std::path::PathBuf>,
@@ -42,10 +87,14 @@ pub struct Options {
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut opt = Options {
         mode: Mode::Fullscreen,
+        backend: crate::gpu::BackendChoice::Auto,
+        adapter_nvidia: false,
         seconds: None,
         profile: None,
         follow: false,
         auto_track: false,
+        experiment_fps: ExperimentFps::Current,
+        capture_refresh_hz: None,
         focus: false,
         help: false,
         capture: None,
@@ -71,8 +120,52 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             "/s" | "-s" | "--fullscreen" => opt.mode = Mode::Fullscreen,
             "/c" | "-c" | "--configure" => opt.mode = Mode::Configure,
             "--window" => opt.mode = Mode::Window,
+            "--backend" => {
+                i += 1;
+                opt.backend = match args
+                    .get(i)
+                    .ok_or("Missing backend: auto, dx12 or vulkan")?
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "auto" => crate::gpu::BackendChoice::Auto,
+                    "dx12" => crate::gpu::BackendChoice::Dx12,
+                    "vulkan" => crate::gpu::BackendChoice::Vulkan,
+                    _ => return Err("Unknown backend: use auto, dx12 or vulkan".into()),
+                };
+            }
+            "--adapter-vendor" => {
+                i += 1;
+                let vendor = args.get(i).ok_or("Missing adapter vendor: nvidia")?;
+                if !vendor.eq_ignore_ascii_case("nvidia") {
+                    return Err("Unknown adapter vendor: use nvidia".into());
+                }
+                opt.adapter_nvidia = true;
+            }
             "--follow" => opt.follow = true,
             "--auto-track" => opt.auto_track = true,
+            "--experiment-fps" => {
+                i += 1;
+                opt.experiment_fps = match args.get(i).map(|s| s.to_ascii_lowercase()).as_deref() {
+                    Some("current") => ExperimentFps::Current,
+                    Some("30") => ExperimentFps::Thirty,
+                    Some("60") => ExperimentFps::Sixty,
+                    Some("display") => ExperimentFps::Display,
+                    _ => return Err("Experiment FPS: choose current, 30, 60 or display".into()),
+                };
+            }
+            "--capture-refresh-hz" => {
+                i += 1;
+                let hz = args
+                    .get(i)
+                    .ok_or("Missing capture refresh rate")?
+                    .parse::<u32>()
+                    .map_err(|_| "Invalid capture refresh rate")?;
+                if !(20..=360).contains(&hz) {
+                    return Err("Capture refresh rate: 20–360 Hz".into());
+                }
+                opt.capture_refresh_hz = Some(hz);
+            }
             "--chase" => opt.chase = true,
             "--focus" => opt.focus = true,
             "--garland" => opt.garland = true,
@@ -197,6 +290,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             opt.mode = Mode::Preview(parse_handle(&h)?);
         }
     }
+    if opt.adapter_nvidia && opt.backend == crate::gpu::BackendChoice::Auto {
+        return Err("--adapter-vendor requires --backend dx12 or vulkan".into());
+    }
     if (opt.capture_diagnostics || opt.capture_palette || opt.capture_size.is_some())
         && opt.capture.is_none()
     {
@@ -216,6 +312,11 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     }
     if opt.capture_phase.is_some() && opt.capture.is_none() {
         return Err("Capture phase requires --capture".into());
+    }
+    if opt.capture_refresh_hz.is_some()
+        && (opt.capture.is_none() || opt.experiment_fps != ExperimentFps::Display)
+    {
+        return Err("Capture refresh rate requires --capture and --experiment-fps display".into());
     }
     if opt.capture_frames > 1 && opt.capture.is_none() {
         return Err("Capture frames requires --capture".into());
@@ -888,6 +989,50 @@ mod windows {
 mod tests {
     use super::*;
     #[test]
+    fn experiment_fps_is_explicit_and_never_changes_default_policy() {
+        let parse =
+            |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let current = parse(&[]).unwrap().experiment_fps;
+        assert_eq!(current, ExperimentFps::Current);
+        assert_eq!(current.timer_hz(false), Some(30));
+        assert_eq!(current.timer_hz(true), None);
+        for (text, mode, timer) in [
+            ("30", ExperimentFps::Thirty, Some(30)),
+            ("60", ExperimentFps::Sixty, Some(60)),
+            ("display", ExperimentFps::Display, None),
+        ] {
+            let got = parse(&["--experiment-fps", text]).unwrap().experiment_fps;
+            assert_eq!(got, mode);
+            assert_eq!(got.timer_hz(false), timer);
+            assert_eq!(got.timer_hz(true), timer);
+        }
+        let opt = parse(&[
+            "--experiment-fps",
+            "display",
+            "--capture",
+            "f.ppm",
+            "--capture-refresh-hz",
+            "100",
+        ])
+        .unwrap();
+        assert_eq!(
+            opt.experiment_fps
+                .capture_hz(opt.capture_refresh_hz.unwrap()),
+            100
+        );
+        assert!(parse(&["--experiment-fps", "0"]).is_err());
+        assert!(parse(&["--capture-refresh-hz", "100"]).is_err());
+        assert!(parse(&[
+            "--experiment-fps",
+            "30",
+            "--capture",
+            "f.ppm",
+            "--capture-refresh-hz",
+            "100"
+        ])
+        .is_err());
+    }
+    #[test]
     fn idle_capture_requires_capture_and_finite_bounded_time() {
         let parse =
             |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
@@ -919,6 +1064,40 @@ mod tests {
             assert!(parse(&[flag]).is_err());
         }
         assert!(parse(&["--capture", "sample.ppm", "--capture-zoom", "64.1"]).is_err());
+    }
+    #[test]
+    fn backend_argument_defaults_and_rejects_invalid_values() {
+        use crate::gpu::BackendChoice;
+        let parse =
+            |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse(&[]).unwrap().backend, BackendChoice::Auto);
+        for (name, choice) in [
+            ("auto", BackendChoice::Auto),
+            ("DX12", BackendChoice::Dx12),
+            ("vulkan", BackendChoice::Vulkan),
+        ] {
+            assert_eq!(
+                parse(&["--window", "--backend", name]).unwrap().backend,
+                choice
+            );
+            assert_eq!(
+                parse(&["--capture", "frame.ppm", "--backend", name])
+                    .unwrap()
+                    .backend,
+                choice
+            );
+        }
+        assert!(parse(&["--backend"]).is_err());
+        assert!(parse(&["--backend", "cuda"]).is_err());
+        assert!(!parse(&[]).unwrap().adapter_nvidia);
+        assert!(
+            parse(&["--backend", "dx12", "--adapter-vendor", "NVIDIA"])
+                .unwrap()
+                .adapter_nvidia
+        );
+        assert!(parse(&["--adapter-vendor", "nvidia"]).is_err());
+        assert!(parse(&["--backend", "vulkan", "--adapter-vendor"]).is_err());
+        assert!(parse(&["--backend", "vulkan", "--adapter-vendor", "intel"]).is_err());
     }
     #[test]
     fn args_and_parent_are_validated() {

@@ -3,7 +3,7 @@
 //! At rest the panel is narrow and has no background; it opens under the pointer.
 use crate::{
     app::{BORDER, MUTED, PANEL, TEXT},
-    load::Load,
+    load::{Load, PowerSource},
 };
 use egui::{
     epaint::Mesh, pos2, text::LayoutJob, vec2, Align2, Color32, FontId, Galley, LayerId, Order,
@@ -106,7 +106,9 @@ impl History {
         if let Some(cpu) = r.load.cpu {
             self.cpu.push(Level::load(cpu, 5., 15.));
         }
-        self.fps.push(Level::rate(r.fps / r.target.max(1.)));
+        if r.target > 0. {
+            self.fps.push(Level::rate(r.fps / r.target));
+        }
         if let Some(w) = r.load.gpu_watts {
             self.peak_watts = Some(self.peak_watts.map_or(w, |p| p.max(w)));
         }
@@ -125,16 +127,50 @@ impl History {
     fn recent(&self, get: impl Fn(&Reading) -> Option<f32>) -> Option<f32> {
         self.readings.iter().rev().take(3).find_map(get)
     }
-    fn first_line(&self) -> Option<String> {
+    fn summary_lines(&self) -> Vec<String> {
         if self.readings.is_empty() {
-            Some("Measuring frame intervals…".into())
-        } else {
-            self.chip_watts().map(|w| format!("Whole chip {w:.1} W"))
+            return vec!["Measuring frame intervals…".into()];
         }
+        let mut lines = Vec::new();
+        if let Some(g) = self.latest().and_then(|r| r.load.gpu) {
+            let (own, dwm, other) = g.rounded_parts();
+            lines.push(format!("MathSaver max {:.0}%", g.saver_peak));
+            lines.push(format!("Own engine: {}", g.saver_engine.label()));
+            lines.push(format!("Busiest: {}", g.total_engine.label()));
+            lines.push(format!("Saver {own:.0}% · DWM {dwm:.0}%"));
+            lines.push(format!("Other {other:.0}%"));
+        } else {
+            lines.push("MathSaver own max: n/a".into());
+            lines.push("Total-engine shares: n/a".into());
+        }
+        if let Some(r) = self.latest() {
+            if r.load.power_source == PowerSource::NvidiaBoard && r.load.gpu_watts.is_none() {
+                lines.push("NVIDIA board power: n/a".into());
+            } else if r.load.power_source == PowerSource::IntelGraphics
+                && r.load.gpu_watts.is_none()
+            {
+                lines.push("Intel GPU power: n/a".into());
+            } else if r.load.gpu_watts.is_none() {
+                lines.push("GPU power: n/a".into());
+            }
+            if let Some(clock) = r.load.graphics_mhz {
+                let mem = r
+                    .load
+                    .memory_mhz
+                    .map_or(String::new(), |v| format!(" · memory {v} MHz"));
+                lines.push(format!("GPU clock {clock} MHz{mem}"));
+            } else if let Some(clock) = r.load.memory_mhz {
+                lines.push(format!("GPU memory {clock} MHz"));
+            }
+        }
+        if let Some(w) = self.chip_watts() {
+            lines.push(format!("CPU package {w:.1} W"));
+        }
+        lines
     }
     pub fn height(&self, notes: usize) -> f32 {
         let power = self.peak_watts.map_or(0., |_| POWER_H + ROW_GAP);
-        let lines = notes + usize::from(self.first_line().is_some());
+        let lines = notes + self.summary_lines().len();
         // Space for 100%, four rows, then the text lines.
         18. + GPU_H + power + 2. * (ROW_H + ROW_GAP) + 32. + LINE_H * lines as f32
     }
@@ -466,22 +502,28 @@ pub fn draw(
     let mut floor = rect.top() + 18. + GPU_H;
     let gpu = all(&|r| r.load.gpu.map(|g| g.total));
     let saver = all(&|r| r.load.gpu.map(|g| g.saver));
-    let now = history.recent(|r| r.load.gpu.map(|g| g.total));
+    let now = history.latest().and_then(|r| r.load.gpu.map(|g| g.total));
     let mut rows = Vec::new();
-    if let Some(g) = history.readings.iter().rev().find_map(|r| r.load.gpu) {
+    if let Some(g) = history.latest().and_then(|r| r.load.gpu) {
         // Rounded so that the three parts add up to the number in the row.
-        let (total, own) = (g.total.round(), g.saver.round());
-        let windows = g.windows.round().min((total - own).max(0.));
-        rows.push(("Saver", format!("{own:.0}%")));
-        rows.push(("Windows", format!("{windows:.0}%")));
-        let other = (total - own - windows).max(0.);
+        let (own, dwm, other) = g.rounded_parts();
+        rows.push((
+            "Busiest engine total",
+            format!("{:.0}% ({})", g.total, g.total_engine.label()),
+        ));
+        rows.push((
+            "MathSaver own max",
+            format!("{:.0}% ({})", g.saver_peak, g.saver_engine.label()),
+        ));
+        rows.push(("MathSaver share", format!("{own:.0}%")));
+        rows.push(("DWM compositor", format!("{dwm:.0}%")));
         rows.push(("Other apps", format!("{other:.0}%")));
     }
     if let Some(v) = peak(&gpu) {
         rows.push(("Peak, 1 min", format!("{v:.0}%")));
     }
     let row = Row {
-        name: &["GPU"],
+        name: &["GPU", "total"],
         height: GPU_H,
         max: 100.,
         value: now.map(|v| format!("{v:.0}%")),
@@ -505,12 +547,26 @@ pub fn draw(
             rows.push(("Average, 1 min", format!("{mean:.1} W")));
             rows.push(("Peak, 1 min", format!("{peak:.1} W")));
         }
+        let source = history
+            .latest()
+            .map_or(PowerSource::Unavailable, |r| r.load.power_source);
+        if source == PowerSource::NvidiaBoard {
+            rows.push(("Scope", "Whole board".into()));
+            if let Some(j) = history.latest().and_then(|r| r.load.board_energy_j) {
+                rows.push(("Since driver reload", format!("{j:.0} J")));
+            }
+        }
         let row = Row {
-            name: &["GPU", "power"],
+            name: if source == PowerSource::NvidiaBoard {
+                &["Board", "power"]
+            } else {
+                &["GPU", "power"]
+            },
             height: POWER_H,
             max,
             value: history
-                .recent(|r| r.load.gpu_watts)
+                .latest()
+                .and_then(|r| r.load.gpu_watts)
                 .map(|w| format!("{w:.1} W")),
             level: None,
             scale: vec![(max, format!("{max:.0} W"))],
@@ -544,12 +600,12 @@ pub fn draw(
     floor += ROW_H + ROW_GAP;
     let fps = all(&|r| Some(r.fps));
     let latest = history.latest();
-    let target = latest.map_or(60., |r| r.target.max(1.));
+    let target = latest.map_or(60., |r| r.target);
     let mut rows = Vec::new();
     if let (Some(r), Some(mean)) = (latest, mean(&fps)) {
         let lowest = known(&fps).into_iter().fold(f32::MAX, f32::min);
         rows.push(("Average, 1 min", format!("{mean:.1}")));
-        rows.push(("Target", format!("{target:.0}")));
+        rows.push(("Target", if target > 0. { format!("{target:.0}") } else { "Uncapped attempt".into() }));
         rows.push(("Lowest, 1 min", format!("{lowest:.0}")));
         rows.push(("95% of frames within", format!("{:.1} ms", r.p95_ms)));
         rows.push(("Long gaps, last second", r.gaps.to_string()));
@@ -557,16 +613,16 @@ pub fn draw(
     let row = Row {
         name: &["FPS"],
         height: ROW_H,
-        max: peak(&fps).unwrap_or(0.).max(target * 1.1),
+        max: peak(&fps).unwrap_or(0.).max(target * 1.1).max(1.),
         value: latest.map(|r| format!("{:.0}", r.fps)),
-        level: history.fps.shown,
-        scale: vec![(target, format!("{target:.0}"))],
+        level: if target > 0. { history.fps.shown } else { None },
+        scale: if target > 0. { vec![(target, format!("{target:.0}"))] } else { Vec::new() },
         details: rows,
         values: fps,
     };
     show(floor, row, None);
 
-    let first = history.first_line();
+    let summary = history.summary_lines();
     let mut y = floor + 16.;
     let mut hidden_text = None;
     // The narrow panel shows the first parts of the camera line.
@@ -584,7 +640,7 @@ pub fn draw(
     for (i, s) in notes
         .iter()
         .copied()
-        .chain(first.as_deref())
+        .chain(summary.iter().map(String::as_str))
         .chain([line])
         .enumerate()
     {
@@ -643,11 +699,14 @@ mod tests {
                     total: gpu,
                     saver: gpu / 2.,
                     windows: gpu / 2.,
+                    saver_peak: gpu / 2.,
+                    ..GpuLoad::default()
                 }),
                 cpu: Some(cpu),
                 memory_mb: Some(142.),
                 gpu_watts: watts,
                 chip_watts: watts.map(|w| w + 9.),
+                ..Load::default()
             },
         }
     }
@@ -780,6 +839,51 @@ mod tests {
         }
     }
     #[test]
+    fn nvidia_board_scope_and_missing_power_are_explicit() {
+        let mut r = reading(60., Some(126.5), 4., 60., 60.);
+        r.load.power_source = PowerSource::NvidiaBoard;
+        r.load.graphics_mhz = Some(1700);
+        r.load.memory_mhz = Some(7500);
+        r.load.board_energy_j = Some(42.);
+        let mut h = full(r);
+        let ctx = egui::Context::default();
+        let (panel, shapes) = paint(&ctx, &h, &[], Some(CORNER));
+        assert!(has(&shapes, "Board") && has(&shapes, "126.5 W"));
+        assert!(h.summary_lines().iter().any(|s| s == "Busiest: engine"));
+        assert!(h.summary_lines().iter().any(|s| s == "Saver 30% · DWM 30%"));
+        assert!(h.summary_lines().iter().any(|s| s == "Other 0%"));
+        assert_clean(panel, &shapes, "NVIDIA power");
+        r.load.gpu_watts = None;
+        r.load.gpu = None;
+        h.push(r);
+        let (_, missing) = paint(&ctx, &h, &[], Some(CORNER));
+        assert!(has(&missing, "n/a") && has(&missing, "NVIDIA board power: n/a"));
+        assert!(!has(&missing, "126.5 W"));
+    }
+    #[test]
+    fn gpu_shares_fit_the_narrowest_graph_without_elision() {
+        let mut r = reading(100., Some(126.5), 4., 60., 60.);
+        let g = r.load.gpu.as_mut().unwrap();
+        g.total_engine = crate::load::EngineKind::VideoDecode;
+        g.saver_engine = crate::load::EngineKind::VideoEncode;
+        g.saver_peak = 100.;
+        g.saver = 100.;
+        g.windows = 0.;
+        let h = full(r);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            for s in h.summary_lines() {
+                let galley =
+                    ctx.fonts(|f| f.layout_no_wrap(s.clone(), FontId::proportional(12.), MUTED));
+                assert!(
+                    galley.size().x <= narrow(400.) - 25.,
+                    "{s}: {}",
+                    galley.size().x
+                );
+            }
+        });
+    }
+    #[test]
     fn graph_height_is_the_true_share_of_its_scale() {
         let ctx = egui::Context::default();
         let y = |v: f32| {
@@ -827,9 +931,9 @@ mod tests {
         let ctx = egui::Context::default();
         let h = full(reading(50., Some(16.), 4., 60., 60.));
         let (panel, shapes) = paint(&ctx, &h, &[], None);
-        assert!(has(&shapes, "50%") && !has(&shapes, "100%") && !has(&shapes, "Saver"));
+        assert!(has(&shapes, "50%") && !has(&shapes, "100%") && !has(&shapes, "MathSaver share"));
         for (y, scale, detail, value) in [
-            (47., "100%", "Saver", "25%"),
+            (47., "100%", "MathSaver share", "25%"),
             (109., "16 W", "Average, 1 min", "16.0 W"),
             (154., "100%", "Memory", "142 MB"),
             (196., "60", "Target", "60"),
@@ -843,7 +947,7 @@ mod tests {
             assert!(tip.unwrap().1.bottom() < panel.top());
         }
         let (_, shapes) = paint(&ctx, &h, &[], Some(pos2(20., 300.)));
-        assert!(!has(&shapes, "Saver"));
+        assert!(!has(&shapes, "MathSaver share"));
     }
     #[test]
     fn panel_is_narrow_and_clear_until_the_pointer_comes() {
@@ -881,7 +985,10 @@ mod tests {
         let long = "Write profile/diagnostics.log: PermissionDenied, OS error Some(5) — live metrics continue; toggle diagnostics to retry.";
         let (panel, shapes) = paint(&ctx, &h, &[long], None);
         assert_clean(at_rest(panel), &shapes, "long error");
-        let at = pos2(200., panel.bottom() - 32.);
+        let at = pos2(
+            200.,
+            panel.bottom() - 32. - LINE_H * h.summary_lines().len() as f32,
+        );
         let (_, shapes) = paint(&ctx, &h, &[long], Some(at));
         let above = |(t, r): &(String, Rect)| t == long && r.bottom() < panel.top();
         assert!(texts(&shapes).iter().any(above));
