@@ -1,4 +1,4 @@
-name: R94 native water iteration two and full parity/workload
+name: R94 water targeted timing correction and high zoom
 on:
   push:
     branches:
@@ -37,11 +37,11 @@ jobs:
           echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
           echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
       - name: Native paired visual iteration
-        run: FULL_WATER_LAB=1 /usr/bin/python3 lab/ci/experiments/water-lab.py
+        run: /usr/bin/python3 lab/ci/experiments/water-timing.py
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: R94-water-v2
+          name: R94-water-v2-timing
           path: water-evidence
           retention-days: 3
           if-no-files-found: warn
