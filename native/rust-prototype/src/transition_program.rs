@@ -3,7 +3,14 @@
 // selected for this build. Anchors are checked so changes to the common code
 // cannot silently produce a broken transition shader.
 pub(super) fn source() -> String {
-    let mut shader = include_str!("trefoil.wgsl").to_owned();
+    source_from(include_str!("trefoil.wgsl"))
+}
+
+fn source_from(steady: &str) -> String {
+    // Rust normalizes CRLF inside raw string anchors, but include_str! preserves
+    // the checkout bytes. Canonicalize only the optional transition variant so
+    // Windows and LF checkouts generate identical WGSL; the steady shader is unchanged.
+    let mut shader = steady.replace("\r\n", "\n");
     replace(
         &mut shader,
         r#"    star_origins: array<vec4<f32>,32>,
@@ -370,4 +377,31 @@ fn replace(shader: &mut String, before: &str, after: &str) {
         "ambiguous transition shader anchor"
     );
     shader.replace_range(start..end, after);
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_transition_shader_is_identical_for_lf_and_crlf_checkouts() {
+        let lf = include_str!("trefoil.wgsl").replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let generated = source_from(&lf);
+        assert!(
+            generated.as_bytes() == source_from(&crlf).as_bytes(),
+            "a Windows CRLF checkout must generate the exact same transition shader"
+        );
+        assert!(
+            generated.as_bytes() == source().as_bytes(),
+            "the native entry point must agree with either checkout"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "transition shader anchor")]
+    fn genuinely_missing_anchor_still_fails_strictly() {
+        source_from("// structurally incompatible shader");
+    }
 }
