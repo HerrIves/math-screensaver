@@ -1622,7 +1622,9 @@ pub fn encode_frame(
     output: egui::FullOutput,
     dimensions: [u32; 2],
 ) {
-    encode_frame_timed(device, queue, scene, ui, color, depth, vp, ctx, output, dimensions, None);
+    encode_frame_timed(
+        device, queue, scene, ui, color, depth, vp, ctx, output, dimensions, None,
+    );
 }
 fn encode_frame_timed(
     device: &wgpu::Device,
@@ -1713,12 +1715,14 @@ struct GpuTiming {
 }
 impl GpuTiming {
     fn new(device: &wgpu::Device) -> Self {
-        let buffer = |label, usage| device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: 16,
-            usage,
-            mapped_at_creation: false,
-        });
+        let buffer = |label, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: 16,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
         Self {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("Benchmark scene timestamps"),
@@ -1761,7 +1765,10 @@ impl GpuTiming {
             }
         }
         let now = std::time::Instant::now();
-        if self.last_sample.is_some_and(|last| now.duration_since(last).as_secs_f32() < 0.5) {
+        if self
+            .last_sample
+            .is_some_and(|last| now.duration_since(last).as_secs_f32() < 0.5)
+        {
             return false;
         }
         self.last_sample = Some(now);
@@ -1769,9 +1776,11 @@ impl GpuTiming {
     }
     fn submitted(&mut self) {
         let (tx, rx) = std::sync::mpsc::channel();
-        self.read.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
+        self.read
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
         self.pending = Some(rx);
     }
 }
@@ -1889,7 +1898,12 @@ impl Renderer {
             self.benchmark_timing = None;
         }
         let enabled = active && mode != wgpu::PresentMode::Fifo;
-        if enabled && self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+        if enabled
+            && self
+                .device
+                .features()
+                .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
             if self.benchmark_timing.is_none() {
                 self.benchmark_timing = Some(GpuTiming::new(&self.device));
             }
@@ -1922,7 +1936,10 @@ impl Renderer {
             ..Default::default()
         });
         let dim = self.dimensions();
-        let sample = self.benchmark_timing.as_mut().is_some_and(|t| t.ready(&self.device, &self.queue));
+        let sample = self
+            .benchmark_timing
+            .as_mut()
+            .is_some_and(|t| t.ready(&self.device, &self.queue));
         encode_frame_timed(
             &self.device,
             &self.queue,
@@ -1934,7 +1951,11 @@ impl Renderer {
             ctx,
             output,
             dim,
-            if sample { self.benchmark_timing.as_ref() } else { None },
+            if sample {
+                self.benchmark_timing.as_ref()
+            } else {
+                None
+            },
         );
         if sample {
             self.benchmark_timing.as_mut().unwrap().submitted();
