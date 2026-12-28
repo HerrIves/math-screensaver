@@ -219,7 +219,7 @@ impl PathCache {
                 self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
             }
         }
-        if curve.spatial_dragon && segments >= 4096 && !points.is_empty() {
+        if dragon_fine_cull(curve, segments) && !points.is_empty() {
             let oldest = self.end - cap + 1;
             aggregate(&mut self.fine, first, &points, MINI);
             self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
@@ -336,6 +336,11 @@ impl PathCache {
         }
         ranges
     }
+}
+fn dragon_fine_cull(curve: &Curve, segments: u32) -> bool {
+    curve.spatial_dragon
+        && segments >= 4096
+        && segments <= curve.recurrence_steps.unwrap_or(0) as u32 * 4
 }
 fn segments_for_zoom(zoom: f32) -> u32 {
     // At 8x, the previous 2.46 phase-unit chord is visibly angular.
@@ -1308,7 +1313,12 @@ impl SceneGpu {
             // Preserve the original near-corner support at the current
             // projection/zoom bucket. Interior straight spans can collapse
             // without moving any real corner or changing the path.
-            let (segments, epsilon) = if curve.spatial_dragon && original > iterations as u32 * 4 {
+            // Extreme perspective magnifies near-clip/raster precision. The
+            // original dense path remains the fallback beyond the verified
+            // compact Chase range, including its original visibility rules.
+            let compact = curve.spatial_dragon
+                && !(camera.follow == Follow::Chase && camera.zoom >= 32.);
+            let (segments, epsilon) = if compact && original > iterations as u32 * 4 {
                 (
                     iterations as u32 * 4,
                     iterations as f64 / f64::from(original),
@@ -1382,7 +1392,7 @@ impl SceneGpu {
                 glam::Vec3::Z,
                 glam::Vec3::ZERO,
             ));
-        let dragon_cull = curve.spatial_dragon && segments >= 4096;
+        let dragon_cull = dragon_fine_cull(curve, segments);
         if segments >= 16_384 || dragon_cull {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
