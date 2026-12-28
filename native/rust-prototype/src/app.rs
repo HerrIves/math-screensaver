@@ -3,7 +3,7 @@ use crate::{
     curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
-    load::Sampler,
+    load::{AdapterKey, Sampler},
     load_panel::{self, History, Reading},
     storage::{
         merge_curves, open_donation, open_project, CollectionProposal, LocalData, SaveFailure,
@@ -156,8 +156,7 @@ fn gallery_entries<'a>(
 struct Diagnostics {
     enabled: bool,
     adapter: String,
-    /// Whether the chip's power meter covers this adapter.
-    chip_graphics: bool,
+    adapter_key: AdapterKey,
     last_present: Option<f64>,
     last_sample: f64,
     intervals: u32,
@@ -696,9 +695,9 @@ impl App {
             }
         }
     }
-    pub fn set_adapter(&mut self, name: &str, chip_graphics: bool) {
+    pub fn set_adapter(&mut self, name: &str, key: AdapterKey) {
         self.diagnostics.adapter = safe_adapter(name);
-        self.diagnostics.chip_graphics = chip_graphics;
+        self.diagnostics.adapter_key = key;
     }
     pub fn surface_error(&mut self, label: &'static str) {
         if self.diagnostics.enabled {
@@ -784,14 +783,11 @@ impl App {
         d.cache_samples = 0;
         d.cache_max_ms = 0.;
         d.cache_full = 0;
-        let mut load = d
+        let load = d
             .sampler
             .as_ref()
             .and_then(Sampler::latest)
             .unwrap_or_default();
-        if !d.chip_graphics {
-            load.gpu_watts = None;
-        }
         let readings = load.describe();
         if !readings.is_empty() {
             d.latest.push_str(" | ");
@@ -860,7 +856,7 @@ impl App {
         d.cache_full = 0;
         d.history = History::default();
         d.sampler = (enabled && self.measure_load)
-            .then(Sampler::start)
+            .then(|| Sampler::start(d.adapter_key))
             .flatten();
     }
     /// Problems that the panel must show.
@@ -3767,6 +3763,7 @@ mod tests {
                 memory_mb: Some(180.),
                 gpu_watts: Some(5.2),
                 chip_watts: Some(12.),
+                ..Default::default()
             },
         });
         let visible = settle(&mut a, &ctx, &mut time);
@@ -4019,7 +4016,7 @@ mod tests {
             App::new(Some(path.clone()), true).unwrap().camera.speed(),
             1.25
         );
-        a.set_adapter("Intel(R) Graphics\n/private/path", true);
+        a.set_adapter("Intel(R) Graphics\n/private/path", AdapterKey::default());
         a.record_present(2.);
         assert!(!path.join("diagnostics.log").exists());
         a.toggle_diagnostics(true);

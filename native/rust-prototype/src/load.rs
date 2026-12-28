@@ -23,6 +23,63 @@ pub struct GpuLoad {
     pub saver: f32,
     pub windows: f32,
 }
+impl GpuLoad {
+    pub fn rounded_parts(self) -> (f32, f32, f32) {
+        let total = self.total.round();
+        let own = self.saver.round().min(total);
+        let dwm = self.windows.round().min((total - own).max(0.));
+        (own, dwm, (total - own - dwm).max(0.))
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PowerSource {
+    #[default]
+    Unavailable,
+    IntelGraphics,
+    NvidiaBoard,
+}
+/// Numeric identity provided by the renderer; platform enumeration is delayed
+/// until diagnostics start. PCI IDs alone are accepted only when unique.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AdapterKey {
+    pub vendor: u32,
+    pub device: u32,
+    pub power: PowerSource,
+}
+impl AdapterKey {
+    pub fn from_info(info: &wgpu::AdapterInfo) -> Self {
+        use wgpu::DeviceType::{DiscreteGpu, IntegratedGpu};
+        if !matches!(info.device_type, DiscreteGpu | IntegratedGpu)
+            || !(1..=0xffff).contains(&info.vendor)
+            || !(1..=0xffff).contains(&info.device)
+        {
+            return Self::default();
+        }
+        Self {
+            vendor: info.vendor,
+            device: info.device,
+            power: if on_intel_chip(info) {
+                PowerSource::IntelGraphics
+            } else if info.vendor == 0x10de {
+                PowerSource::NvidiaBoard
+            } else {
+                PowerSource::Unavailable
+            },
+        }
+    }
+}
+#[cfg(any(windows, test))]
+fn unique_match<T: Copy>(key: AdapterKey, inventory: &[Option<(u32, u32, T)>]) -> Option<T> {
+    // Any failed enumeration can hide a second matching GPU. Never guess.
+    if key.vendor == 0 || key.device == 0 || inventory.iter().any(Option::is_none) {
+        return None;
+    }
+    let mut matching = inventory.iter().flatten().filter_map(|&(vendor, device, value)| {
+        (vendor == key.vendor && device == key.device).then_some(value)
+    });
+    let result = matching.next()?;
+    matching.next().is_none().then_some(result)
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Load {
     pub gpu: Option<GpuLoad>,
@@ -31,15 +88,21 @@ pub struct Load {
     pub memory_mb: Option<f32>,
     pub gpu_watts: Option<f32>,
     pub chip_watts: Option<f32>,
+    pub power_source: PowerSource,
+    pub graphics_mhz: Option<u32>,
+    pub memory_mhz: Option<u32>,
+    /// NVML total board energy since driver reload, not process energy.
+    pub board_energy_j: Option<f64>,
 }
 impl Load {
     /// Fixed schema without process names or paths, for the local log.
     pub fn describe(&self) -> String {
         let mut parts = Vec::new();
         if let Some(g) = self.gpu {
+            let (own, dwm, other) = g.rounded_parts();
             parts.push(format!(
-                "load GPU {:.0}% (saver {:.0}, Windows {:.0})",
-                g.total, g.saver, g.windows
+                "GPU busiest engine {:.0}% (MathSaver {own:.0}%, DWM {dwm:.0}%, other {other:.0}%)",
+                g.total
             ));
         }
         let mut add = |name: &str, value: Option<f32>, digits: usize, unit: &str| {
@@ -49,8 +112,25 @@ impl Load {
         };
         add("CPU", self.cpu, 1, "%");
         add("RAM", self.memory_mb, 0, " MB");
-        add("GPU power", self.gpu_watts, 1, " W");
-        add("chip", self.chip_watts, 1, " W");
+        let power_label = match self.power_source {
+            PowerSource::NvidiaBoard => "NVIDIA board power",
+            PowerSource::IntelGraphics => "Intel GPU power",
+            PowerSource::Unavailable => "GPU power",
+        };
+        add(power_label, self.gpu_watts, 1, " W");
+        add("CPU package", self.chip_watts, 1, " W");
+        if self.power_source != PowerSource::Unavailable && self.gpu_watts.is_none() {
+            parts.push(format!("{power_label} n/a"));
+        }
+        if let Some(clock) = self.graphics_mhz {
+            parts.push(format!("GPU clock {clock} MHz"));
+        }
+        if let Some(clock) = self.memory_mhz {
+            parts.push(format!("GPU memory clock {clock} MHz"));
+        }
+        if let Some(j) = self.board_energy_j {
+            parts.push(format!("NVIDIA board energy since driver reload {j:.1} J"));
+        }
         parts.join(", ")
     }
 }
@@ -61,14 +141,14 @@ pub struct Sampler {
     _stop: Sender<()>,
 }
 impl Sampler {
-    pub fn start() -> Option<Self> {
+    pub fn start(adapter: AdapterKey) -> Option<Self> {
         let (stop, stopped) = channel::<()>();
         let latest = Arc::new(Mutex::new(None));
         let shared = latest.clone();
         std::thread::Builder::new()
             .name("diagnostics".into())
             .spawn(move || {
-                let mut probe = system::Probe::new();
+                let mut probe = system::Probe::new(adapter);
                 // Rates need two readings, so the first value comes after one period.
                 while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(PERIOD) {
                     let load = probe.read();
@@ -89,60 +169,30 @@ impl Sampler {
     }
 }
 
-/// `pid_123_luid_0x0_0xABC_phys_0_eng_0_engtype_3D` -> (123, adapter, engine).
+/// Parse the numeric DXGI LUID in a PDH GPU engine instance. Case and leading
+/// zeros are immaterial; the physical-engine ordinal remains part of its key.
 #[cfg(any(windows, test))]
-fn engine(instance: &str) -> Option<(u32, &str, &str)> {
+fn engine(instance: &str) -> Option<(u32, u64, &str)> {
     let (pid, rest) = instance.strip_prefix("pid_")?.split_once('_')?;
     let engine = rest.split_once("_engtype_").map_or(rest, |(e, _)| e);
-    let adapter = engine.split_once("_phys_")?.0;
-    Some((pid.parse().ok()?, adapter, engine))
+    let raw = engine.split_once("_phys_")?.0.strip_prefix("luid_")?;
+    let (hi, lo) = raw.split_once('_')?;
+    let hex = |s: &str| u32::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?, 16).ok();
+    let luid = (u64::from(hex(hi)?) << 32) | u64::from(hex(lo)?);
+    Some((pid.parse().ok()?, luid, engine.split_once("_phys_")?.1))
 }
-/// Task Manager's rule: an adapter is as busy as its busiest engine. Only the
-/// adapters that this process uses count, so a second graphics card does not mix in.
-/// `known` keeps them for the seconds without own work; without any there is no reading.
+/// Use the actual renderer adapter's LUID, not the most active card used by
+/// this process. All three shares refer to the same busiest engine.
 #[cfg(any(windows, test))]
-fn gpu_load(
-    readings: &[(String, f32)],
-    own: u32,
-    windows: &[u32],
-    known: &mut Vec<String>,
-) -> Option<GpuLoad> {
-    let parsed: Vec<_> = readings
-        .iter()
-        .filter_map(|(name, value)| Some((engine(name)?, *value)))
-        .collect();
-    let own_adapters = |least: f32| {
-        let mut found: Vec<String> = parsed
-            .iter()
-            .filter(|((pid, ..), value)| *pid == own && *value > least)
-            .map(|((_, adapter, _), _)| adapter.to_string())
-            .collect();
-        found.sort();
-        found.dedup();
-        found
-    };
-    let working = own_adapters(0.);
-    if !working.is_empty() {
-        *known = working;
-    }
-    let mut used = known.clone();
-    if used.is_empty() {
-        // Open but idle on one card is certain; on several it is not.
-        used = own_adapters(-1.);
-        if used.len() != 1 {
-            return None;
-        }
-    }
+fn gpu_load(readings: &[(String, f32)], own: u32, windows: &[u32], luid: Option<u64>) -> Option<GpuLoad> {
+    let luid = luid?;
     let mut engines = std::collections::BTreeMap::<&str, GpuLoad>::new();
-    for ((pid, adapter, engine), value) in parsed {
-        if !used.iter().any(|u| u == adapter) {
+    for (name, value) in readings {
+        let Some((pid, adapter, engine)) = engine(name) else { continue };
+        if adapter != luid || !value.is_finite() || *value < 0. {
             continue;
         }
-        let e = engines.entry(engine).or_insert(GpuLoad {
-            total: 0.,
-            saver: 0.,
-            windows: 0.,
-        });
+        let e = engines.entry(engine).or_insert(GpuLoad {total: 0., saver: 0., windows: 0.});
         e.total += value;
         if pid == own {
             e.saver += value;
@@ -150,9 +200,7 @@ fn gpu_load(
             e.windows += value;
         }
     }
-    let mut busiest = engines
-        .into_values()
-        .max_by(|a, b| a.total.total_cmp(&b.total))?;
+    let mut busiest = engines.into_values().max_by(|a, b| a.total.total_cmp(&b.total))?;
     if busiest.total > 100. {
         let scale = 100. / busiest.total;
         busiest.saver *= scale;
@@ -189,6 +237,10 @@ fn cpu_percent(busy: f64, elapsed: Duration, cores: usize) -> Option<f32> {
     let available = elapsed.as_secs_f64() * cores as f64;
     (available > 0.).then(|| (busy / available * 100.).clamp(0., 100.) as f32)
 }
+
+#[cfg(windows)]
+#[path = "load_windows.rs"]
+mod windows_gpu;
 
 #[cfg(windows)]
 mod system {
@@ -358,19 +410,28 @@ mod system {
         clock: Instant,
         busy: Option<f64>,
         compositors: Vec<u32>,
-        /// Adapters on which this process last did graphics work.
-        adapters: Vec<String>,
+        adapter: AdapterKey,
+        luid: Option<u64>,
+        nvidia: Option<windows_gpu::Nvml>,
         reads: u32,
     }
     impl Probe {
-        pub fn new() -> Self {
+        pub fn new(adapter: AdapterKey) -> Self {
+            let luid = windows_gpu::adapter_luid(adapter);
+            let nvidia = if luid.is_some() && adapter.power == PowerSource::NvidiaBoard {
+                windows_gpu::Nvml::open(adapter)
+            } else {
+                None
+            };
             Self {
                 query: Query::open(),
                 cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
                 clock: Instant::now(),
                 busy: busy_seconds(),
                 compositors: compositors(),
-                adapters: Vec::new(),
+                adapter,
+                luid,
+                nvidia,
                 reads: 0,
             }
         }
@@ -388,6 +449,7 @@ mod system {
             let mut load = Load {
                 cpu,
                 memory_mb: memory_mb(),
+                power_source: self.adapter.power,
                 ..Load::default()
             };
             if let Some(q) = self.query.as_ref().filter(|q| q.collect()) {
@@ -396,11 +458,17 @@ mod system {
                         &v,
                         std::process::id(),
                         &self.compositors,
-                        &mut self.adapters,
+                        self.luid,
                     )
                 });
-                (load.gpu_watts, load.chip_watts) =
-                    q.values(q.power).map_or((None, None), |v| watts(&v));
+                let (graphics, chip) = q.values(q.power).map_or((None, None), |v| watts(&v));
+                load.chip_watts = chip;
+                if self.luid.is_some() && self.adapter.power == PowerSource::IntelGraphics {
+                    load.gpu_watts = graphics;
+                }
+            }
+            if let Some(nvidia) = &self.nvidia {
+                nvidia.read(&mut load);
             }
             load
         }
@@ -465,7 +533,7 @@ mod system {
         busy: Option<f64>,
     }
     impl Probe {
-        pub fn new() -> Self {
+        pub fn new(_adapter: AdapterKey) -> Self {
             Self {
                 cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
                 clock: Instant::now(),
@@ -506,7 +574,7 @@ mod system {
 mod system {
     pub struct Probe;
     impl Probe {
-        pub fn new() -> Self {
+        pub fn new(_adapter: super::AdapterKey) -> Self {
             Self
         }
         pub fn read(&mut self) -> super::Load {
@@ -532,51 +600,50 @@ mod tests {
             ("pid_5_luid_0x0_0xB_phys_0_eng_0_engtype_3D", 90.),
             ("unexpected", 99.),
         ]);
-        let g = gpu_load(&readings, 7, &[9], &mut Vec::new()).unwrap();
+        let g = gpu_load(&readings, 7, &[9], Some(0xa)).unwrap();
         assert_eq!((g.total, g.saver, g.windows), (50., 24., 25.));
+        assert_eq!(g.rounded_parts(), (24., 25., 1.));
     }
     #[test]
     fn gpu_load_at_zero_above_hundred_and_missing() {
         let name = "pid_7_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
         let other = "pid_8_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
-        let g = gpu_load(&named(&[(name, 0.), (other, 0.)]), 7, &[], &mut Vec::new()).unwrap();
+        let g = gpu_load(&named(&[(name, 0.), (other, 0.)]), 7, &[], Some(0xa)).unwrap();
         assert_eq!((g.total, g.saver, g.windows), (0., 0., 0.));
         let g = gpu_load(
             &named(&[(name, 80.), (other, 80.)]),
             7,
             &[],
-            &mut Vec::new(),
+            Some(0xa),
         )
         .unwrap();
         assert_eq!((g.total, g.saver), (100., 50.));
-        assert_eq!(gpu_load(&[], 7, &[], &mut Vec::new()), None);
+        assert_eq!(gpu_load(&[], 7, &[], Some(0xa)), None);
     }
     #[test]
-    fn gpu_load_never_shows_a_card_that_the_saver_is_not_known_to_use() {
+    fn gpu_load_stays_on_renderer_adapter_even_when_own_pid_uses_two() {
         let own_a = "pid_7_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
         let own_b = "pid_7_luid_0x0_0xB_phys_0_eng_0_engtype_3D";
-        let game_a = "pid_5_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
+        let game_a = "pid_5_luid_0x0000_0x000a_phys_0_eng_0_engtype_3D";
         let game_b = "pid_5_luid_0x0_0xB_phys_0_eng_0_engtype_3D";
-        let mut known = Vec::new();
-        let mut total =
-            |list: &[(&str, f32)]| gpu_load(&named(list), 7, &[], &mut known).map(|g| g.total);
-        // Nothing of the saver yet, or idle on two cards: unknown, not the busy card.
-        assert_eq!(total(&[(game_a, 5.), (game_b, 90.)]), None);
-        let idle = [(own_a, 0.), (own_b, 0.), (game_a, 5.), (game_b, 90.)];
-        assert_eq!(total(&idle), None);
-        // Idle on one card only: that card.
-        assert_eq!(total(&[(own_a, 0.), (game_a, 5.), (game_b, 90.)]), Some(5.));
-        assert_eq!(total(&idle), None);
-        // Once it has worked on a card, an idle second still shows that card.
-        assert_eq!(
-            total(&[(own_a, 20.), (game_a, 5.), (game_b, 90.)]),
-            Some(25.)
-        );
-        assert_eq!(total(&idle), Some(5.));
-        assert_eq!(total(&[(game_a, 5.), (game_b, 90.)]), Some(5.));
-        // It moves to the other card; then that card disappears.
-        assert_eq!(total(&[(own_a, 0.), (own_b, 3.), (game_b, 90.)]), Some(93.));
-        assert_eq!(total(&[(game_a, 5.)]), None);
+        let data = named(&[(own_a, 20.), (own_b, 3.), (game_a, 5.), (game_b, 90.)]);
+        assert_eq!(gpu_load(&data, 7, &[], Some(0xa)).unwrap().total, 25.);
+        assert_eq!(gpu_load(&data, 7, &[], Some(0xb)).unwrap().total, 93.);
+        assert_eq!(gpu_load(&data, 7, &[], None), None);
+        assert_eq!(gpu_load(&data, 7, &[], Some(0xc)), None);
+        assert_eq!(engine("pid_1_luid_bad_phys_0_eng_0"), None);
+    }
+    #[test]
+    fn identical_or_incomplete_adapters_are_never_guessed() {
+        let key = AdapterKey {vendor: 0x10de, device: 0x2487, power: PowerSource::NvidiaBoard};
+        let a = Some((0x10de, 0x2487, 42));
+        let b = Some((0x10de, 0x2487, 77));
+        let intel = Some((0x8086, 0x2487, 13));
+        assert_eq!(unique_match(key, &[a, intel]), Some(42));
+        assert_eq!(unique_match(key, &[a, b]), None);
+        assert_eq!(unique_match(key, &[a, None]), None);
+        assert_eq!(unique_match(key, &[intel]), None);
+        assert_eq!(unique_match(AdapterKey::default(), &[a]), None);
     }
     #[test]
     fn chip_power_belongs_only_to_integrated_intel_graphics() {
@@ -616,6 +683,24 @@ mod tests {
         assert_eq!(watts(&[]), (None, None));
     }
     #[test]
+    fn board_power_not_confused_with_intel_package_power() {
+        let load = Load {
+            gpu_watts: Some(126.5),
+            chip_watts: Some(14.2),
+            power_source: PowerSource::NvidiaBoard,
+            graphics_mhz: Some(1700),
+            memory_mhz: Some(7500),
+            board_energy_j: Some(42.),
+            ..Load::default()
+        };
+        let desc = load.describe();
+        assert!(desc.contains("NVIDIA board power 126.5 W"));
+        assert!(desc.contains("CPU package 14.2 W"));
+        assert!(desc.contains("GPU clock 1700 MHz") && desc.contains("memory clock 7500 MHz"));
+        let absent = Load { power_source: PowerSource::NvidiaBoard, ..Load::default() };
+        assert_eq!(absent.describe(), "NVIDIA board power n/a");
+    }
+    #[test]
     fn log_text_has_only_the_readings_that_exist() {
         let mut load = Load::default();
         assert_eq!(load.describe(), "");
@@ -627,7 +712,7 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn sampler_reads_this_process_and_stops_when_dropped() {
-        let sampler = Sampler::start().unwrap();
+        let sampler = Sampler::start(AdapterKey::default()).unwrap();
         assert_eq!(sampler.latest(), None);
         let deadline = Instant::now() + Duration::from_secs(20);
         let load = loop {
