@@ -306,7 +306,12 @@ fn vertex(i:u32)->VertexOut{
     }
     let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
     let f=pow(clamp(freshness,0.0,1.0),1.5);
-    let width=max(12.0*f,1.2*f+2.4)*bevel;
+    var width=max(12.0*f,1.2*f+2.4)*bevel;
+    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
+        // At dense/cullable views stay inside the existing conservative 16px
+        // projected padding. Low-density Orbit can use an airy wider veil.
+        width=select(width*1.85,width*1.25,segments>=16384u);
+    }
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
     // Existing ribbon uv.y is otherwise unused. A signed screen-normal
@@ -558,7 +563,8 @@ fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middl
 }
 // Air is transparent: only fine suspended strands or airborne dust scatter
 // light. No emissive core or luminous tube. Reuse the original ribbon's
-// conservative visibility mask and geometry; feather subpixel strands.
+// fixed geometry and conservative dense-view/oldest-history cull bounds;
+// feather subpixel strands.
 fn wind_strand(x:f32, center:f32, width:f32, aa:f32)->f32{
     let footprint=max(width,aa);
     return (1.0-smoothstep(0.0,footprint*1.6,abs(x-center)))*(width/footprint);
@@ -570,7 +576,7 @@ fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
     let time=p.right.w;
     let along=age*frequency;
     let resolved=1.0-smoothstep(0.18,1.10,longitudinal_footprint);
-    let envelope=(1.0-smoothstep(0.60,1.0,abs(x)))*fade;
+    let envelope=(1.0-smoothstep(0.66,1.0,abs(x)))*fade*smoothstep(0.07,0.22,v.freshness);
     if p.geometry.w==14.0 {
         // Three independent translucent ribbons can overlap, separate
         // and curl with cross-flow. Their white scatter is deliberately
@@ -582,9 +588,9 @@ fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
         let s0=wind_strand(x,-0.30+0.28*a,0.10+0.045*fold,aa);
         let s1=wind_strand(x,0.29+0.32*b,0.072+0.05*(1.0-fold),aa);
         let s2=wind_strand(x,0.05+0.46*c,0.048,aa);
-        let veil=0.025*(1.0-x*x)*(0.65+0.35*a);
-        let scatter=(0.12*s0+0.10*s1+0.073*s2)*resolved+veil;
-        let unresolved=0.054*wind_strand(x,0.0,0.25,aa)*(1.0-resolved);
+        let veil=0.095*(1.0-x*x)*(0.65+0.35*a);
+        let scatter=(0.45*s0+0.36*s1+0.27*s2)*resolved+veil;
+        let unresolved=0.16*wind_strand(x,0.0,0.25,aa)*(1.0-resolved);
         return vec3<f32>(0.82,0.88,0.96)*(scatter+unresolved)*value*envelope;
     }
     // Dry wind: pale fine sandy fibers and irregular, well-separated
@@ -601,9 +607,9 @@ fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
     let fleck=wind_strand(x,grain_x,0.035+0.025*h,aa)*grain_gate;
     let fiber=wind_strand(x,-0.16+0.37*gust,0.050,aa);
     let fiber2=wind_strand(x,0.24+0.25*drift,0.036,aa);
-    let grain=resolved*(0.68*fleck+0.12*fiber+0.08*fiber2);
-    let haze=0.026*(1.0-x*x)*(0.60+0.40*gust);
-    let unresolved=0.045*(1.0-resolved)*wind_strand(x,0.0,0.22,aa);
+    let grain=resolved*(1.25*fleck+0.30*fiber+0.21*fiber2);
+    let haze=0.080*(1.0-x*x)*(0.60+0.40*gust);
+    let unresolved=0.115*(1.0-resolved)*wind_strand(x,0.0,0.22,aa);
     return (vec3<f32>(0.64,0.49,0.36)*(haze+unresolved)
           +vec3<f32>(0.94,0.84,0.69)*grain)*value*envelope;
 }
@@ -744,6 +750,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         if material.z<0.002 {discard;}
         return vec4<f32>(material,1.0);
     }
+    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
+        let material=shade_wind_material(v,age,fade,wind_frequency,wind_footprint,near_light*near_visibility);
+        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        return vec4<f32>(material,1.0);
+    }
     let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
     let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
     let distance=v.uv.x*v.radius;
@@ -789,11 +800,6 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             return vec4<f32>(shade_fire(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
         }
         return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
-    }
-    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
-        let material=shade_wind_material(v,age,fade,wind_frequency,wind_footprint,near_light*near_visibility);
-        if max(max(material.r,material.g),material.b)<0.002{discard;}
-        return vec4<f32>(material,1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
