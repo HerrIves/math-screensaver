@@ -1,0 +1,652 @@
+name: R105-R114 fragment correction native Windows and exact package
+on:
+  push:
+    branches: [lab/r114-dx12-fragment-correction]
+permissions:
+  contents: read
+jobs:
+  package-windows:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 76af776bf32322bae649f20c45b3e19c324c7a10
+          persist-credentials: false
+      - name: Pinned Rust and locked Windows non-GPU tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne '76af776bf32322bae649f20c45b3e19c324c7a10') { throw 'Unexpected revision' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          $eol = git ls-files --eol src/trefoil.wgsl src/transition_program.rs
+          $eol | Write-Output
+          if (($eol -join "`n") -notmatch 'w/crlf') { throw 'Expected actual Windows CRLF checkout for shader regression' }
+          Write-Host 'Native default-stack application will be checked immediately after build, before additional unit tests.'
+      - name: Locked native build and unsigned test ZIP
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-R105-R114-owner-test-UNSIGNED.zip --revision 76af776bf32322bae649f20c45b3e19c324c7a10
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import hashlib,json,pathlib,struct,zipfile
+          p=pathlib.Path("MathSaver-R105-R114-owner-test-UNSIGNED.zip")
+          with zipfile.ZipFile(p, "a", compression=zipfile.ZIP_DEFLATED) as z:
+              b=z.read("math-saver-native.exe")
+              z.writestr("MathSaver.exe", b)
+              for f in ["Compare-Backend.cmd","Run-DX12-Comparison.cmd","Run-Vulkan-Comparison.cmd","R94-OWNER-TEST.md","R99-R103-OWNER-TEST.md","R105-R114-OWNER-TEST.md","R114-PROFILE-COMPATIBILITY.md"]:
+                  z.writestr(f,pathlib.Path(f).read_bytes())
+              for name,palette,effect in [
+                  ("fire-ember","Fire Ember","Comet"),("fire-molten","Fire Molten","Comet"),
+                  ("water-caustic","Water Caustic","Comet"),("water-current","Water Current","Comet"),
+                  ("wind-zephyr","Wind Zephyr","Comet"),("wind-sirocco","Wind Sirocco","Comet"),
+                  ("spark-needle","Gold","Star"),("spark-flint","Gold","Spark Flint"),
+                  ("electric-lightning","Electric Lightning","Comet"),("electric-corona","Electric Corona","Comet"),
+                  ("particle-off","Neon Arc","Spark Flint"),("particle-on","Neon Arc","Spark Flint"),
+                  ("recursive-nebula","Gold","Comet"),("thomas-flow","Water Caustic","Comet"),("three-body-orbit","Electric Corona","Comet"),
+                  ("dx12-test","Gold","Comet"),("vulkan-test","Gold","Comet")]:
+                  folder=name if name.endswith("-test") else "profiles/"+name
+                  profile={"speed":0.6,"palette":palette,"point_effect":effect}
+                  if name=="particle-on": profile["match_particle_palette"]=True
+                  if name in {"recursive-nebula","thomas-flow","three-body-orbit"}:
+                      profile["selected"]=json.loads(pathlib.Path("collections/r102-"+name+".json").read_text())
+                  z.writestr(folder+"/curves.json",json.dumps(profile))
+                  z.writestr(folder+"/tour-seen",b"")
+              z.writestr("TEST-ONLY-R105-R114.txt","EXPERIMENTAL OWNER TEST ONLY, UNSIGNED. Exact source 76af776bf32322bae649f20c45b3e19c324c7a10. Includes new tabbed UI, Space pause, Auto interval, background twinkle, centered Graphite diagnostics, Spark color correction and both R113/R114 P2 fixes. Read R105-R114-OWNER-TEST.md before use. Resource gates remain strict and are NOT waived. First Auto transition can stall on software DX12 (~1.6s previous test); no physical GPU or OS acceptance. Synthetic profiles are separate; never open these experimental synthetic profiles in the old program. Launch MathSaver.exe --window --profile profiles\\electric-lightning or MathSaver.exe --window --profile profiles\\recursive-nebula --curve \"Recursive Nebula\". Never overwrite your real profile; keep protection enabled.\n")
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              m=json.loads(z.read("BUILD-INFO.json"))
+              assert m["source_revision"]=="76af776bf32322bae649f20c45b3e19c324c7a10"
+              assert m["target"]=="x86_64-pc-windows-msvc"
+              for name in ("MathSaver.exe","math-saver-native.exe","MathSaver.scr"):
+                  b=z.read(name); assert b[:2]==b"MZ"
+                  pe=struct.unpack_from("<I",b,0x3c)[0]
+                  assert b[pe:pe+4]==b"PE\0\0" and struct.unpack_from("<H",b,pe+4)[0]==0x8664
+                  assert hashlib.sha256(b).hexdigest()==m["binary_sha256"]
+              for name in ("dx12-test","vulkan-test"):
+                  assert json.loads(z.read(name+"/curves.json"))["palette"]=="Gold"
+              assert json.loads(z.read("profiles/particle-on/curves.json"))["match_particle_palette"] is True
+              assert "match_particle_palette" not in json.loads(z.read("profiles/particle-off/curves.json"))
+              assert json.loads(z.read("profiles/recursive-nebula/curves.json"))["selected"]["name"]=="Recursive Nebula"
+              print(json.dumps({"revision":m["source_revision"],"binary_sha256":m["binary_sha256"],"zip_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"zip_bytes":p.stat().st_size,"crc":"pass","PE":"AMD64 all three","profiles":17}))
+          '@ | Set-Content -Encoding utf8 verify-combined.py
+          python verify-combined.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-AuthenticodeSignature target/x86_64-pc-windows-msvc/release/math-saver-native.exe | Select-Object Status | Format-List
+          Get-FileHash MathSaver-R105-R114-owner-test-UNSIGNED.zip -Algorithm SHA256
+          @'
+          from pathlib import Path
+          import struct
+          b=Path("target/x86_64-pc-windows-msvc/release/math-saver-native.exe").read_bytes()
+          pe=struct.unpack_from("<I",b,0x3c)[0]
+          print("PRODUCTION PE STACK reserve,commit",struct.unpack_from("<QQ",b,pe+24+72))
+          '@ | python -
+      - name: Exact unmodified executable default stack and real foreground Auto + Space
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force ../../evidence | Out-Null
+          $exe=(Resolve-Path target/x86_64-pc-windows-msvc/release/math-saver-native.exe).Path
+          $ev=(Resolve-Path ../../evidence).Path
+          Remove-Item Env:RUST_MIN_STACK -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class ExactProbe {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+            [StructLayout(LayoutKind.Sequential)] public struct POINT {public int X,Y;}
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,UIntPtr dwExtraInfo);
+            [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+          }
+          '@
+          [ExactProbe]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+          function Alive($p,$tag) {
+            $p.Refresh()
+            if($p.HasExited){throw "Exact executable $tag exited $($p.ExitCode)"}
+          }
+          function Capture-Exact($p,$tag) {
+            Alive $p $tag
+            $h=$p.MainWindowHandle
+            [ExactProbe]::SetForegroundWindow($h)|Out-Null
+            Start-Sleep -Milliseconds 300
+            if([ExactProbe]::GetForegroundWindow() -ne $h){throw 'Exact app not actual foreground'}
+            $rect=New-Object 'ExactProbe+RECT';[ExactProbe]::GetClientRect($h,[ref]$rect)|Out-Null
+            $origin=New-Object 'ExactProbe+POINT';[ExactProbe]::ClientToScreen($h,[ref]$origin)|Out-Null
+            if($rect.Right -lt 320 -or $rect.Bottom -lt 240){throw 'Invalid actual client'}
+            $bmp=New-Object System.Drawing.Bitmap($rect.Right,$rect.Bottom)
+            $g=[System.Drawing.Graphics]::FromImage($bmp);$g.CopyFromScreen($origin.X,$origin.Y,0,0,$bmp.Size);$g.Dispose()
+            $lit=0
+            for($y=15;$y -lt $rect.Bottom;$y+=8){for($x=15;$x -lt $rect.Right;$x+=8){$q=$bmp.GetPixel($x,$y);if([Math]::Max($q.R,[Math]::Max($q.G,$q.B)) -gt 40){$lit++}}}
+            $bmp.Save((Join-Path $ev "$tag.png"));$bmp.Dispose()
+            if($lit -lt 5 -or $lit -gt ($rect.Right*$rect.Bottom/64*.48)){throw 'Exact app has no visible scene yet'}
+          }
+          function Key-Exact($vk){[ExactProbe]::keybd_event($vk,0,0,[UIntPtr]::Zero);[ExactProbe]::keybd_event($vk,0,2,[UIntPtr]::Zero)}
+          foreach($case in @('fresh','garland-spark')){
+            $profile=New-Item -ItemType Directory -Force (Join-Path $ev "exact-$case-profile")
+            New-Item -ItemType File -Force (Join-Path $profile.FullName 'tour-seen')|Out-Null
+            if($case -eq 'garland-spark'){'{"palette":"Garland","point_effect":"Spark Flint","match_particle_palette":true}'|Set-Content (Join-Path $profile.FullName 'curves.json')}
+            $p=Start-Process -FilePath $exe -ArgumentList @('--window','--profile',('"' + $profile.FullName + '"'),'--auto-track') -RedirectStandardOutput (Join-Path $ev "exact-$case-stdout.txt") -RedirectStandardError (Join-Path $ev "exact-$case-stderr.txt") -PassThru
+            try {
+              $visible=$false
+              for($i=0;$i -lt 40;$i++){Start-Sleep -Milliseconds 500;Alive $p "$case startup";if($p.MainWindowHandle -ne [IntPtr]::Zero -and [ExactProbe]::IsWindowVisible($p.MainWindowHandle)){$visible=$true;break}}
+              if(!$visible){throw 'Exact executable window did not appear'}
+              Start-Sleep -Seconds 8
+              $ready=$false
+              for($i=0;$i -lt 12;$i++){try{Capture-Exact $p "exact-$case-start";$ready=$true;break}catch{Write-Host "Exact initial capture pending: $_";Alive $p "$case visible";Start-Sleep -Seconds 1}}
+              if(!$ready){throw 'Exact executable never rendered visible pixels'}
+              $adapter=Get-Content (Join-Path $ev "exact-$case-stderr.txt") | Select-String 'Graphics adapter:.*Microsoft Basic Render Driver.*backend: Dx12'
+              if(!$adapter){throw 'Default selected adapter not actual software DX12'}
+              $adapter | Write-Host
+              Start-Sleep -Seconds 13;Capture-Exact $p "exact-$case-auto"
+              Key-Exact 32;Start-Sleep -Seconds 8;Capture-Exact $p "exact-$case-paused"
+              Key-Exact 32;Start-Sleep -Seconds 2;Capture-Exact $p "exact-$case-resumed"
+              Write-Host "EXACT DEFAULT STACK FOREGROUND ALIVE $case"
+            } finally {if(!$p.HasExited){Stop-Process -Id $p.Id -Force};Get-Content (Join-Path $ev "exact-$case-stderr.txt") -ErrorAction SilentlyContinue|Select-Object -Last 20|Write-Host}
+          }
+      - name: Exact Windows non-GPU and NVML tests after real application startup
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nvml = cargo test --release --locked --target x86_64-pc-windows-msvc nvml_units_and_unsupported_or_missing_functions_are_handled -- --test-threads=1 2>&1
+          $nvml | Write-Output
+          if ($LASTEXITCODE -ne 0 -or ($nvml -join "`n") -notmatch '1 passed; 0 failed') { throw 'NVML mock did not pass exactly one test' }
+      - name: Native DX12 Auto and rendered-click tests on default thread stack
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          New-Item -ItemType Directory -Force ../../evidence | Out-Null
+          @'
+          from pathlib import Path
+          p=Path('src/gpu.rs');s=p.read_text()
+          a=s.index('fn auto_pipeline_compiles_while_steady_frames_continue()')
+          b=s.index('fn shader_is_valid_wgsl()',a)
+          t=s[a:b].replace('let instance = wgpu::Instance::default();','let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends:wgpu::Backends::DX12,..Default::default() });',1).replace('let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();','eprintln!("R96_ADAPTER {:?}",adapter.get_info());assert_eq!(adapter.get_info().backend,wgpu::Backend::Dx12);let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();',1)
+          assert t!=s[a:b]
+          p.write_text(s[:a]+t+s[b:])
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'test-only adapter patch failed'}
+          git diff | Out-File ../../evidence/dx12-test-only.patch
+          cargo test --release --locked --target x86_64-pc-windows-msvc auto_pipeline_compiles_while_steady_frames_continue -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath ../../evidence/native-dx12.log
+          if($LASTEXITCODE -ne 0){throw 'Native DX12 Auto regression failed'}
+          cargo test --release --locked --target x86_64-pc-windows-msvc actual_track_button_after_center_changes_rendered_view -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath ../../evidence/native-rendered-click.log
+          if($LASTEXITCODE -ne 0){throw 'Native rendered click failed'}
+          Remove-Item Env:RUST_MIN_STACK -ErrorAction SilentlyContinue
+          git restore -- src/gpu.rs
+          git diff --exit-code
+      - name: Build logging-only native foreground probe after exact package
+        shell: pwsh
+        run: |
+          @'
+          import pathlib,sys
+          root=pathlib.Path(sys.argv[1])/'native/rust-prototype/src'
+          def replace(s,b,a):
+              assert s.count(b)==1, b
+              return s.replace(b,a)
+          p=root/'main.rs';s=p.read_text()
+          s=replace(s,'mod app;', '''pub(crate) fn r95_probe(msg: std::fmt::Arguments<'_>) {
+              use std::io::Write;
+              if let Ok(path)=std::env::var("R95_PROBE_LOG") {
+                  if let Ok(mut f)=std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                      let ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+                      let _=writeln!(f,"{} {}",ms,msg);
+                  }
+              }
+          }
+          mod app;''')
+          s=replace(s,'let mut modifiers = ModifiersState::default();','let mut r95_last_present=Instant::now(); let mut r95_last_mode=None; let mut modifiers = ModifiersState::default();')
+          s=replace(s,'let response = state.on_window_event(window.as_ref(), &event);','''let response = state.on_window_event(window.as_ref(), &event);
+                  match &event {
+                      WindowEvent::MouseInput {state,button:MouseButton::Left,..}=>r95_probe(format_args!("INPUT mouse {:?} cursor={:?} consumed={} over={}",state,cursor,response.consumed,context.is_pointer_over_area())),
+                      WindowEvent::KeyboardInput {event,..}=>r95_probe(format_args!("INPUT key {:?} {:?} consumed={}",event.physical_key,event.state,response.consumed)),
+                      WindowEvent::Focused(v)=>r95_probe(format_args!("FOCUS {}",v)),
+                      WindowEvent::Occluded(v)=>r95_probe(format_args!("OCCLUDED {}",v)),
+                      _=>{}
+                  }''')
+          s=replace(s,'let mut output = context.run(input, |ctx| app.ui(ctx));','''let r95_input=input.events.iter().any(|e|matches!(e,egui::Event::PointerButton{..}|egui::Event::Key{..}));
+                  if r95_input {r95_probe(format_args!("FRAME INPUT {:?}",input.events));}
+                  let mut output = context.run(input, |ctx| app.ui(ctx));''')
+          s=replace(s,'state.handle_platform_output(','if r95_input || playback_changed {r95_probe(format_args!("UI COMMIT {:?} auto={} zoom={:.3} paused={} interval={} phase={:.6} editor={} settings={} diagnostics={}", app.camera.follow,app.camera.auto_tracking(),app.camera.zoom,app.paused,app.camera.auto_interval(),app.camera.phase,app.editor,app.settings,app.diagnostics_enabled()));}\n                        state.handle_platform_output(')
+          s=replace(s,'renderer.scene.prepare(\n                            &renderer.queue,','''let r95_work=Instant::now();
+                        let r95_mode=(app.camera.follow,app.camera.auto_tracking());
+                        if r95_input || r95_last_mode != Some(r95_mode) {r95_probe(format_args!("PREPARE BEGIN {:?} auto={} zoom={:.3}",r95_mode.0,r95_mode.1,app.camera.zoom));}
+                        renderer.scene.prepare(
+                            &renderer.queue,''')
+          s=replace(s,'match renderer.render(vp, &context, output) {','''let r95_prepared=r95_work.elapsed();
+                        match renderer.render(vp, &context, output) {''')
+          s=replace(s,'frames += 1;\n                                let elapsed','''frames += 1;
+                                let r95_time=r95_work.elapsed();
+                                if r95_input || playback_changed || r95_last_mode != Some(r95_mode) || r95_time.as_millis()>200 || r95_last_present.elapsed().as_millis()>500 {
+                                    r95_probe(format_args!("PRESENT {:?} auto={} zoom={:.3} prep_ms={} render_ms={} frame={} paused={} interval={} phase={:.6} scene={:.6} editor={} settings={} diagnostics={}",r95_mode.0,r95_mode.1,app.camera.zoom,r95_prepared.as_millis(),r95_time.saturating_sub(r95_prepared).as_millis(),frames,app.paused,app.camera.auto_interval(),app.camera.phase,scene_elapsed.as_secs_f64(),app.editor,app.settings,app.diagnostics_enabled()));
+                                    r95_last_mode=Some(r95_mode);r95_last_present=Instant::now();
+                                }
+                                let elapsed''')
+          p.write_text(s)
+          p=root/'app.rs';s=p.read_text()
+          s=replace(s,'fn cycle_tracking(&mut self) {','fn cycle_tracking(&mut self) { crate::r95_probe(format_args!("CYCLE BEFORE {:?} auto={}",self.camera.follow,self.camera.auto_tracking()));')
+          s=replace(s,'self.camera.cycle_control();\n        self.apply_fractal_tracking_zoom();','self.camera.cycle_control();\n        self.apply_fractal_tracking_zoom();\n        crate::r95_probe(format_args!("CYCLE AFTER {:?} auto={} zoom={:.3}",self.camera.follow,self.camera.auto_tracking(),self.camera.zoom));')
+          info='''if ctx.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::PointerButton{..}|egui::Event::Key{..}))) {
+                              crate::r95_probe(format_args!("TRACK RESPONSE clicked={} hovered={} rect={:?} mode={:?} auto={}",response.clicked(),response.hovered(),response.interact_rect,self.camera.follow,self.camera.auto_tracking()));
+                          }'''
+          if 'let (count, pending) = track_activations(&response, previous_track_press);' in s:
+              s=replace(s,'let (count, pending) = track_activations(&response, previous_track_press);',info+'\n                    let (count, pending) = track_activations(&response, previous_track_press);\n                    if count>0 {crate::r95_probe(format_args!("ACTIVATIONS {}",count));}')
+          else:
+              s=replace(s,'if response.on_hover_text(title).clicked() {','let response=response.on_hover_text(title);\n                    '+info+'\n                    if response.clicked() {')
+          s=replace(s,'                if response.on_hover_text("Menu").clicked() {','                crate::r95_probe(format_args!("RECT Menu {:.3} {:.3}",r.center().x,r.center().y));\n                if response.on_hover_text("Menu").clicked() {')
+          s=replace(s,'            response.widget_info(|| {\n                egui::WidgetInfo::selected(egui::WidgetType::Button, selected, name)','            crate::r95_probe(format_args!("RECT Tab-{} {:.3} {:.3}",name,response.rect.center().x,response.rect.center().y));\n            response.widget_info(|| {\n                egui::WidgetInfo::selected(egui::WidgetType::Button, selected, name)')
+          s=replace(s,'slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));','slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));\n                                if ui.clip_rect().contains_rect(slider.rect) {crate::r95_probe(format_args!("RECT Interval {:.3} {:.3}",slider.rect.left()+3.,slider.rect.center().y));}')
+          p.write_text(s)
+          '@ | Set-Content -Encoding utf8 probe_patch.py
+          python probe_patch.py .
+          if($LASTEXITCODE -ne 0){throw 'Logging-only patch failed'}
+          git diff | Out-File evidence/head-logging-only.patch
+          git rev-parse HEAD | Out-File evidence/head-revision.txt
+          Push-Location native/rust-prototype
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE -ne 0){throw 'logging-only build failed'}
+          Copy-Item target/x86_64-pc-windows-msvc/release/math-saver-native.exe ../../head.exe
+          Pop-Location
+      - name: Actual fullscreen Windows click-and-Auto-dwell trace
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class Probe {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+            [StructLayout(LayoutKind.Sequential)] public struct POINT {public int X,Y;}
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+            [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags,uint dx,uint dy,uint dwData,UIntPtr dwExtraInfo);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,UIntPtr dwExtraInfo);
+            [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+          }
+          '@
+          [Probe]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+          function Capture($h,$name) {
+            if ([Probe]::GetForegroundWindow() -ne $h) {throw 'App is not actual foreground'}
+            $rect=New-Object 'Probe+RECT'; [Probe]::GetClientRect($h,[ref]$rect) | Out-Null
+            $origin=New-Object 'Probe+POINT'; [Probe]::ClientToScreen($h,[ref]$origin) | Out-Null
+            $w=$rect.Right; $height=$rect.Bottom
+            if ($w -lt 320 -or $height -lt 240) {throw 'Client too small'}
+            $bmp=New-Object System.Drawing.Bitmap($w,$height)
+            $g=[System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($origin.X,$origin.Y,0,0,$bmp.Size)
+            $g.Dispose()
+            $bmp.Save((Join-Path $PWD "evidence/$name.png"))
+            $lit=0
+            for($y=15;$y -lt $height;$y+=8){for($x=15;$x -lt $w;$x+=8){$p=$bmp.GetPixel($x,$y);if([Math]::Max($p.R,[Math]::Max($p.G,$p.B)) -gt 40){$lit++}}}
+            $bmp.Dispose()
+            Write-Host "CAPTURE $name client=$w x $height origin=$($origin.X),$($origin.Y) lit=$lit"
+            if($lit -lt 5 -or $lit -gt ($w*$height/64*.48)){throw 'No visible rendered app pixels or startup white screen'}
+            return @{w=$w;h=$height;x=$origin.X;y=$origin.Y}
+          }
+          function Wait-State($path,$mode,$auto,$timeout,$after=0) {
+            $deadline=(Get-Date).AddSeconds($timeout)
+            do {
+              if(Test-Path $path) {
+                $lines=Get-Content $path -ErrorAction SilentlyContinue
+                $hits=@($lines | Select-Object -Skip $after | Where-Object {$_ -match "PRESENT $mode auto=$auto "})
+                if($hits.Count -gt 0){Write-Host "OBSERVED $($hits[-1])";return $true}
+              }
+              Start-Sleep -Milliseconds 150
+            } while((Get-Date) -lt $deadline)
+            Write-Host "TIMEOUT waiting $mode auto=$auto"
+            if(Test-Path $path){Get-Content $path | Select-Object -Last 12 | ForEach-Object {Write-Host $_}}
+            return $false
+          }
+          function Wait-Match($path,$pattern,$timeout,$after=0) {
+            $deadline=(Get-Date).AddSeconds($timeout)
+            do {
+              if(Test-Path $path) {
+                $lines=Get-Content $path -ErrorAction SilentlyContinue
+                $hits=@($lines | Select-Object -Skip $after | Where-Object {$_ -match $pattern})
+                if($hits.Count -gt 0){return $hits[0]}
+              }
+              Start-Sleep -Milliseconds 150
+            } while((Get-Date) -lt $deadline)
+            throw "Timeout waiting $pattern"
+          }
+          function Send-Key($vk) {
+            [Probe]::keybd_event($vk,0,0,[UIntPtr]::Zero)
+            [Probe]::keybd_event($vk,0,2,[UIntPtr]::Zero)
+          }
+          function Click-Logged($path,$label,$r,$scale,$after=0) {
+            $null=Wait-Match $path ("RECT "+$label+" [0-9.]+ [0-9.]+") 20 $after
+            $line=@(Get-Content $path | Select-Object -Skip $after | Where-Object {$_ -match ("RECT "+$label+" [0-9.]+ [0-9.]+")})[-1]
+            if($line -notmatch 'RECT \S+ ([0-9.]+) ([0-9.]+)$'){throw "No rect: $line"}
+            $cx=[int]($r.x+[double]$Matches[1]*$scale);$cy=[int]($r.y+[double]$Matches[2]*$scale)
+            [Probe]::SetCursorPos($cx,$cy) | Out-Null; Start-Sleep -Milliseconds 350
+            [Probe]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[Probe]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+          }
+          function Probe-App($name) {
+            $profile=New-Item -ItemType Directory -Force "$name-synthetic"
+            New-Item -ItemType File -Force (Join-Path $profile.FullName 'tour-seen') | Out-Null
+            $path=Join-Path $PWD "evidence/$name-trace.log"
+            $env:R95_PROBE_LOG=$path
+            $p=Start-Process -FilePath (Join-Path $PWD "$name.exe") -ArgumentList @('--profile',('"' + $profile.FullName + '"')) -PassThru
+            try {
+              $h=[IntPtr]::Zero
+              for($i=0;$i -lt 30;$i++){Start-Sleep -Milliseconds 500;$p.Refresh();if($p.HasExited){throw "app exited $($p.ExitCode)"};$h=$p.MainWindowHandle;if($h -ne [IntPtr]::Zero -and [Probe]::IsWindowVisible($h)){break}}
+              if($h -eq [IntPtr]::Zero){throw 'No visible window'}
+              [Probe]::SetForegroundWindow($h) | Out-Null
+              if(!(Wait-State $path Orbit false 30)){throw 'Initial Orbit never presented'}
+              Start-Sleep -Seconds 6
+              $r=$null
+              for($j=0;$j -lt 12;$j++){try{$r=Capture $h "$name-initial";break}catch{Write-Host "Startup pixels not ready, wait: $_";Start-Sleep -Seconds 1}}
+              if(!$r){throw 'Initial screen did not show actual rendered scene within bound'}
+              $scale=[Probe]::GetDpiForWindow($h)/96.0
+              $w=$r.w/$scale;$v=$r.h/$scale
+              $lower=[Math]::Min(.95*$v+13,$v-15)
+              $ty=[Math]::Max(15,[Math]::Min(.87*$v+15,$lower-60))
+              $x=[int]($r.x+(.04*$w+27)*$scale);$y=[int]($r.y+$ty*$scale)
+              $states=@(@('Center','false'),@('Chase','false'),@('Chase','true'))
+              for($i=0;$i -lt 3;$i++){
+                [Probe]::SetCursorPos($x+4,$y) | Out-Null
+                Start-Sleep -Milliseconds 150
+                [Probe]::SetCursorPos($x,$y) | Out-Null
+                Start-Sleep -Milliseconds 300
+                $before=@(Get-Content $path -ErrorAction SilentlyContinue).Count
+                $mark=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); "$mark USER CLICK $i expecting $($states[$i] -join ',') loglines=$before" | Out-File "evidence/$name-actions.txt" -Append
+                [Probe]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[Probe]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                if(!(Wait-State $path $states[$i][0] $states[$i][1] 22 $before)){throw "Click $i expected state did not present"}
+                Start-Sleep -Milliseconds 700
+                $null=Capture $h "$name-click$i"
+              }
+              $before=@(Get-Content $path).Count
+              $initial=Wait-Match $path 'PRESENT .*auto=true .*paused=false interval=10 ' 20
+              Write-Host "DEFAULT AUTO $initial"
+              Send-Key 32
+              $freeze=Wait-Match $path 'PRESENT .*auto=true .*paused=true interval=10 ' 20 $before
+              if($freeze -notmatch 'phase=([0-9.\-]+) scene=([0-9.]+)'){throw "Pause state absent"}
+              $pausedPhase=$Matches[1];$pausedScene=$Matches[2]
+              Start-Sleep -Seconds 8
+              $pausedLines=@(Get-Content $path | Select-Object -Skip $before | Where-Object {$_ -match 'PRESENT .*paused=true'})
+              foreach($line in $pausedLines){if($line -notmatch ('phase='+[regex]::Escape($pausedPhase)+' scene='+[regex]::Escape($pausedScene))){throw "Motion changed while paused: $line"}}
+              $null=Capture $h "$name-paused-auto"
+              $before=@(Get-Content $path).Count
+              Send-Key 32
+              $resume=Wait-Match $path 'PRESENT .*auto=true .*paused=false interval=10 ' 20 $before
+              if($resume -notmatch ('phase='+[regex]::Escape($pausedPhase)+' scene='+[regex]::Escape($pausedScene))){throw "Auto resume did not preserve logical state: $resume"}
+              Write-Host 'ACTUAL SPACE 8S FREEZE/RESUME PASS'
+              $before=@(Get-Content $path).Count
+              foreach($targetMode in @('Orbit','Center','Chase')){
+                if(!(Wait-State $path $targetMode true 30 $before)){throw "Auto cannot complete dwell to $targetMode"}
+                $before=@(Get-Content $path).Count
+                [Probe]::SetCursorPos($x+4,$y) | Out-Null; Start-Sleep -Milliseconds 120
+                [Probe]::SetCursorPos($x,$y) | Out-Null; Start-Sleep -Milliseconds 500
+                $null=Capture $h "$name-auto-$targetMode"
+              }
+              $before=@(Get-Content $path).Count
+              [Probe]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[Probe]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+              if(!(Wait-State $path Orbit false 22 $before)){throw 'Auto click could not stop to Orbit'}
+              Start-Sleep -Milliseconds 700;$null=Capture $h "$name-click-stop"
+              foreach($expected in @(@('Center','false'),@('Chase','false'),@('Chase','true'),@('Orbit','false'))){
+                $before=@(Get-Content $path).Count
+                [Probe]::keybd_event(71,0,0,[UIntPtr]::Zero);[Probe]::keybd_event(71,0,2,[UIntPtr]::Zero)
+                if(!(Wait-State $path $expected[0] $expected[1] 22 $before)){throw "G did not reach $($expected -join ',')"}
+                Start-Sleep -Milliseconds 300
+              }
+              # Open actual menu/Settings, scroll real panel to interval, set 5s.
+              $before=@(Get-Content $path).Count
+              [Probe]::SetCursorPos([int]($r.x+(.04*$w+15)*$scale),[int]($r.y+(.02*$v+15)*$scale))|Out-Null
+              Click-Logged $path 'Menu' $r $scale
+              $null=Wait-Match $path 'PRESENT .*editor=true settings=false' 20 $before
+              Start-Sleep -Milliseconds 750;$null=Capture $h "$name-collections"
+              $before=@(Get-Content $path).Count
+              Click-Logged $path 'Tab-Settings' $r $scale
+              $null=Wait-Match $path 'PRESENT .*editor=false settings=true' 20 $before
+              Start-Sleep -Milliseconds 500;$null=Capture $h "$name-settings-graphite"
+              [Probe]::SetCursorPos([int]($r.x+180*$scale),[int]($r.y+300*$scale))|Out-Null
+              $rectFound=$false
+              for($i=0;$i -lt 35;$i++){
+                Start-Sleep -Milliseconds 450
+                if(@(Get-Content $path|Select-Object -Skip $before|Where-Object {$_ -match 'RECT Interval '}).Count -gt 0){$rectFound=$true;break}
+                [Probe]::mouse_event(0x0800,0,0,4294967176,[UIntPtr]::Zero)
+              }
+              if(!$rectFound){throw 'Interval slider could not be reached by scrolling'}
+              Start-Sleep -Milliseconds 750
+              Click-Logged $path 'Interval' $r $scale $before
+              $file=Join-Path $profile.FullName 'auto-camera-interval.txt'
+              $deadline=(Get-Date).AddSeconds(10)
+              while(!(Test-Path $file) -and (Get-Date) -lt $deadline){Start-Sleep -Milliseconds 200}
+              if(!(Test-Path $file) -or (Get-Content $file -Raw).Trim() -ne '5'){throw 'Actual interval slider did not persist 5'}
+              $null=Capture $h "$name-settings-interval5"
+              $before=@(Get-Content $path).Count
+              Click-Logged $path 'Menu' $r $scale
+              $null=Wait-Match $path 'PRESENT .*editor=false settings=false' 20 $before
+              foreach($expected in @(@('Center','false'),@('Chase','false'),@('Chase','true'))){
+                $before=@(Get-Content $path).Count;Send-Key 71
+                $null=Wait-Match $path ("PRESENT "+$expected[0]+" auto="+$expected[1]+" .*interval=5 ") 22 $before
+              }
+              $before=@(Get-Content $path).Count
+              $null=Wait-Match $path 'PRESENT Orbit auto=true .*interval=5 ' 20 $before
+              Write-Host "ACTUAL MENU TABS AND INTERVAL5 PASS"
+              Write-Host "R105_R114_NATIVE_FOREGROUND_PASS"
+            } catch {Write-Host "FAIL $name : $_"; $_ | Out-File "evidence/$name-fail.txt"; throw}
+            finally {if(!$p.HasExited){Stop-Process -Id $p.Id -Force};if(Test-Path $path){Get-Content $path | Select-Object -Last 80 | ForEach-Object{Write-Host $_}}}
+          }
+          Probe-App 'head'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R105-R114-Windows-DX12-and-actual-foreground
+          path: evidence
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MathSaver-R105-R114-owner-test-UNSIGNED
+          path: native/rust-prototype/MathSaver-R105-R114-owner-test-UNSIGNED.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+  native-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 087413883a4a3ab0f13009dd1208081a2f45606e
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 76af776bf32322bae649f20c45b3e19c324c7a10
+          path: head
+          persist-credentials: false
+      - name: Pinned Linux native build, old-scene parity, combined new variant captures
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          export VK_DRIVER_FILES=$(PYTHONPATH=base/ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+          export WGPU_BACKEND=vulkan
+          export XDG_RUNTIME_DIR="$PWD/runtime"
+          export CARGO_TARGET_DIR="$PWD/shared-target"
+          mkdir -p evidence profiles scratch runtime
+          chmod 700 runtime
+          for tree in base head; do
+            git -C "$tree" rev-parse HEAD | tee "evidence/$tree-revision.txt"
+            (cd "$tree/native/rust-prototype" && cargo +1.101.0 build --release --locked)
+            cp "$CARGO_TARGET_DIR/release/math-saver-native" "$tree-bin"
+          done
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import subprocess,json,hashlib
+          ev=Path("evidence"); root=Path("profiles"); scratch=Path("scratch")
+          def profile(name,palette=None,effect=None,match=False):
+              p=root/name; p.mkdir(exist_ok=True)
+              if palette is not None:
+                  d={"speed":0.6,"palette":palette,"point_effect":effect}
+                  if match:d["match_particle_palette"]=True
+                  (p/"curves.json").write_text(json.dumps(d))
+              (p/"tour-seen").touch()
+              return str(p.resolve())
+          def capture(tree,tag,prof,args,count=1,size="640x360"):
+              out=scratch/(tree+"-"+tag+".ppm")
+              cmd=["./"+tree+"-bin","--profile",prof,"--capture",str(out),"--capture-size",size,*args]
+              if count>1:cmd+=["--capture-frames",str(count),"--experiment-fps","30"]
+              with (ev/(tree+"-"+tag+".log")).open("w") as log:
+                  subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=420)
+              if count==1:return out
+              return [scratch/f"{tree}-{tag}-{i:03}.ppm" for i in range(count)]
+          def save(p,tag):
+              im=Image.open(p).convert("RGB"); im.save(ev/(tag+".png")); return im
+          old_palettes=["Gold","Teal","Blue","Violet","Pink","Garland","Neon","Silver","Stardust","Neon Tube","Neon Arc","Gold Satin","Gold Mirror","Silver Mercury","Silver Chrome","Stardust Nebula","Stardust Trail","Yellow Arrow","Fire Ember","Fire Molten","Water Caustic","Water Current","Wind Zephyr","Wind Sirocco","Electric Lightning","Electric Corona"]
+          effects=["Comet","Star","Spark Flint","Christmas Star"]
+          parity=[]
+          def paired(tag,palette,effect,curve,mode,zoom):
+              prof=profile(tag,palette,effect)
+              args=["--curve",curve,"--capture-phase","320","--focus","--capture-zoom",zoom,*mode]
+              a=capture("base",tag,prof,args);b=capture("head",tag,prof,args)
+              x,y=a.read_bytes(),b.read_bytes()
+              if x!=y:
+                  save(a,"parity-fail-base-"+tag);save(b,"parity-fail-head-"+tag)
+                  raise AssertionError("Unexpected old scene pixel difference "+tag)
+              parity.append({"case":tag,"sha256":hashlib.sha256(x).hexdigest(),"identical":True})
+              a.unlink();b.unlink()
+          for n,palette in enumerate(old_palettes):
+              paired("old-palette-"+str(n),palette,effects[n%4],"Trefoil",["--chase"],"3")
+          for n,effect in enumerate(effects):
+              paired("old-effect-"+str(n),"Gold",effect,"Trefoil",[],"1")
+          for curve in ["Christmas tree","Koch snowflake","Heighway dragon"]:
+              for mode,args,zoom in [("orbit",[],"1"),("center",["--follow"],"3"),("chase",["--chase"],"3")]:
+                  paired("old-"+curve.replace(" ","-")+"-"+mode,"Garland","Comet",curve,args,zoom)
+          (ev/"old-parity.json").write_text(json.dumps(parity,indent=2))
+          print("IDENTICAL OLD NATIVE PAIRS",len(parity))
+          # Actual integrated new variants, both particle modes, no synthetic scene data.
+          images=[]
+          for palette in ["Electric Lightning","Electric Corona","Garland","Water Caustic","Fire Molten","Wind Zephyr","Gold Mirror","Silver Chrome","Stardust Nebula","Neon Arc"]:
+              for enabled in [False,True]:
+                  tag=palette.lower().replace(" ","-")+("-particles-on" if enabled else "-particles-off")
+                  prof=profile(tag,palette,"Spark Flint",enabled)
+                  for mode,args,zoom in [("overview",[],"1"),("chase",["--chase"],"4")]:
+                      p=capture("head",tag+"-"+mode,prof,["--curve","Trefoil","--capture-phase","320","--focus","--capture-zoom",zoom,*args])
+                      images.append((tag+" "+mode,save(p,tag+"-"+mode)));p.unlink()
+          for curve,palette,phase,zoom in [("Recursive Nebula","Gold","4320","2.2"),("Thomas attractor","Water Caustic","2880","2.5"),("Three-body orbit","Electric Corona","2880","2.4")]:
+              tag=curve.lower().replace(" ","-")
+              prof=profile(tag,palette,"Comet")
+              for mode,args,z in [("overview",[],"1"),("center",["--follow"],zoom),("chase",["--chase"],zoom)]:
+                  p=capture("head",tag+"-"+mode,prof,["--curve",curve,"--capture-phase",phase,"--focus","--capture-zoom",z,*args])
+                  images.append((tag+" "+mode,save(p,tag+"-"+mode)));p.unlink()
+          board=Image.new("RGB",(1280,390*((len(images)+1)//2)),(13,15,18));d=ImageDraw.Draw(board)
+          for n,(tag,img) in enumerate(images):
+              x=n%2*640;y=n//2*390
+              d.text((x+10,y+6),tag,fill="white");board.paste(img,(x,y+25))
+          board.save(ev/"new-integrated-variants.png")
+          # Actual Auto motion frames for combined electric + matched particles + new spatial curve.
+          prof=profile("auto-combined","Electric Corona","Spark Flint",True)
+          Path(prof,"auto-camera-interval.txt").write_text("5\n")
+          frames=capture("head","auto-combined",prof,["--curve","Three-body orbit","--capture-phase","2880","--focus","--chase","--capture-zoom","2.4","--auto-track"],201)
+          sheet=Image.new("RGB",(1280,390*3),(13,15,18));d=ImageDraw.Draw(sheet)
+          for n,i in enumerate([144,150,156,168,183,198]):
+              x=n%2*640;y=n//2*390
+              d.text((x+10,y+6),f"Auto Three-body + Electric Corona + matched particles / {i/30:.2f}s",fill="white")
+              sheet.paste(Image.open(frames[i]).convert("RGB"),(x,y+25))
+          sheet.save(ev/"auto-combined-actual-frames.png")
+          for f in frames:f.unlink()
+          # One unified Menu, settings/particle checkbox, and responsive compact UI.
+          prof=profile("controls")
+          for tag,args,size in [("default",[],"1280x720"),("menu",["--capture-menu"],"1280x720"),("settings",["--capture-settings"],"1280x720"),("settings-small",["--capture-settings"],"320x240"),("menu-small",["--capture-menu"],"320x240"),("diagnostics",["--capture-diagnostics"],"1280x720")]:
+              p=capture("head",tag,prof,args+["--capture-phase","320"],size=size)
+              save(p,tag);p.unlink()
+          # Background is intentionally changed outside F; real equal-phase pairs.
+          for pal in ["Gold","Garland"]:
+              prof=profile("ambient-"+pal,pal,"Comet")
+              for phase in ["320","410","500"]:
+                  args=["--curve","Christmas tree","--capture-phase",phase]
+                  for tree in ["base","head"]:
+                      p=capture(tree,"ambient-"+pal+"-"+phase,prof,args,size="1280x720")
+                      save(p,tree+"-ambient-"+pal+"-"+phase);p.unlink()
+          print("Actual integrated native visuals complete; software Vulkan, no physical GPU or OS acceptance")
+          PY
+          # Lab-only synthetic diagnostic history for the combined actual native UI.
+          python3 - <<'PY'
+          import os,pathlib
+          roots=[pathlib.Path("head")]
+          for root in roots:
+              p=root/"native/rust-prototype/src/app.rs"
+              s=p.read_text()
+              start=s.index("    pub(crate) fn toggle_diagnostics(")
+              method_end=s.index("\n    /// Problems",start)
+              end=s.rfind("\n    }",start,method_end)
+              assert end>start
+              patch='''
+                  // Lab only: actual native egui paint with a synthetic one-minute history.
+                  if enabled && std::env::var_os("DIAG_LAB_FIXTURE").is_some() {
+                      d.latest = "60.0 FPS · CPU 12% · GPU 60% · NVIDIA board 126.5 W · RAM 250 MB".into();
+                      for i in 0..60 {
+                          let v = 45. + (i as f32 * 0.21).sin() * 15.;
+                          d.history.push(Reading {
+                              fps: 60., target: 60., p95_ms: 16.7, gaps: 0,
+                              load: crate::load::Load {
+                                  gpu: Some(crate::load::GpuLoad {
+                                      total: v, saver: 0., windows: 18.,
+                                      saver_peak: 45., saver_engine: crate::load::EngineKind::ThreeD,
+                                      total_engine: crate::load::EngineKind::VideoDecode,
+                                  }),
+                                  gpu_watts: Some(126.5+ (i as f32 * 0.31).sin()*10.),
+                                  cpu: Some(12.+(i as f32*0.25).cos()*3.),
+                                  memory_mb: Some(250.),
+                                  power_source: crate::load::PowerSource::NvidiaBoard,
+                                  graphics_mhz: Some(1700), memory_mhz: Some(7500), board_energy_j: Some(42000.),
+                                  ..Default::default()
+                              }
+                          });
+                      }
+                  }
+              '''
+              p.write_text(s[:end]+patch+s[end:])
+              p=root/"native/rust-prototype/src/main.rs"
+              s=p.read_text()
+              old='time: Some(i as f64 * 0.2 + if i == 3 { idle.unwrap_or(0.) } else { 0. }),'
+              assert s.count(old)==1
+              new=old+'''
+                          events: if std::env::var_os("DIAG_LAB_HOVER").is_some() {
+                              let lower=(h as f32 * 0.95 + 13.).min(h as f32 - 15.);
+                              vec![egui::Event::PointerMoved(egui::pos2(
+                                  w as f32 * 0.04 + 27. + 12.5 + 22. + 3.,
+                                  lower + 12.5 - 224. + 4.,
+                              ))]
+                          } else { Vec::new() },
+              '''
+              p.write_text(s.replace(old,new))
+          PY
+          (cd head/native/rust-prototype && cargo +1.101.0 build --release --locked)
+          mkdir -p profiles/diagnostic-synthetic
+          touch profiles/diagnostic-synthetic/tour-seen
+          DIAG_LAB_FIXTURE=1 DIAG_LAB_HOVER=1 "$CARGO_TARGET_DIR/release/math-saver-native" --profile "$PWD/profiles/diagnostic-synthetic" --capture scratch/combined-graphite-centered-synthetic.ppm --capture-size 1280x720 --capture-phase 165 --capture-diagnostics --capture-frames 1
+          python3 - <<'PY'
+          from PIL import Image
+          Image.open("scratch/combined-graphite-centered-synthetic.ppm").convert("RGB").save("evidence/combined-graphite-centered-SYNTHETIC.png")
+          PY
+          printf 'Diagnostic data is synthetic; no physical GPU measurements.\n' > evidence/diagnostic-SYNTHETIC.txt
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R105-R114-combined-native-visuals
+          path: evidence
+          retention-days: 7
