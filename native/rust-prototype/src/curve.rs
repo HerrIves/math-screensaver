@@ -268,6 +268,7 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
         xy_upright: false,
         recurrence_steps: Some(definition.kind.edges(depth)),
         fractal: true,
+        trajectory_spans: 1,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -289,6 +290,33 @@ pub struct Recurrence {
 pub enum RecurrenceKind {
     #[serde(rename = "sin-cos-map")]
     SinCosMap,
+    #[serde(rename = "recursive-nebula")]
+    RecursiveNebula,
+    #[serde(rename = "thomas-flow")]
+    ThomasFlow,
+    #[serde(rename = "three-body-orbit")]
+    ThreeBodyOrbit,
+}
+impl RecurrenceKind {
+    pub fn spatial(&self) -> bool {
+        *self != Self::SinCosMap
+    }
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::SinCosMap => "Sin-Cos Map",
+            Self::RecursiveNebula => "Recursive Nebula",
+            Self::ThomasFlow => "Thomas attractor",
+            Self::ThreeBodyOrbit => "Three-body orbit",
+        }
+    }
+    pub fn mathematical_caption(&self) -> &'static str {
+        match self {
+            Self::SinCosMap => "2D discrete map",
+            Self::RecursiveNebula => "Four recursively scaled 3D epicycles",
+            Self::ThomasFlow => "x′ = sin(y) − 0.208186 x (cyclic)",
+            Self::ThreeBodyOrbit => "Newtonian gravity, one of three bodies",
+        }
+    }
 }
 pub(crate) struct MapParameters {
     pub a: f64,
@@ -298,7 +326,21 @@ pub(crate) struct MapParameters {
     pub iterations: usize,
 }
 impl Recurrence {
+    pub fn validate_spatial(&self) -> Result<(), String> {
+        if !self.kind.spatial()
+            || self.iterations != "16384"
+            || [&self.a, &self.b, &self.x0, &self.y0]
+                .iter()
+                .any(|s| !s.is_empty())
+        {
+            return Err("Spatial dynamics use a fixed, bounded 16384-step preset.".into());
+        }
+        Ok(())
+    }
     pub(crate) fn parameters(&self) -> Result<MapParameters, String> {
+        if self.kind.spatial() {
+            return Err("This is a fixed spatial trajectory, not the 2D map.".into());
+        }
         fn number(s: &str, max: f64, name: &str) -> Result<f64, String> {
             let v = s.trim();
             if v.len() > 24 {
@@ -345,6 +387,9 @@ fn map_points(p: &MapParameters) -> Vec<[f64; 3]> {
     result
 }
 fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
+    if r.kind.spatial() {
+        return compile_spatial_trajectory(r);
+    }
     let p = r.parameters()?;
     let raw = map_points(&p);
     let mut lo = [f64::INFINITY; 2];
@@ -382,6 +427,187 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
         xy_upright: false,
         recurrence_steps: Some(p.iterations),
         fractal: false,
+        trajectory_spans: 1,
+        preview_phases: Vec::new(),
+        mesh_forward: Vec::new(),
+        mesh_inverse: Vec::new(),
+        source_error: 0.,
+    })
+}
+// Eight history windows of 2048 exact source edges; the GPU always sees
+// only its existing 720-phase rolling history. Playback is a bounded,
+// reversible numerical atlas, not a claim of infinite geometry.
+const SPATIAL_STEPS: usize = 16384;
+const SPATIAL_WINDOWS: usize = 8;
+fn recursive_nebula(t: f64) -> glam::DVec3 {
+    use glam::DVec3;
+    // Recursive epicycles in the radial/vertical plane of a slow orbit:
+    // each child is one-third the angular scale and 0.44 the radius.
+    // The irrational precession makes the sampled section spatial rather
+    // than a closed flat rose. Four terms are a finite truncation.
+    let mut radial = 1.;
+    let mut vertical = 0.;
+    let mut frequency = 3.;
+    let mut amplitude = 0.44;
+    for level in 0..3 {
+        let q = frequency * t + f64::from(level) * 0.73;
+        let (sin, cos) = q.sin_cos();
+        radial += amplitude * cos;
+        vertical += amplitude * sin;
+        frequency *= 3.;
+        amplitude *= 0.44;
+    }
+    let p = DVec3::new(radial * t.cos(), radial * t.sin(), vertical);
+    let tilt = t * 2f64.sqrt() / 12.;
+    let (sin, cos) = tilt.sin_cos();
+    let p = DVec3::new(p.x, p.y * cos - p.z * sin, p.y * sin + p.z * cos);
+    // A logarithmic scale journey makes the nested epicycles open in depth;
+    // the finite section deliberately samples several exponential scales.
+    p * (0.16 + 0.84 * ((t / (32. * PI) - 1.) * 2.2).exp())
+        + DVec3::Z * (0.45 * (t / (16. * PI) - 1.))
+}
+fn thomas_step(p: glam::DVec3, dt: f64) -> glam::DVec3 {
+    use glam::DVec3;
+    let rhs = |v: DVec3| DVec3::new(v.y.sin(), v.z.sin(), v.x.sin()) - 0.208186 * v;
+    let a = rhs(p);
+    let b = rhs(p + a * (dt * 0.5));
+    let c = rhs(p + b * (dt * 0.5));
+    let d = rhs(p + c * dt);
+    p + (a + 2. * b + 2. * c + d) * (dt / 6.)
+}
+const MASSES: [f64; 3] = [0.9, 1.1, 1.4];
+type Bodies = [glam::DVec3; 3];
+fn initial_three_body() -> (Bodies, Bodies) {
+    use glam::DVec3;
+    let m = MASSES[0] + MASSES[1];
+    let total = m + MASSES[2];
+    let inner = DVec3::X;
+    let inner_v = DVec3::Y * m.sqrt();
+    let inclination = 0.65_f64;
+    let outer = DVec3::new(0., inclination.cos(), inclination.sin()) * 4.8;
+    let outer_v = -DVec3::X * (total / 4.8).sqrt();
+    let center = -outer * (MASSES[2] / total);
+    let center_v = -outer_v * (MASSES[2] / total);
+    (
+        [
+            center - inner * (MASSES[1] / m),
+            center + inner * (MASSES[0] / m),
+            outer * (m / total),
+        ],
+        [
+            center_v - inner_v * (MASSES[1] / m),
+            center_v + inner_v * (MASSES[0] / m),
+            outer_v * (m / total),
+        ],
+    )
+}
+fn accelerations(p: Bodies) -> Result<Bodies, String> {
+    let mut a = [glam::DVec3::ZERO; 3];
+    for i in 0..3 {
+        for j in i + 1..3 {
+            let d = p[j] - p[i];
+            let length = d.length();
+            if !length.is_finite() || length < 0.05 {
+                return Err("Three-body preset encountered a near collision.".into());
+            }
+            let direction = d / (length * length * length);
+            a[i] += direction * MASSES[j];
+            a[j] -= direction * MASSES[i];
+        }
+    }
+    Ok(a)
+}
+fn three_body_step(p: &mut Bodies, v: &mut Bodies, dt: f64) -> Result<(), String> {
+    // Velocity Verlet, equal-and-opposite pair forces, G = 1. No artificial
+    // softening, collision teleport, or invented third-axis wobble.
+    let a = accelerations(*p)?;
+    for i in 0..3 {
+        v[i] += a[i] * (dt * 0.5);
+        p[i] += v[i] * dt;
+    }
+    let a = accelerations(*p)?;
+    for i in 0..3 {
+        v[i] += a[i] * (dt * 0.5);
+    }
+    Ok(())
+}
+fn compile_spatial_trajectory(r: &Recurrence) -> Result<Curve, String> {
+    r.validate_spatial()?;
+    use glam::DVec3;
+    let mut raw = Vec::with_capacity(SPATIAL_STEPS + 1);
+    match r.kind {
+        RecurrenceKind::RecursiveNebula => {
+            for i in 0..=SPATIAL_STEPS {
+                raw.push(recursive_nebula(i as f64 * 32. * PI / SPATIAL_STEPS as f64));
+            }
+        }
+        RecurrenceKind::ThomasFlow => {
+            let mut p = DVec3::new(0.1, 0.02, 0.03);
+            for _ in 0..2400 {
+                p = thomas_step(p, 0.05);
+            }
+            raw.push(p);
+            for _ in 0..SPATIAL_STEPS {
+                p = thomas_step(p, 0.05);
+                raw.push(p);
+            }
+        }
+        RecurrenceKind::ThreeBodyOrbit => {
+            let (mut p, mut v) = initial_three_body();
+            raw.push(p[0]);
+            for _ in 0..SPATIAL_STEPS {
+                for _ in 0..4 {
+                    three_body_step(&mut p, &mut v, 0.01)?;
+                }
+                raw.push(p[0]); // physically coupled body 1, same one-head renderer
+            }
+        }
+        RecurrenceKind::SinCosMap => unreachable!(),
+    }
+    // Ease playback velocity at the two finite endpoints without changing
+    // the rolling geometry grid or inventing a connecting chord. Resample
+    // only 128 source edges at each end in-place in the safe direction.
+    const EASE: usize = 128;
+    let ease = |i: usize| {
+        let t = i as f64 / EASE as f64;
+        t * t * (2. - t) * EASE as f64
+    };
+    for i in (1..EASE).rev() {
+        let t = ease(i);
+        let j = t.floor() as usize;
+        raw[i] = raw[j].lerp(raw[j + 1], t - j as f64);
+    }
+    for i in 1..EASE {
+        let index = SPATIAL_STEPS - EASE + i;
+        let t = SPATIAL_STEPS as f64 - ease(SPATIAL_STEPS - index);
+        let j = t.floor() as usize;
+        raw[index] = raw[j].lerp(raw[(j + 1).min(SPATIAL_STEPS)], t - j as f64);
+    }
+    let lo = raw
+        .iter()
+        .copied()
+        .fold(DVec3::splat(f64::INFINITY), DVec3::min);
+    let hi = raw
+        .iter()
+        .copied()
+        .fold(DVec3::splat(f64::NEG_INFINITY), DVec3::max);
+    let center = (lo + hi) * 0.5;
+    let radius = raw.iter().map(|p| p.distance(center)).fold(0., f64::max);
+    if !radius.is_finite() || radius < 1e-8 || raw.iter().any(|p| !p.is_finite()) {
+        return Err("Spatial trajectory escaped its finite numerical envelope.".into());
+    }
+    let points = raw
+        .into_iter()
+        .map(|p| ((p - center) * (RADIUS / radius)).as_vec3())
+        .collect();
+    Ok(Curve {
+        points,
+        arc: Vec::new(),
+        open: true,
+        xy_upright: false,
+        recurrence_steps: Some(SPATIAL_STEPS / SPATIAL_WINDOWS),
+        fractal: r.kind == RecurrenceKind::RecursiveNebula,
+        trajectory_spans: SPATIAL_WINDOWS,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -396,12 +622,19 @@ pub struct Curve {
     pub xy_upright: bool,
     pub recurrence_steps: Option<usize>,
     pub fractal: bool,
+    trajectory_spans: usize,
     preview_phases: Vec<f32>,
     mesh_forward: Vec<f32>,
     mesh_inverse: Vec<f32>,
     source_error: f32,
 }
 impl Curve {
+    pub fn spatial_discrete(&self) -> bool {
+        self.fractal || self.trajectory_spans > 1
+    }
+    pub fn phase_period(&self) -> f64 {
+        1440. * self.trajectory_spans as f64
+    }
     // A curvature-weighted grid redistributes the existing GPU vertex budget
     // along the genuine world curve. Mapping remains strictly monotone and
     // periodic; animation phase, world geometry, colours and history are not warped.
@@ -560,8 +793,10 @@ impl Curve {
     }
     fn map_display_point(&self, phase: f64) -> Vec3 {
         let n = self.recurrence_steps.expect("recurrence point");
-        let u = phase.rem_euclid(1440.);
-        let index = u.min(1440. - u) * n as f64 / 720.;
+        let period = self.phase_period();
+        let u = phase.rem_euclid(period);
+        let index = u.min(period - u) * n as f64 / 720.;
+        let n = n * self.trajectory_spans;
         let i = (index.floor() as usize).min(n - 1);
         self.points[i].lerp(self.points[i + 1], (index - i as f64) as f32)
     }
@@ -874,6 +1109,7 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         xy_upright,
         recurrence_steps: None,
         fractal: false,
+        trajectory_spans: 1,
         preview_phases,
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -939,6 +1175,80 @@ mod tests {
         }
     }
     /// Both collections with the parser that the program uses; CI runs this too.
+    #[test]
+    fn spatial_trajectories_are_long_bounded_and_nonplanar() {
+        let formulas = builtin_formulas().unwrap();
+        let mut count = 0;
+        for f in formulas
+            .iter()
+            .filter(|f| f.recurrence.as_ref().is_some_and(|r| r.kind.spatial()))
+        {
+            count += 1;
+            let c = compile(f).unwrap();
+            assert!(c.spatial_discrete() && c.open);
+            assert_eq!(c.points.len(), SPATIAL_STEPS + 1);
+            assert_eq!(c.recurrence_steps, Some(SPATIAL_STEPS / SPATIAL_WINDOWS));
+            assert_eq!(c.phase_period(), 1440. * SPATIAL_WINDOWS as f64);
+            let m = c
+                .points
+                .iter()
+                .copied()
+                .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+            let n = c
+                .points
+                .iter()
+                .copied()
+                .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+            assert!((n - m).min_element() > 0.4, "{}", f.name);
+            assert!(c
+                .points
+                .iter()
+                .all(|p| p.is_finite() && p.length() <= RADIUS as f32 + 1e-5));
+            assert!(c.track(2000.).distance(c.track(3440.)) > 0.1, "{}", f.name);
+            for endpoint in [0., 5760.] {
+                let left = c.track(endpoint) - c.track(endpoint - 0.05);
+                let right = c.track(endpoint + 0.05) - c.track(endpoint);
+                assert!(
+                    left.length() < 0.0001 && right.length() < 0.0001,
+                    "{} {}",
+                    f.name,
+                    endpoint
+                );
+                assert!((left + right).length() < 1e-6);
+            }
+            for phase in [0., 719.5, 1440., 3500., 5760., 11520.] {
+                assert!(c.track(phase).distance(c.track(phase + c.phase_period())) < 1e-6);
+                assert_eq!(c.preview_point(phase), c.track(phase));
+            }
+        }
+        assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn three_body_integrator_conserves_barycenter_momentum_and_energy() {
+        let (mut p, mut v) = initial_three_body();
+        let energy = |p: Bodies, v: Bodies| {
+            let mut e = 0.;
+            for i in 0..3 {
+                e += 0.5 * MASSES[i] * v[i].length_squared();
+                for j in i + 1..3 {
+                    e -= MASSES[i] * MASSES[j] / p[i].distance(p[j]);
+                }
+            }
+            e
+        };
+        let initial = energy(p, v);
+        let mut largest_error: f64 = 0.;
+        for _ in 0..SPATIAL_STEPS * 4 {
+            three_body_step(&mut p, &mut v, 0.01).unwrap();
+            largest_error = largest_error.max(((energy(p, v) - initial) / initial).abs());
+        }
+        let center = (p[0] * MASSES[0] + p[1] * MASSES[1] + p[2] * MASSES[2]).length();
+        let momentum = (v[0] * MASSES[0] + v[1] * MASSES[1] + v[2] * MASSES[2]).length();
+        assert!(center < 1e-7 && momentum < 1e-8);
+        assert!(largest_error < 0.002, "energy drift {largest_error}");
+    }
+
     #[test]
     fn collection_files_are_valid() {
         let mut names = std::collections::HashSet::new();
@@ -1122,15 +1432,36 @@ mod tests {
     #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 10);
-        assert_eq!(all[0].name, "Trefoil");
+        assert_eq!(all.len(), 13);
+        assert_eq!(
+            all.iter()
+                .take(10)
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Trefoil",
+                "Christmas tree",
+                "Lissajous",
+                "Orbit",
+                "Rose",
+                "Star knot",
+                "Wave",
+                "Sin-Cos Map",
+                "Heighway dragon",
+                "Koch snowflake"
+            ]
+        );
         assert!(all.iter().any(|f| f.name == "Christmas tree"));
         for f in all {
             assert_eq!(
                 compile(&f).unwrap().points.len(),
                 f.recurrence
                     .as_ref()
-                    .map(|m| m.parameters().unwrap().iterations + 1)
+                    .map(|m| if m.kind.spatial() {
+                        SPATIAL_STEPS + 1
+                    } else {
+                        m.parameters().unwrap().iterations + 1
+                    })
                     .or_else(|| f
                         .fractal
                         .as_ref()

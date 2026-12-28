@@ -18,6 +18,10 @@ fn main() {
     );
     files.sort_by_key(|p| {
         (
+            matches!(
+                p.file_stem().and_then(|s| s.to_str()),
+                Some("r102-recursive-nebula" | "r102-thomas-flow" | "r102-three-body-orbit")
+            ),
             p.file_stem().and_then(|s| s.to_str()) != Some("trefoil"),
             matches!(
                 p.file_stem().and_then(|s| s.to_str()),
