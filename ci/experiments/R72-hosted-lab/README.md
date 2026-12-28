@@ -1,0 +1,9 @@
+# R72 hosted lab – isolated experimental branch only
+
+This workflow runs solely on an owner push to `experiment/r72-hosted-lab`, on standard GitHub-hosted public-repository runners: macos-15 arm64 and ubuntu-24.04 x64. No self-hosted runner, secrets, paid larger runner, production CI changes, or user machine. All candidate and baseline refs are fixed in the workflow and independently verified by the driver. This is supplementary evidence, not the required resource gate or physical-Mac acceptance.
+
+Initial matrix: C1 #63 and coherent optical high-zoom #64 against exact #61 e9e7aa2. Linux uses exactly the separately approved R72 palette harness (SHA256 25959166802c1a038f7c1ef36cc6dd96981a5380931448b7d5dc5e39dfd09717), old target gate parsing/calibration, fixed 48+8 frames, two representative workloads per candidate, 3 A/A blocks then up to 5 A/B ABBA/BAAB; no thresholds changed. Every raw run and actual image hash retained. Mac uses actual Metal adapter if available, explicitly separate backend-derived harness; otherwise records unavailability and runs CPU-only PathCache probe. The CPU fixture checks exact cache output fingerprint and samples before comparing timed 240 updates at each of three capacities. It is not a GPU benchmark. Hosted virtual-machine Metal is not evidence of physical M1/M2 GPU usage or power.
+
+Artifact retention 3 days; inspect exact runner logs and receipt. Confirmed growth, incomplete Linux measurements or failed functional tests fail this supplemental job. Inconclusive/noisy metrics remain documented, never evidence of zero change. No automatic merge or release.
+
+This lab intentionally measures selected workloads only. Remaining material/camera/UI optimizations need their own pinned matrix and exact visual/functional evidence. Do not silently substitute benchmarks or optimize against one material only.

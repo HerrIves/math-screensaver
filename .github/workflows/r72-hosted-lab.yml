@@ -1,0 +1,116 @@
+name: R72 hosted lab (experimental only)
+on:
+  push:
+    branches:
+      - experiment/r72-hosted-lab
+permissions:
+  contents: read
+concurrency:
+  group: r72-hosted-lab
+  cancel-in-progress: false
+
+jobs:
+  mac-arm64:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
+    name: Native macOS arm64 (standard runner)
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - name: Checkout lab driver
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: lab
+          persist-credentials: false
+      - name: Checkout exact tested baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: baseline
+          persist-credentials: false
+      - name: Checkout exact C1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 726d80677590b888f710de17927dc8050b181017
+          path: candidate
+          persist-credentials: false
+      - name: Inspect standard hosted macOS and install pinned Rust
+        run: |
+          set -euo pipefail
+          uname -a
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          rustup toolchain install 1.101.0 --profile minimal
+          rustc +1.101.0 -Vv
+      - name: Compile, test, capture and conditionally measure Metal/C1
+        env:
+          R72_MODE: mac
+          R72_CANDIDATE: c1
+          R72_EXPECTED: 726d80677590b888f710de17927dc8050b181017
+        run: python3 lab/ci/experiments/R72-hosted-lab/run.py
+      - name: Preserve exact logs and raw measurements
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r72-mac-arm64-${{ github.run_attempt }}
+          path: r72-evidence
+          retention-days: 3
+          if-no-files-found: warn
+
+  linux-experiments:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
+    name: Linux software Vulkan - ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: c1
+            head: 726d80677590b888f710de17927dc8050b181017
+          - name: coherent
+            head: 53008b0273eea65dfb0b8e3a49128b14d1b19699
+    steps:
+      - name: Checkout lab driver
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: lab
+          persist-credentials: false
+      - name: Checkout exact tested baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: baseline
+          persist-credentials: false
+      - name: Checkout exact pinned candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.head }}
+          path: candidate
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          uname -a
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+          rustc +1.101.0 -Vv
+      - name: Build exact pairs and run supplemental material workloads
+        env:
+          R72_MODE: linux
+          R72_CANDIDATE: ${{ matrix.name }}
+          R72_EXPECTED: ${{ matrix.head }}
+        run: python3 lab/ci/experiments/R72-hosted-lab/run.py
+      - name: Preserve exact logs and raw measurements
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r72-linux-${{ matrix.name }}-${{ github.run_attempt }}
+          path: r72-evidence
+          retention-days: 3
+          if-no-files-found: warn

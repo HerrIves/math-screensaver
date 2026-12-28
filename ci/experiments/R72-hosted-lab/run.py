@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Isolated hosted supplemental lab; never substitutes for the required gate."""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+
+ROOT = Path.cwd()
+LAB = ROOT / "lab/ci/experiments/R72-hosted-lab"
+OUT = ROOT / "r72-evidence"
+OUT.mkdir(exist_ok=True)
+BASE = "e9e7aa2a6dd2b52e2a0400e9f177862e37166455"
+REFS = {"c1": "726d80677590b888f710de17927dc8050b181017",
+        "coherent": "53008b0273eea65dfb0b8e3a49128b14d1b19699"}
+MODE = os.environ["R72_MODE"]
+NAME = os.environ["R72_CANDIDATE"]
+assert os.environ["R72_EXPECTED"] == REFS[NAME]
+assert MODE in ("mac", "linux")
+if MODE == "mac":
+    assert NAME == "c1" and platform.system() == "Darwin" and platform.machine() == "arm64"
+else:
+    assert platform.system() == "Linux" and platform.machine() == "x86_64"
+TREES = {"base": ROOT/"baseline", "candidate": ROOT/"candidate"}
+EXPECTED = {"base": BASE, "candidate": REFS[NAME]}
+RUST = "native/rust-prototype"
+TOOLCHAIN = "1.101.0"
+RECEIPT = {"status": "running", "mode": MODE, "candidate": NAME,
+           "expected": EXPECTED, "host": platform.platform(),
+           "note": "Standard hosted virtual runner; not physical-machine GPU acceptance. Supplemental only.",
+           "builds": {}, "captures": {}, "measurements": {}}
+def save():
+    temp = OUT/"receipt.tmp"
+    temp.write_text(json.dumps(RECEIPT, indent=2))
+    temp.replace(OUT/"receipt.json")
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+def git(tree, *args):
+    return subprocess.check_output(["git", "-C", str(tree), *args], text=True).strip()
+def run(cmd, cwd, label, env, timeout=1800, required=True):
+    print("RUN", label, flush=True)
+    result = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, timeout=timeout)
+    (OUT/(label+".log")).write_text(result.stdout)
+    print(result.stdout[-2000:], flush=True)
+    if required and result.returncode:
+        raise RuntimeError(f"{label} exited {result.returncode}")
+    return result
+for key, tree in TREES.items():
+    assert git(tree, "rev-parse", "HEAD") == EXPECTED[key]
+    assert not git(tree, "status", "--porcelain")
+    RECEIPT["builds"][key] = {"commit": EXPECTED[key], "tree": git(tree,"rev-parse","HEAD^{tree}")}
+save()
+spec = importlib.util.spec_from_file_location("gate", TREES["base"]/"ci/perf_gate.py")
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+fixed = (LAB/"material_harness.rs").read_text()
+assert hashlib.sha256(fixed.encode()).hexdigest() == "25959166802c1a038f7c1ef36cc6dd96981a5380931448b7d5dc5e39dfd09717"
+RECEIPT["linux_harness_sha256"] = hashlib.sha256(fixed.encode()).hexdigest()
+target = ROOT/"r72-target"
+runtime = ROOT/"r72-runtime"
+runtime.mkdir(mode=0o700, exist_ok=True)
+env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_JOBS="2", LC_ALL="C",
+           XDG_RUNTIME_DIR=str(runtime), LP_NUM_THREADS="2")
+if MODE == "linux":
+    affinity = sorted(os.sched_getaffinity(0))[:2]
+    assert len(affinity) == 2
+    os.sched_setaffinity(0, set(affinity))
+    icd = str(gate.discover_lavapipe_icd())
+    env.update(WGPU_BACKEND="vulkan", VK_DRIVER_FILES=icd, VK_ICD_FILENAMES=icd)
+    RECEIPT.update(affinity=affinity, icd=icd)
+else:
+    env.update(WGPU_BACKEND="metal")
+    # Keep actual adapter identity; this is a separate supplemental backend,
+    # never passed off as the Linux software-Vulkan required gate.
+    fixed = fixed.replace("wgpu::Backends::VULKAN", "wgpu::Backends::METAL")
+    fixed = fixed.replace("assert_eq!(info.backend, wgpu::Backend::Vulkan);",
+                          "assert_eq!(info.backend, wgpu::Backend::Metal);")
+    fixed = fixed.replace("    assert_eq!(info.device_type, wgpu::DeviceType::Cpu);\n", "")
+    fixed = fixed.replace('    assert!(info.name.to_lowercase().contains("llvmpipe"), "{info:?}");\n',
+                          '    eprintln!("R72_METAL_ADAPTER {:?}", info);\n')
+    fixed = fixed.replace('expect("required software Vulkan adapter")','expect("Metal adapter unavailable")')
+    RECEIPT["metal_harness_sha256"] = hashlib.sha256(fixed.encode()).hexdigest()
+save()
+bins = {}
+test_fail = False
+def build(key, name):
+    tree = TREES[key]
+    label = key+"-"+name
+    run(["cargo", "+"+TOOLCHAIN, "build", "--release", "--locked", "--bin", name],
+        tree/RUST, label+"-build", env)
+    dest = OUT/(label)
+    shutil.copy2(target/"release"/name, dest)
+    RECEIPT["builds"][key][name+"_sha256"] = sha(dest)
+    save()
+    return dest
+
+def capture(key, palette, case):
+    profile = OUT/f"profile-{key}-{case}-{palette.replace(' ','-')}"
+    profile.mkdir()
+    (profile/"curves.json").write_text(json.dumps({"curves":[],"palette":palette,"point_effect":"Comet","speed":0.6}))
+    (profile/"tour-seen").write_bytes(b"")
+    out = OUT/f"{key}-{case}-{palette.replace(' ','-')}.ppm"
+    args = {"trefoil-orbit-fhd":["--curve","Trefoil","--capture-phase","165","--capture-zoom","1","--capture-size","1920x1080"],
+            "tree-center16":["--curve","Christmas tree","--follow","--capture-phase","348","--capture-zoom","16","--capture-size","1920x1080"],
+            "tree-chase16":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","16","--capture-size","1920x1080"],
+            "tree-chase64-wide":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","64","--capture-size","3440x1440"]}[case]
+    label=f"capture-{key}-{case}-{palette.replace(' ','-')}"
+    r = run([str(bins[key]["app"]),"--profile",str(profile),"--focus",
+             "--capture",str(out),"--capture-frames","1",*args], TREES[key]/RUST,label,env,timeout=180,required=False)
+    adapter = next((line for line in r.stdout.splitlines() if "Offscreen adapter:" in line), "")
+    supported = ("backend: Metal" in adapter) if MODE=="mac" else ("Vulkan" in adapter and "llvmpipe" in adapter.lower())
+    info={"returncode":r.returncode,"adapter":adapter,"backend_expected":supported}
+    if r.returncode==0 and out.is_file() and supported:
+        info.update(sha256=sha(out), bytes=out.stat().st_size)
+        # Keep raw actual PPM in artifacts for byte comparison.
+    else:
+        info["status"]="unavailable_or_capture_failed"
+    RECEIPT["captures"][label]=info
+    save()
+    return info
+
+def parse_metal(text, case):
+    # This is the same metric extraction/positive/complete rules except actual
+    # Metal adapter identity, not a forged llvmpipe string.
+    adapters = re.findall(r'^GATE_ADAPTER Metal "([^"]+)"$', text, re.M)
+    if len(adapters)!=1: raise ValueError("Metal adapter identity missing")
+    m = list(gate.RAW.findall(text))
+    if len(m)!=1 or m[0][0]!=case: raise ValueError("wrong scene workload")
+    _,cold,prep,wall,gpu,submitted,vertices,total=m[0]
+    metrics={f"{case}/cold_prepare_ms":gate.finite_positive(cold,case)}
+    raw={}
+    for name,value in (("prepare",prep),("wall",wall),("gpu",gpu)):
+        values=json.loads(value)
+        if len(values)!=gate.FRAMES: raise ValueError("incomplete frame samples")
+        values=[gate.finite_positive(v,name) for v in values]
+        raw[name]=values
+        for suffix,p in (("p50",.5),("p95",.95)):
+            metrics[f"{case}/{name}_{suffix}_ms"]=gate.percentile(values,p)
+    for name,val in (("submitted_segments",submitted),("submitted_vertices",vertices)):
+        metrics[f"{case}/{name}"]=int(gate.finite_positive(val,name))
+    if int(submitted)>int(total): raise ValueError("impossible geometry")
+    return {"adapter":adapters[0],"metrics":metrics,"raw":raw}
+
+def scene_measure(key, palette, case, label):
+    scene_env=dict(env,PERF_GATE_CASES=case,PERF_GATE_FRAMES=str(gate.FRAMES),PERF_MATERIAL=palette)
+    exe=bins[key]["scene"]
+    if MODE=="linux":
+        raw,stats=gate.timed([str(exe)],TREES[key]/RUST,scene_env,OUT/(label+".log"))
+        res=gate.parse_scene(raw,[case])
+    else:
+        start=time.monotonic()
+        r=run(["/usr/bin/time","-lp",str(exe)],TREES[key]/RUST,label,scene_env,timeout=300)
+        raw=r.stdout
+        res=parse_metal(raw,case)
+        # Darwin /usr/bin/time -lp reports max RSS bytes, not Linux KiB.
+        user=re.search(r"^user\s+([0-9.]+)$",raw,re.M)
+        system=re.search(r"^sys\s+([0-9.]+)$",raw,re.M)
+        rss=re.search(r"^\s*(\d+)\s+maximum resident set size\s*$",raw,re.M)
+        if not (user and system and rss): raise ValueError("BSD time CPU/RSS unavailable")
+        stats={"cpu_seconds":float(user[1])+float(system[1]),"rss_kib":int(rss[1])/1024,
+               "wall_seconds":time.monotonic()-start}
+    res["metrics"].update({f"scene_process/{k}":stats[k] for k in ("cpu_seconds","rss_kib","wall_seconds")})
+    res["process"]=stats
+    return res
+
+def cpu_measure(key, label):
+    r=run([str(bins[key]["cpu"])],TREES[key]/RUST,label,env,timeout=120)
+    raw=[x for x in r.stdout.splitlines() if x.startswith("R72_CPU_RAW ")]
+    if len(raw)!=1: raise ValueError("missing CPU probe")
+    rows=json.loads(raw[0].removeprefix("R72_CPU_RAW "))
+    metrics={}
+    signature=[]
+    if [x["segments"] for x in rows]!=[16384,65536,262144]: raise ValueError("wrong CPU fixture")
+    for row in rows:
+        a=row["raw_ns"]
+        if len(a)!=240 or any(x<=0 for x in a): raise ValueError("incomplete CPU probe")
+        for suffix,p in (("p50",.5),("p95",.95)):
+            metrics[f"cpu/{row['segments']}/wall_{suffix}_ms"]=gate.percentile(a,p)/1e6
+        signature.append([row["segments"],row["points"],row["fingerprint"]])
+    return {"adapter":platform.machine()+"-CPU-only","metrics":metrics,
+            "signature":signature,"raw":rows}
+
+def paired(name, measure):
+    rec=RECEIPT["measurements"][name]={"status":"running","aa":[],"ab":[]}
+    def block(dest, i, aa):
+        rows=[]
+        for j,variant in enumerate(gate.block_order(i)):
+            key="base" if aa else variant
+            label=f"{name}-{'aa' if aa else 'ab'}-{i+1}-{j+1}-{variant}"
+            data=measure(key,label)
+            rows.append({"variant":variant,"result":data})
+            # Atomic partial checkpoint, no sample discarded.
+            rec["partial"]=rows
+            save()
+        dest.append(rows)
+        rec.pop("partial",None)
+        save()
+    try:
+        for i in range(3): block(rec["aa"],i,True)
+        cal=gate.calibrate_blocks(rec["aa"])
+        rec["calibration"]=cal
+        for i in range(5):
+            block(rec["ab"],i,False)
+            summary=gate.compare_calibrated(rec["ab"],cal)
+            rec["summary"]=summary
+            save()
+            if i>=1 and not any(x["verdict"]=="repeat_required" for x in summary.values()): break
+        sigs=[r["result"].get("signature") for blk in rec["aa"]+rec["ab"] for r in blk]
+        if sigs[0] is not None and any(x!=sigs[0] for x in sigs):
+            raise ValueError("CPU cache fingerprint/point counts differ")
+        rec["status"]="measured"
+        print("R72_SUMMARY",name,json.dumps({k:v["verdict"] for k,v in summary.items()}),flush=True)
+    except Exception as e:
+        rec.update(status="incomplete",error=repr(e))
+        print("R72_INCOMPLETE",name,str(e),flush=True)
+    save()
+    return rec["status"]=="measured"
+
+def install_cpu(tree):
+    src=tree/RUST/"src"
+    shutil.copy2(LAB/"cpu_probe.rs",src/"r72_cpu_probe.rs")
+    p=src/"gpu.rs"
+    p.write_text(p.read_text()+'\n#[path = "r72_cpu_probe.rs"]\nmod r72_cpu_probe;\npub(crate) fn r72_cpu_entry() { r72_cpu_probe::run(); }\n')
+    d=src/"bin"
+    d.mkdir(exist_ok=True)
+    (d/"r72-cpu-probe.rs").write_text('#![allow(dead_code)]\n#[path="../camera.rs"] mod camera;\n#[path="../curve.rs"] mod curve;\n#[path="../gpu.rs"] mod gpu;\nfn main(){gpu::r72_cpu_entry();}\n')
+
+try:
+    for key,tree in TREES.items():
+        bins[key]={}
+        if MODE=="mac":
+            r=run(["cargo","+"+TOOLCHAIN,"check","--locked"],tree/RUST,key+"-check",env,required=False)
+            RECEIPT["builds"][key]["cargo_check"]=r.returncode
+            test_fail |= r.returncode!=0
+        bins[key]["app"]=build(key,"math-saver-native")
+        r=run(["cargo","+"+TOOLCHAIN,"test","--release","--locked","--","--test-threads=1"],
+              tree/RUST,key+"-test",env,required=False)
+        RECEIPT["builds"][key]["cargo_test"]=r.returncode
+        test_fail |= r.returncode!=0
+        save()
+    # Fixed independent candidate fixtures; intentionally not a whole-product resource pass.
+    workloads=([("Gold","trefoil-orbit-fhd"),("Garland","tree-chase64-wide")]
+               if NAME=="c1" else [("Stardust Nebula","tree-chase16"),("Stardust Trail","tree-chase64-wide")])
+    capture_ok=True
+    capture_available=True
+    parity_failed=False
+    for palette,case in workloads:
+        a=capture("base",palette,case)
+        b=capture("candidate",palette,case)
+        equal=bool(a.get("sha256") and a.get("sha256")==b.get("sha256") and a["adapter"]==b["adapter"])
+        RECEIPT["captures"][f"parity-{palette}-{case}"]=equal
+        available=bool(a.get("sha256") and b.get("sha256"))
+        capture_available &= available
+        parity_failed |= available and not equal
+        capture_ok &= equal
+        save()
+    if MODE=="linux" or capture_ok:
+        for key,tree in TREES.items():
+            gate.install_harness(tree,fixed)
+            bins[key]["scene"]=build(key,"math-saver-resource-gate")
+        for palette,case in workloads:
+            paired(case+"-"+palette.replace(" ","-"),lambda key,label:scene_measure(key,palette,case,label))
+    else:
+        RECEIPT["metal_measurement"]="skipped: actual Metal capture unavailable or parity failed; no GPU timing claim"
+    if MODE=="mac":
+        for key,tree in TREES.items():
+            install_cpu(tree)
+            bins[key]["cpu"]=build(key,"r72-cpu-probe")
+        paired("cpu-pathcache",cpu_measure)
+    incomplete=[k for k,v in RECEIPT["measurements"].items() if v["status"]!="measured"]
+    confirmed=[f"{k}:{metric}" for k,v in RECEIPT["measurements"].items() for metric,val in v.get("summary",{}).items() if val["verdict"]=="confirmed_regression"]
+    warnings=[f"{k}:{metric}:{val['verdict']}" for k,v in RECEIPT["measurements"].items() for metric,val in v.get("summary",{}).items() if val["verdict"] in ("measurement_unreliable","inconclusive_regression")]
+    RECEIPT.update(status="completed_with_evidence",capture_parity=capture_ok,tests_failed=test_fail,incomplete_measurements=incomplete,confirmed=confirmed,warnings=warnings)
+    save()
+    # A red build/test or actual changed pixels remains visible; unavailable
+    # Metal is a separate explicit limitation, not physical-GPU qualification.
+    if test_fail or parity_failed or confirmed or (MODE=="linux" and (not capture_ok or incomplete)) or (MODE=="mac" and RECEIPT["measurements"].get("cpu-pathcache",{}).get("status")!="measured"):
+        sys.exit(1)
+except Exception as exc:
+    RECEIPT.update(status="incomplete",error=repr(exc))
+    save()
+    raise
