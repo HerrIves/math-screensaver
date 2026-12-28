@@ -331,3 +331,12 @@ Check the accepted persistence path and parsed state; require visibly or
 numerically distinct control cases where meaningful. If a fixture used an
 ignored path or default value, correct the recorded coverage and rerun only
 the affected test with the corrected fixture.
+
+Test both sides of any uniform or coherent shader branch, not merely the
+material that avoids expensive work. A branch can improve one palette while
+changing compiler register allocation, control flow, or JIT behavior for
+another; compare first-image RSS as well as steady GPU timestamps. In R72,
+explicit Garland lighting dispatch improved Gold Orbit GPU time by about 12%
+in both local and hosted software Vulkan, but hosted Garland high-zoom frame
+time increased 1.3–1.8%, so the standalone change was rejected. Preserve
+those separate workload results; no general GPU or Apple speed claim follows.
