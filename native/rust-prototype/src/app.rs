@@ -401,7 +401,7 @@ impl App {
             curves: self.local.iter().map(|e| e.formula.clone()).collect(),
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
-            point_effect: Some(self.point_effect.label().into()),
+            point_effect: Some(self.point_effect.profile_label().into()),
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
             old_tour_seen: Default::default(),
@@ -1856,7 +1856,12 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
                 );
             }
         }
-        PointEffect::Star | PointEffect::ChristmasStar => {
+        PointEffect::Star => {
+            for d in [Vec2::new(9., -5.), Vec2::new(10., 0.), Vec2::new(7., 6.)] {
+                painter.line_segment([c, c + d], Stroke::new(1.0_f32, ACCENT));
+            }
+        }
+        PointEffect::ChristmasStar => {
             for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
                 painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
             }
@@ -4468,7 +4473,7 @@ mod tests {
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let star = label_position(&out, "Star");
+        let star = label_position(&out, "Spark");
         click(&mut a, &ctx, &mut time, star);
         assert_eq!(a.point_effect, PointEffect::Star);
         assert_eq!(
@@ -4523,7 +4528,7 @@ mod tests {
         for _ in 0..3 {
             output = draw(&mut a, vec![]);
         }
-        for label in ["Comet", "Star", "Christmas Star"] {
+        for label in ["Comet", "Spark", "Christmas Star"] {
             let at = label_position(&output, label);
             assert!(
                 at.x >= 0. && at.x <= 320. && at.y >= 0. && at.y <= 240.,
@@ -4535,7 +4540,7 @@ mod tests {
             });
             assert!(visible, "{label} is clipped");
         }
-        let star = label_position(&output, "Star");
+        let star = label_position(&output, "Spark");
         draw(
             &mut a,
             vec![
