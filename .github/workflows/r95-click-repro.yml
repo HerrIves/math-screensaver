@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config xvfb xauth xdotool imagemagick
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev pkg-config xvfb xauth xdotool imagemagick
           rustup toolchain install 1.101.0 --profile minimal
       - name: Record actual native event and successful-render mode transitions
         shell: bash
@@ -79,7 +79,7 @@ jobs:
             if [ -n "$wid" ] && grep -q 'R95_RENDER' evidence/native.log; then break; fi
             sleep .2
           done
-          test -n "$wid"
+          test -n "$wid" || { cat evidence/native.log; exit 1; }
           eval "$(xdotool getwindowgeometry --shell "$wid")"
           x=$(python3 -c "print(round($WIDTH*.04+27))")
           y=$(python3 -c "print(round(max(15,min($HEIGHT*.87+15,min($HEIGHT*.95+13,$HEIGHT-15)-60))))")
