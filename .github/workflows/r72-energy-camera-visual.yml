@@ -1,0 +1,100 @@
+name: R72 camera incremental native image evidence (experimental only)
+on:
+  push:
+    branches:
+      - experiment/r72-energy-camera-visual
+permissions:
+  contents: read
+jobs:
+  visual:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-energy-camera-visual'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 85527e188e31135b98dc838ea5e0ae346ff94c76
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7cf51c625e8f25fc7e138f14766fc953c63e6ed7
+          path: candidate
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Capture actual before/after unchanged resolution
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,subprocess
+          root=pathlib.Path.cwd()
+          evidence=root/'evidence'
+          env=os.environ.copy()
+          icds=list(pathlib.Path('/usr/share/vulkan/icd.d').glob('lvp_icd*.json'))
+          assert len(icds)==1,icds
+          env.update(WGPU_BACKEND='vulkan',VK_DRIVER_FILES=str(icds[0]),VK_ICD_FILENAMES=str(icds[0]))
+          cases=[
+            ('tree-center16-Garland-focus','Christmas tree','Garland','Comet','--follow','348','16','1920x1080',True),
+            ('tree-chase16-Gold-focus','Christmas tree','Gold','Comet','--chase','320','16','1920x1080',True),
+            ('trefoil-orbit-Gold-normal','Trefoil','Gold','Comet',None,'165','1','1920x1080',False),
+            ('trefoil-orbit-Neon-Arc-focus','Trefoil','Neon Arc','Comet',None,'165','1','1920x1080',True),
+            ('tree-center16-Silver-Mercury-focus','Christmas tree','Silver Mercury','Comet','--follow','348','16','1920x1080',True),
+            ('tree-chase64-wide-Stardust-Trail-focus','Christmas tree','Stardust Trail','Star','--chase','320','64','3456x1440',True),
+          ]
+          expected={'base':'85527e188e31135b98dc838ea5e0ae346ff94c76','candidate':'7cf51c625e8f25fc7e138f14766fc953c63e6ed7'}
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          receipts={}
+          for key,revision in expected.items():
+              tree=root/key
+              assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=tree,text=True).strip()==revision
+              app=tree/'native/rust-prototype'
+              target=root/f'target-{key}'
+              build_env=dict(env,CARGO_TARGET_DIR=str(target))
+              with (evidence/f'{key}-build.log').open('w') as log:
+                  subprocess.run(['cargo','+1.101.0','build','--release','--locked','--bin','math-saver-native'],cwd=app,env=build_env,stdout=log,stderr=subprocess.STDOUT,check=True)
+              exe=target/'release/math-saver-native'
+              receipts[key]={'revision':revision,'binary_sha256':sha(exe.read_bytes()),'cases':{}}
+              for tag,curve,palette,effect,follow,phase,zoom,size,focus in cases:
+                  profile=evidence/f'profile-{key}-{tag}'
+                  profile.mkdir()
+                  config=profile/'curves.json'
+                  config.write_text(json.dumps({'curves':[],'palette':palette,'point_effect':effect,'speed':0.6}))
+                  (profile/'tour-seen').write_bytes(b'')
+                  before=config.read_bytes()
+                  ppm=evidence/f'{key}-{tag}.ppm'
+                  args=[str(exe),'--profile',str(profile),'--capture',str(ppm),'--capture-frames','1','--curve',curve,'--capture-phase',phase,'--capture-zoom',zoom,'--capture-size',size]
+                  if follow: args.append(follow)
+                  if focus: args.append('--focus')
+                  result=subprocess.run(args,cwd=app,env=env,capture_output=True,text=True,timeout=180)
+                  log=result.stdout+result.stderr
+                  (evidence/f'{key}-{tag}.log').write_text(log)
+                  assert result.returncode==0,(tag,result.returncode)
+                  assert 'llvmpipe' in log.lower() and 'Vulkan' in log
+                  assert config.read_bytes()==before
+                  data=ppm.read_bytes()
+                  header=re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\n',data)
+                  assert header and tuple(map(int,header.groups()))==tuple(map(int,size.split('x')))
+                  assert len(data)==header.end()+int(header[1])*int(header[2])*3
+                  assert any(data[header.end():]),tag
+                  receipts[key]['cases'][tag]={'sha256':sha(data),'size':size,'palette':palette,'effect':effect,'profile_sha256':sha(before)}
+          matches={tag:(evidence/f'base-{tag}.ppm').read_bytes()==(evidence/f'candidate-{tag}.ppm').read_bytes() for tag,*_ in cases}
+          assert len({x['sha256'] for x in receipts['base']['cases'].values()})==len(cases)
+          (evidence/'receipt.json').write_text(json.dumps({'runs':receipts,'exact_matches':matches},indent=2))
+          print(json.dumps(matches))
+          assert all(matches.values()),'native pixel mismatch'
+          PY
+      - name: Retain evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r72-energy-camera-incremental-native
+          path: evidence
+          retention-days: 3
+          if-no-files-found: warn
