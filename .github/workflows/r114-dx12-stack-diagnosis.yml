@@ -136,15 +136,18 @@ jobs:
             $profile=New-Item -ItemType Directory -Force (Join-Path $ev "exact-$case-profile")
             New-Item -ItemType File -Force (Join-Path $profile.FullName 'tour-seen')|Out-Null
             if($case -eq 'garland-spark'){'{"palette":"Garland","point_effect":"Spark Flint","match_particle_palette":true}'|Set-Content (Join-Path $profile.FullName 'curves.json')}
-            $p=Start-Process -FilePath $exe -ArgumentList @('--window','--backend','dx12','--profile',('"' + $profile.FullName + '"'),'--auto-track') -RedirectStandardOutput (Join-Path $ev "exact-$case-stdout.txt") -RedirectStandardError (Join-Path $ev "exact-$case-stderr.txt") -PassThru
+            $p=Start-Process -FilePath $exe -ArgumentList @('--window','--profile',('"' + $profile.FullName + '"'),'--auto-track') -RedirectStandardOutput (Join-Path $ev "exact-$case-stdout.txt") -RedirectStandardError (Join-Path $ev "exact-$case-stderr.txt") -PassThru
             try {
               $visible=$false
               for($i=0;$i -lt 40;$i++){Start-Sleep -Milliseconds 500;Alive $p "$case startup";if($p.MainWindowHandle -ne [IntPtr]::Zero -and [ExactProbe]::IsWindowVisible($p.MainWindowHandle)){$visible=$true;break}}
               if(!$visible){throw 'Exact executable window did not appear'}
               Start-Sleep -Seconds 8
               $ready=$false
-              for($i=0;$i -lt 12;$i++){try{Capture-Exact $p "exact-$case-start";$ready=$true;break}catch{Alive $p "$case visible";Start-Sleep -Seconds 1}}
+              for($i=0;$i -lt 12;$i++){try{Capture-Exact $p "exact-$case-start";$ready=$true;break}catch{Write-Host "Exact initial capture pending: $_";Alive $p "$case visible";Start-Sleep -Seconds 1}}
               if(!$ready){throw 'Exact executable never rendered visible pixels'}
+              $adapter=Get-Content (Join-Path $ev "exact-$case-stderr.txt") | Select-String 'Graphics adapter:.*Microsoft Basic Render Driver.*backend: Dx12'
+              if(!$adapter){throw 'Default selected adapter not actual software DX12'}
+              $adapter | Write-Host
               Start-Sleep -Seconds 13;Capture-Exact $p "exact-$case-auto"
               Key-Exact 32;Start-Sleep -Seconds 8;Capture-Exact $p "exact-$case-paused"
               Key-Exact 32;Start-Sleep -Seconds 2;Capture-Exact $p "exact-$case-resumed"
