@@ -1806,7 +1806,11 @@ impl Renderer {
         let adapter_name = format!("{} ({:?})", info.name, info.backend);
         eprintln!("Graphics adapter: {:?}", info);
         let timing_feature = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
-        let (device, queue) = request_device_features(&adapter, timing_feature).await?;
+        let (device, queue) = match request_device_features(&adapter, timing_feature).await {
+            Ok(device) => device,
+            Err(_) if !timing_feature.is_empty() => request_device(&adapter).await?,
+            Err(error) => return Err(error.into()),
+        };
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
