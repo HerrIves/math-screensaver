@@ -65,7 +65,6 @@ fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
         .find(|p| Some(p.label()) == name || Some(palette_name(*p)) == name)
 }
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
-const MENU_ICON: f32 = 0.85;
 pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,6 +349,7 @@ pub struct App {
     pub display: Option<String>,
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
+    pub menu: bool,
     pub tour: Option<Tour>,
     tour_seen: bool,
     /// The small system preview: too small for the tour, however it is asked for.
@@ -470,6 +470,7 @@ impl App {
             display: data.display,
             display_choices: Vec::new(),
             settings: false,
+            menu: false,
             tour: None,
             tour_seen: store.tour_seen(),
             preview: false,
@@ -1041,6 +1042,7 @@ impl App {
     fn open_collection(&mut self) {
         self.editor = true;
         self.settings = false;
+        self.menu = false;
         self.choose(self.selected, false);
     }
     fn close_collection(&mut self) {
@@ -1093,7 +1095,7 @@ impl App {
         ctx.set_visuals(visual);
     }
     fn overlay_opacity(&mut self, ctx: &egui::Context) -> f32 {
-        if self.fade_always || self.focus || self.editor || self.settings || self.tour.is_some() {
+        if self.fade_always || self.focus || self.editor || self.settings || self.menu || self.tour.is_some() {
             self.last_ui_activity = None;
             return 1.;
         }
@@ -1158,7 +1160,7 @@ impl App {
             let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
             let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
             let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
-            if !self.settings && !tour_at_settings {
+            if !self.settings && !self.menu && !tour_at_settings {
                 let area = egui::Area::new(egui::Id::new("formula"))
                     .fixed_pos(formula_at)
                     .show(ctx, |ui| {
@@ -1177,72 +1179,10 @@ impl App {
                     });
                 formula_rect = area.response.rect;
             }
-            egui::Area::new(egui::Id::new("collection-toggle"))
-                .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
-                .show(ctx, |ui| {
-                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open collection")
-                    });
-                    let c = r.center();
-                    let paint = ui.painter();
-                    let stroke = Stroke::new(
-                        1.3_f32,
-                        overlay_tint(
-                            if response.hovered() || response.has_focus() {
-                                TEXT
-                            } else {
-                                overlay
-                            },
-                            opacity,
-                        ),
-                    );
-                    // The two overlapping sheets are centered half a point off `c`.
-                    let middle = c + Vec2::new(0.5, -0.5);
-                    let shift = Vec2::new(2.5, -2.5) * MENU_ICON;
-                    let sheet = Vec2::new(16., 12.) * MENU_ICON;
-                    paint.rect_stroke(Rect::from_center_size(middle + shift, sheet), 2., stroke);
-                    paint.rect_filled(
-                        Rect::from_center_size(middle - shift, sheet),
-                        2.,
-                        overlay_tint(Color32::BLACK, opacity),
-                    );
-                    paint.rect_stroke(Rect::from_center_size(middle - shift, sheet), 2., stroke);
-                    if response.on_hover_text("Open collection").clicked() {
-                        self.open_collection()
-                    }
-                });
-            egui::Area::new(egui::Id::new("settings-toggle"))
-                .fixed_pos(Pos2::new(width * 0.04 + 34., height * 0.02))
-                .show(ctx, |ui| {
-                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open settings")
-                    });
-                    let c = r.center();
-                    let stroke = Stroke::new(
-                        1.3_f32,
-                        overlay_tint(
-                            if self.settings || response.hovered() || response.has_focus() {
-                                TEXT
-                            } else {
-                                overlay
-                            },
-                            opacity,
-                        ),
-                    );
-                    let paint = ui.painter();
-                    paint.circle_stroke(c, 8. * MENU_ICON, stroke);
-                    paint.circle_stroke(c, 3. * MENU_ICON, stroke);
-                    for i in 0..8 {
-                        let angle = i as f32 * std::f32::consts::TAU / 8.;
-                        let d = Vec2::new(angle.cos(), angle.sin()) * MENU_ICON;
-                        paint.line_segment([c + d * 8., c + d * 12.], stroke);
-                    }
-                    if response.on_hover_text("Open settings").clicked() {
-                        self.settings = !self.settings;
-                    }
-                });
+            self.menu_control(ctx, screen, overlay, opacity);
+            if self.menu && !self.settings && !self.editor {
+                self.menu_ui(ctx, screen);
+            }
             if self.settings && !self.editor {
                 self.settings_ui(ctx, screen, bottom.menu_bottom);
             }
@@ -1307,13 +1247,13 @@ impl App {
             if self.focus {
                 return;
             }
-            if self.tour.is_some() && !self.editor && !self.settings {
+            if self.tour.is_some() && !self.editor && !self.settings && !self.menu {
                 let targets = Targets {
                     formula: formula_rect,
                     controls: bottom.track.union(bottom.fade),
                     controls_top: bottom.track.top(),
                     settings: Rect::from_min_size(
-                        Pos2::new(width * 0.04 + 34., height * 0.02),
+                        Pos2::new(width * 0.04, height * 0.02),
                         Vec2::splat(30.),
                     ),
                 };
@@ -1415,6 +1355,68 @@ impl App {
                 });
         }
     }
+    fn menu_control(&mut self, ctx: &egui::Context, screen: Rect, overlay: Color32, opacity: f32) {
+        egui::Area::new(egui::Id::new("menu-toggle"))
+            .fixed_pos(Pos2::new(screen.width() * 0.04, screen.height() * 0.02))
+            .show(ctx, |ui| {
+                let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, self.menu || self.settings, "Menu")
+                });
+                let color = overlay_tint(
+                    if self.menu || self.settings || response.hovered() || response.has_focus() { TEXT } else { overlay },
+                    opacity,
+                );
+                let c = r.center();
+                let stroke = Stroke::new(1.3, color);
+                for y in [-5., 0., 5.] {
+                    ui.painter().line_segment([c + Vec2::new(-8., y), c + Vec2::new(8., y)], stroke);
+                }
+                if response.has_focus() {
+                    ui.painter().rect_stroke(r.shrink(1.), 4., Stroke::new(0.9, color));
+                }
+                if response.on_hover_text("Menu").clicked() {
+                    if self.settings {
+                        self.settings = false;
+                    } else {
+                        self.menu = !self.menu;
+                    }
+                }
+            });
+    }
+    fn menu_ui(&mut self, ctx: &egui::Context, screen: Rect) {
+        let w = 220.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
+        let y = screen.top() + screen.height() * 0.02 + 36.;
+        let mut collection = false;
+        let mut settings = false;
+        let mut close = false;
+        egui::Area::new(egui::Id::new("main-menu"))
+            .fixed_pos(Pos2::new(screen.width() * 0.02, y))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::none().fill(PANEL).stroke(Stroke::new(1., BORDER))
+                    .rounding(12.).inner_margin(12.).show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.horizontal(|ui| {
+                            ui.heading("Menu");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                close = ui.button("×").on_hover_text("Close menu").clicked();
+                            });
+                        });
+                        ui.add_space(4.);
+                        collection = ui.add_sized([w, 36.], egui::Button::new("Collection")).clicked();
+                        settings = ui.add_sized([w, 36.], egui::Button::new("Settings")).clicked();
+                    });
+            });
+        if collection {
+            self.open_collection();
+        } else if settings {
+            self.menu = false;
+            self.settings = true;
+        } else if close {
+            self.menu = false;
+        }
+    }
     fn fade_control(&mut self, ctx: &egui::Context, rect: Rect, opacity: f32) {
         let hidden = self.focus;
         let mut clicked = false;
@@ -1489,7 +1491,7 @@ impl App {
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
         let w = 320.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
-        // Below the gear in ordinary windows. In a short preview, use the
+        // Below the menu button in ordinary windows. In a short preview, use the
         // full height of the overlay so the three effect choices remain
         // directly visible and the remainder is reachable by scrolling.
         let compact = screen.height() < 360.;
@@ -1504,6 +1506,7 @@ impl App {
             (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom)
         };
         let mut close = false;
+        let mut back = false;
         let mut chosen = None;
         let mut chosen_palette = None;
         let mut speed = self.camera.speed();
@@ -1531,6 +1534,7 @@ impl App {
                 frame.show(ui, |ui| {
                     ui.set_width(w);
                     ui.horizontal(|ui| {
+                        back = ui.button("‹ Menu").on_hover_text("Back to menu").clicked();
                         ui.heading("Settings");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("×").on_hover_text("Close settings").clicked() {
@@ -1738,8 +1742,9 @@ impl App {
         if tour {
             self.tour = Some(Tour::new(false, self.tour_seen));
         }
-        if close || tour {
+        if close || tour || back {
             self.settings = false;
+            self.menu = back && !tour && !close;
         }
     }
     /// What failed, what it means and what to do. Returns whether to
@@ -1839,6 +1844,7 @@ impl App {
             .min((screen.width() - 12.).max(80.));
         let max_height = (collection_bottom - screen.top() - screen.height() * 0.03 - 24.).max(30.);
         let mut close = false;
+        let mut back = false;
         let mut selected = None;
         let mut changed = false;
         let mut save = false;
@@ -1856,7 +1862,7 @@ impl App {
         egui::Area::new(egui::Id::new("collection-panel")).fixed_pos(Pos2::new(screen.width()*0.02,screen.height()*0.03)).show(ctx,|ui|{
             frame.show(ui,|ui|{
                 ui.set_width((width-24.).max(60.));ui.set_max_height(max_height);
-                ui.horizontal(|ui|{ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
+                ui.horizontal(|ui|{back=ui.button("‹ Menu").on_hover_text("Back to menu").clicked();ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
                 egui::ScrollArea::vertical().id_source("collection-scroll").max_height((max_height-46.).max(12.)).show(ui,|ui|{
                     let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
                     self.typing|=r.has_focus();
@@ -1952,10 +1958,10 @@ impl App {
         }
         // Selection, draft edits and saves invalidate the review snapshot above.
         // Never open or export a freshly edited, unreviewed formula.
-        if cancel_proposal || close {
+        if cancel_proposal || close || back {
             self.export_json = None;
         }
-        if !changed && selected.is_none() && !save && !prepare && !close {
+        if !changed && selected.is_none() && !save && !prepare && !close && !back {
             if open_issue {
                 self.message = match self.open_reviewed_issue_with(CollectionProposal::open_form) {
                     Ok(()) => "Requested browser open. Review and submit on GitHub.".into(),
@@ -1980,8 +1986,9 @@ impl App {
         if recover {
             self.retry_save(true);
         }
-        if close {
-            self.close_collection()
+        if close || back {
+            self.close_collection();
+            self.menu = back && !close;
         }
     }
 }
@@ -3308,9 +3315,10 @@ mod tests {
         let xy = label_position(&out, "XY");
         click(&mut a, &ctx, &mut time, xy + Vec2::new(0., 60.));
         assert_eq!(a.camera.view, View::Xy);
-        let gear = Pos2::new(66., 29.);
-        click(&mut a, &ctx, &mut time, gear);
-        assert!(a.editor);
+        click(&mut a, &ctx, &mut time, Pos2::new(66., 29.));
+        let menu = settle(&mut a, &ctx, &mut time);
+        click(&mut a, &ctx, &mut time, label_position(&menu, "Collection"));
+        assert!(a.editor && !a.menu);
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
@@ -3457,7 +3465,9 @@ mod tests {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
         assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 10. && c.fill == Palette::Gold.color())));
-        click(&mut a, &ctx, &mut time, Pos2::new(100., 29.));
+        click(&mut a, &ctx, &mut time, Pos2::new(66., 29.));
+        let menu = settle(&mut a, &ctx, &mut time);
+        click(&mut a, &ctx, &mut time, label_position(&menu, "Settings"));
         assert!(a.settings);
         out = settle(&mut a, &ctx, &mut time);
         assert!(label_position(&out, "Point effect").y < label_position(&out, "Palette").y);
@@ -4344,18 +4354,15 @@ mod tests {
                             assert_eq!(c, color, "{palette:?}: {}", text.galley.text());
                         }
                     }
-                    egui::Shape::Circle(c) => {
+                    egui::Shape::LineSegment { points, stroke }
+                        if points.iter().all(|p| Rect::from_min_size(Pos2::new(51.2, 14.4), Vec2::splat(30.)).contains(*p)) => {
                         icons += 1;
-                        assert_eq!(c.stroke.color, color, "{palette:?}: gear");
-                    }
-                    egui::Shape::Rect(b) if b.stroke.width > 0. => {
-                        icons += 1;
-                        assert_eq!(b.stroke.color, color, "{palette:?}: collection");
+                        assert_eq!(stroke.color, color, "{palette:?}: menu");
                     }
                     _ => {}
                 }
             }
-            assert!(texts > 3 && icons == 4, "{texts} texts, {icons} icon parts");
+            assert!(texts > 3 && icons == 3, "{texts} texts, {icons} icon parts");
         }
     }
     #[test]
@@ -4921,6 +4928,87 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn unified_menu_pointer_back_close_and_visibility_modes() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let menu_pos = Pos2::new(66., 29.);
+        let _ = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, menu_pos);
+        let menu = settle(&mut a, &ctx, &mut t);
+        assert!(a.menu && !a.settings && !a.editor);
+        assert!(has_label(&menu, "Collection") && has_label(&menu, "Settings"));
+        t += 60.;
+        let menu = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(has_label(&menu, "Collection"), "open menu must not fade away");
+        click(&mut a, &ctx, &mut t, label_position(&menu, "Collection"));
+        let gallery = settle(&mut a, &ctx, &mut t);
+        assert!(a.editor && !a.menu && !a.settings);
+        assert!(has_label(&gallery, "Search curves"));
+        click(&mut a, &ctx, &mut t, label_position(&gallery, "‹ Menu"));
+        assert!(a.menu && !a.editor);
+        let menu = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&menu, "Settings"));
+        let settings = settle(&mut a, &ctx, &mut t);
+        assert!(a.settings && !a.menu && !a.editor);
+        assert!(has_label(&settings, "Advanced"));
+        click(&mut a, &ctx, &mut t, label_position(&settings, "‹ Menu"));
+        assert!(a.menu && !a.settings);
+        a.native_shortcut(&ctx, egui::Key::F);
+        let hidden = settle(&mut a, &ctx, &mut t);
+        assert_only_fade(&hidden);
+        a.native_shortcut(&ctx, egui::Key::F);
+        let menu = settle(&mut a, &ctx, &mut t);
+        assert!(a.menu && has_label(&menu, "Collection"));
+        click(&mut a, &ctx, &mut t, label_position(&menu, "×"));
+        assert!(!a.menu && !a.editor && !a.settings);
+        a.fade_always = true;
+        click(&mut a, &ctx, &mut t, menu_pos);
+        assert!(a.menu);
+        click(&mut a, &ctx, &mut t, menu_pos);
+        assert!(!a.menu);
+        a.fade_always = false;
+        frame(&mut a, &ctx, &mut t, vec![]);
+        t += 60.;
+        let auto = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(auto.shapes.iter().all(|s| matches!(s.shape, egui::Shape::Noop)));
+    }
+    #[test]
+    fn unified_menu_compact_pointer_targets_are_visible() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut t = 0.;
+        let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+            t += 0.2;
+            ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ctx| a.ui(ctx))
+        };
+        let pointer = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for _ in 0..4 { draw(&mut a, vec![]); }
+        let menu = Pos2::new(27.8, 19.8);
+        draw(&mut a, vec![egui::Event::PointerMoved(menu), pointer(menu, true)]);
+        draw(&mut a, vec![pointer(menu, false)]);
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 { out = draw(&mut a, vec![]); }
+        assert!(a.menu);
+        for label in ["Collection", "Settings"] {
+            let at = label_position(&out, label);
+            assert!(screen.contains(at) && out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == label) && s.clip_rect.contains(at)), "{label}");
+        }
+        let at = label_position(&out, "Settings");
+        draw(&mut a, vec![egui::Event::PointerMoved(at), pointer(at, true)]);
+        draw(&mut a, vec![pointer(at, false)]);
+        for _ in 0..4 { out = draw(&mut a, vec![]); }
+        assert!(a.settings);
+        let back = label_position(&out, "‹ Menu");
+        assert!(screen.contains(back));
+        draw(&mut a, vec![egui::Event::PointerMoved(back), pointer(back, true)]);
+        draw(&mut a, vec![pointer(back, false)]);
+        assert!(a.menu && !a.settings);
+    }
+    #[test]
     fn settings_effect_choice_is_immediate_persistent_and_hidden_in_focus() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-effect-test-{}", std::process::id()));
@@ -4933,7 +5021,9 @@ mod tests {
         for _ in 0..4 {
             frame(&mut a, &ctx, &mut time, vec![]);
         }
-        click(&mut a, &ctx, &mut time, Pos2::new(100., 29.));
+        click(&mut a, &ctx, &mut time, Pos2::new(66., 29.));
+        let menu = settle(&mut a, &ctx, &mut time);
+        click(&mut a, &ctx, &mut time, label_position(&menu, "Settings"));
         assert!(a.settings && !a.editor);
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
         for _ in 0..3 {
