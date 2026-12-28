@@ -1,7 +1,7 @@
 name: R106 native pause playback evidence
 on:
   push:
-    branches: [lab/r106-pause-native-evidence]
+    branches: [lab/r106-keyboard-native-evidence]
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 415e0b57c3a2b6ac4c4a9196e8bfd495f1f141b2
+          ref: 9488da13214bc6f5bd6c4d2a1a9d195ec749d228
           path: head
           persist-credentials: false
       - name: Actual X11/Vulkan motion and process CPU comparisons
@@ -46,7 +46,7 @@ jobs:
               args=()
               if [ "$mode" = center ]; then args+=(--follow); fi
               if [ "$mode" = chase ]; then args+=(--chase); fi
-              ./"$tree-bin" --profile "$PWD/$tree-fixed-profile" --curve Trefoil --garland --focus "${args[@]}" --capture "$PWD/evidence/$tree-$mode.ppm" --capture-size 960x540 --capture-phase 171 --capture-zoom 3
+              ./"$tree-bin" --profile "$PWD/$tree-fixed-profile" --curve Trefoil --garland "${args[@]}" --capture "$PWD/evidence/$tree-$mode.ppm" --capture-size 960x540 --capture-phase 171 --capture-zoom 3
             done
           done
           for mode in orbit center chase; do cmp "evidence/base-$mode.ppm" "evidence/head-$mode.ppm"; done
@@ -67,7 +67,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 415e0b57c3a2b6ac4c4a9196e8bfd495f1f141b2
+          ref: 9488da13214bc6f5bd6c4d2a1a9d195ec749d228
           path: head
           persist-credentials: false
       - name: Actual native Windows pause, keyboard and Auto sequence
