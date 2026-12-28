@@ -46,7 +46,7 @@ fn capture(
     let info = adapter.get_info();
     app.set_adapter(
         &format!("{} ({:?})", info.name, info.backend),
-        load::on_intel_chip(&info),
+        load::AdapterKey::from_info(&info),
     );
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
@@ -363,7 +363,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.set_adapter(
         &renderer.adapter_name,
-        load::on_intel_chip(&renderer.adapter.get_info()),
+        load::AdapterKey::from_info(&renderer.adapter.get_info()),
     );
     let context = egui::Context::default();
     App::apply_style(&context);
