@@ -84,8 +84,16 @@ fn gallery_entries<'a>(
                 .filter(move |(i, _)| Some(*i) != tree && Some(*i) != map)
                 .map(|(i, e)| (Selection::Builtin(i), e)),
         )
-        .chain(local.iter().enumerate().map(|(i, e)| (Selection::Local(i), e)))
-        .chain(map.into_iter().map(move |i| (Selection::Builtin(i), &builtins[i])))
+        .chain(
+            local
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (Selection::Local(i), e)),
+        )
+        .chain(
+            map.into_iter()
+                .map(move |i| (Selection::Builtin(i), &builtins[i])),
+        )
 }
 #[derive(Default)]
 struct Diagnostics {
@@ -3420,12 +3428,21 @@ mod tests {
         let order: Vec<_> = gallery_entries(&a.builtins, &local, a.christmas_tree_index)
             .map(|(id, _)| id)
             .collect();
-        assert_eq!(order[0], Selection::Builtin(a.christmas_tree_index.unwrap()));
+        assert_eq!(
+            order[0],
+            Selection::Builtin(a.christmas_tree_index.unwrap())
+        );
         assert_eq!(order[order.len() - 2], Selection::Local(0));
         assert_eq!(*order.last().unwrap(), Selection::Builtin(map));
         assert_eq!(order.len(), a.builtins.len() + 1);
         for i in 0..a.builtins.len() {
-            assert_eq!(order.iter().filter(|id| **id == Selection::Builtin(i)).count(), 1);
+            assert_eq!(
+                order
+                    .iter()
+                    .filter(|id| **id == Selection::Builtin(i))
+                    .count(),
+                1
+            );
         }
         let _ = std::fs::remove_dir_all(path);
     }
