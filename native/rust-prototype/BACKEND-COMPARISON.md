@@ -19,14 +19,16 @@ profile. Verify the same scene, palette, speed, point effect, follow mode,
 zoom, resolution, refresh rate, monitor and diagnostic visibility in each.
 Choose the same physical RTX 3060 device via the existing Windows GPU preference
 if already configured; this experiment makes no OS/driver setting changes.
-If the diagnostics shows a different GPU, that pair is invalid.
+Use `--adapter-vendor nvidia`: this enumerates only the selected backend, accepts exactly one compatible physical NVIDIA device (PCI vendor 10DE), and fails on zero/multiple candidates. Compare the actual vendor/device ID and adapter name in diagnostics; if they differ, the pair is invalid. PCI vendor/device IDs identify the model, not an individual board, so selection refuses multiple NVIDIA candidates.
 
 PowerShell example (separate terminals with these paths already prepared):
 
 ```powershell
-.\MathSaver.exe --window --backend dx12 --seconds 180 --profile "$PWD\dx12-test"
-.\MathSaver.exe --window --backend vulkan --seconds 180 --profile "$PWD\vulkan-test"
+.\MathSaver.exe --window --backend dx12 --adapter-vendor nvidia --seconds 180 --profile "$PWD\dx12-test"
+.\MathSaver.exe --window --backend vulkan --adapter-vendor nvidia --seconds 180 --profile "$PWD\vulkan-test"
 ```
+
+The package also contains `Compare-Backend.cmd dx12 <test-profile-directory>` and `Compare-Backend.cmd vulkan <test-profile-directory>`. The wrapper requires a prepared `curves.json` and refuses unsupported backend names; it does not copy or modify a profile itself.
 
 Run sequentially, not together. For a strict 30 FPS comparison on #93, start
 with ordinary Orbit, zoom below 1.5×: that is the existing 30 FPS path.
