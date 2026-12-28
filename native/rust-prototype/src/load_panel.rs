@@ -989,7 +989,11 @@ mod tests {
         let width = preferred_width(900.);
         let (panel, rest) = paint_width(&ctx, &h, &[], None, width);
         let panel_rest = at_rest(panel);
-        assert_eq!(heads(&stack), heads(&rest), "same graph sample positions and spans");
+        assert_eq!(
+            heads(&stack),
+            heads(&rest),
+            "same graph sample positions and spans"
+        );
         assert_clean(panel_rest, &rest, "side-by-side diagnostics");
         let text = texts(&rest)
             .into_iter()
@@ -1005,14 +1009,19 @@ mod tests {
         let (_, open) = paint_width(&ctx, &h, &[], Some(CORNER), width);
         assert_clean(panel, &open, "open side-by-side");
         assert!(heads(&open)[0].x > heads(&rest)[0].x);
-        let (_, tip) = paint_width(
-            &ctx, &h, &[], Some(pos2(150., panel.top() + 47.)), width
-        );
+        let (_, tip) = paint_width(&ctx, &h, &[], Some(pos2(150., panel.top() + 47.)), width);
         assert!(has(&tip, "MathSaver share"));
         let (_, text_hover) = paint_width(
-            &ctx, &h, &[], Some(pos2(panel.right() - 70., panel.top() + 48.)), width
+            &ctx,
+            &h,
+            &[],
+            Some(pos2(panel.right() - 70., panel.top() + 48.)),
+            width,
         );
-        assert!(!has(&text_hover, "MathSaver share"), "text is not a graph hit target");
+        assert!(
+            !has(&text_hover, "MathSaver share"),
+            "text is not a graph hit target"
+        );
         // Preserve the prior graph width or compact stack when window is narrow.
         assert_eq!(preferred_width(500.), 500.);
         assert_eq!(graph_width(preferred_width(500.)), 500.);
