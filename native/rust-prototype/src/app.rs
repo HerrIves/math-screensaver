@@ -3179,15 +3179,15 @@ mod tests {
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, true)]);
         let focused = frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
         let selected = swatch_pos(&focused, Palette::Pink);
-        let next = swatch_pos(&focused, Palette::Garland);
+        let next = swatch_pos(&focused, Palette::Neon);
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==Color32::WHITE)));
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && (r.rect.width()-25.).abs()<1. && r.stroke.color==Color32::WHITE)));
         assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next && c.stroke.color==Color32::WHITE)));
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
-        assert_eq!(a.palette, Palette::Garland);
+        assert_eq!(a.palette, Palette::Neon);
         drop(a);
         let reopened = App::new(Some(path.clone()), false).unwrap();
-        assert_eq!(reopened.palette, Palette::Garland);
+        assert_eq!(reopened.palette, Palette::Neon);
         assert_eq!(reopened.current_formula, chosen);
         assert_eq!(reopened.local.len(), 1);
         let _ = std::fs::remove_dir_all(path);
