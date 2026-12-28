@@ -1,0 +1,157 @@
+name: R114 exact pinned HAL shader-compilation diagnosis
+on:
+  push:
+    branches: [lab/r114-dx12-hal-diagnosis]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1fed9be10a4be105dc03894e0f5f6c6a996a7333
+          persist-credentials: false
+      - name: Pinned compiler and logging-only stage source
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          New-Item -ItemType Directory -Force ../../evidence | Out-Null
+          git rev-parse HEAD | Tee-Object ../../evidence/revision.txt
+          git ls-files --eol src/trefoil.wgsl src/transition_program.rs | Tee-Object ../../evidence/eol.txt
+          Get-Item Env:ImageOS,Env:ImageVersion -ErrorAction SilentlyContinue | Out-File ../../evidence/image.txt
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          @'
+          from pathlib import Path
+          p=Path('src/gpu.rs');s=p.read_text()
+          def edit(t,b,a):
+              assert t.count(b)==1, (b,t.count(b))
+              return t.replace(b,a)
+          i=s.index('impl Renderer {');j=s.index('    pub fn resize(',i);t=s[i:j]
+          t=edit(t,'        let (device, queue) = match','        eprintln!("STAGE device request");\n        let (device, queue) = match')
+          t=edit(t,'        let device = Arc::new(device);','        eprintln!("STAGE device ready");\n        let device = Arc::new(device);')
+          t=edit(t,'        surface.configure(&device, &config);','        eprintln!("STAGE surface configure");\n        surface.configure(&device, &config);\n        eprintln!("STAGE surface ready");')
+          t=edit(t,'        let scene = SceneGpu::new(&device, display_format);','        eprintln!("STAGE scene call");\n        let scene = SceneGpu::new(&device, display_format);\n        eprintln!("STAGE scene return");')
+          t=edit(t,'        let ui = egui_wgpu::Renderer::new(&device, display_format, None, 1);','        eprintln!("STAGE egui");\n        let ui = egui_wgpu::Renderer::new(&device, display_format, None, 1);\n        eprintln!("STAGE renderer ready");')
+          s=s[:i]+t+s[j:]
+          i=s.index('impl SceneGpu {');j=s.index('    pub fn prepare_auto_capture(',i);t=s[i:j]
+          t=edit(t,'        let uniform = device.create_buffer_init','        eprintln!("STAGE scene entry");\n        let uniform = device.create_buffer_init')
+          t=edit(t,'        let shader = device.create_shader_module','        eprintln!("STAGE steady shader module");\n        let shader = device.create_shader_module')
+          t=edit(t,'        let core = ribbon_pipeline(','        eprintln!("STAGE steady shader ready, core pipeline");\n        let core = ribbon_pipeline(')
+          t=edit(t,'        let indices: Vec<u16>','        eprintln!("STAGE core pipeline ready");\n        let indices: Vec<u16>')
+          t=edit(t,'        let compact_core = ribbon_pipeline(','        eprintln!("STAGE compact pipeline");\n        let compact_core = ribbon_pipeline(')
+          t=edit(t,'        Self {','        eprintln!("STAGE compact pipeline ready, scene return");\n        Self {')
+          s=s[:i]+t+s[j:]
+          i=s.index('fn build_auto_pipelines(');j=s.index('pub struct SceneGpu',i);t=s[i:j]
+          t=edit(t,'    let shader = device.create_shader_module','    eprintln!("STAGE auto worker shader module {:?}",std::thread::current().name());\n    let shader = device.create_shader_module')
+          t=edit(t,'    (\n        ribbon_pipeline','    eprintln!("STAGE auto worker pipeline");\n    (\n        ribbon_pipeline')
+          s=s[:i]+t+s[j:];p.write_text(s)
+          p=Path('src/main.rs');s=p.read_text()
+          s=edit(s,'                                frames += 1;','                                if frames%60==0 {eprintln!("STAGE present frame={} follow={:?} auto={} zoom={}",frames,app.camera.follow,app.camera.auto_tracking(),app.camera.zoom);}\n                                frames += 1;')
+          p.write_text(s)
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'stage instrumentation failed'}
+          git diff | Out-File ../../evidence/logging-only.patch
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          @'
+          from pathlib import Path
+          import os,difflib
+          root=Path(os.environ.get("CARGO_HOME",str(Path.home()/".cargo")))
+          found=list((root/"registry/src").glob("*/wgpu-hal-0.19.5/src/dx12/device.rs"))
+          assert len(found)==1,found
+          p=found[0];before=p.read_text();s=before
+          def edit(t,b,a):
+              assert t.count(b)==1,(b,t.count(b))
+              return t.replace(b,a)
+          i=s.index("    fn load_shader(");j=s.index("    pub fn raw_device(",i);t=s[i:j]
+          t=edit(t,"        let stage_bit =","        eprintln!(\"HAL {:?} {} HLSL write start\",naga_stage,stage.entry_point);\n        let stage_bit =")
+          t=edit(t,"        let full_stage =","        eprintln!(\"HAL {:?} {} HLSL write done bytes={}\",naga_stage,stage.entry_point,source.len());\n        let full_stage =")
+          t=edit(t,"        let (result, log_level) =","        eprintln!(\"HAL {:?} {} native compiler start DXC={}\",naga_stage,stage.entry_point,self.dxc_container.is_some());\n        let (result, log_level) =")
+          t=edit(t,"        log::log!(","        eprintln!(\"HAL {:?} {} native compiler returned\",naga_stage,stage.entry_point);\n        log::log!(")
+          s=s[:i]+t+s[j:]
+          i=s.index("    unsafe fn create_render_pipeline(");j=s.index("    unsafe fn destroy_render_pipeline",i);t=s[i:j]
+          t=edit(t,'            profiling::scope!("ID3D12Device::CreateGraphicsPipelineState");','            eprintln!("HAL CreateGraphicsPipelineState start");\n            profiling::scope!("ID3D12Device::CreateGraphicsPipelineState");')
+          t=edit(t,'        unsafe { blob_vs.destroy() };','        eprintln!("HAL CreateGraphicsPipelineState returned");\n        unsafe { blob_vs.destroy() };')
+          s=s[:i]+t+s[j:];p.write_text(s)
+          Path("../../evidence/hal-logging-only.patch").write_text("".join(difflib.unified_diff(before.splitlines(True),s.splitlines(True),fromfile=str(p),tofile=str(p))))
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'HAL instrumentation failed'}
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          @'
+          import struct
+          from pathlib import Path
+          b=Path("target/x86_64-pc-windows-msvc/release/math-saver-native.exe").read_bytes()
+          pe=struct.unpack_from("<I",b,0x3c)[0]
+          print("PRODUCTION PE STACK reserve,commit",struct.unpack_from("<QQ",b,pe+24+72))
+          '@ | python - | Tee-Object ../../evidence/stack.txt
+      - name: Default Auto adapter real native startup and actual tracking keys
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          $ErrorActionPreference='Stop'
+          Remove-Item Env:RUST_MIN_STACK -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class StageProbe {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+            [StructLayout(LayoutKind.Sequential)] public struct POINT {public int X,Y;}
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,UIntPtr dwExtraInfo);
+            [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+          }
+          '@
+          [StageProbe]::SetProcessDpiAwarenessContext([IntPtr](-4))|Out-Null
+          $exe=(Resolve-Path target/x86_64-pc-windows-msvc/release/math-saver-native.exe).Path
+          $ev=(Resolve-Path ../../evidence).Path
+          $profile=New-Item -ItemType Directory -Force (Join-Path $ev 'synthetic-profile')
+          New-Item -ItemType File -Force (Join-Path $profile.FullName 'tour-seen')|Out-Null
+          $err=Join-Path $ev 'stderr.txt'
+          $p=Start-Process -FilePath $exe -ArgumentList @('--window','--profile',('"' + $profile.FullName + '"')) -RedirectStandardOutput (Join-Path $ev 'stdout.txt') -RedirectStandardError $err -PassThru
+          function Alive($name){
+            $p.Refresh();if($p.HasExited){throw "Stage $name exit $($p.ExitCode)"}
+          }
+          function Wait-Stage($pattern,$seconds){
+            $deadline=(Get-Date).AddSeconds($seconds)
+            do {Alive $pattern;if(Test-Path $err){$m=Get-Content $err | Select-String $pattern;if($m){$m[-1]|Write-Host;return}};Start-Sleep -Milliseconds 250}while((Get-Date) -lt $deadline)
+            throw "Timeout $pattern"
+          }
+          function Screenshot($name){
+            Alive $name;$h=$p.MainWindowHandle
+            [StageProbe]::SetForegroundWindow($h)|Out-Null
+            Start-Sleep -Milliseconds 200
+            if([StageProbe]::GetForegroundWindow() -ne $h){throw 'Not actual foreground'}
+            $rect=New-Object 'StageProbe+RECT';[StageProbe]::GetClientRect($h,[ref]$rect)|Out-Null
+            $origin=New-Object 'StageProbe+POINT';[StageProbe]::ClientToScreen($h,[ref]$origin)|Out-Null
+            if($rect.Right -lt 320 -or $rect.Bottom -lt 240){throw 'Invalid actual client'}
+            $bmp=New-Object System.Drawing.Bitmap($rect.Right,$rect.Bottom)
+            $g=[System.Drawing.Graphics]::FromImage($bmp);$g.CopyFromScreen($origin.X,$origin.Y,0,0,$bmp.Size);$g.Dispose();$bmp.Save((Join-Path $ev "$name.png"));$bmp.Dispose()
+          }
+          try {
+            Wait-Stage 'Graphics adapter:.*Microsoft Basic Render Driver.*backend: Dx12' 30
+            Wait-Stage 'STAGE present frame=0' 40
+            Start-Sleep -Seconds 6;Screenshot 'steady'
+            for($i=0;$i -lt 3;$i++){[StageProbe]::keybd_event(71,0,0,[UIntPtr]::Zero);[StageProbe]::keybd_event(71,0,2,[UIntPtr]::Zero);Start-Sleep -Seconds 1}
+            Wait-Stage 'STAGE auto worker pipeline' 30
+            Wait-Stage 'STAGE present .*auto=true' 30
+            Start-Sleep -Seconds 15;Screenshot 'auto'
+            Write-Host 'STAGE DIAGNOSIS DEFAULT STARTUP+AUTO PASS'
+          } finally {
+            if(Test-Path $err){Get-Content $err | Select-Object -Last 160 | Write-Host}
+            if(!$p.HasExited){Stop-Process -Id $p.Id -Force}
+          }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r114-hal-exact130
+          path: evidence
+          retention-days: 7
