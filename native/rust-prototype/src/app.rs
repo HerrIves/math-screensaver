@@ -5058,11 +5058,16 @@ mod tests {
             .shapes
             .iter()
             .find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.fill == PANEL && r.rect.top() < track.top() => Some(r.rect),
+                egui::Shape::Rect(r) if r.fill == PANEL && r.rect.top() < track.top() => {
+                    Some(r.rect)
+                }
                 _ => None,
             })
             .expect("menu panel");
-        assert!(panel.bottom() <= track.top(), "{panel:?} overlaps {track:?}");
+        assert!(
+            panel.bottom() <= track.top(),
+            "{panel:?} overlaps {track:?}"
+        );
         for label in ["Collection", "Settings"] {
             let at = label_position(&out, label);
             assert!(
