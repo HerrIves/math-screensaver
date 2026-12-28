@@ -47,7 +47,7 @@ fn capture(
     let info = adapter.get_info();
     backend.validate(&info)?;
     app.set_adapter(
-        &format!("{} ({:?})", info.name, info.backend),
+        &backend.display_name(&info),
         load::on_intel_chip(&info),
     );
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
