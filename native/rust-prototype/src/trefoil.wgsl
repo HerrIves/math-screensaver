@@ -474,15 +474,9 @@ fn shade_stardust_material(v:VertexOut, q_pixel:f32, fade:f32, value:f32,
     let sparks=glint*pearl*(1.38+0.90*seed);
     return (streak+ink*outer*0.90+sparks)*value;
 }
-@fragment
-fn fs(v:VertexOut)->@location(0) vec4<f32>{
-    // Derivative is evaluated in uniform material control flow, before
-    // varying primitive-kind branches, and only for the new materials.
-    var stardust_footprint=0.0;
-    if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
-        stardust_footprint=fwidth(v.spot);
-    }
-
+// Primitive-kind work is shared. The material0 entry passes a literal zero;
+// optical-only particle conditions can be eliminated from that coherent arm.
+fn shade_scene_particle(v:VertexOut, material:u32)->vec4<f32>{
     if v.kind==3u{
         let warm=vec3<f32>(1.0,0.97,0.90);
         let tint=mix(p.tint.xyz,warm,0.13);
@@ -540,8 +534,8 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         // Overlapping low-energy Gaussian parcels form a widening smoke-like
         // wake. The brighter young part gives way to diffuse, cooler old dust.
         let light=(0.32*(1.0-v.depth)*exp(-d*4.5)+0.32*exp(-d*2.0))*v.freshness*near_visibility;
-        if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
-            let nebula=p.geometry.w<7.5;
+        if material>=7u && material<=8u {
+            let nebula=material==7u;
             let dust=mix(vec3<f32>(0.34,0.46,0.98),vec3<f32>(0.98,0.50,0.72),1.0-v.depth);
             let gain=select(0.56,0.87,nebula);
             return vec4<f32>(dust*light*gain,1.0);
@@ -554,9 +548,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.85),0.46);
         let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
         let light=(0.62*exp(-d*5.2)+0.15*exp(-d*2.7))*v.freshness*near_visibility;
-        if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+        if material>=7u && material<=8u {
             let pearl=mix(vec3<f32>(0.68,0.79,1.0),vec3<f32>(1.0,0.74,0.46),v.spot);
-            if p.geometry.w==8.0 {
+            if material==8u {
                 // The very same advected 3D parcel remains softly visible
                 // for more of its existing lifetime. No extra spawn or
                 // synthetic screen-space particle position is introduced.
@@ -568,6 +562,15 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         }
         return vec4<f32>(ink*light,1.0);
     }
+    return vec4<f32>(0.0);
+}
+struct RibbonVisibility {
+    age:f32,
+    fade:f32,
+    near_light:f32,
+    near_visibility:f32,
+}
+fn ribbon_visibility(v:VertexOut)->RibbonVisibility{
     let age=1.0-v.freshness;
     if age<0.0||age>=1.0{discard;}
     let fade=pow(v.freshness,1.5);
@@ -576,11 +579,22 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
-    if p.geometry.w==5.0 || p.geometry.w==6.0 {
-        let material=shade_silver_material(v,fade,near_visibility);
-        if material.z<0.002 {discard;}
-        return vec4<f32>(material,1.0);
-    }
+    return RibbonVisibility(age,fade,near_light,near_visibility);
+}
+struct RibbonOptics {
+    value:f32,
+    distance:f32,
+    footprint:f32,
+    outer:f32,
+    middle:f32,
+    core:f32,
+    strength:f32,
+}
+fn ribbon_optics(v:VertexOut, visibility:RibbonVisibility)->RibbonOptics{
+    let age=visibility.age;
+    let fade=visibility.fade;
+    let near_light=visibility.near_light;
+    let near_visibility=visibility.near_visibility;
     let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
     let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
     let distance=v.uv.x*v.radius;
@@ -602,21 +616,54 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Preserve the exact R44 visible-fragment mask and oldest-history cull
     // proof. New optical color can never revive a discarded fragment.
     if strength*value<0.002{discard;}
-    if p.geometry.w>0.5 && p.geometry.w<2.5 {
-        // Preserve the exact R44 discard mask; its conservative culling
-        // proof depends on the original strength*value threshold. Smoothly
-        // taper amplified colours at that boundary rather than exposing a cut.
-        let edge=smoothstep(0.002,0.012,strength*value);
-        return vec4<f32>(shade_neon_material(p.geometry.w,outer,middle,core,v.spot,value)*edge,1.0);
-    }
-    if p.geometry.w==3.0 || p.geometry.w==4.0 {
-        return vec4<f32>(shade_gold_material(v,distance,footprint,outer,middle,core,value),1.0);
-    }
-    if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
-        let material=shade_stardust_material(v,stardust_footprint,fade,value,distance,outer,middle,core);
-        if max(max(material.r,material.g),material.b)<0.002{discard;}
-        return vec4<f32>(material,1.0);
-    }
+    return RibbonOptics(value,distance,footprint,outer,middle,core,strength);
+}
+fn shade_legacy_ribbon(v:VertexOut, optical:RibbonOptics)->vec4<f32>{
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
-    return vec4<f32>(ink*strength*value,1.0);
+    return vec4<f32>(ink*optical.strength*optical.value,1.0);
+}
+fn shade_optical_ribbon(v:VertexOut, material:u32, stardust_footprint:f32)->vec4<f32>{
+    let visibility=ribbon_visibility(v);
+    // Silver has its own previously qualified discard envelope and must
+    // bypass the other optical profiles' original Gaussian mask as before.
+    if material==5u || material==6u {
+        let color=shade_silver_material(v,visibility.fade,visibility.near_visibility);
+        if color.z<0.002 {discard;}
+        return vec4<f32>(color,1.0);
+    }
+    let opt=ribbon_optics(v,visibility);
+    switch material {
+        case 1u,2u: {
+            let edge=smoothstep(0.002,0.012,opt.strength*opt.value);
+            return vec4<f32>(shade_neon_material(p.geometry.w,opt.outer,opt.middle,opt.core,v.spot,opt.value)*edge,1.0);
+        }
+        case 3u,4u: {
+            return vec4<f32>(shade_gold_material(v,opt.distance,opt.footprint,opt.outer,opt.middle,opt.core,opt.value),1.0);
+        }
+        case 7u,8u: {
+            let color=shade_stardust_material(v,stardust_footprint,visibility.fade,opt.value,opt.distance,opt.outer,opt.middle,opt.core);
+            if max(max(color.r,color.g),color.b)<0.002{discard;}
+            return vec4<f32>(color,1.0);
+        }
+        default: {return shade_legacy_ribbon(v,opt);}
+    }
+}
+@fragment
+fn fs(v:VertexOut)->@location(0) vec4<f32>{
+    // Palette::material_id supplies exact integral 0..8 values only. Keep
+    // Stardust's derivative at the original uniform location, before any
+    // varying primitive or discard branches, so quad lanes stay coherent.
+    let material=u32(p.geometry.w);
+    var stardust_footprint=0.0;
+    if material>=7u && material<=8u {
+        stardust_footprint=fwidth(v.spot);
+    }
+    // One coherent uniform legacy arm before material-specific locals and
+    // grouped optical dispatch. Keep one pipeline: no compilation on click.
+    if material==0u {
+        if v.kind>=3u {return shade_scene_particle(v,0u);}
+        return shade_legacy_ribbon(v,ribbon_optics(v,ribbon_visibility(v)));
+    }
+    if v.kind>=3u {return shade_scene_particle(v,material);}
+    return shade_optical_ribbon(v,material,stardust_footprint);
 }
