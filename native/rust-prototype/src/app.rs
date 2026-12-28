@@ -3435,10 +3435,8 @@ mod tests {
     }
     #[test]
     fn particle_palette_checkbox_preserves_effect_and_profile_when_clicked() {
-        let path = std::env::temp_dir().join(format!(
-            "mathsaver-particle-palette-{}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-particle-palette-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(
@@ -3474,9 +3472,11 @@ mod tests {
             &mut time,
             label_position(&out, "Match particles to palette"),
         );
-        assert!(!App::new(Some(path.clone()), false)
-            .unwrap()
-            .match_particle_palette);
+        assert!(
+            !App::new(Some(path.clone()), false)
+                .unwrap()
+                .match_particle_palette
+        );
         let data = std::fs::read_to_string(path.join("curves.json")).unwrap();
         assert!(!data.contains("match_particle_palette"));
         std::fs::remove_dir_all(path).unwrap();
