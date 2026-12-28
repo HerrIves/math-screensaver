@@ -38,7 +38,15 @@ fn sample_value(index:i32)->vec4<f32>{
 }
 fn sample_at(index:i32)->vec3<f32>{return sample_value(index).xyz;}
 fn unwrap_phase(stored:f32,expected:f32)->f32{return stored+round((expected-stored)/1440.0)*1440.0;}
-fn direction(v:vec3<f32>)->vec3<f32>{
+// Evaluate the same GPU f32 trig once for each non-perspective vertex;
+// camera-space samples share these immutable coefficients within that vertex.
+// Chase keeps its existing basis dot products without any trig evaluation.
+fn view_rotation()->vec4<f32>{
+    if p.camera.z>1.5 {return vec4<f32>(0.0);}
+    let a=p.camera.x;let b=p.camera.y;
+    return vec4<f32>(cos(a),sin(a),cos(b),sin(b));
+}
+fn direction(v:vec3<f32>,rotation:vec4<f32>)->vec3<f32>{
     if p.camera.z>1.5 {
         return vec3<f32>(dot(v,p.right.xyz),dot(v,p.vertical.xyz),dot(v,p.forward.xyz));
     }
@@ -47,14 +55,13 @@ fn direction(v:vec3<f32>)->vec3<f32>{
     if view==0u || view==4u {point=vec3<f32>(v.x,-v.y,-v.z);}
     if view==2u {point=vec3<f32>(v.x,v.z,-v.y);}
     if view==3u {point=v.yzx;}
-    let a=p.camera.x;let b=p.camera.y;
-    let x=cos(a)*point.x+sin(a)*point.z;
-    let z=-sin(a)*point.x+cos(a)*point.z;
-    return vec3<f32>(x,cos(b)*point.y-sin(b)*z,sin(b)*point.y+cos(b)*z);
+    let x=rotation.x*point.x+rotation.y*point.z;
+    let z=-rotation.y*point.x+rotation.x*point.z;
+    return vec3<f32>(x,rotation.z*point.y-rotation.w*z,rotation.w*point.y+rotation.z*z);
 }
-fn camera(v:vec3<f32>)->vec3<f32>{
-    if p.camera.z>1.5{return direction(v-p.eye.xyz);}
-    return direction(v-p.focus.xyz);
+fn camera(v:vec3<f32>,rotation:vec4<f32>)->vec3<f32>{
+    if p.camera.z>1.5{return direction(v-p.eye.xyz,rotation);}
+    return direction(v-p.focus.xyz,rotation);
 }
 fn scale()->vec2<f32>{
     let span=min(p.scene.y,p.scene.z);
@@ -129,7 +136,8 @@ fn vertex(i:u32)->VertexOut{
             if star.z<=0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
             out.uv=uv;out.freshness=star.z;out.depth=f32(k%3u)/2.0;out.spot=0.0;out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
         }
-        let head=camera(p.head.xyz);
+        let rotation=view_rotation();
+        let head=camera(p.head.xyz,rotation);
         if spark == 0u {
             let star=p.vertical.w>0.5;
             // Keep the seasonal diffraction pattern untouched. The ordinary
@@ -141,7 +149,7 @@ fn vertex(i:u32)->VertexOut{
         }
         if p.vertical.w>0.5 {
             let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
-            let v=camera(parcel.xyz);let origin=camera(birth.xyz);
+            let v=camera(parcel.xyz,rotation);let origin=camera(birth.xyz,rotation);
             let radial=screen_delta(v,origin);let translation=screen_delta(origin,head);
             let a=birth.w;let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.65,1.4);
             // Radial motion retains its own world direction. Compress only
@@ -164,7 +172,7 @@ fn vertex(i:u32)->VertexOut{
             let k=spark-17u;
             let parcel=p.dust_positions[k];
             let emission=p.dust_vectors[k];
-            let v=camera(parcel.xyz);
+            let v=camera(parcel.xyz,rotation);
             let behind=p.camera.z>1.5 && v.z<CLEAR_NEAR;
             let age=parcel.w;
             let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.6,1.4);
@@ -177,7 +185,7 @@ fn vertex(i:u32)->VertexOut{
             let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*select(1.0,1.42,trail);
             let age_extent=max(0.1,max_extent*age*(1.35-0.35*age));
             let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(age_extent*age_extent));
-            let projected=screen_delta(camera(parcel.xyz+emission.xyz*0.05),v);
+            let projected=screen_delta(camera(parcel.xyz+emission.xyz*0.05,rotation),v);
             let direction=select(vec2<f32>(1.0,0.0),projected/max(length(projected),0.0001),length(projected)>0.0001);
             let normal=vec2<f32>(-direction.y,direction.x);
             let nominal_width=mix(6.5,20.0,age)*screen_scale;
@@ -188,7 +196,7 @@ fn vertex(i:u32)->VertexOut{
             // during a turn is bounded by the local density of old particles.
             let neighbor_k=select(k+1u,k-1u,k==29u);
             let neighbor=p.dust_positions[neighbor_k];
-            let neighbor_v=camera(neighbor.xyz);
+            let neighbor_v=camera(neighbor.xyz,rotation);
             let nd=screen_delta(neighbor_v,head);
             let neighbor_extent=max(0.1,max_extent*neighbor.w*(1.35-0.35*neighbor.w));
             let nc=nd*inverseSqrt(1.0+dot(nd,nd)/(neighbor_extent*neighbor_extent));
@@ -204,7 +212,7 @@ fn vertex(i:u32)->VertexOut{
         let index=spark-1u;
         let particle=p.sparks[index];
         let age=p.spark_ages[index/4u][index%4u];
-        let v=camera(particle.xyz); 
+        let v=camera(particle.xyz,rotation);
         let trail=p.geometry.w==8.0;
         let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x*select(1.0,1.08,trail);
         if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
@@ -248,7 +256,8 @@ fn vertex(i:u32)->VertexOut{
     if seg==segments {
         q0=anchor;q1=p.scene.x;b=p.head.xyz;
     }
-    var va=camera(a);var vb=camera(b);
+    let rotation=view_rotation();
+    var va=camera(a,rotation);var vb=camera(b,rotation);
     var clipped=false;
     if p.camera.z>1.5 {
         // Clip the world-space line before any division or ribbon expansion.
@@ -275,8 +284,8 @@ fn vertex(i:u32)->VertexOut{
     // normal. A bounded bevel at a genuine projected reversal reduces the
     // ribbon footprint rather than flipping one adjacent triangle.
     let knots=i32(seg)+i32(endpoint);
-    let before=camera(sample_at(knots-1));
-    let after=camera(sample_at(knots+1));
+    let before=camera(sample_at(knots-1),rotation);
+    let after=camera(sample_at(knots+1),rotation);
     var chord=(vb-va).xy;
     if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
     var t=chord;
@@ -317,7 +326,7 @@ fn vertex(i:u32)->VertexOut{
         reflected_key=dot(normal,vec2<f32>(0.66,-0.75));
     }
     out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
-    out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
+    out.depth=direction(point,rotation).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
     return out;
 }
 fn lights(q:f32)->vec3<f32>{
