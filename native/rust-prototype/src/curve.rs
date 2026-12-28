@@ -1020,10 +1020,19 @@ mod tests {
                 for edge in p.windows(2) {
                     assert!((edge[0].distance(edge[1]) / length - 1.).abs() < 0.001);
                 }
-                let lo = p.iter().copied().fold(Vec3::splat(f32::INFINITY), Vec3::min);
-                let hi = p.iter().copied().fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+                let lo = p
+                    .iter()
+                    .copied()
+                    .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+                let hi = p
+                    .iter()
+                    .copied()
+                    .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
                 let span = hi - lo;
-                assert!(span.min_element() > span.max_element() * 0.05, "{kind:?}: {span:?}");
+                assert!(
+                    span.min_element() > span.max_element() * 0.05,
+                    "{kind:?}: {span:?}"
+                );
             }
         }
     }
