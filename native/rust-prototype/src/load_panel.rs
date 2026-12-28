@@ -426,6 +426,7 @@ pub fn draw(
     color: Color32,
     line: &str,
     notes: &[&str],
+    show_details: bool,
 ) {
     let ctx = ui.ctx().clone();
     let (open, part) = opening(ui, full);
@@ -438,7 +439,7 @@ pub fn draw(
         color,
         step: (full.width() - NAMES_W - VALUES_W) / (SAMPLES - 1) as f32,
         outlined: part < 1.,
-        pointer: ctx.pointer_hover_pos().filter(|_| open),
+        pointer: ctx.pointer_hover_pos().filter(|_| open && show_details),
     };
     let p = plot.painter;
     if part > 0. {
@@ -678,7 +679,15 @@ mod tests {
                 egui::Area::new(egui::Id::new("test"))
                     .fixed_pos(panel.min)
                     .show(ctx, |ui| {
-                        draw(ui, panel, h, Color32::from_rgb(66, 228, 218), LINE, notes);
+                        draw(
+                            ui,
+                            panel,
+                            h,
+                            Color32::from_rgb(66, 228, 218),
+                            LINE,
+                            notes,
+                            true,
+                        );
                     });
             });
             shapes = out.shapes.into_iter().map(|s| s.shape).collect();
