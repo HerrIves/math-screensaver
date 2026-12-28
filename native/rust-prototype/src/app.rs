@@ -401,7 +401,7 @@ impl App {
             curves: self.local.iter().map(|e| e.formula.clone()).collect(),
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
-            point_effect: Some(self.point_effect.label().into()),
+            point_effect: Some(self.point_effect.profile_label().into()),
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
             old_tour_seen: Default::default(),

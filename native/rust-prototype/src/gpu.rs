@@ -452,6 +452,13 @@ impl PointEffect {
             Self::ChristmasStar => "Christmas Star",
         }
     }
+    pub fn profile_label(self) -> &'static str {
+        if self == Self::Star {
+            "Star"
+        } else {
+            self.label()
+        }
+    }
     pub fn from_label(value: Option<&str>) -> Self {
         match value {
             Some("Spark" | "Star") => Self::Star,
@@ -3205,6 +3212,7 @@ mod tests {
         assert_eq!(PointEffect::from_label(Some("Star")), PointEffect::Star);
         assert_eq!(PointEffect::from_label(Some("Spark")), PointEffect::Star);
         assert_eq!(PointEffect::Star.label(), "Spark");
+        assert_eq!(PointEffect::Star.profile_label(), "Star");
         let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
         let tangent = (curve.track(300.1) - curve.track(299.9)).normalize_or_zero();
         let mut sparkler = Sparkler::default();
