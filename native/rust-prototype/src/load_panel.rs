@@ -132,8 +132,14 @@ impl History {
         let mut lines = Vec::new();
         if let Some(g) = self.latest().and_then(|r| r.load.gpu) {
             let (own, dwm, other) = g.rounded_parts();
-            lines.push(format!("MathSaver own max {:.0}% ({})", g.saver_peak, g.saver_engine.label()));
-            lines.push(format!("Total-engine shares: saver {own:.0}% · DWM {dwm:.0}% · other {other:.0}%"));
+            lines.push(format!(
+                "MathSaver own max {:.0}% ({})",
+                g.saver_peak,
+                g.saver_engine.label()
+            ));
+            lines.push(format!(
+                "Total-engine shares: saver {own:.0}% · DWM {dwm:.0}% · other {other:.0}%"
+            ));
         } else {
             lines.push("MathSaver own max: n/a".into());
             lines.push("Total-engine shares: n/a".into());
@@ -141,13 +147,18 @@ impl History {
         if let Some(r) = self.latest() {
             if r.load.power_source == PowerSource::NvidiaBoard && r.load.gpu_watts.is_none() {
                 lines.push("NVIDIA board power: n/a".into());
-            } else if r.load.power_source == PowerSource::IntelGraphics && r.load.gpu_watts.is_none() {
+            } else if r.load.power_source == PowerSource::IntelGraphics
+                && r.load.gpu_watts.is_none()
+            {
                 lines.push("Intel GPU power: n/a".into());
             } else if r.load.gpu_watts.is_none() {
                 lines.push("GPU power: n/a".into());
             }
             if let Some(clock) = r.load.graphics_mhz {
-                let mem = r.load.memory_mhz.map_or(String::new(), |v| format!(" · memory {v} MHz"));
+                let mem = r
+                    .load
+                    .memory_mhz
+                    .map_or(String::new(), |v| format!(" · memory {v} MHz"));
                 lines.push(format!("GPU clock {clock} MHz{mem}"));
             } else if let Some(clock) = r.load.memory_mhz {
                 lines.push(format!("GPU memory {clock} MHz"));
@@ -497,8 +508,14 @@ pub fn draw(
     if let Some(g) = history.latest().and_then(|r| r.load.gpu) {
         // Rounded so that the three parts add up to the number in the row.
         let (own, dwm, other) = g.rounded_parts();
-        rows.push(("Busiest engine total", format!("{:.0}% ({})", g.total, g.total_engine.label())));
-        rows.push(("MathSaver own max", format!("{:.0}% ({})", g.saver_peak, g.saver_engine.label())));
+        rows.push((
+            "Busiest engine total",
+            format!("{:.0}% ({})", g.total, g.total_engine.label()),
+        ));
+        rows.push((
+            "MathSaver own max",
+            format!("{:.0}% ({})", g.saver_peak, g.saver_engine.label()),
+        ));
         rows.push(("MathSaver share", format!("{own:.0}%")));
         rows.push(("DWM compositor", format!("{dwm:.0}%")));
         rows.push(("Other apps", format!("{other:.0}%")));
@@ -531,7 +548,9 @@ pub fn draw(
             rows.push(("Average, 1 min", format!("{mean:.1} W")));
             rows.push(("Peak, 1 min", format!("{peak:.1} W")));
         }
-        let source = history.latest().map_or(PowerSource::Unavailable, |r| r.load.power_source);
+        let source = history
+            .latest()
+            .map_or(PowerSource::Unavailable, |r| r.load.power_source);
         if source == PowerSource::NvidiaBoard {
             rows.push(("Scope", "Whole board".into()));
             if let Some(j) = history.latest().and_then(|r| r.load.board_energy_j) {
@@ -539,7 +558,11 @@ pub fn draw(
             }
         }
         let row = Row {
-            name: if source == PowerSource::NvidiaBoard { &["Board", "power"] } else { &["GPU", "power"] },
+            name: if source == PowerSource::NvidiaBoard {
+                &["Board", "power"]
+            } else {
+                &["GPU", "power"]
+            },
             height: POWER_H,
             max,
             value: history
@@ -827,7 +850,10 @@ mod tests {
         let ctx = egui::Context::default();
         let (panel, shapes) = paint(&ctx, &h, &[], Some(CORNER));
         assert!(has(&shapes, "Board") && has(&shapes, "126.5 W"));
-        assert!(h.summary_lines().iter().any(|s| s.contains("Total-engine shares: saver 30% · DWM 30% · other 0%")));
+        assert!(h
+            .summary_lines()
+            .iter()
+            .any(|s| s.contains("Total-engine shares: saver 30% · DWM 30% · other 0%")));
         assert_clean(panel, &shapes, "NVIDIA power");
         r.load.gpu_watts = None;
         r.load.gpu = None;
@@ -938,7 +964,10 @@ mod tests {
         let long = "Write profile/diagnostics.log: PermissionDenied, OS error Some(5) — live metrics continue; toggle diagnostics to retry.";
         let (panel, shapes) = paint(&ctx, &h, &[long], None);
         assert_clean(at_rest(panel), &shapes, "long error");
-        let at = pos2(200., panel.bottom() - 32. - LINE_H * h.summary_lines().len() as f32);
+        let at = pos2(
+            200.,
+            panel.bottom() - 32. - LINE_H * h.summary_lines().len() as f32,
+        );
         let (_, shapes) = paint(&ctx, &h, &[long], Some(at));
         let above = |(t, r): &(String, Rect)| t == long && r.bottom() < panel.top();
         assert!(texts(&shapes).iter().any(above));

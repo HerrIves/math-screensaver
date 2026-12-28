@@ -111,9 +111,12 @@ fn unique_match<T: Copy>(key: AdapterKey, inventory: &[Option<(u32, u32, T)>]) -
     if key.vendor == 0 || key.device == 0 || inventory.iter().any(Option::is_none) {
         return None;
     }
-    let mut matching = inventory.iter().flatten().filter_map(|&(vendor, device, value)| {
-        (vendor == key.vendor && device == key.device).then_some(value)
-    });
+    let mut matching = inventory
+        .iter()
+        .flatten()
+        .filter_map(|&(vendor, device, value)| {
+            (vendor == key.vendor && device == key.device).then_some(value)
+        });
     let result = matching.next()?;
     matching.next().is_none().then_some(result)
 }
@@ -214,18 +217,27 @@ fn engine(instance: &str) -> Option<(u32, u64, &str)> {
     let engine = rest.split_once("_engtype_").map_or(rest, |(e, _)| e);
     let raw = engine.split_once("_phys_")?.0.strip_prefix("luid_")?;
     let (hi, lo) = raw.split_once('_')?;
-    let hex = |s: &str| u32::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?, 16).ok();
+    let hex = |s: &str| {
+        u32::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?, 16).ok()
+    };
     let luid = (u64::from(hex(hi)?) << 32) | u64::from(hex(lo)?);
     Some((pid.parse().ok()?, luid, engine.split_once("_phys_")?.1))
 }
 /// Use the actual renderer adapter's LUID, not the most active card used by
 /// this process. All three shares refer to the same busiest engine.
 #[cfg(any(windows, test))]
-fn gpu_load(readings: &[(String, f32)], own: u32, windows: &[u32], luid: Option<u64>) -> Option<GpuLoad> {
+fn gpu_load(
+    readings: &[(String, f32)],
+    own: u32,
+    windows: &[u32],
+    luid: Option<u64>,
+) -> Option<GpuLoad> {
     let luid = luid?;
     let mut engines = std::collections::BTreeMap::<&str, GpuLoad>::new();
     for (name, value) in readings {
-        let Some((pid, adapter, engine)) = engine(name) else { continue };
+        let Some((pid, adapter, engine)) = engine(name) else {
+            continue;
+        };
         if adapter != luid || !value.is_finite() || *value < 0. {
             continue;
         }
@@ -252,10 +264,14 @@ fn gpu_load(readings: &[(String, f32)], own: u32, windows: &[u32], luid: Option<
             e.total = 100.;
         }
     }
-    let own_busiest = engines.values().max_by(|a, b| a.saver.total_cmp(&b.saver))?;
+    let own_busiest = engines
+        .values()
+        .max_by(|a, b| a.saver.total_cmp(&b.saver))?;
     let own_peak = own_busiest.saver;
     let own_engine = own_busiest.total_engine;
-    let mut busiest = engines.into_values().max_by(|a, b| a.total.total_cmp(&b.total))?;
+    let mut busiest = engines
+        .into_values()
+        .max_by(|a, b| a.total.total_cmp(&b.total))?;
     busiest.saver_peak = own_peak;
     busiest.saver_engine = own_engine;
     Some(busiest)
@@ -504,14 +520,9 @@ mod system {
                 ..Load::default()
             };
             if let Some(q) = self.query.as_ref().filter(|q| q.collect()) {
-                load.gpu = q.values(q.gpu).and_then(|v| {
-                    gpu_load(
-                        &v,
-                        std::process::id(),
-                        &self.compositors,
-                        self.luid,
-                    )
-                });
+                load.gpu = q
+                    .values(q.gpu)
+                    .and_then(|v| gpu_load(&v, std::process::id(), &self.compositors, self.luid));
                 let (graphics, chip) = q.values(q.power).map_or((None, None), |v| watts(&v));
                 load.chip_watts = chip;
                 if self.luid.is_some() && self.adapter.power == PowerSource::IntelGraphics {
@@ -678,13 +689,7 @@ mod tests {
         let other = "pid_8_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
         let g = gpu_load(&named(&[(name, 0.), (other, 0.)]), 7, &[], Some(0xa)).unwrap();
         assert_eq!((g.total, g.saver, g.windows), (0., 0., 0.));
-        let g = gpu_load(
-            &named(&[(name, 80.), (other, 80.)]),
-            7,
-            &[],
-            Some(0xa),
-        )
-        .unwrap();
+        let g = gpu_load(&named(&[(name, 80.), (other, 80.)]), 7, &[], Some(0xa)).unwrap();
         assert_eq!((g.total, g.saver), (100., 50.));
         assert_eq!(gpu_load(&[], 7, &[], Some(0xa)), None);
     }
@@ -703,7 +708,11 @@ mod tests {
     }
     #[test]
     fn identical_or_incomplete_adapters_are_never_guessed() {
-        let key = AdapterKey {vendor: 0x10de, device: 0x2487, power: PowerSource::NvidiaBoard};
+        let key = AdapterKey {
+            vendor: 0x10de,
+            device: 0x2487,
+            power: PowerSource::NvidiaBoard,
+        };
         let a = Some((0x10de, 0x2487, 42));
         let b = Some((0x10de, 0x2487, 77));
         let intel = Some((0x8086, 0x2487, 13));
@@ -765,7 +774,10 @@ mod tests {
         assert!(desc.contains("NVIDIA board power 126.5 W"));
         assert!(desc.contains("CPU package 14.2 W"));
         assert!(desc.contains("GPU clock 1700 MHz") && desc.contains("memory clock 7500 MHz"));
-        let absent = Load { power_source: PowerSource::NvidiaBoard, ..Load::default() };
+        let absent = Load {
+            power_source: PowerSource::NvidiaBoard,
+            ..Load::default()
+        };
         assert_eq!(absent.describe(), "NVIDIA board power n/a");
     }
     #[test]

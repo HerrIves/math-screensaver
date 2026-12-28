@@ -34,8 +34,8 @@ pub(super) fn adapter_luid(key: AdapterKey) -> Option<u64> {
         if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
             continue;
         }
-        let luid =
-            (u64::from(desc.AdapterLuid.HighPart as u32) << 32) | u64::from(desc.AdapterLuid.LowPart);
+        let luid = (u64::from(desc.AdapterLuid.HighPart as u32) << 32)
+            | u64::from(desc.AdapterLuid.LowPart);
         if desc.VendorId == 0 || desc.DeviceId == 0 {
             // An incompletely described hardware adapter might be the renderer.
             return None;
@@ -119,7 +119,9 @@ fn program_files() -> Option<PathBuf> {
             len += 1;
         }
         let path = (len < 32768).then(|| {
-            PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(pointer, len)))
+            PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(
+                pointer, len,
+            )))
         });
         CoTaskMemFree(pointer.cast());
         path
@@ -160,7 +162,10 @@ impl Library {
                 )
             };
             if !module.is_null() {
-                return Some(Self { module, shutdown: None });
+                return Some(Self {
+                    module,
+                    shutdown: None,
+                });
             }
         }
         None
@@ -226,37 +231,49 @@ impl Nvml {
                 return None;
             }
             // PCI device ID is the high 16 bits, vendor the low 16 bits.
-            inventory.push(Some((info.pci_device_id & 0xffff, info.pci_device_id >> 16, handle)));
+            inventory.push(Some((
+                info.pci_device_id & 0xffff,
+                info.pci_device_id >> 16,
+                handle,
+            )));
         }
         let device = unique_match(key, &inventory)?;
         let power = symbol!(lib, "nvmlDeviceGetPowerUsage", Power);
         let clock = symbol!(lib, "nvmlDeviceGetClockInfo", Clock);
         let energy = symbol!(lib, "nvmlDeviceGetTotalEnergyConsumption", Energy);
-        Some(Self { _library: lib, device, power, clock, energy })
+        Some(Self {
+            _library: lib,
+            device,
+            power,
+            clock,
+            energy,
+        })
     }
     pub(super) fn read(&self, load: &mut Load) {
         read_metrics(self.device, self.power, self.clock, self.energy, load);
     }
 }
-fn read_metrics(device: Device, power: Option<Power>, clock: Option<Clock>, energy: Option<Energy>, load: &mut Load) {
+fn read_metrics(
+    device: Device,
+    power: Option<Power>,
+    clock: Option<Clock>,
+    energy: Option<Energy>,
+    load: &mut Load,
+) {
     // A missing symbol, unsupported sensor or failed call yields None.
     // NVML power is board/circuitry power (mW), not process power.
     let mut value = 0;
-    load.gpu_watts = power.and_then(|get| {
-        (unsafe { get(device, &mut value) } == 0).then_some(value as f32 / 1000.)
-    });
+    load.gpu_watts = power
+        .and_then(|get| (unsafe { get(device, &mut value) } == 0).then_some(value as f32 / 1000.));
     let mhz = |kind| {
         let mut mhz = 0;
-        clock.and_then(|get| {
-            (unsafe { get(device, kind, &mut mhz) } == 0).then_some(mhz)
-        })
+        clock.and_then(|get| (unsafe { get(device, kind, &mut mhz) } == 0).then_some(mhz))
     };
     load.graphics_mhz = mhz(0); // NVML_CLOCK_GRAPHICS
     load.memory_mhz = mhz(2); // NVML_CLOCK_MEM
     let mut mj = 0;
-    load.board_energy_j = energy.and_then(|get| {
-        (unsafe { get(device, &mut mj) } == 0).then_some(mj as f64 / 1000.)
-    });
+    load.board_energy_j =
+        energy.and_then(|get| (unsafe { get(device, &mut mj) } == 0).then_some(mj as f64 / 1000.));
 }
 
 #[cfg(test)]
@@ -282,8 +299,17 @@ mod tests {
     }
     #[test]
     fn nvml_units_and_unsupported_or_missing_functions_are_handled() {
-        let mut load = Load { chip_watts: Some(14.2), ..Load::default() };
-        read_metrics(null_mut(), Some(mock_power), Some(mock_clock), Some(mock_energy), &mut load);
+        let mut load = Load {
+            chip_watts: Some(14.2),
+            ..Load::default()
+        };
+        read_metrics(
+            null_mut(),
+            Some(mock_power),
+            Some(mock_clock),
+            Some(mock_energy),
+            &mut load,
+        );
         assert_eq!(load.gpu_watts, Some(126.5));
         assert_eq!(load.graphics_mhz, Some(1700));
         assert_eq!(load.memory_mhz, None);
