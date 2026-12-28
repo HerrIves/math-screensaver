@@ -671,8 +671,7 @@ impl Sparkler {
         let (velocity, lifetime) = if effect == PointEffect::Star {
             // Hot fragments leave the moving source in a forward fan, not
             // on a screen-aligned ray. Keep the emission direction in world space.
-            let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1))
-                .normalize_or_zero();
+            let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1)).normalize_or_zero();
             let velocity = (radial * 0.78 + tangent * 0.72) * speed / zoom.max(1.);
             let lifetime = 0.23 + 0.28 * f64::from(rand01(seed ^ 0x9b1d));
             (velocity, lifetime)
@@ -2780,7 +2779,9 @@ mod tests {
             [0, 0, 0],
             "compact welding-spark halo boundary"
         );
-        eprintln!("Actual isolated Spark readback: core {core:?}, warm halo {halo:?}, edge {ray:?}");
+        eprintln!(
+            "Actual isolated Spark readback: core {core:?}, warm halo {halo:?}, edge {ray:?}"
+        );
         let mut lengths = Vec::new();
         let mut previous_ray = None;
         for i in 0..=240 {
