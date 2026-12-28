@@ -1,6 +1,6 @@
 use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
-    curve::{builtin_formulas, compile, Curve, Formula},
+    curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
     load::Sampler,
@@ -63,6 +63,24 @@ impl Entry {
         self.curve
             .get_or_init(|| Arc::new(compile(&self.formula).expect("validated built-in fractal")))
     }
+}
+fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    match formula.fractal.as_ref()?.kind {
+        FractalKind::SpatialKoch => Some(1.),
+        FractalKind::SpatialDragon => Some(3.7),
+        _ => None,
+    }
+}
+fn previous_fractal_builtin(old: &Formula, new: &Formula) -> bool {
+    let (Some(a), Some(b)) = (&old.fractal, &new.fractal) else {
+        return false;
+    };
+    let old_kind = match b.kind {
+        FractalKind::SpatialKoch => FractalKind::KochSnowflake,
+        FractalKind::SpatialDragon => FractalKind::HeighwayDragon,
+        _ => return false,
+    };
+    old.name == new.name && a.kind == old_kind && a.depth == b.depth
 }
 #[derive(Default)]
 struct Diagnostics {
@@ -290,6 +308,12 @@ impl App {
                             .position(|e| &e.formula == f)
                             .map(Selection::Local)
                     })
+                    .or_else(|| {
+                        builtins
+                            .iter()
+                            .position(|e| previous_fractal_builtin(f, &e.formula))
+                            .map(Selection::Builtin)
+                    })
             })
             .unwrap_or_else(|| {
                 Selection::Builtin(if fresh {
@@ -302,7 +326,7 @@ impl App {
             Selection::Builtin(i) => &builtins[i],
             Selection::Local(i) => &local[i],
         };
-        if entry.formula.is_discrete() {
+        if entry.formula.is_discrete() && spatial_fractal_zoom(&entry.formula).is_none() {
             camera.view = View::Xy;
         }
         Ok(Self {
@@ -384,10 +408,16 @@ impl App {
     }
     fn update_curve(&mut self, formula: Formula, curve: Arc<Curve>) {
         if formula.is_discrete()
-            && !self.current_formula.is_discrete()
+            && (!self.current_formula.is_discrete()
+                || spatial_fractal_zoom(&formula).is_some()
+                    != spatial_fractal_zoom(&self.current_formula).is_some())
             && self.camera.follow != Follow::Chase
         {
-            self.camera.view = View::Xy;
+            self.camera.view = if spatial_fractal_zoom(&formula).is_some() {
+                View::Iso
+            } else {
+                View::Xy
+            };
             self.camera.yaw = 0.;
             self.camera.pitch = 0.;
         }
@@ -395,6 +425,18 @@ impl App {
         self.current_formula = formula;
         self.revision = self.revision.wrapping_add(1);
         self.camera.curve_changed();
+        self.apply_fractal_tracking_zoom();
+    }
+    fn apply_fractal_tracking_zoom(&mut self) {
+        if let Some(zoom) = spatial_fractal_zoom(&self.current_formula) {
+            if self.camera.follow != Follow::Orbit {
+                self.camera.capture_zoom(zoom);
+            }
+        }
+    }
+    fn cycle_tracking(&mut self) {
+        self.camera.cycle();
+        self.apply_fractal_tracking_zoom();
     }
     fn data(&self) -> LocalData {
         LocalData {
@@ -888,7 +930,7 @@ impl App {
         }
         match key {
             egui::Key::F => self.focus = !self.focus,
-            egui::Key::G => self.camera.cycle(),
+            egui::Key::G => self.cycle_tracking(),
             _ => {}
         }
     }
@@ -1120,7 +1162,7 @@ impl App {
                     }
                     ui.painter().circle_filled(r.center(), 3., color);
                     if response.on_hover_text(title).clicked() {
-                        self.camera.cycle()
+                        self.cycle_tracking()
                     }
                 });
             self.fade_control(ctx, bottom.fade, opacity);
@@ -2503,6 +2545,22 @@ mod tests {
                 "cache rebuilt {name}"
             );
         }
+    }
+    #[test]
+    fn spatial_fractal_tracking_starts_at_a_readable_zoom() {
+        let mut a = app();
+        a.choose_named("Koch snowflake").unwrap();
+        assert_eq!(a.camera.view, View::Iso);
+        a.cycle_tracking();
+        assert_eq!(a.camera.follow, Follow::Center);
+        assert_eq!(a.camera.zoom, 1.);
+        a.cycle_tracking();
+        assert_eq!(a.camera.follow, Follow::Chase);
+        assert_eq!(a.camera.zoom, 1.);
+        a.cycle_tracking();
+        a.choose_named("Heighway dragon").unwrap();
+        a.cycle_tracking();
+        assert_eq!(a.camera.zoom, 3.7);
     }
     #[test]
     fn fractals_are_lazy_until_selected_and_save_depth_without_change_to_defaults() {
