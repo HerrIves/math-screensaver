@@ -969,6 +969,40 @@ fn comet_appearance(zoom: f32, points: &[glam::Vec2]) -> [f32; 4] {
 fn ordinary_star_head_gain(zoom: f32) -> f32 {
     0.40 + 0.28 * smooth01((zoom - 1.) / 7.)
 }
+// Two values in 0..1 at 16 bits each: brightness and age, never coordinates or phase.
+// The shader treats zero light as "no particle", so a positive value never becomes zero.
+fn pair16(a: f32, b: f32) -> u32 {
+    let quantize = |v: f32| {
+        let q = (v.clamp(0., 1.) * 65535.).round() as u32;
+        q.max(u32::from(v > 0.))
+    };
+    quantize(a) | (quantize(b) << 16)
+}
+// Uniform arrays pad every element to 16 bytes, so store xyz triples back to back.
+fn tight_xyz<const M: usize>(vectors: &[[f32; 4]]) -> [[f32; 4]; M] {
+    let mut out = [[0.; 4]; M];
+    for (i, v) in vectors.iter().enumerate() {
+        for axis in 0..3 {
+            let n = i * 3 + axis;
+            out[n / 4][n % 4] = v[axis];
+        }
+    }
+    out
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Parcel {
+    at: [f32; 3],
+    bits: u32,
+}
+impl Parcel {
+    fn new(v: [f32; 4], a: f32, b: f32) -> Self {
+        Self {
+            at: [v[0], v[1], v[2]],
+            bits: pair16(a, b),
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
@@ -981,15 +1015,15 @@ struct Params {
     forward: [f32; 4],
     eye: [f32; 4],
     head: [f32; 4],
-    sparks: [[f32; 4]; SPARKS],
-    dust_positions: [[f32; 4]; DUST_COUNT],
-    dust_vectors: [[f32; 4]; DUST_COUNT],
+    sparks: [Parcel; SPARKS],
+    dust_positions: [Parcel; DUST_COUNT],
+    dust_vectors: [[f32; 4]; 23],
     appearance: [f32; 4],
-    spark_ages: [[f32; 4]; 4],
     geometry: [f32; 4],
-    star_positions: [[f32; 4]; STAR_SPARKS],
-    star_origins: [[f32; 4]; STAR_SPARKS],
-    ambient_field: [[f32; 4]; AMBIENT_MAX],
+    star_positions: [Parcel; STAR_SPARKS],
+    star_origins: [[f32; 4]; 24],
+    ambient_field: [[f32; 4]; AMBIENT_MAX / 2],
+    ambient_bits: [[u32; 4]; AMBIENT_MAX / 4],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -1017,24 +1051,8 @@ impl SceneGpu {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Scene parameters"),
             contents: bytemuck::bytes_of(&Params {
-                scene: [0.; 4],
-                camera: [0.; 4],
-                focus: [0.; 4],
-                tint: [0.; 4],
-                right: [0.; 4],
-                vertical: [0.; 4],
-                forward: [0.; 4],
-                eye: [0.; 4],
-                head: [0.; 4],
-                sparks: [[0.; 4]; SPARKS],
-                dust_positions: [[0.; 4]; DUST_COUNT],
-                dust_vectors: [[0.; 4]; DUST_COUNT],
                 appearance: [1.; 4],
-                spark_ages: [[0.; 4]; 4],
-                geometry: [0.; 4],
-                star_positions: [[0.; 4]; STAR_SPARKS],
-                star_origins: [[0.; 4]; STAR_SPARKS],
-                ambient_field: [[0.; 4]; AMBIENT_MAX],
+                ..bytemuck::Zeroable::zeroed()
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -1442,6 +1460,14 @@ impl SceneGpu {
         } else {
             (SPARKS + DUST_COUNT + 1) as u32
         };
+        let spark_ages = self.comet.spark_ages(elapsed);
+        let mut ambient_places = [[0.; 4]; AMBIENT_MAX / 2];
+        let mut ambient_bits = [[0; 4]; AMBIENT_MAX / 4];
+        for (k, [x, y, light, radius]) in ambient_field.into_iter().enumerate() {
+            ambient_places[k / 2][k % 2 * 2] = x;
+            ambient_places[k / 2][k % 2 * 2 + 1] = y;
+            ambient_bits[k / 4][k % 4] = pair16(light, radius / 8.);
+        }
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -1477,11 +1503,14 @@ impl SceneGpu {
             forward: [forward.x, forward.y, forward.z, fraction],
             eye: [eye.x, eye.y, eye.z, segments as f32],
             head: [head.x, head.y, head.z, offset as f32],
-            sparks,
-            dust_positions,
-            dust_vectors,
+            sparks: std::array::from_fn(|i| {
+                Parcel::new(sparks[i], sparks[i][3], spark_ages[i / 4][i % 4] * 0.5)
+            }),
+            dust_positions: std::array::from_fn(|i| {
+                Parcel::new(dust_positions[i], dust_positions[i][3], dust_vectors[i][3])
+            }),
+            dust_vectors: tight_xyz(&dust_vectors),
             appearance,
-            spark_ages: self.comet.spark_ages(elapsed),
             geometry: [
                 if curve.has_mesh_warp() { 1. } else { 0. },
                 if self.packed_enabled { 1. } else { 0. },
@@ -1492,9 +1521,12 @@ impl SceneGpu {
                 },
                 palette.material_id(),
             ],
-            star_positions,
-            star_origins,
-            ambient_field,
+            star_positions: std::array::from_fn(|i| {
+                Parcel::new(star_positions[i], star_positions[i][3], star_origins[i][3])
+            }),
+            star_origins: tight_xyz(&star_origins),
+            ambient_field: ambient_places,
+            ambient_bits,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -3364,6 +3396,46 @@ mod tests {
             }
         }
         assert_eq!(super::comet_appearance(16., &straight), [1.; 4]);
+    }
+    #[test]
+    fn particle_pairs_keep_sixteen_bits_and_full_precision_positions() {
+        for i in 0..=65_535 {
+            let v = i as f32 / 65_535.;
+            let bits = super::pair16(v, 1. - v);
+            assert_eq!(bits & 0xffff, i);
+            assert_eq!(bits >> 16, 65_535 - i);
+        }
+        for i in 0..=10_000 {
+            let v = i as f32 / 10_000.;
+            let back = (super::pair16(v, 0.) & 0xffff) as f32 / 65_535.;
+            assert!((back - v).abs() < 7.7e-6);
+        }
+        // A dust puff born just before this frame must still count as alive.
+        assert_eq!(super::pair16(0., 1e-9), 1 << 16);
+        assert_eq!(super::pair16(1e-9, 0.), 1);
+        let source: [[f32; 4]; 30] =
+            std::array::from_fn(|i| [i as f32 + 0.1, i as f32 + 0.2, i as f32 + 0.3, 9.]);
+        let tight: [[f32; 4]; 23] = super::tight_xyz(&source);
+        for (i, v) in source.iter().enumerate() {
+            for axis in 0..3 {
+                let n = i * 3 + axis;
+                assert_eq!(tight[n / 4][n % 4].to_bits(), v[axis].to_bits());
+            }
+        }
+    }
+    #[test]
+    fn shader_parameter_block_matches_the_uploaded_size() {
+        let module = naga::front::wgsl::parse_str(include_str!("trefoil.wgsl")).unwrap();
+        let (_, block) = module
+            .global_variables
+            .iter()
+            .find(|(_, v)| v.name.as_deref() == Some("p"))
+            .unwrap();
+        let naga::TypeInner::Struct { span, .. } = module.types[block.ty].inner else {
+            panic!("parameter block is not a struct");
+        };
+        assert_eq!(span as usize, std::mem::size_of::<super::Params>());
+        assert_eq!(span, 2944);
     }
     #[test]
     fn shader_is_valid_wgsl() {
