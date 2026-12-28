@@ -41,10 +41,7 @@ fn capture(
     let adapter = pollster::block_on(backend.request_adapter(&instance, None, nvidia))?;
     eprintln!("Offscreen adapter: {:?}", adapter.get_info());
     let info = adapter.get_info();
-    app.set_adapter(
-        &backend.display_name(&info),
-        load::on_intel_chip(&info),
-    );
+    app.set_adapter(&backend.display_name(&info), load::on_intel_chip(&info));
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
