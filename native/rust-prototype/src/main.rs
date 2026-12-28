@@ -33,21 +33,15 @@ fn capture(
     frames: u32,
     [w, h]: [u32; 2],
     idle: Option<f64>,
+    backend: gpu::BackendChoice,
+    nvidia: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }))
-    .ok_or("No offscreen graphics adapter")?;
+    let instance = backend.instance()?;
+    let adapter = pollster::block_on(backend.request_adapter(&instance, None, nvidia))?;
     eprintln!("Offscreen adapter: {:?}", adapter.get_info());
     let info = adapter.get_info();
-    app.set_adapter(
-        &format!("{} ({:?})", info.name, info.backend),
-        load::on_intel_chip(&info),
-    );
+    app.set_adapter(&backend.display_name(&info), load::on_intel_chip(&info));
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
@@ -251,7 +245,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -313,6 +307,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             options.capture_frames,
             options.capture_size.unwrap_or([1280, 720]),
             options.capture_idle,
+            options.backend,
+            options.adapter_nvidia,
         );
     }
     if options.garland {
@@ -340,7 +336,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         options.mode,
         fullscreen.as_ref(),
     )?);
-    let mut renderer = pollster::block_on(Renderer::new(window.clone()))?;
+    let mut renderer = pollster::block_on(Renderer::new(
+        window.clone(),
+        options.backend,
+        options.adapter_nvidia,
+    ))?;
     let mut blackouts = Vec::new();
     if let Some(plan) = &fullscreen {
         for monitor in &plan.black {

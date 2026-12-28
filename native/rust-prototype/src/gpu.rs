@@ -1674,6 +1674,132 @@ pub fn encode_frame(
         ui.free_texture(id);
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackendChoice {
+    #[default]
+    Auto,
+    Dx12,
+    Vulkan,
+}
+impl BackendChoice {
+    fn requested(self) -> Option<(wgpu::Backends, wgpu::Backend)> {
+        match self {
+            Self::Auto => None,
+            Self::Dx12 => Some((wgpu::Backends::DX12, wgpu::Backend::Dx12)),
+            Self::Vulkan => Some((wgpu::Backends::VULKAN, wgpu::Backend::Vulkan)),
+        }
+    }
+
+    pub fn instance(self) -> Result<wgpu::Instance, String> {
+        if self == Self::Dx12 && !cfg!(target_os = "windows") {
+            return Err("DX12 requires Windows".into());
+        }
+        if self == Self::Vulkan && !cfg!(any(target_os = "windows", target_os = "linux")) {
+            return Err("Vulkan comparison requires Windows or Linux".into());
+        }
+        Ok(match self.requested() {
+            None => wgpu::Instance::default(),
+            Some((backends, _)) => wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends,
+                ..Default::default()
+            }),
+        })
+    }
+
+    pub fn missing(self) -> String {
+        match self {
+            Self::Auto => "No compatible graphics adapter".into(),
+            _ => format!("No compatible {self:?} graphics adapter; no fallback"),
+        }
+    }
+
+    fn validate_device(self, backend: wgpu::Backend, kind: wgpu::DeviceType) -> Result<(), String> {
+        if let Some((_, requested)) = self.requested() {
+            if backend != requested {
+                return Err(format!(
+                    "Requested {requested:?}, got {backend:?}; no fallback"
+                ));
+            }
+            if !matches!(
+                kind,
+                wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::DiscreteGpu
+            ) {
+                return Err(format!(
+                    "Requested physical {requested:?} adapter, got {kind:?}; no fallback"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn request_adapter(
+        self,
+        instance: &wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+        nvidia: bool,
+    ) -> Result<wgpu::Adapter, String> {
+        if nvidia {
+            let (backends, _) = self
+                .requested()
+                .ok_or("--adapter-vendor requires explicit backend")?;
+            let candidates = instance
+                .enumerate_adapters(backends)
+                .into_iter()
+                .filter(|adapter| {
+                    let info = adapter.get_info();
+                    self.is_nvidia_candidate(info.vendor, info.backend, info.device_type)
+                        && surface.map_or(true, |s| adapter.is_surface_supported(s))
+                });
+            return self.unique_nvidia(candidates);
+        }
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: surface,
+                power_preference: wgpu::PowerPreference::LowPower,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok_or_else(|| self.missing())?;
+        self.validate(&adapter.get_info())?;
+        Ok(adapter)
+    }
+
+    fn is_nvidia_candidate(
+        self,
+        vendor: u32,
+        backend: wgpu::Backend,
+        kind: wgpu::DeviceType,
+    ) -> bool {
+        vendor == 0x10de
+            && self.requested().is_some()
+            && self.validate_device(backend, kind).is_ok()
+    }
+
+    fn unique_nvidia<T>(self, mut candidates: impl Iterator<Item = T>) -> Result<T, String> {
+        let adapter = candidates
+            .next()
+            .ok_or_else(|| format!("No compatible physical NVIDIA {self:?} adapter"))?;
+        if candidates.next().is_some() {
+            return Err("Multiple compatible NVIDIA adapters; comparison is ambiguous".into());
+        }
+        Ok(adapter)
+    }
+
+    pub fn display_name(self, info: &wgpu::AdapterInfo) -> String {
+        match self {
+            Self::Auto => format!("{} ({:?})", info.name, info.backend),
+            _ => format!(
+                "{:?} {:04X}-{:04X} ({})",
+                info.backend, info.vendor, info.device, info.name
+            ),
+        }
+    }
+
+    pub fn validate(self, info: &wgpu::AdapterInfo) -> Result<(), String> {
+        self.validate_device(info.backend, info.device_type)
+            .map_err(|error| format!("{error} ({})", info.name))
+    }
+}
 pub struct Renderer {
     pub adapter_name: String,
     pub(crate) instance: wgpu::Instance,
@@ -1688,20 +1814,19 @@ pub struct Renderer {
     pending_textures: egui::TexturesDelta,
 }
 impl Renderer {
-    pub async fn new(window: Arc<Window>) -> Result<Self, Box<dyn std::error::Error>> {
+    pub async fn new(
+        window: Arc<Window>,
+        backend: BackendChoice,
+        nvidia: bool,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let size = window.inner_size();
-        let instance = wgpu::Instance::default();
+        let instance = backend.instance()?;
         let surface = instance.create_surface(window)?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                power_preference: wgpu::PowerPreference::LowPower,
-                force_fallback_adapter: false,
-            })
-            .await
-            .ok_or("No compatible graphics adapter")?;
+        let adapter = backend
+            .request_adapter(&instance, Some(&surface), nvidia)
+            .await?;
         let info = adapter.get_info();
-        let adapter_name = format!("{} ({:?})", info.name, info.backend);
+        let adapter_name = backend.display_name(&info);
         eprintln!("Graphics adapter: {:?}", info);
         let (device, queue) = request_device(&adapter).await?;
         let caps = surface.get_capabilities(&adapter);
@@ -1795,6 +1920,52 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn explicit_backend_selection_never_accepts_another_backend_or_software() {
+        use super::BackendChoice;
+        use wgpu::{Backend, Backends, DeviceType};
+        assert_eq!(BackendChoice::Auto.requested(), None);
+        for (choice, bits, requested, different) in [
+            (
+                BackendChoice::Dx12,
+                Backends::DX12,
+                Backend::Dx12,
+                Backend::Vulkan,
+            ),
+            (
+                BackendChoice::Vulkan,
+                Backends::VULKAN,
+                Backend::Vulkan,
+                Backend::Dx12,
+            ),
+        ] {
+            assert_eq!(choice.requested(), Some((bits, requested)));
+            assert!(choice
+                .validate_device(requested, DeviceType::DiscreteGpu)
+                .is_ok());
+            assert!(choice
+                .validate_device(requested, DeviceType::IntegratedGpu)
+                .is_ok());
+            assert!(choice
+                .validate_device(different, DeviceType::DiscreteGpu)
+                .is_err());
+            for kind in [DeviceType::Cpu, DeviceType::VirtualGpu, DeviceType::Other] {
+                assert!(choice.validate_device(requested, kind).is_err());
+            }
+        }
+        assert!(BackendChoice::Auto
+            .validate_device(Backend::Vulkan, DeviceType::Cpu)
+            .is_ok());
+        let d = BackendChoice::Dx12;
+        assert!(d.is_nvidia_candidate(0x10de, Backend::Dx12, DeviceType::DiscreteGpu));
+        assert!(!d.is_nvidia_candidate(0x8086, Backend::Dx12, DeviceType::IntegratedGpu));
+        assert!(!d.is_nvidia_candidate(0x10de, Backend::Vulkan, DeviceType::DiscreteGpu));
+        assert!(!d.is_nvidia_candidate(0x10de, Backend::Dx12, DeviceType::Cpu));
+        assert!(d.unique_nvidia(0..0).is_err());
+        assert_eq!(d.unique_nvidia(10..11).unwrap(), 10);
+        assert!(d.unique_nvidia(10..12).is_err());
+    }
+
     #[test]
     fn gold_materials_append_distinct_ids_without_changing_original_palette_abi() {
         use super::Palette;
