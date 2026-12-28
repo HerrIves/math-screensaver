@@ -172,7 +172,7 @@ fn vertex(i:u32)->VertexOut{
             let center=0.5*(tail+tip_screen);
             out.pos=clip(head,(center+axis*uv.x*half_len+normal*uv.y*width)*pixel());
             if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || tail_view.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=spark_palette_seed(k,v.z);return out;
+            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=f32(k);return out;
         }
         if p.vertical.w>0.5 {
             let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
@@ -781,39 +781,6 @@ fn particle_color(rgb:vec3<f32>)->vec3<f32>{
     let peak=max(max(rgb.r,rgb.g),rgb.b);
     return theme*(peak/max(max(max(theme.r,theme.g),theme.b),0.001));
 }
-// Stable per-emission tint seed in unused Comet spark slots. camera_z
-// is not consumed by fragments of kinds 8..10; all other kinds and
-// disabled variants retain their original value.
-fn spark_palette_seed(k:u32,camera_z:f32)->f32{
-    if fract(p.vertical.w)>0.0625 && (p.tint.w>0.5 || p.geometry.w>0.5) {
-        return p.sparks[k/4u][k%4u];
-    }
-    return camera_z;
-}
-// Match rendered material nearness, not the flat settings swatch.
-// Existing normalized age and longitudinal progress preserve the peak
-// intensity, silhouette and lifetime; no new geometry or sampling.
-fn spark_material_color(rgb:vec3<f32>,seed:f32,heat:f32)->vec3<f32>{
-    var cool=p.sparks[8u].xyz;
-    var hot=p.sparks[9u].xyz;
-    if p.tint.w>0.5 {
-        // Independent, stable bulb color; the CPU supplies the exact bulb table.
-        cool=p.sparks[8u+min(5u,u32(clamp(seed,0.0,1.0)*6.0))].xyz;
-        hot=mix(cool,vec3<f32>(1.0),0.38);
-    } else if p.geometry.w==2.0 {
-        cool=mix(p.sparks[8u].xyz,p.sparks[9u].xyz,seed);
-        hot=mix(p.sparks[10u].xyz,p.sparks[11u].xyz,seed);
-    } else if p.geometry.w==7.0 {
-        cool=mix(p.sparks[8u].xyz,mix(p.sparks[9u].xyz,p.sparks[10u].xyz,seed),seed);
-        hot=mix(cool,p.sparks[11u].xyz,0.60);
-    } else if p.geometry.w==8.0 {
-        cool=mix(p.sparks[8u].xyz,p.sparks[9u].xyz,seed);
-        hot=mix(p.sparks[10u].xyz,p.sparks[11u].xyz,max(0.0,seed*2.0-0.8));
-    }
-    let ink=mix(cool,hot,clamp(heat,0.0,1.0));
-    let peak=max(max(rgb.r,rgb.g),rgb.b);
-    return ink*(peak/max(max(max(ink.r,ink.g),ink.b),0.001));
-}
 // Electric field studies: sharp forked leaders and soft ionized corona
 // brushes. The visible branch network is analytical inside the existing
 // padded ribbon, not extra vertices or a stochastic particle simulator.
@@ -997,11 +964,21 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             light+=bright*cap*v.freshness*2.15;
         }
         if fract(p.vertical.w)<0.0625 {return vec4<f32>(light,1.0);}
-        if p.geometry.w<0.5 && p.tint.w<0.5 {return vec4<f32>(particle_color(light),1.0);}
-        // Flint halves share one seed and a continuous longitudinal heat gradient.
-        let progress=select(t,0.5*t+select(0.0,0.5,v.kind==10u),flint);
-        let heat=(0.20+0.80*progress)*(1.0-v.depth);
-        return vec4<f32>(spark_material_color(light,v.camera_z,heat),1.0);
+        var ink=p.tint.xyz;
+        if p.geometry.w>0.5 || p.tint.w>0.5 {
+            // Each molten primitive carries its stable integer slot. Its two
+            // exact host-computed endpoints occupy unused Comet uniforms.
+            let k=min(31u,u32(round(v.camera_z)));
+            let idx=min(k,29u);
+            let extra=8u+2u*(max(k,30u)-30u);
+            let cool=select(p.dust_positions[idx].xyz,p.sparks[extra].xyz,k>=30u);
+            let hot=select(p.dust_vectors[idx].xyz,p.sparks[extra+1u].xyz,k>=30u);
+            let progress=select(t,0.5*t+select(0.0,0.5,v.kind==10u),flint);
+            let heat=(0.20+0.80*progress)*(1.0-v.depth);
+            ink=mix(cool,hot,clamp(heat,0.0,1.0));
+        }
+        let peak=max(max(light.r,light.g),light.b);
+        return vec4<f32>(ink*(peak/max(max(max(ink.r,ink.g),ink.b),0.001)),1.0);
     }
     if v.kind==6u {
         if p.vertical.w>1.5 {

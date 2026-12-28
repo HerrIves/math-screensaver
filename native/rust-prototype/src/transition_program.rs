@@ -127,14 +127,14 @@ fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
         r#"            let center=0.5*(tail+tip_screen);
             out.pos=clip(head,(center+axis*uv.x*half_len+normal*uv.y*width)*pixel());
             if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || tail_view.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=spark_palette_seed(k,v.z);return out;
+            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=f32(k);return out;
         }
         if p.vertical.w>0.5 {
 "#,
         r#"            let center=0.5*(tail+tip_screen);
             out.pos=clip(head,(center+axis*uv.x*half_len+normal*uv.y*width)*pixel());
             if parcel.w<=0.0 || (perspective_projection() && (projection_w(v)<CLEAR_NEAR || projection_w(tail_view)<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=spark_palette_seed(k,projection_w(v));return out;
+            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=f32(k);return out;
         }
         if p.vertical.w>0.5 {
 "#,
