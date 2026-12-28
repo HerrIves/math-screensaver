@@ -67,10 +67,10 @@ spec.loader.exec_module(gate)
 fixed = (LAB/"material_harness.rs").read_text()
 assert hashlib.sha256(fixed.encode()).hexdigest() == "25959166802c1a038f7c1ef36cc6dd96981a5380931448b7d5dc5e39dfd09717"
 RECEIPT["linux_harness_sha256"] = hashlib.sha256(fixed.encode()).hexdigest()
-target = ROOT/"r72-target"
+targets = {key:ROOT/("r72-target-"+key) for key in ["base","candidate"]}
 runtime = ROOT/"r72-runtime"
 runtime.mkdir(mode=0o700, exist_ok=True)
-env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_JOBS="2", LC_ALL="C",
+env = dict(os.environ, CARGO_BUILD_JOBS="2", LC_ALL="C",
            XDG_RUNTIME_DIR=str(runtime), LP_NUM_THREADS="2")
 if MODE == "linux":
     affinity = sorted(os.sched_getaffinity(0))[:2]
@@ -94,13 +94,15 @@ else:
 save()
 bins = {}
 test_fail = False
+def build_env(key):
+    return dict(env,CARGO_TARGET_DIR=str(targets[key]))
 def build(key, name):
     tree = TREES[key]
     label = key+"-"+name
     run(["cargo", "+"+TOOLCHAIN, "build", "--release", "--locked", "--bin", name],
-        tree/RUST, label+"-build", env)
+        tree/RUST, label+"-build", build_env(key))
     dest = OUT/(label)
-    shutil.copy2(target/"release"/name, dest)
+    shutil.copy2(targets[key]/"release"/name, dest)
     RECEIPT["builds"][key][name+"_sha256"] = sha(dest)
     save()
     return dest
@@ -277,7 +279,7 @@ try:
     for key in ["base","candidate"]:
         bins[key]={"app":build(key,"math-saver-native")}
         r=run(["cargo","+"+TOOLCHAIN,"test","--release","--locked","--","--test-threads=1"],
-              TREES[key]/RUST,key+"-full-test",env,required=False)
+              TREES[key]/RUST,key+"-full-test",build_env(key),required=False)
         tests[key]={"returncode":r.returncode,"results":[l for l in r.stdout.splitlines() if l.startswith("test result:")],
                     "generator_tests":[l for l in r.stdout.splitlines() if "experiment_shader_" in l or "shader_is_valid_wgsl" in l]}
     RECEIPT["full_tests"]=tests
@@ -286,7 +288,7 @@ try:
     generated={}
     for name,value in {"trefoil-legacy.wgsl":"d9ee67662d76893de446c6c7cf2b89886489e072f8013739e965d43c721148a7",
                        "trefoil-optical.wgsl":"91bc7d1f2439c898f62fc20c6ec230cd3edb33d83447705e152d694e6f47ff7b"}.items():
-        paths=list(target.glob("release/build/*/out/"+name))
+        paths=[p for p in (targets["candidate"]/"release"/"build").rglob(name) if p.parent.name=="out"]
         assert paths and all(sha(p)==value for p in paths), f"generated hash mismatch {name}"
         generated[name]=value
     RECEIPT["generated_shaders"]=generated

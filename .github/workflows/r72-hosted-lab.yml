@@ -1,4 +1,4 @@
-name: R72 hosted lab stage 10 old palette family optimization (experimental only)
+name: R72 hosted lab stage 10b isolated build old palette family (experimental only)
 on:
   push:
     branches:
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: r72-hosted-lab-stage10-old-palette-family
+  group: r72-hosted-lab-stage10b-isolated-target
   cancel-in-progress: false
 
 jobs:
@@ -54,7 +54,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r72-stage10-vulkan-index-${{ github.run_attempt }}
+          name: r72-stage10b-vulkan-index-${{ github.run_attempt }}
           path: r72-evidence
           retention-days: 3
           if-no-files-found: warn
