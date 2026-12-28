@@ -1,60 +1,76 @@
-name: R72 hosted lab stage 10b isolated build old palette family (experimental only)
+name: R73 exact Windows x64 physical-test builds (unsigned)
 on:
   push:
     branches:
-      - experiment/r72-hosted-lab
+      - experiment/r73-windows-energy-builds
 permissions:
   contents: read
-concurrency:
-  group: r72-hosted-lab-stage10b-isolated-target
-  cancel-in-progress: false
-
 jobs:
-  linux-index-control:
-    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
-    name: Old palette material-family specialization (software Vulkan only)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+  build:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r73-windows-energy-builds'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: frozen
+            source: d103538ddd2e8918b1f9d68909c331354902f7b3
+          - variant: pr61
+            source: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          - variant: pr76
+            source: 7cf51c625e8f25fc7e138f14766fc953c63e6ed7
+          - variant: pr77
+            source: e9a0b3318e9d07c14eb00fe8076e76957241e533
     steps:
-      - name: Checkout lab driver
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
-          path: lab
+          ref: ${{ matrix.source }}
           persist-credentials: false
-      - name: Checkout exact tested baseline
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-          path: baseline
-          persist-credentials: false
-      - name: Checkout exact baseline for temporary smoke patch
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-          path: candidate
-          persist-credentials: false
-      - name: Install signed Ubuntu graphics dependencies and pinned Rust
-        run: |
-          set -euo pipefail
-          uname -a
-          test "$(uname -m)" = x86_64
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
-          rustup toolchain install 1.101.0 --profile minimal
-          rustc +1.101.0 -Vv
-      - name: Compile, exact visual parity, actual switch/cold resource, conditional scene lab
+      - name: Locked exact native Windows build and package
+        shell: pwsh
         env:
-          R72_MODE: linux
-          R72_STAGE: index-diagnostic
-          R72_CANDIDATE: metal-smoke
-          R72_EXPECTED: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-        run: python3 lab/ci/experiments/R72-hosted-lab/material_family_experiment.py
-      - name: Preserve exact logs and raw measurements
-        if: always()
+          RUSTUP_TOOLCHAIN: '1.101.0'
+          EXPECTED_SOURCE: ${{ matrix.source }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $head = (git rev-parse HEAD).Trim()
+          if ($head -ne $env:EXPECTED_SOURCE) { throw 'Unexpected source commit' }
+          if (git status --porcelain) { throw 'Unexpected source changes' }
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup target add x86_64-pc-windows-msvc --toolchain 1.101.0
+          rustc -Vv
+          cargo -V
+          Set-Location native/rust-prototype
+          cargo build --release --locked --target x86_64-pc-windows-msvc --bin math-saver-native
+          $exe = (Resolve-Path target/x86_64-pc-windows-msvc/release/math-saver-native.exe).Path
+          $destination = Join-Path $env:GITHUB_WORKSPACE 'physical-test-artifact'
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          $package = Join-Path $destination ("MathSaver-" + $env:VARIANT + "-win-x64.zip")
+          python package.py --target x86_64-pc-windows-msvc --binary $exe --revision $head --output $package
+          $signature = Get-AuthenticodeSignature -FilePath $exe
+          $record = [ordered]@{
+            variant=$env:VARIANT; source_revision=$head; source_tree=$tree
+            build_command='cargo build --release --locked --target x86_64-pc-windows-msvc --bin math-saver-native'
+            rustc=(rustc -Vv | Out-String)
+            compiler_host='standard GitHub hosted windows-2022 x64 virtual runner'
+            image_os=$env:ImageOS; image_version=$env:ImageVersion
+            cargo_lock_sha256=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+            binary_sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+            package_sha256=(Get-FileHash $package -Algorithm SHA256).Hash.ToLowerInvariant()
+            binary_bytes=(Get-Item $exe).Length
+            authenticode_status=$signature.Status.ToString()
+            runner_runtime_validation='not performed; build only; no physical GPU or energy claim'
+          }
+          $record | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $destination 'BUILD-RECEIPT.json')
+          Get-Content -LiteralPath (Join-Path $destination 'BUILD-RECEIPT.json')
+      - name: Retain unsigned exact build and provenance
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r72-stage10b-vulkan-index-${{ github.run_attempt }}
-          path: r72-evidence
+          name: r73-energy-win-x64-${{ matrix.variant }}
+          path: physical-test-artifact
           retention-days: 3
-          if-no-files-found: warn
+          if-no-files-found: error
