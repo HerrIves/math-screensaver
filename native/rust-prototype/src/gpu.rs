@@ -4272,7 +4272,7 @@ mod tests {
             .unwrap();
         let curve = crate::curve::compile(&formula).unwrap();
         let mut camera = Camera::default();
-        let mut frame = |scene: &mut SceneGpu, camera: &mut Camera| {
+        let mut frame = |scene: &mut SceneGpu, camera: &mut Camera, palette: Palette| {
             let time = Instant::now();
             let output = ctx.run(egui::RawInput::default(), |_| {});
             scene.prepare(
@@ -4280,7 +4280,7 @@ mod tests {
                 &curve,
                 0,
                 camera,
-                Palette::Gold,
+                palette,
                 PointEffect::Comet,
                 vp,
                 0.,
@@ -4293,8 +4293,8 @@ mod tests {
         };
         assert!(scene.poll_auto_pipeline(&device, false).unwrap());
         assert!(scene.transition_core.is_none() && scene.transition_loading.is_none());
-        let _ = frame(&mut scene, &mut camera);
-        let steady: Vec<_> = (0..20).map(|_| frame(&mut scene, &mut camera)).collect();
+        let _ = frame(&mut scene, &mut camera, Palette::Gold);
+        let steady: Vec<_> = (0..20).map(|_| frame(&mut scene, &mut camera, Palette::Gold)).collect();
         let activation = Instant::now();
         camera.enable_auto_tracking();
         let ready = scene.poll_auto_pipeline(&device, true).unwrap();
@@ -4303,7 +4303,7 @@ mod tests {
         camera.set_auto_pipeline_ready(false);
         let mut pending = Vec::new();
         loop {
-            pending.push(frame(&mut scene, &mut camera));
+            pending.push(frame(&mut scene, &mut camera, Palette::Gold));
             let ready = scene.poll_auto_pipeline(&device, true).unwrap();
             camera.set_auto_pipeline_ready(ready);
             if ready {
@@ -4318,11 +4318,15 @@ mod tests {
         for _ in 0..300 {
             camera.advance(1. / 60., false);
         }
-        let transition_ms = frame(&mut scene, &mut camera);
+        let transition_ms = frame(&mut scene, &mut camera, Palette::Gold);
         assert!(scene.transition_active);
+        for palette in [Palette::ElectricLightning, Palette::ElectricCorona] {
+            let _ = frame(&mut scene, &mut camera, palette);
+            assert!(scene.transition_active);
+        }
         camera.set_follow(Follow::Orbit);
         assert!(scene.poll_auto_pipeline(&device, false).unwrap());
-        let _ = frame(&mut scene, &mut camera);
+        let _ = frame(&mut scene, &mut camera, Palette::Gold);
         assert!(scene.transition_core.is_none() && !scene.transition_active);
         eprintln!(
             "R92_ACTIVATION spawn_ms={spawn_ms:.3} ready_ms={ready_ms:.3} steady_frames={steady:?} pending_frames={pending:?} first_transition_ms={transition_ms:.3}"

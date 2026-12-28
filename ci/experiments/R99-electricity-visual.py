@@ -68,6 +68,18 @@ report["motion"]="90 exact native source frames each; GIF side-by-side 45 every-
 for paths in files:
  for i,p in enumerate(paths):
   if i%10!=0 and i!=len(paths)-1:p.unlink()
+# Native entry point: both selected palettes pass through optional Auto transition pipeline.
+auto=[capture("candidate",p,"Comet","auto-"+str(i),"640x360","--auto-track",1,348,390,"Trefoil") for i,p in enumerate(palettes[1:])]
+auto_sheet=Image.new("RGB",(1280,4*390),(13,19,25));d=ImageDraw.Draw(auto_sheet)
+for row,n in enumerate([0,299,330,389]):
+ for i,paths in enumerate(auto):
+  auto_sheet.paste(Image.open(paths[n]),(i*640,row*390+24))
+  d.text((i*640+10,row*390+4),palettes[i+1]+f" / Auto frame {n}",fill="white")
+auto_sheet.save(OUT/"electricity-auto.png")
+for paths in auto:
+ for i,p in enumerate(paths):
+  if i not in (0,299,330,389):p.unlink()
+report["auto"]="390 native frames for each electric palette; sampled before, during and after first Auto transition";save()
 old=["Gold","Teal","Blue","Violet","Pink","Garland","Neon","Silver","Stardust","Neon Tube","Neon Arc","Gold Satin","Gold Mirror","Silver Mercury","Silver Chrome","Stardust Nebula","Stardust Trail","Yellow Arrow","Fire Ember","Fire Molten","Water Caustic","Water Current","Wind Zephyr","Wind Sirocco"]
 for i,palette in enumerate(old):
  for effect in ["Comet","Spark","Christmas Star"]:
