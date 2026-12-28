@@ -17,6 +17,7 @@ struct Params {
     star_positions: array<vec4<f32>,32>,
     star_origins: array<vec4<f32>,32>,
     ambient_field: array<vec4<f32>,64>,
+    projection: vec4<f32>, // scale xy, pixel size zw
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
@@ -56,11 +57,8 @@ fn camera(v:vec3<f32>)->vec3<f32>{
     if p.camera.z>1.5{return direction(v-p.eye.xyz);}
     return direction(v-p.focus.xyz);
 }
-fn scale()->vec2<f32>{
-    let span=min(p.scene.y,p.scene.z);
-    return vec2<f32>(span/p.scene.y,span/p.scene.z)*p.scene.w/3.65;
-}
-fn pixel()->vec2<f32>{return vec2<f32>(2.0/p.scene.y,2.0/p.scene.z);}
+fn scale()->vec2<f32>{return p.projection.xy;}
+fn pixel()->vec2<f32>{return p.projection.zw;}
 // A single quad, optically sized in pixels rather than world units.
 // Keep sparkle emissions independent from this stationary diffraction pattern.
 const STAR_RADIUS:f32=88.0;

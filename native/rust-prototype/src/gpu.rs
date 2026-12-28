@@ -479,6 +479,17 @@ impl Viewport {
         }
     }
 }
+// Preserve the shader's f32 operation order; only its frame-invariant
+// viewport division/multiplication moves to the existing uniform upload.
+fn frame_projection(viewport: Viewport, zoom: f32) -> [f32; 4] {
+    let span = viewport.w.min(viewport.h);
+    [
+        span / viewport.w * zoom / 3.65,
+        span / viewport.h * zoom / 3.65,
+        2. / viewport.w,
+        2. / viewport.h,
+    ]
+}
 const SPARKS: usize = 16;
 const SPARK_INTERVAL: f64 = 0.065;
 const SPARK_LIFETIME: f64 = 0.94;
@@ -990,6 +1001,7 @@ struct Params {
     star_positions: [[f32; 4]; STAR_SPARKS],
     star_origins: [[f32; 4]; STAR_SPARKS],
     ambient_field: [[f32; 4]; AMBIENT_MAX],
+    projection: [f32; 4],
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
@@ -1035,6 +1047,7 @@ impl SceneGpu {
                 star_positions: [[0.; 4]; STAR_SPARKS],
                 star_origins: [[0.; 4]; STAR_SPARKS],
                 ambient_field: [[0.; 4]; AMBIENT_MAX],
+                projection: [1.; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -1495,6 +1508,7 @@ impl SceneGpu {
             star_positions,
             star_origins,
             ambient_field,
+            projection: frame_projection(viewport, camera.zoom),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -1770,6 +1784,32 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frame_projection_preserves_viewport_aspect_and_uniform_tail_layout() {
+        use super::*;
+        let offset = std::mem::offset_of!(Params, projection);
+        assert_eq!(
+            offset,
+            std::mem::offset_of!(Params, ambient_field)
+                + std::mem::size_of::<[[f32; 4]; AMBIENT_MAX]>()
+        );
+        assert_eq!(offset % 16, 0);
+        assert_eq!(std::mem::size_of::<Params>(), offset + 16);
+        for [w, h] in [[1, 1], [320, 240], [1920, 1080], [3440, 1440], [1440, 3440]] {
+            let viewport = Viewport::for_scene(w, h, false, false, 1.);
+            for zoom in [1., 16., 32., 64.] {
+                let [sx, sy, px, py] = frame_projection(viewport, zoom);
+                assert!(sx.is_finite() && sy.is_finite() && px > 0. && py > 0.);
+                // Equal world units project to equal pixel lengths on both axes.
+                let world_to_px_x = sx / px;
+                let world_to_px_y = sy / py;
+                assert!((world_to_px_x / world_to_px_y - 1.).abs() < 1e-6);
+                assert!((px * w as f32 - 2.).abs() < 1e-6);
+                assert!((py * h as f32 - 2.).abs() < 1e-6);
+            }
+        }
+    }
+
     #[test]
     fn gold_materials_append_distinct_ids_without_changing_original_palette_abi() {
         use super::Palette;
