@@ -1734,6 +1734,13 @@ impl BackendChoice {
         Ok(())
     }
 
+    pub fn display_name(self, info: &wgpu::AdapterInfo) -> String {
+        match self {
+            Self::Auto => format!("{} ({:?})", info.name, info.backend),
+            _ => format!("{:?} ({})", info.backend, info.name),
+        }
+    }
+
     pub fn validate(self, info: &wgpu::AdapterInfo) -> Result<(), String> {
         self.validate_device(info.backend, info.device_type)
             .map_err(|error| format!("{error} ({})", info.name))
@@ -1770,7 +1777,7 @@ impl Renderer {
             .ok_or_else(|| backend.missing())?;
         let info = adapter.get_info();
         backend.validate(&info)?;
-        let adapter_name = format!("{} ({:?})", info.name, info.backend);
+        let adapter_name = backend.display_name(&info);
         eprintln!("Graphics adapter: {:?}", info);
         let (device, queue) = request_device(&adapter).await?;
         let caps = surface.get_capabilities(&adapter);
