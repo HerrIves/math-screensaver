@@ -623,7 +623,12 @@ fn ambient_field(
     // stars remain within the sky, even at the edge of a tiny preview.
     let drift = (drift * Vec2::new(2. / viewport.w, 2. / viewport.h))
         .clamp(Vec2::splat(-0.055), Vec2::splat(0.055));
-    for (index, (p, star)) in field.iter_mut().zip(DISTANT_STARS.iter()).take(n).enumerate() {
+    for (index, (p, star)) in field
+        .iter_mut()
+        .zip(DISTANT_STARS.iter())
+        .take(n)
+        .enumerate()
+    {
         let cycle = t * star.inverse_period + star.phase;
         let fraction = cycle.fract();
         let age = (fraction / 0.75) as f32;
@@ -1478,7 +1483,8 @@ impl SceneGpu {
         } else {
             Vec2::ZERO
         };
-        let (ambient_field, ambient_count) = ambient_field(elapsed, viewport, drift, palette == Palette::Garland);
+        let (ambient_field, ambient_count) =
+            ambient_field(elapsed, viewport, drift, palette == Palette::Garland);
         self.ambient_count = ambient_count;
         self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
@@ -3685,7 +3691,10 @@ mod tests {
             }
             max_active = max_active.max(active);
         }
-        assert!((10..=80).contains(&starts), "bursts over 120 seconds: {starts}");
+        assert!(
+            (10..=80).contains(&starts),
+            "bursts over 120 seconds: {starts}"
+        );
         assert!(max_active <= 4, "simultaneous bursts: {max_active}");
     }
     #[test]
