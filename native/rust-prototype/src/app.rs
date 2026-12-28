@@ -2,8 +2,8 @@ use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
     gpu::{Palette, PointEffect},
-    host::ScreenOption,
-    load::Sampler,
+    host::{ExperimentFps, ScreenOption},
+    load::{AdapterKey, Sampler},
     load_panel::{self, History, Reading},
     storage::{
         merge_curves, open_donation, open_project, CollectionProposal, LocalData, SaveFailure,
@@ -156,8 +156,7 @@ fn gallery_entries<'a>(
 struct Diagnostics {
     enabled: bool,
     adapter: String,
-    /// Whether the chip's power meter covers this adapter.
-    chip_graphics: bool,
+    adapter_key: AdapterKey,
     last_present: Option<f64>,
     last_sample: f64,
     intervals: u32,
@@ -281,6 +280,51 @@ fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bo
     };
     palette.color().gamma_multiply(strength)
 }
+#[path = "benchmark.rs"]
+pub mod benchmark;
+
+fn frame_rate_ui(ui: &mut egui::Ui, fps: &mut ExperimentFps, max_active: bool) {
+    ui.add_space(6.);
+    ui.label("Frame rate (test)");
+    egui::ComboBox::from_id_source("experiment-frame-rate")
+        .width(ui.available_width())
+        .selected_text(fps.label())
+        .show_ui(ui, |ui| {
+            for mode in ExperimentFps::ALL {
+                ui.selectable_value(fps, mode, mode.label());
+            }
+        });
+    ui.label(
+        RichText::new(if max_active {
+            "Paused by Max FPS; resumes when unchecked"
+        } else {
+            "This session only"
+        })
+        .size(11.5)
+        .color(MUTED),
+    );
+}
+
+fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
+    ui.add_enabled(
+        benchmark.available,
+        egui::Checkbox::new(&mut benchmark.requested, "Max FPS"),
+    );
+    ui.label(
+        RichText::new(if benchmark.available {
+            "Attempt uncapped presentation. Uncheck or Esc to stop."
+        } else {
+            "Available in the standalone desktop renderer."
+        })
+        .size(11.5)
+        .color(MUTED),
+    );
+    if !benchmark.result.is_empty() {
+        let color = if benchmark.active() { ACCENT } else { MUTED };
+        ui.label(RichText::new(&benchmark.result).color(color));
+    }
+}
+
 pub struct App {
     builtins: Vec<Entry>,
     christmas_tree_index: Option<usize>,
@@ -311,10 +355,14 @@ pub struct App {
     message: String,
     export_json: Option<CollectionProposal>,
     diagnostics: Diagnostics,
+    pub benchmark: benchmark::Benchmark,
     /// Interactive runs only: captures and tests must not depend on the computer's load.
     pub measure_load: bool,
     /// Refresh rate of the current display, for the FPS target.
     pub refresh_hz: f32,
+    /// Nonpersistent pacing experiment, exposed only by the native test host.
+    pub experiment_fps: ExperimentFps,
+    pub experiment_fps_available: bool,
     save_error: String,
     pending_profile: Option<LocalData>,
     can_save_new: bool,
@@ -426,8 +474,11 @@ impl App {
             message,
             export_json: None,
             diagnostics: Diagnostics::default(),
+            benchmark: benchmark::Benchmark::default(),
             measure_load: false,
             refresh_hz: 60.,
+            experiment_fps: ExperimentFps::Current,
+            experiment_fps_available: false,
             save_error: String::new(),
             pending_profile: None,
             can_save_new: false,
@@ -696,9 +747,9 @@ impl App {
             }
         }
     }
-    pub fn set_adapter(&mut self, name: &str, chip_graphics: bool) {
+    pub fn set_adapter(&mut self, name: &str, key: AdapterKey) {
         self.diagnostics.adapter = safe_adapter(name);
-        self.diagnostics.chip_graphics = chip_graphics;
+        self.diagnostics.adapter_key = key;
     }
     pub fn surface_error(&mut self, label: &'static str) {
         if self.diagnostics.enabled {
@@ -731,10 +782,11 @@ impl App {
         self.diagnostics.enabled
     }
     pub fn record_present(&mut self, elapsed: f64) {
-        let target = if self.full_rate() {
-            self.refresh_hz
+        let target = if self.benchmark.active() {
+            0.
         } else {
-            30.
+            self.experiment_fps
+                .target(self.refresh_hz, self.full_rate())
         };
         let d = &mut self.diagnostics;
         if !d.enabled {
@@ -784,14 +836,11 @@ impl App {
         d.cache_samples = 0;
         d.cache_max_ms = 0.;
         d.cache_full = 0;
-        let mut load = d
+        let load = d
             .sampler
             .as_ref()
             .and_then(Sampler::latest)
             .unwrap_or_default();
-        if !d.chip_graphics {
-            load.gpu_watts = None;
-        }
         let readings = load.describe();
         if !readings.is_empty() {
             d.latest.push_str(" | ");
@@ -860,7 +909,7 @@ impl App {
         d.cache_full = 0;
         d.history = History::default();
         d.sampler = (enabled && self.measure_load)
-            .then(Sampler::start)
+            .then(|| Sampler::start(d.adapter_key))
             .flatten();
     }
     /// Problems that the panel must show.
@@ -1452,6 +1501,7 @@ impl App {
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
+        let mut experiment_fps = self.experiment_fps;
         let mut display = self.display.clone();
         let mut donate = false;
         let mut project = false;
@@ -1618,6 +1668,15 @@ impl App {
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
                                     ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
+                                    ui.separator();
+                                    if self.experiment_fps_available {
+                                        frame_rate_ui(
+                                            ui,
+                                            &mut experiment_fps,
+                                            self.benchmark.active(),
+                                        );
+                                    }
+                                    max_fps_ui(ui, &mut self.benchmark);
                                 });
                             ui.separator();
                             ui.horizontal(|ui| {
@@ -1654,6 +1713,10 @@ impl App {
         }
         if display != self.display {
             self.choose_display(display);
+        }
+        if self.experiment_fps != experiment_fps {
+            self.experiment_fps = experiment_fps;
+            self.reset_present_clock();
         }
         if diagnostic_enabled != self.diagnostics.enabled {
             self.toggle_diagnostics(diagnostic_enabled);
@@ -2739,6 +2802,113 @@ mod tests {
         assert!(!a.focus);
         assert_eq!(a.camera.follow, Follow::Center);
     }
+    #[test]
+    fn benchmark_checkbox_is_explicit_and_never_saved() {
+        let mut a = app();
+        assert!(!a.benchmark.requested && !a.benchmark.active());
+        a.benchmark.available = true;
+        a.experiment_fps_available = true;
+        a.experiment_fps = ExperimentFps::Thirty;
+        a.settings = true;
+        a.editor = false;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!has_label(&out, "Max FPS"));
+        assert!(!has_label(&out, "Frame rate (test)"));
+        click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
+        let out = settle(&mut a, &ctx, &mut time);
+        assert!(has_label(&out, "Frame rate (test)"));
+        assert!(has_label(&out, "30 FPS"));
+        let label = "Max FPS";
+        let pos = label_position(&out, label);
+        let profile_before = serde_json::to_value(a.data()).unwrap();
+        click(&mut a, &ctx, &mut time, pos);
+        assert!(a.benchmark.requested && !a.benchmark.active());
+        assert_eq!(profile_before, serde_json::to_value(a.data()).unwrap());
+        a.benchmark.start(Some("Immediate"));
+        assert!(a.benchmark.active());
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        let pos = label_position(&out, label);
+        click(&mut a, &ctx, &mut time, pos);
+        if !a.benchmark.requested {
+            a.benchmark.stop("unchecked");
+        }
+        assert!(!a.benchmark.active() && !a.benchmark.requested);
+    }
+    #[test]
+    fn compact_max_fps_is_reachable_in_advanced_settings() {
+        let mut a = app();
+        a.benchmark.available = true;
+        a.experiment_fps_available = true;
+        a.settings = true;
+        a.editor = false;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        for label in ["Advanced", "Frame rate (test)", "Max FPS"] {
+            let mut found = false;
+            for step in 0..30 {
+                let events = if step == 0 {
+                    vec![]
+                } else {
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                        egui::Event::Scroll(Vec2::new(0., -40.)),
+                    ]
+                };
+                frame(events);
+                let mut out = egui::FullOutput::default();
+                for _ in 0..4 {
+                    out = frame(vec![]);
+                }
+                let pos = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        let p = t.pos + t.galley.size() * 0.5;
+                        (screen.contains(p) && s.clip_rect.contains(p)).then_some(p)
+                    }
+                    _ => None,
+                });
+                if let Some(pos) = pos {
+                    if label != "Frame rate (test)" {
+                        for pressed in [true, false] {
+                            frame(vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: Default::default(),
+                                },
+                            ]);
+                        }
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            assert!(found, "compact settings must reach {label}");
+        }
+        drop(frame);
+        assert!(a.benchmark.requested);
+    }
     fn frame(
         a: &mut App,
         ctx: &egui::Context,
@@ -3444,6 +3614,7 @@ mod tests {
     #[test]
     fn narrow_settings_scroll_reaches_every_palette_swatch() {
         let mut a = app();
+        a.benchmark.available = true;
         a.settings = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
@@ -3762,11 +3933,14 @@ mod tests {
                     total: 25.,
                     saver: 13.,
                     windows: 5.,
+                    saver_peak: 13.,
+                    ..Default::default()
                 }),
                 cpu: Some(2.),
                 memory_mb: Some(180.),
                 gpu_watts: Some(5.2),
                 chip_watts: Some(12.),
+                ..Default::default()
             },
         });
         let visible = settle(&mut a, &ctx, &mut time);
@@ -3968,6 +4142,40 @@ mod tests {
         }
     }
     #[test]
+    fn experimental_frame_rate_is_nonpersistent_and_reported_in_diagnostics() {
+        let mut a = app();
+        assert_eq!(a.experiment_fps, ExperimentFps::Current);
+        assert!(!a.experiment_fps_available);
+        let before = serde_json::to_vec(&a.data()).unwrap();
+        a.experiment_fps = ExperimentFps::Thirty;
+        a.experiment_fps_available = true;
+        a.refresh_hz = 100.;
+        a.camera.set_follow(Follow::Chase);
+        a.toggle_diagnostics(true);
+        for i in 0..40 {
+            a.record_present(1. + f64::from(i) / 30.);
+        }
+        assert_eq!(a.diagnostics.history.latest().unwrap().target, 30.);
+        a.benchmark.available = true;
+        a.benchmark.requested = true;
+        a.benchmark.start(Some("Immediate"));
+        a.reset_present_clock();
+        for i in 0..140 {
+            a.record_present(3. + f64::from(i) / 100.);
+        }
+        assert_eq!(a.diagnostics.history.latest().unwrap().target, 0.);
+        a.benchmark.stop("unchecked");
+        a.reset_present_clock();
+        for i in 0..40 {
+            a.record_present(5. + f64::from(i) / 30.);
+        }
+        assert_eq!(a.diagnostics.history.latest().unwrap().target, 30.);
+        assert_eq!(serde_json::to_vec(&a.data()).unwrap(), before);
+        // Visible placement and selection are exercised separately in the
+        // desktop and compact Advanced-settings interaction tests above.
+        assert_eq!(app().experiment_fps, ExperimentFps::Current);
+    }
+    #[test]
     fn fps_target_follows_the_presentation_rate() {
         let mut a = app();
         a.refresh_hz = 144.;
@@ -4019,7 +4227,7 @@ mod tests {
             App::new(Some(path.clone()), true).unwrap().camera.speed(),
             1.25
         );
-        a.set_adapter("Intel(R) Graphics\n/private/path", true);
+        a.set_adapter("Intel(R) Graphics\n/private/path", AdapterKey::default());
         a.record_present(2.);
         assert!(!path.join("diagnostics.log").exists());
         a.toggle_diagnostics(true);
