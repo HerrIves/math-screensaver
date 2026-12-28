@@ -1620,17 +1620,7 @@ impl App {
                                     |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
                                 );
                             });
-                            if !compact && self.experiment_fps_available {
-                                frame_rate_ui(ui, &mut experiment_fps, self.benchmark.active());
-                            }
                             ui.separator();
-                            // At compact heights the optional benchmark belongs
-                            // inside Advanced; do not extend the palette scroll
-                            // region unless the owner explicitly opens it.
-                            if !compact {
-                                max_fps_ui(ui, &mut self.benchmark);
-                                ui.separator();
-                            }
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
                                 .default_open(diagnostic_enabled)
@@ -1678,17 +1668,15 @@ impl App {
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
                                     ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
-                                    if compact {
-                                        ui.separator();
-                                        if self.experiment_fps_available {
-                                            frame_rate_ui(
-                                                ui,
-                                                &mut experiment_fps,
-                                                self.benchmark.active(),
-                                            );
-                                        }
-                                        max_fps_ui(ui, &mut self.benchmark);
+                                    ui.separator();
+                                    if self.experiment_fps_available {
+                                        frame_rate_ui(
+                                            ui,
+                                            &mut experiment_fps,
+                                            self.benchmark.active(),
+                                        );
                                     }
+                                    max_fps_ui(ui, &mut self.benchmark);
                                 });
                             ui.separator();
                             ui.horizontal(|ui| {
@@ -2819,6 +2807,7 @@ mod tests {
         let mut a = app();
         assert!(!a.benchmark.requested && !a.benchmark.active());
         a.benchmark.available = true;
+        a.experiment_fps_available = true;
         a.settings = true;
         a.editor = false;
         let ctx = egui::Context::default();
@@ -2828,6 +2817,11 @@ mod tests {
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
+        assert!(!has_label(&out, "Max FPS"));
+        assert!(!has_label(&out, "Frame rate (test)"));
+        click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
+        let out = settle(&mut a, &ctx, &mut time);
+        assert!(has_label(&out, "Frame rate (test)"));
         let label = "Max FPS";
         let pos = label_position(&out, label);
         let profile_before = serde_json::to_value(a.data()).unwrap();
@@ -2848,6 +2842,7 @@ mod tests {
     fn compact_max_fps_is_reachable_in_advanced_settings() {
         let mut a = app();
         a.benchmark.available = true;
+        a.experiment_fps_available = true;
         a.settings = true;
         a.editor = false;
         let ctx = egui::Context::default();
@@ -2866,7 +2861,7 @@ mod tests {
                 |ctx| a.ui(ctx),
             )
         };
-        for label in ["Advanced", "Max FPS"] {
+        for label in ["Advanced", "Frame rate (test)", "Max FPS"] {
             let mut found = false;
             for step in 0..30 {
                 let events = if step == 0 {
@@ -2890,16 +2885,18 @@ mod tests {
                     _ => None,
                 });
                 if let Some(pos) = pos {
-                    for pressed in [true, false] {
-                        frame(vec![
-                            egui::Event::PointerMoved(pos),
-                            egui::Event::PointerButton {
-                                pos,
-                                button: egui::PointerButton::Primary,
-                                pressed,
-                                modifiers: Default::default(),
-                            },
-                        ]);
+                    if label != "Frame rate (test)" {
+                        for pressed in [true, false] {
+                            frame(vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: Default::default(),
+                                },
+                            ]);
+                        }
                     }
                     found = true;
                     break;
