@@ -1,0 +1,80 @@
+name: R112 baseline material and spark tint audit
+on:
+  push:
+    branches: [lab/r112-spark-tint-baseline]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 087413883a4a3ab0f13009dd1208081a2f45606e
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil python3-numpy
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - name: Native capture and quantitative hue audit
+        run: |
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          EXE="$PWD/native/rust-prototype/target/release/math-saver-native"
+          mkdir -p "$RUNNER_TEMP/r112"
+          cd "$RUNNER_TEMP/r112"
+          python3 - "$EXE" <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import json,subprocess,sys,numpy as np
+          from concurrent.futures import ThreadPoolExecutor
+          palettes=['Gold','Teal','Blue','Violet','Pink','Garland','Neon','Silver','Stardust','Neon Tube','Neon Arc','Gold Satin','Gold Mirror','Silver Mercury','Silver Chrome','Stardust Nebula','Stardust Trail','Yellow Arrow','Fire Ember','Fire Molten','Water Caustic','Water Current','Wind Zephyr','Wind Sirocco','Electric Lightning','Electric Corona']
+          effects=['Star','Spark Flint']
+          p=Path('evidence');p.mkdir()
+          X,Y=np.meshgrid(np.arange(960),np.arange(540))
+          def capture(palette,effect,mode,zoom):
+              tag=(palette+'-'+effect+'-'+mode+'-'+str(zoom)).replace(' ','_')
+              prof=Path('profile')/tag;prof.mkdir(parents=True)
+              data={'palette':palette,'point_effect':effect,'speed':0.6,'curves':[]}
+              if mode=='on':data['match_particle_palette']=True
+              (prof/'curves.json').write_text(json.dumps(data))
+              path=p/(tag+'.ppm')
+              command=[sys.argv[1],'--profile',str(prof.resolve()),'--curve','Christmas tree','--capture',str(path.resolve()),'--capture-size','960x540','--capture-phase','320','--focus','--capture-zoom',str(zoom)]
+              command+=['--chase'] if zoom==64 else ['--follow']
+              subprocess.run(command,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              im=Image.open(path).convert('RGB');im.save(path.with_suffix('.png'));path.unlink()
+              return np.asarray(im,dtype=np.int16)
+          def stats(rgb):
+              if not len(rgb):return {'n':0}
+              # Full RGB/P90 band and saturation, not fake exact hue for near-white.
+              mx=rgb.max(1);mn=rgb.min(1);sat=(mx-mn)/np.maximum(mx,1)
+              keep=(mx>=20);rgb=rgb[keep];sat=sat[keep]
+              if not len(rgb):return {'n':0}
+              q=rgb[np.argsort(rgb.max(1))]
+              h=np.asarray(Image.fromarray(rgb.astype(np.uint8).reshape(-1,1,3),'RGB').convert('HSV')).reshape(-1,3)
+              hue=h[:,0]*360./255
+              bins=np.histogram(hue[sat>0.20],bins=np.arange(0,361,30))[0]
+              return {'n':int(len(rgb)),'median_rgb':[int(x) for x in np.median(rgb,axis=0)],'median_sat':float(np.median(sat)),'hue_hist_30deg':bins.tolist(),'brightest_rgb':[int(x) for x in np.median(q[int(len(q)*.8):],axis=0)]}
+          def case(combo):
+              palette,effect,zoom=combo
+              a=capture(palette,effect,'off',zoom);b=capture(palette,effect,'on',zoom)
+              delta=np.max(np.abs(a-b),axis=2)
+              particle=(delta>=3)&(a.max(2)>10)&(b.max(2)>10)
+              # Exclude original luminous head and its neighboring trajectory.
+              curve=(delta==0)&(a.max(2)>15)&(X>50)&(X<910)&(Y>65)&(Y<480)&(((X-480)**2+(Y-270)**2)>18**2)
+              yr,xr=np.nonzero(particle)
+              assert len(yr)>0,(palette,effect,zoom)
+              return {'palette':palette,'effect':effect,'zoom':zoom,'particle_on':stats(b[particle]),'particle_off':stats(a[particle]),'material':stats(a[curve]),'changed_bbox':[int(xr.min()),int(yr.min()),int(xr.max()),int(yr.max())]}
+          combos=[(p,e,64) for p in palettes for e in effects]+[(p,e,16) for p in ['Garland','Neon Arc','Water Caustic','Wind Zephyr','Stardust Nebula','Electric Corona'] for e in effects]
+          with ThreadPoolExecutor(max_workers=2) as pool:r=list(pool.map(case,combos))
+          (p/'baseline.json').write_text(json.dumps({'head':'087413883a4a3ab0f13009dd1208081a2f45606e','cases':r},indent=2))
+          print('Baseline actual combinations',len(r))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r112-baseline
+          path: ${{ runner.temp }}/r112/evidence
+          retention-days: 3
