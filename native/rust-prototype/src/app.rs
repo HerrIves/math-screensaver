@@ -82,10 +82,12 @@ struct Entry {
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
         let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
-        let fractal_thumbnail = formula
-            .fractal
-            .is_some()
-            .then(|| Box::new(std::cell::RefCell::new(FractalThumbnail::default())));
+        let fractal_thumbnail = (formula.fractal.is_some()
+            || formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind.spatial()))
+        .then(|| Box::new(std::cell::RefCell::new(FractalThumbnail::default())));
         Ok(Self {
             formula,
             curve,
@@ -93,8 +95,17 @@ impl Entry {
         })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
-        if formula.fractal.is_some() {
-            formula.validate_fractal()?;
+        if formula.fractal.is_some()
+            || formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind.spatial())
+        {
+            if let Some(r) = formula.recurrence.as_ref() {
+                r.validate_spatial()?;
+            } else {
+                formula.validate_fractal()?;
+            }
             Ok(Self {
                 formula,
                 curve: std::cell::OnceCell::new(),
@@ -112,6 +123,14 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if let Some(r) = &formula.recurrence {
+        match r.kind {
+            crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
+            crate::curve::RecurrenceKind::ThomasFlow => return Some(2.5),
+            crate::curve::RecurrenceKind::ThreeBodyOrbit => return Some(2.4),
+            crate::curve::RecurrenceKind::SinCosMap => {}
+        }
+    }
     match formula.fractal.as_ref()?.kind {
         FractalKind::SpatialKoch => Some(1.),
         FractalKind::SpatialDragon => Some(3.7),
@@ -453,6 +472,23 @@ impl App {
             camera.view = View::Xy;
         }
         camera.set_tracking_zoom(spatial_fractal_zoom(&entry.formula));
+        if entry
+            .formula
+            .recurrence
+            .as_ref()
+            .is_some_and(|r| r.kind.spatial())
+        {
+            camera.phase = if entry
+                .formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::RecursiveNebula)
+            {
+                4320.
+            } else {
+                2880.
+            };
+        }
         Ok(Self {
             current_formula: entry.formula.clone(),
             formula_layout: Default::default(),
@@ -547,6 +583,22 @@ impl App {
             };
             self.camera.yaw = 0.;
             self.camera.pitch = 0.;
+        }
+        if formula
+            .recurrence
+            .as_ref()
+            .is_some_and(|r| r.kind.spatial())
+            && formula != self.current_formula
+        {
+            self.camera.phase = if formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::RecursiveNebula)
+            {
+                4320.
+            } else {
+                2880.
+            };
         }
         self.curve = curve;
         self.current_formula = formula;
@@ -1884,6 +1936,14 @@ impl App {
                                 changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
                             }
                         });
+                    } else if self.draft.recurrence.as_ref().is_some_and(|r| r.kind.spatial()) {
+                        let r = self.draft.recurrence.as_ref().unwrap();
+                        ui.label(r.kind.title());
+                        ui.small(r.kind.mathematical_caption());
+                        ui.small("Fixed numerical preset; 16,384 samples, rolling history. Playback reverses at the finite endpoints.");
+                        ui.label("Name");
+                        let field=ui.add(egui::TextEdit::singleline(&mut self.draft.name).char_limit(42));
+                        changed|=field.changed(); self.typing|=field.has_focus();
                     } else {
                     formula_help(ui, self.draft.recurrence.is_some());
                     if self.draft.recurrence.is_some(){
@@ -2224,7 +2284,7 @@ fn miniature_curve_shape(
     step: usize,
     dpi: f32,
 ) -> egui::Shape {
-    if !curve.fractal {
+    if !curve.spatial_discrete() {
         return projected_curve_shape(r, curve, view, color, step);
     }
     let center = r.center();
@@ -2334,12 +2394,12 @@ impl ProjectionCache {
         let options = ui.ctx().tessellation_options(|o| *o);
         if !ui.is_visible()
             || !ui.is_enabled()
-            || (curve.recurrence_steps.is_some() && !curve.fractal)
+            || (curve.recurrence_steps.is_some() && !curve.spatial_discrete())
             || options.debug_paint_clip_rects
             || options.debug_ignore_clip_rects
         {
             self.0 = None;
-            if curve.fractal {
+            if curve.spatial_discrete() {
                 draw_axes(painter, r, view, axes);
                 painter.add(miniature_curve_shape(
                     r,

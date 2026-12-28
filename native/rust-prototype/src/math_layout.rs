@@ -330,6 +330,13 @@ impl Layout<'_> {
         out
     }
     fn map_rows(&self, map: &crate::curve::Recurrence, size: f32) -> Vec<MathBox> {
+        if map.kind.spatial() {
+            return vec![
+                self.text(map.kind.title(), size),
+                self.text(map.kind.mathematical_caption(), size * 0.78),
+                self.text("3D · bounded numerical path", size * 0.74),
+            ];
+        }
         let x = self.indexed("x", "n+1", size);
         let y = self.indexed("y", "n+1", size);
         let width = x.width.max(y.width);

@@ -354,7 +354,7 @@ impl Camera {
         }
         // Preserve the actual R90 filtered center/eye at both endpoints.
         // For ordinary curves this offset is exactly zero, retaining R92.
-        let filter_offset = if curve.fractal {
+        let filter_offset = if curve.spatial_discrete() {
             let target = match self.follow {
                 Follow::Orbit => Vec3::ZERO,
                 Follow::Center => self.fractal_sample(curve, head).0 - head,
@@ -576,7 +576,7 @@ impl Camera {
     }
 
     pub fn scene_center_target(&mut self, curve: &Curve, head: Vec3) -> Vec3 {
-        if curve.fractal && self.follow != Follow::Chase {
+        if curve.spatial_discrete() && self.follow != Follow::Chase {
             if self.follow == Follow::Center {
                 let (position, _, _, _) = self.fractal_sample(curve, head);
                 return self.center_target(position);
@@ -685,7 +685,7 @@ impl Camera {
     }
 
     pub fn basis(&mut self, curve: &Curve) -> Basis {
-        if curve.fractal {
+        if curve.spatial_discrete() {
             return self.fractal_basis(curve);
         }
         let target = unit(
@@ -1227,7 +1227,11 @@ mod tests {
                         if c.follow != Follow::Orbit && !active {
                             // R90 deliberately keeps the filtered fractal body near
                             // the real head rather than snapping it to the center.
-                            let bound = if curve.fractal { 0.26 } else { 0.001 };
+                            let bound = if curve.spatial_discrete() {
+                                0.26
+                            } else {
+                                0.001
+                            };
                             assert!(point.length() < bound);
                         }
                         previous = point;
@@ -1403,7 +1407,7 @@ mod tests {
                     assert!(c.phase - before < 0.75);
                     let b = c.basis(&curve);
                     let v = curve.track(c.phase) - b.eye;
-                    if curve.fractal {
+                    if curve.spatial_discrete() {
                         assert!(v.dot(b.right).abs() <= 0.32);
                         assert!(v.dot(b.vertical).abs() <= 0.32);
                         assert!((0.98..=1.62).contains(&v.dot(b.forward)));
@@ -1451,7 +1455,11 @@ mod tests {
                             let span = f32::min(w, h);
                             let px = w * 0.5 + x / z * span * c.zoom / 7.3;
                             let py = h * 0.5 - y / z * span * c.zoom / 7.3;
-                            let margin = if curve.fractal { span * 0.13 } else { 0.05 };
+                            let margin = if curve.spatial_discrete() {
+                                span * 0.13
+                            } else {
+                                0.05
+                            };
                             assert!(
                                 (px - w / 2.).abs() < margin && (py - h / 2.).abs() < margin,
                                 "{} {:?} x{} at phase {}",
