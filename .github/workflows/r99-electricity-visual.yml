@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   visual:
-    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r99-electricity-materials'
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r99-electricity-materials' && !contains(github.event.head_commit.message, '[format-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

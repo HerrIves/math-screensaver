@@ -4294,7 +4294,9 @@ mod tests {
         assert!(scene.poll_auto_pipeline(&device, false).unwrap());
         assert!(scene.transition_core.is_none() && scene.transition_loading.is_none());
         let _ = frame(&mut scene, &mut camera, Palette::Gold);
-        let steady: Vec<_> = (0..20).map(|_| frame(&mut scene, &mut camera, Palette::Gold)).collect();
+        let steady: Vec<_> = (0..20)
+            .map(|_| frame(&mut scene, &mut camera, Palette::Gold))
+            .collect();
         let activation = Instant::now();
         camera.enable_auto_tracking();
         let ready = scene.poll_auto_pipeline(&device, true).unwrap();
