@@ -1254,12 +1254,7 @@ impl App {
         ctx.set_visuals(visual);
     }
     fn overlay_opacity(&mut self, ctx: &egui::Context) -> f32 {
-        if self.fade_always
-            || self.focus
-            || self.editor
-            || self.settings
-            || self.tour.is_some()
-        {
+        if self.fade_always || self.focus || self.editor || self.settings || self.tour.is_some() {
             self.last_ui_activity = None;
             return 1.;
         }
@@ -1642,9 +1637,16 @@ impl App {
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
         let (position, w, max_height) = panel_geometry(screen, menu_bottom);
-        let texture = self.material_preview.get_or_insert_with(|| {
-            ctx.load_texture("palette-material-preview", material_atlas_image(), egui::TextureOptions::LINEAR)
-        }).id();
+        let texture = self
+            .material_preview
+            .get_or_insert_with(|| {
+                ctx.load_texture(
+                    "palette-material-preview",
+                    material_atlas_image(),
+                    egui::TextureOptions::LINEAR,
+                )
+            })
+            .id();
         let mut action = None;
         let mut chosen = None;
         let mut chosen_palette = None;
@@ -2161,13 +2163,21 @@ enum PanelAction {
 fn panel_geometry(screen: Rect, menu_bottom: f32) -> (Pos2, f32, f32) {
     let outer_width = 460.0_f32.min((screen.width() - 12.).max(60.));
     let short = screen.height() < 360.;
-    let bottom = if short { screen.bottom() - 4. } else { menu_bottom };
+    let bottom = if short {
+        screen.bottom() - 4.
+    } else {
+        menu_bottom
+    };
     let y = if short {
         screen.top() + 4.
     } else {
         (screen.top() + screen.height() * 0.02 + 36.).min(bottom)
     };
-    (Pos2::new(screen.left() + screen.width() * 0.02, y), (outer_width - 32.).max(24.), (bottom - y - 32.).max(52.))
+    (
+        Pos2::new(screen.left() + screen.width() * 0.02, y),
+        (outer_width - 32.).max(24.),
+        (bottom - y - 32.).max(52.),
+    )
 }
 fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<PanelAction> {
     let mut action = None;
@@ -2181,19 +2191,34 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
         ] {
             let response = ui.add_sized(
                 [tab_width, 36.],
-                egui::Button::new(RichText::new(name).color(if selected { ACCENT } else { MUTED }).strong())
-                    .fill(if selected { Color32::from_rgb(43, 36, 23) } else { PANEL })
-                    .stroke(Stroke::new(1., if selected { ACCENT } else { BORDER })),
+                egui::Button::new(
+                    RichText::new(name)
+                        .color(if selected { ACCENT } else { MUTED })
+                        .strong(),
+                )
+                .fill(if selected {
+                    Color32::from_rgb(43, 36, 23)
+                } else {
+                    PANEL
+                })
+                .stroke(Stroke::new(1., if selected { ACCENT } else { BORDER })),
             );
-            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, selected, name));
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, selected, name)
+            });
             if response.has_focus() {
-                ui.painter().rect_stroke(response.rect.shrink(2.), 4., Stroke::new(1., TEXT));
+                ui.painter()
+                    .rect_stroke(response.rect.shrink(2.), 4., Stroke::new(1., TEXT));
             }
             if response.clicked() && !selected {
                 action = Some(target);
             }
         }
-        if ui.add_sized([close_width, 36.], egui::Button::new("×")).on_hover_text("Close menu").clicked() {
+        if ui
+            .add_sized([close_width, 36.], egui::Button::new("×"))
+            .on_hover_text("Close menu")
+            .clicked()
+        {
             action = Some(PanelAction::Close);
         }
     });
@@ -2212,30 +2237,66 @@ fn material_atlas_image() -> egui::ColorImage {
         b'a'..=b'f' => b - b'a' + 10,
         _ => unreachable!("checked build-time material preview asset"),
     };
-    let rgb: Vec<u8> = encoded.chunks_exact(2).map(|p| digit(p[0]) * 16 + digit(p[1])).collect();
+    let rgb: Vec<u8> = encoded
+        .chunks_exact(2)
+        .map(|p| digit(p[0]) * 16 + digit(p[1]))
+        .collect();
     egui::ColorImage::from_rgb([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgb)
 }
-fn material_card(ui: &mut egui::Ui, palette: Palette, index: usize, texture: egui::TextureId, width: f32, selected: bool) -> bool {
+fn material_card(
+    ui: &mut egui::Ui,
+    palette: Palette,
+    index: usize,
+    texture: egui::TextureId,
+    width: f32,
+    selected: bool,
+) -> bool {
     let (r, response) = ui.allocate_exact_size(Vec2::new(width, 46.), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, selected, palette_name(palette)));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            selected,
+            palette_name(palette),
+        )
+    });
     if ui.is_rect_visible(r) {
         let painter = ui.painter();
         painter.rect_filled(r, 6., PANEL);
-        painter.rect_stroke(r, 6., Stroke::new(1., if selected { ACCENT } else { BORDER }));
+        painter.rect_stroke(
+            r,
+            6.,
+            Stroke::new(1., if selected { ACCENT } else { BORDER }),
+        );
         let u = (index % 3) as f32 / 3.;
         let v = (index / 3) as f32 / 6.;
         // Half-texel inset keeps interpolation from adjacent cells.
         let dx = 0.5 / MATERIAL_ATLAS_W as f32;
         let dy = 0.5 / MATERIAL_ATLAS_H as f32;
-        let sample = Rect::from_min_max(Pos2::new(u + dx, v + dy), Pos2::new(u + 1./3. - dx, v + 1./6. - dy));
-        let image = Rect::from_min_max(r.min + Vec2::new(4., 4.), Pos2::new(r.right()-4., r.top()+28.));
+        let sample = Rect::from_min_max(
+            Pos2::new(u + dx, v + dy),
+            Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
+        );
+        let image = Rect::from_min_max(
+            r.min + Vec2::new(4., 4.),
+            Pos2::new(r.right() - 4., r.top() + 28.),
+        );
         painter.image(texture, image, sample, Color32::WHITE);
-        painter.text(Pos2::new(r.center().x, r.bottom()-9.), egui::Align2::CENTER_CENTER, palette_name(palette), egui::FontId::proportional(12.), if selected { ACCENT } else { TEXT });
+        painter.text(
+            Pos2::new(r.center().x, r.bottom() - 9.),
+            egui::Align2::CENTER_CENTER,
+            palette_name(palette),
+            egui::FontId::proportional(12.),
+            if selected { ACCENT } else { TEXT },
+        );
         if response.has_focus() || response.hovered() {
             painter.rect_stroke(r.shrink(2.), 4., Stroke::new(1., TEXT));
         }
     }
-    if response.clone().on_hover_text(palette_name(palette)).clicked() {
+    if response
+        .clone()
+        .on_hover_text(palette_name(palette))
+        .clicked()
+    {
         response.request_focus();
         true
     } else {
@@ -2301,25 +2362,60 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
     match effect {
         PointEffect::Comet => {
             for i in 1..=4 {
-                painter.circle_filled(c - Vec2::new(i as f32 * 3.2, -(i as f32)*0.45), (5-i) as f32 * 0.45, ACCENT.gamma_multiply(1.0-i as f32*0.16));
+                painter.circle_filled(
+                    c - Vec2::new(i as f32 * 3.2, -(i as f32) * 0.45),
+                    (5 - i) as f32 * 0.45,
+                    ACCENT.gamma_multiply(1.0 - i as f32 * 0.16),
+                );
             }
         }
         PointEffect::Star => {
-            for d in [Vec2::new(-11., -4.), Vec2::new(-13., 0.), Vec2::new(-10., 4.), Vec2::new(4., -2.)] {
+            for d in [
+                Vec2::new(-11., -4.),
+                Vec2::new(-13., 0.),
+                Vec2::new(-10., 4.),
+                Vec2::new(4., -2.),
+            ] {
                 painter.line_segment([c, c + d], Stroke::new(1.0, ACCENT));
             }
         }
         PointEffect::SparkFlint => {
-            for (i,d) in [Vec2::new(-9., -5.),Vec2::new(-7., 4.),Vec2::new(5., -4.),Vec2::new(9., 5.),Vec2::new(0., -9.),Vec2::new(-2., 8.)].iter().enumerate() {
-                painter.line_segment([c + *d * 0.66, c + *d], Stroke::new(1., if i%2==0 { ACCENT } else { Color32::from_rgb(234,125,59) }));
+            for (i, d) in [
+                Vec2::new(-9., -5.),
+                Vec2::new(-7., 4.),
+                Vec2::new(5., -4.),
+                Vec2::new(9., 5.),
+                Vec2::new(0., -9.),
+                Vec2::new(-2., 8.),
+            ]
+            .iter()
+            .enumerate()
+            {
+                painter.line_segment(
+                    [c + *d * 0.66, c + *d],
+                    Stroke::new(
+                        1.,
+                        if i % 2 == 0 {
+                            ACCENT
+                        } else {
+                            Color32::from_rgb(234, 125, 59)
+                        },
+                    ),
+                );
             }
         }
         PointEffect::ChristmasStar => {
             for d in [Vec2::new(11., 0.), Vec2::new(0., 11.)] {
-                painter.line_segment([c-d,c+d],Stroke::new(1.0, Color32::from_rgb(245,248,255)));
+                painter.line_segment(
+                    [c - d, c + d],
+                    Stroke::new(1.0, Color32::from_rgb(245, 248, 255)),
+                );
             }
-            for d in [Vec2::new(5.,5.),Vec2::new(5.,-5.)] {
-                painter.line_segment([c-d,c+d],Stroke::new(0.7, Color32::from_rgb(151,192,255)));
+            for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
+                painter.line_segment(
+                    [c - d, c + d],
+                    Stroke::new(0.7, Color32::from_rgb(151, 192, 255)),
+                );
             }
         }
     }
@@ -2362,7 +2458,13 @@ fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool, widt
                 .circle_filled(c + Vec2::new(a.cos(), a.sin()) * 5., 3.4, *color);
         }
     }
-    ui.painter().text(Pos2::new(r.center().x, r.bottom()-8.), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.), if selected { ACCENT } else { TEXT });
+    ui.painter().text(
+        Pos2::new(r.center().x, r.bottom() - 8.),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(11.),
+        if selected { ACCENT } else { TEXT },
+    );
     if selected {
         ui.painter()
             .circle_stroke(c, 12., Stroke::new(1.0_f32, Color32::WHITE));
@@ -3084,8 +3186,8 @@ mod tests {
         assert!(!has_label(&out, "Max FPS"));
         assert!(!has_label(&out, "Frame rate (test)"));
         click_label(&mut a, &ctx, &mut time, "Advanced");
-        let _ = reveal_label(&mut a,&ctx,&mut time,"Frame rate (test)");
-        let _ = reveal_label(&mut a,&ctx,&mut time,"30 FPS");
+        let _ = reveal_label(&mut a, &ctx, &mut time, "Frame rate (test)");
+        let _ = reveal_label(&mut a, &ctx, &mut time, "30 FPS");
         let label = "Max FPS";
         let pos = reveal_label(&mut a, &ctx, &mut time, label);
         let profile_before = serde_json::to_value(a.data()).unwrap();
@@ -3244,19 +3346,31 @@ mod tests {
     }
     fn reveal_label(a: &mut App, ctx: &egui::Context, t: &mut f64, label: &str) -> Pos2 {
         let out = settle(a, ctx, t);
-        if let Some(p) = visible_label(&out, label) { return p; }
+        if let Some(p) = visible_label(&out, label) {
+            return p;
+        }
         for direction in [-1., 1.] {
             for _ in 0..40 {
-                frame(a, ctx, t, vec![egui::Event::PointerMoved(Pos2::new(430., 500.)), egui::Event::Scroll(Vec2::new(0., direction*60.))]);
+                frame(
+                    a,
+                    ctx,
+                    t,
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(430., 500.)),
+                        egui::Event::Scroll(Vec2::new(0., direction * 60.)),
+                    ],
+                );
                 let out = settle(a, ctx, t);
-                if let Some(p) = visible_label(&out, label) { return p; }
+                if let Some(p) = visible_label(&out, label) {
+                    return p;
+                }
             }
         }
         panic!("Cannot reach UI label {label}")
     }
     fn click_label(a: &mut App, ctx: &egui::Context, t: &mut f64, label: &str) -> egui::FullOutput {
         let pos = reveal_label(a, ctx, t, label);
-        click(a,ctx,t,pos)
+        click(a, ctx, t, pos)
     }
     // Collection card labels precede the matching value in the editor's Name field.
     fn first_label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
@@ -3792,8 +3906,8 @@ mod tests {
             .is_err());
         let pos = reveal_label(&mut a, &ctx, &mut t, "Propose to collection");
         click(&mut a, &ctx, &mut t, pos);
-        let _ = reveal_label(&mut a,&ctx,&mut t,"Review the public GitHub issue");
-        let _ = reveal_label(&mut a,&ctx,&mut t,"HerrIves/math-screensaver");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Review the public GitHub issue");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "HerrIves/math-screensaver");
         // The FHD panel fits the proposal; shorter viewports must scroll to
         // reach all the actions instead of clipping the confirmation.
         for _ in 0..5 {
@@ -3807,9 +3921,9 @@ mod tests {
                 ],
             );
         }
-        let _=reveal_label(&mut a,&ctx,&mut t,"Open filled issue form");
-        let _=reveal_label(&mut a,&ctx,&mut t,"Export JSON");
-        let _=reveal_label(&mut a,&ctx,&mut t,"Copy issue body");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Open filled issue form");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Export JSON");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Copy issue body");
         assert!(a.export_json.is_some());
         let mut launches = 0;
         a.open_reviewed_issue_with(|p| {
@@ -3998,19 +4112,33 @@ mod tests {
         App::apply_style(&ctx);
         let mut out = egui::FullOutput::default();
         for i in 0..5 {
-            out=ctx.run(egui::RawInput {screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(1920.,1200.))),time:Some(i as f64*0.2),..Default::default()},|ctx|a.ui(ctx));
+            out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1200.))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
         }
-        let position = |palette: Palette| visible_label(&out,palette_name(palette)).expect("visible palette label");
-        for (group, columns) in [(SIMPLE_PALETTES,8),(MATERIAL_PALETTES,3),(ELEMENT_PALETTES,3)] {
+        let position = |palette: Palette| {
+            visible_label(&out, palette_name(palette)).expect("visible palette label")
+        };
+        for (group, columns) in [
+            (SIMPLE_PALETTES, 8),
+            (MATERIAL_PALETTES, 3),
+            (ELEMENT_PALETTES, 3),
+        ] {
             for row in group.chunks(columns) {
                 for pair in row.windows(2) {
-                    let left=position(pair[0]);let right=position(pair[1]);
-                    assert!(left.x<right.x && (left.y-right.y).abs()<1.);
+                    let left = position(pair[0]);
+                    let right = position(pair[1]);
+                    assert!(left.x < right.x && (left.y - right.y).abs() < 1.);
                 }
             }
         }
-        assert!(position(SIMPLE_PALETTES[0]).y<position(MATERIAL_PALETTES[0]).y);
-        assert!(position(MATERIAL_PALETTES[0]).y<position(ELEMENT_PALETTES[0]).y);
+        assert!(position(SIMPLE_PALETTES[0]).y < position(MATERIAL_PALETTES[0]).y);
+        assert!(position(MATERIAL_PALETTES[0]).y < position(ELEMENT_PALETTES[0]).y);
         assert!(a.material_preview.is_some());
     }
 
@@ -4088,7 +4216,9 @@ mod tests {
         };
         let mut found = [false; Palette::ALL.len()];
         let last = *ELEMENT_PALETTES.last().unwrap();
-        let swatch_pos = |out: &egui::FullOutput, palette: Palette| visible_label(out,palette_name(palette)).filter(|p|screen.contains(*p));
+        let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
+            visible_label(out, palette_name(palette)).filter(|p| screen.contains(*p))
+        };
         let mut clicked = false;
         for i in 0..100 {
             let events = if i < 4 {
@@ -4115,7 +4245,12 @@ mod tests {
                             modifiers: Default::default(),
                         },
                     ]);
-                    frame(vec![egui::Event::PointerButton { pos, button:egui::PointerButton::Primary, pressed:false, modifiers:Default::default() }]);
+                    frame(vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    }]);
                     let selected = frame(vec![]);
                     clicked=selected.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Rect(r) if r.stroke.color==ACCENT && r.rect.contains(pos)));
                 }
@@ -4196,11 +4331,11 @@ mod tests {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
         // The owner wants Donate last; both links share the bottom row.
-        let donate = reveal_label(&mut a,&ctx,&mut time,"Donate via PayPal");
-        let out=settle(&mut a,&ctx,&mut time);
-        let project=label_position(&out,"GitHub");
+        let donate = reveal_label(&mut a, &ctx, &mut time, "Donate via PayPal");
+        let out = settle(&mut a, &ctx, &mut time);
+        let project = label_position(&out, "GitHub");
         assert!(donate.x > project.x && (donate.y - project.y).abs() < 1.);
-        assert!(project.y > label_position(&out,"Advanced").y);
+        assert!(project.y > label_position(&out, "Advanced").y);
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
@@ -4431,7 +4566,18 @@ mod tests {
             // Scroll the same panel until base swatches become visible.
             for i in 4..20 {
                 if out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==10. && s.clip_rect.contains(c.center))) { break; }
-                out=ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(i as f64*0.2),events:vec![egui::Event::PointerMoved(Pos2::new(130.,dimensions.y*0.5)),egui::Event::Scroll(Vec2::new(0.,-48.))],..Default::default()},|ctx|a.ui(ctx));
+                out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(i as f64 * 0.2),
+                        events: vec![
+                            egui::Event::PointerMoved(Pos2::new(130., dimensions.y * 0.5)),
+                            egui::Event::Scroll(Vec2::new(0., -48.)),
+                        ],
+                        ..Default::default()
+                    },
+                    |ctx| a.ui(ctx),
+                );
             }
             let circles: Vec<_> = out
                 .shapes
@@ -4903,7 +5049,7 @@ mod tests {
         let title = label_position(&out, "Settings");
         assert!((44. ..110.).contains(&title.y), "menu at {title:?}");
         assert!(!has_label(&out, "Show diagnostics"));
-        let last = reveal_label(&mut a,&ctx,&mut t,"GitHub");
+        let last = reveal_label(&mut a, &ctx, &mut t, "GitHub");
         assert!(last.y < 720., "links reachable by scroll: {last:?}");
         click_label(&mut a, &ctx, &mut t, "Advanced");
         for _ in 0..4 {
@@ -5320,7 +5466,7 @@ mod tests {
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let auto = reveal_label(&mut a,&ctx,&mut time,"Largest screen (automatic)");
+        let auto = reveal_label(&mut a, &ctx, &mut time, "Largest screen (automatic)");
         click(&mut a, &ctx, &mut time, auto);
         out = frame(&mut a, &ctx, &mut time, vec![]);
         let second = label_position(&out, "Screen 2");
@@ -5337,95 +5483,137 @@ mod tests {
     }
     #[test]
     fn unified_menu_tabs_preserve_draft_and_visibility_modes() {
-        let mut a=app();
-        let ctx=egui::Context::default();
+        let mut a = app();
+        let ctx = egui::Context::default();
         App::apply_style(&ctx);
-        let mut t=0.;
-        let menu_pos=Pos2::new(66.,29.);
-        let _=settle(&mut a,&ctx,&mut t);
+        let mut t = 0.;
+        let menu_pos = Pos2::new(66., 29.);
+        let _ = settle(&mut a, &ctx, &mut t);
         assert!(a.material_preview.is_none());
-        click(&mut a,&ctx,&mut t,menu_pos);
-        let gallery=settle(&mut a,&ctx,&mut t);
+        click(&mut a, &ctx, &mut t, menu_pos);
+        let gallery = settle(&mut a, &ctx, &mut t);
         assert!(a.editor && !a.settings);
-        assert!(has_label(&gallery,"Collections") && has_label(&gallery,"Settings"));
-        assert!(!has_label(&gallery,"Search curves") && !has_label(&gallery,"‹ Menu"));
+        assert!(has_label(&gallery, "Collections") && has_label(&gallery, "Settings"));
+        assert!(!has_label(&gallery, "Search curves") && !has_label(&gallery, "‹ Menu"));
         assert!(a.material_preview.is_none());
-        a.draft.name="Unsaved draft".into();
+        a.draft.name = "Unsaved draft".into();
         a.preview();
-        let draft=a.draft.clone();
-        let reviewed=CollectionProposal::from_formula(&draft).unwrap();
-        a.export_json=Some(reviewed);
-        t+=60.;
-        let gallery=frame(&mut a,&ctx,&mut t,vec![]);
-        assert!(has_label(&gallery,"Collections"));
-        click(&mut a,&ctx,&mut t,label_position(&gallery,"Settings"));
-        let settings=settle(&mut a,&ctx,&mut t);
-        assert!(a.settings&&!a.editor);
+        let draft = a.draft.clone();
+        let reviewed = CollectionProposal::from_formula(&draft).unwrap();
+        a.export_json = Some(reviewed);
+        t += 60.;
+        let gallery = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(has_label(&gallery, "Collections"));
+        click(&mut a, &ctx, &mut t, label_position(&gallery, "Settings"));
+        let settings = settle(&mut a, &ctx, &mut t);
+        assert!(a.settings && !a.editor);
         assert!(a.material_preview.is_some());
-        assert_eq!(a.draft,draft);
+        assert_eq!(a.draft, draft);
         assert!(a.export_json.is_some());
-        assert!(has_label(&settings,"Match particles to palette"));
+        assert!(has_label(&settings, "Match particles to palette"));
         // Clicking an overlapping in-panel tile must not change the graph.
-        let view=a.camera.view;
-        click(&mut a,&ctx,&mut t,label_position(&settings,"Comet"));
-        assert_eq!(a.camera.view,view);
-        let settings=settle(&mut a,&ctx,&mut t);
-        click(&mut a,&ctx,&mut t,label_position(&settings,"Collections"));
-        let gallery=settle(&mut a,&ctx,&mut t);
-        assert!(a.editor&&!a.settings);
-        assert_eq!(a.draft,draft);
+        let view = a.camera.view;
+        click(&mut a, &ctx, &mut t, label_position(&settings, "Comet"));
+        assert_eq!(a.camera.view, view);
+        let settings = settle(&mut a, &ctx, &mut t);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&settings, "Collections"),
+        );
+        let gallery = settle(&mut a, &ctx, &mut t);
+        assert!(a.editor && !a.settings);
+        assert_eq!(a.draft, draft);
         assert!(a.export_json.is_some());
-        a.native_shortcut(&ctx,egui::Key::F);
-        let hidden=settle(&mut a,&ctx,&mut t);
+        a.native_shortcut(&ctx, egui::Key::F);
+        let hidden = settle(&mut a, &ctx, &mut t);
         assert_only_fade(&hidden);
-        a.native_shortcut(&ctx,egui::Key::F);
-        let gallery=settle(&mut a,&ctx,&mut t);
-        assert!(a.editor && has_label(&gallery,"Collections"));
-        click(&mut a,&ctx,&mut t,label_position(&gallery,"Settings"));
-        let settings=settle(&mut a,&ctx,&mut t);
-        click(&mut a,&ctx,&mut t,label_position(&settings,"×"));
-        assert!(!a.editor&&!a.settings&&!a.draft_session);
+        a.native_shortcut(&ctx, egui::Key::F);
+        let gallery = settle(&mut a, &ctx, &mut t);
+        assert!(a.editor && has_label(&gallery, "Collections"));
+        click(&mut a, &ctx, &mut t, label_position(&gallery, "Settings"));
+        let settings = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&settings, "×"));
+        assert!(!a.editor && !a.settings && !a.draft_session);
         assert!(a.export_json.is_none());
-        a.fade_always=true;
-        click(&mut a,&ctx,&mut t,menu_pos);
-        assert!(a.editor&&!a.settings);
-        click(&mut a,&ctx,&mut t,menu_pos);
-        assert!(!a.editor&&!a.settings);
-        a.fade_always=false;
-        frame(&mut a,&ctx,&mut t,vec![]);
-        t+=60.;
-        let auto=frame(&mut a,&ctx,&mut t,vec![]);
-        assert!(auto.shapes.iter().all(|s|matches!(s.shape,egui::Shape::Noop)));
+        a.fade_always = true;
+        click(&mut a, &ctx, &mut t, menu_pos);
+        assert!(a.editor && !a.settings);
+        click(&mut a, &ctx, &mut t, menu_pos);
+        assert!(!a.editor && !a.settings);
+        a.fade_always = false;
+        frame(&mut a, &ctx, &mut t, vec![]);
+        t += 60.;
+        let auto = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(auto
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
     }
     #[test]
     fn unified_menu_small_viewport_tabs_remain_reachable() {
-        let mut a=app();
-        let ctx=egui::Context::default();
+        let mut a = app();
+        let ctx = egui::Context::default();
         App::apply_style(&ctx);
-        let screen=Rect::from_min_size(Pos2::ZERO,Vec2::new(320.,240.));
-        let mut t=0.;
-        let mut draw=|a:&mut App,events:Vec<egui::Event>|{t+=0.2;ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(t),events,..Default::default()},|ctx|a.ui(ctx))};
-        let pointer=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()};
-        for _ in 0..4{draw(&mut a,vec![]);}
-        let menu=Pos2::new(27.8,19.8);
-        draw(&mut a,vec![egui::Event::PointerMoved(menu),pointer(menu,true)]);
-        draw(&mut a,vec![pointer(menu,false)]);
-        let mut out=egui::FullOutput::default();
-        for _ in 0..4{out=draw(&mut a,vec![]);}
-        assert!(a.editor&&!a.settings);
-        for label in ["Collections","Settings","×"] {
-            let at=visible_label(&out,label).expect("reachable tab");
-            assert!(screen.contains(at),"{label}");
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut t = 0.;
+        let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+            t += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for _ in 0..4 {
+            draw(&mut a, vec![]);
         }
-        let at=label_position(&out,"Settings");
-        draw(&mut a,vec![egui::Event::PointerMoved(at),pointer(at,true)]);
-        draw(&mut a,vec![pointer(at,false)]);
-        for _ in 0..4{out=draw(&mut a,vec![]);}
-        assert!(a.settings&&!a.editor);
-        let collection=visible_label(&out,"Collections").unwrap();
-        draw(&mut a,vec![egui::Event::PointerMoved(collection),pointer(collection,true)]);
-        draw(&mut a,vec![pointer(collection,false)]);
-        assert!(a.editor&&!a.settings);
+        let menu = Pos2::new(27.8, 19.8);
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(menu), pointer(menu, true)],
+        );
+        draw(&mut a, vec![pointer(menu, false)]);
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = draw(&mut a, vec![]);
+        }
+        assert!(a.editor && !a.settings);
+        for label in ["Collections", "Settings", "×"] {
+            let at = visible_label(&out, label).expect("reachable tab");
+            assert!(screen.contains(at), "{label}");
+        }
+        let at = label_position(&out, "Settings");
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(at), pointer(at, true)],
+        );
+        draw(&mut a, vec![pointer(at, false)]);
+        for _ in 0..4 {
+            out = draw(&mut a, vec![]);
+        }
+        assert!(a.settings && !a.editor);
+        let collection = visible_label(&out, "Collections").unwrap();
+        draw(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(collection),
+                pointer(collection, true),
+            ],
+        );
+        draw(&mut a, vec![pointer(collection, false)]);
+        assert!(a.editor && !a.settings);
     }
     #[test]
     fn settings_effect_choice_is_immediate_persistent_and_hidden_in_focus() {
