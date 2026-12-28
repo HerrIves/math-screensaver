@@ -327,9 +327,10 @@ pub enum Palette {
     SilverChrome,
     StardustNebula,
     StardustTrail,
+    YellowArrow,
 }
 impl Palette {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -347,6 +348,7 @@ impl Palette {
         Self::SilverChrome,
         Self::StardustNebula,
         Self::StardustTrail,
+        Self::YellowArrow,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -367,6 +369,7 @@ impl Palette {
             Self::SilverChrome => "Silver Chrome",
             Self::StardustNebula => "Stardust Nebula",
             Self::StardustTrail => "Stardust Trail",
+            Self::YellowArrow => "Yellow Arrow",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -391,6 +394,7 @@ impl Palette {
             Self::SilverChrome => [240, 244, 249],
             Self::StardustNebula => [179, 160, 240],
             Self::StardustTrail => [205, 184, 231],
+            Self::YellowArrow => [255, 215, 34],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -405,6 +409,7 @@ impl Palette {
             Self::SilverChrome => 6.,
             Self::StardustNebula => 7.,
             Self::StardustTrail => 8.,
+            Self::YellowArrow => 9.,
             _ => 0.,
         }
     }
@@ -1810,6 +1815,7 @@ mod tests {
             (Palette::SilverChrome, "Silver Chrome", [240, 244, 249]),
             (Palette::StardustNebula, "Stardust Nebula", [179, 160, 240]),
             (Palette::StardustTrail, "Stardust Trail", [205, 184, 231]),
+            (Palette::YellowArrow, "Yellow Arrow", [255, 215, 34]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
