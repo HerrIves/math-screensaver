@@ -263,6 +263,22 @@ def scene_harness(base):
         text = once(text, "wgpu::Backend::Vulkan", f"wgpu::Backend::{variant}")
         text = once(text, "    assert_eq!(info.device_type, wgpu::DeviceType::Cpu);\n", "")
         text = once(text, '    assert!(info.name.to_lowercase().contains("llvmpipe"), "{info:?}");\n', "")
+    if SYSTEM == "Darwin":
+        # The hosted Mac has no GPU timestamps: report whole-frame time as "gpu" too.
+        text = without_timestamps(text)
+    return text
+
+
+def without_timestamps(text):
+    def cut(text, start, end, new):
+        a = text.index(start)
+        return text[:a] + new + text[text.index(end, a) + len(end):]
+    text = cut(text, "    assert!(adapter.features().contains(", 'resource gate");\n', "")
+    text = once(text, "required_features: wgpu::Features::TIMESTAMP_QUERY", "required_features: wgpu::Features::empty()")
+    text = cut(text, "    let queries = device.create_query_set(", "});\n", "")
+    text = cut(text, "timestamp_writes:Some(", "}), occlusion_query_set:None", "timestamp_writes:None, occlusion_query_set:None")
+    text = once(text, "            enc.resolve_query_set(&queries,0..2,&resolved,0);\n", "")
+    text = cut(text, "let gpu_ms=b.checked_sub(a)", ";\n", "let _=(a,b);let gpu_ms=wall_ms;\n")
     return text
 
 
