@@ -48,6 +48,9 @@ fn capture(
     );
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
+    if app.camera.auto_tracking() {
+        scene.prepare_auto_capture(&device);
+    }
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
     let depth = gpu::depth_texture(&device, w, h);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -755,6 +758,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.focus,
                             window.scale_factor() as f32,
                         );
+                        match renderer
+                            .scene
+                            .poll_auto_pipeline(&renderer.device, app.camera.auto_tracking())
+                        {
+                            Ok(ready) => app.camera.set_auto_pipeline_ready(ready),
+                            Err(()) => {
+                                app.camera.cancel_auto_pipeline();
+                                app.surface_error("Auto camera pipeline unavailable");
+                                eprintln!(
+                                    "Auto camera pipeline unavailable; retaining current view"
+                                );
+                            }
+                        }
                         renderer.scene.prepare(
                             &renderer.queue,
                             &app.curve,

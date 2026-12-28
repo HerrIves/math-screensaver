@@ -126,8 +126,12 @@ fn vertex(i:u32)->VertexOut{
         if spark>=47u {
             let k=spark-47u;let star=p.ambient_field[k];
             out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
-            if star.z<=0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=star.z;out.depth=f32(k%3u)/2.0;out.spot=0.0;out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
+            // A negative light slot is reserved exclusively for a Garland
+            // burst during its otherwise-dark interval. Same quad footprint.
+            let burst=star.z<0.0;
+            if star.z==0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=abs(star.z);out.depth=f32(k%3u)/2.0;
+            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
         }
         let head=camera(p.head.xyz);
         if spark == 0u {
@@ -138,6 +142,35 @@ fn vertex(i:u32)->VertexOut{
             out.pos=clip(head,uv*select(22.0*p.appearance.x,star_size,star)*pixel());
             out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
             return out;
+        }
+        if p.vertical.w>1.5 {
+            // Actual emission-time world-space trail endpoints. Both points
+            // keep their own trajectory during turns. Optical compression
+            // bounds total screen footprint, without rotating to today's tangent.
+            let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
+            let v=camera(parcel.xyz);let tail_view=camera(birth.xyz);
+            let flint=p.vertical.w>2.5;
+            let tip=flint && birth.w>=2.0;
+            let age=birth.w-select(0.0,2.0,tip);
+            let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.65,1.4);
+            let extent=select(126.0,92.0,flint)*screen_scale;
+            let tail_delta=screen_delta(tail_view,head);
+            let tip_delta=screen_delta(v,head);
+            let tail=tail_delta*inverseSqrt(1.0+dot(tail_delta,tail_delta)/(extent*extent));
+            let tip_screen=tip_delta*inverseSqrt(1.0+dot(tip_delta,tip_delta)/(extent*extent));
+            let projected=tip_screen-tail;
+            let len=length(projected);
+            let axis=select(vec2<f32>(1.0,0.0),projected/max(len,0.0001),len>0.0001);
+            let normal=vec2<f32>(-axis.y,axis.x);
+            let width=select(1.45,1.85,flint)*screen_scale;
+            // Small cap extension makes the hot Flint endpoint round, not a
+            // square. Its two segments form one short curved flight ribbon.
+            let pad=select(0.7,2.0,tip)*screen_scale;
+            let half_len=0.5*len+pad;
+            let center=0.5*(tail+tip_screen);
+            out.pos=clip(head,(center+axis*uv.x*half_len+normal*uv.y*width)*pixel());
+            if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || tail_view.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=v.z;return out;
         }
         if p.vertical.w>0.5 {
             let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
@@ -306,7 +339,11 @@ fn vertex(i:u32)->VertexOut{
     }
     let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
     let f=pow(clamp(freshness,0.0,1.0),1.5);
-    let width=max(12.0*f,1.2*f+2.4)*bevel;
+    var width=max(12.0*f,1.2*f+2.4)*bevel;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        // Fire plumes occupy at most 14px, inside the existing conservative 16px cull margin.
+        width=max(14.0*f,4.2+2.3*f)*bevel;
+    }
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
     // Existing ribbon uv.y is otherwise unused. A signed screen-normal
@@ -315,6 +352,8 @@ fn vertex(i:u32)->VertexOut{
     var reflected_key=0.0;
     if p.geometry.w==3.0 || p.geometry.w==4.0 {
         reflected_key=dot(normal,vec2<f32>(0.66,-0.75));
+    } else if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        reflected_key=normal.y;
     }
     out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
@@ -506,108 +545,235 @@ fn element_wave(age:f32, aa:f32, time:f32, rate:f32)->f32{
     let resolved=1.0-smoothstep(0.10,0.42,aa);
     return sin(phase*6.2831853-time*rate)*resolved;
 }
-fn shade_fire(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
-    let wave=element_wave(age,aa,p.right.w,1.1);
-    let warm=0.5+0.5*wave;
-    if id==10.0 {
-        // Ember: asymmetric soft flames move alongside a thin hot filament.
-        // Shift the broad emissive tongue while keeping the core unchanged.
-        let shift=wave*4.5*fade;
-        let width=max(1.0,4.0*fade);
-        let d=(distance-shift)/width;
-        let tongue=exp(-d*d*2.0)*outer*(2.15+1.25*warm);
-        let ash=vec3<f32>(0.62,0.018,0.008)*(outer*3.1+tongue);
-        let flame=vec3<f32>(1.0,0.21,0.012)*(middle*(1.9+1.8*warm)+tongue*0.9);
-        let glow=vec3<f32>(1.0,0.78,0.31)*core*(0.62+0.62*warm);
-        return (ash+flame+glow)*value;
-    }
-    // Molten fire: continuous, hotter lava ribbon with crimson skin and
-    // white-yellow channels where the molten body swells. No hard cuts.
-    let width=max(0.95,2.1*fade);
-    let d=(distance-wave*1.6*fade)/width;
-    let molten=exp(-d*d*2.4)*middle;
-    let crust=vec3<f32>(0.69,0.026,0.004)*(outer*4.8+middle*0.7);
-    let liquid=vec3<f32>(1.0,0.27,0.015)*(middle*2.0+molten*(1.8+1.5*warm));
-    let thread=vec3<f32>(1.0,0.94,0.62)*core*(0.95+0.28*warm);
-    return (crust+liquid+thread)*value;
+// Physical fire approximation: a lean attached flame sheet, and dark
+// irregular cooling carbon with tiny emissive pockets. Both retain the
+// existing trajectory/mesh. Only selected fire material enters this path.
+fn flame_shape(x:f32, center:f32, width:f32)->f32{
+    return 1.0-smoothstep(0.1,1.0,abs(x-center)/max(0.07,width));
 }
-fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
-    let wave=element_wave(age,aa,p.right.w,0.58);
-    let glint=0.5+0.5*wave;
-    let w=max(0.75,1.45*fade);
-    if id==12.0 {
-        // Caustic: refracted sun streaks braid through clear aquamarine;
-        // the two light lobes wander with opposing transverse phases.
-        let shift=(2.7+wave*1.4)*fade;
-        let a=(distance-shift)/w;
-        let b=(distance+shift)/w;
-        let caustic=(exp(-a*a*1.8)+exp(-b*b*1.8))*middle;
-        let glass=vec3<f32>(0.018,0.46,0.61)*(outer*3.2+middle*1.55);
-        let reflection=vec3<f32>(0.65,1.0,0.96)*caustic*(2.6+0.8*glint);
-        let thread=vec3<f32>(0.35,0.94,0.85)*core*0.55;
-        return (glass+reflection+thread)*value;
-    }
-    // Current: deep indigo water with a generous cyan body, smooth
-    // traveling foam at the edge, narrower bright turbulent center.
-    let d=(distance-wave*3.8*fade)/max(1.2,2.9*fade);
-    let swell=exp(-d*d*2.1)*middle;
-    let depth=vec3<f32>(0.035,0.12,0.85)*(outer*4.0+middle*0.8);
-    let stream=vec3<f32>(0.018,0.67,1.0)*(middle*2.9+swell*(1.4+0.7*glint));
-    let foam=vec3<f32>(0.71,0.95,1.0)*core*(0.77+0.32*glint);
-    return (depth+stream+foam)*value;
-}
-// Wind is visible through suspended fine material, not through an opaque
-// tube. Both variants use only the existing antialiased ribbon and preserve
-// its exact visibility mask and geometry. Resolve longitudinal detail only
-// when the screen can sample it; distant lines keep continuous light.
-fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
-                       longitudinal_footprint:f32, value:f32, distance:f32,
-                       outer:f32, middle:f32, core:f32)->vec3<f32>{
-    let zephyr=p.geometry.w==14.0;
-    let resolved=1.0-smoothstep(0.25,1.35,longitudinal_footprint);
+fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
+    let x=v.uv.x;
+    let d=x*v.radius;
+    let phase=age*215.0*p.scene.w;
     let time=p.right.w;
-    let phase=age*frequency-time*select(2.2,1.3,zephyr);
-    let flow=sin(phase)*resolved;
-    let edge=(1.0-smoothstep(0.56,0.96,abs(v.uv.x)))
-        *smoothstep(0.002,0.016,(outer+middle+core)*value);
-    let fresh=smoothstep(0.12,0.58,fade);
-    if zephyr {
-        // Laminar, cool, nearly transparent air: twin wisps slide sideways
-        // together as the continuous pale silver spine stays readable.
-        let drift=1.5*flow*fade;
-        let separation=(2.7+0.65*flow)*fade;
-        let d=abs(abs(distance-drift)-separation);
-        let filament=(1.0-smoothstep(0.28,1.55,d))*edge*fresh;
-        let mist=vec3<f32>(0.24,0.62,0.53)*(outer*2.15+middle*0.52);
-        let thread=vec3<f32>(0.79,1.0,0.91)*core*0.73;
-        let wisps=vec3<f32>(0.51,0.93,0.79)*filament*(0.39+0.06*flow);
-        return (mist+thread+wisps)*value;
+    let resolved=1.0-smoothstep(0.14,0.48,fire_footprint);
+    // Explicit taper above CPU oldest-tail cutoff (.065). No new
+    // old-tail fragments can survive behind that conservative cull.
+    let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+    if p.geometry.w==10.0 {
+        // Flame is shaped by two slowly advected, skewed tongues. The
+        // narrow core remains fixed; translucent folds curl outward only
+        // where the contiguous plume rises. Screen-up bias is projected
+        // onto the ribbon normal, avoiding a sign discontinuity at turns.
+        let eddy=sin(phase*2.399963-time*0.72);
+        let wave=sin(phase*6.2831853-time*1.35+eddy*0.92);
+        let crest=(0.5+0.5*wave)*resolved+0.42*(1.0-resolved);
+        let pulse=crest*crest*(0.68+0.32*(0.5+0.5*eddy));
+        let lean=clamp(0.62*v.uv.y+0.55*eddy*resolved,-0.96,0.96);
+        let rise=(0.19+0.64*pulse)*lean;
+        let fold=flame_shape(x,rise,0.14+0.46*pulse)*pulse;
+        let lick=flame_shape(x,rise*1.46,0.08+0.15*pulse)*(0.21+0.79*pulse);
+        let mantle=flame_shape(x,rise*0.64,0.23+0.43*pulse);
+        // Pixel-sized thermal filament through transparent orange vapour;
+        // the flame contour, not only the central line, carries light.
+        let core_width=max(0.75,1.05*fade);
+        let spine=exp(-2.2*d*d/(core_width*core_width));
+        let base=vec3<f32>(1.0,0.48,0.065)*spine*0.56;
+        let orange=vec3<f32>(1.0,0.20,0.009)*(0.36*mantle+0.70*fold);
+        let hot=vec3<f32>(1.0,0.65,0.13)*(0.35*fold+0.68*lick);
+        return (base+(orange+hot)*edge)*life;
     }
-    // A dry gust moves a soft, wide dust ribbon and one finer ivory streak
-    // at asymmetric offsets. Long pulses are never a hard striped pattern;
-    // a low continuous amber thread is visible between moving gusts.
-    let gust=0.56+0.44*flow;
-    let skew=(1.3+2.5*flow)*fade;
-    let broad=(1.0-smoothstep(0.45,3.8,abs(distance-skew)))*edge*fresh;
-    let fine=(1.0-smoothstep(0.23,1.45,abs(distance+skew*0.65)))*edge*fresh;
-    let sand=vec3<f32>(0.60,0.32,0.12)*(outer*1.6+middle*0.72);
-    let thread=vec3<f32>(0.92,0.72,0.44)*core*0.68;
-    let plume=vec3<f32>(0.87,0.65,0.38)*broad*(0.14+0.32*gust);
-    let silk=vec3<f32>(1.0,0.91,0.71)*fine*(0.13+0.31*gust);
-    return (sand+thread+plume+silk)*value;
+    // Cooling cinders: interlocked compact grains with different size,
+    // height and heat, a dark rough carbon skin and glowing red-orange
+    // crevices. No new geometry or particle allocation. Grain envelopes
+    // go to zero at their cell boundaries; distant subpixels blend to
+    // an average instead of blinking when crossing the pixel grid.
+    let grain_phase=phase*8.0+0.46*x;
+    let cell=floor(grain_phase);
+    let frac=fract(grain_phase);
+    let seed=fract(cell*0.61803398875+0.37);
+    let seed2=fract(cell*0.41421356237+0.13);
+    let detail=1.0-smoothstep(0.22,1.35,fire_footprint*8.0);
+    let along=1.0-smoothstep(0.19,0.5,abs(frac-0.5));
+    let offset=(seed2-0.5)*0.46*detail;
+    let width=(0.17+0.19*seed)*mix(1.0,along,detail);
+    let grain=flame_shape(x,offset,width+0.06);
+    let hot_cluster=0.5+0.5*sin(phase*0.94-time*0.44);
+    let heat=mix(0.48,0.19+0.81*smoothstep(0.49,0.96,seed),detail)
+        *(0.14+0.86*smoothstep(0.16,0.88,hot_cluster));
+    let fissure=flame_shape(x,offset*0.72,0.055+0.075*heat);
+    let carbon=vec3<f32>(0.22,0.17,0.16)*grain*(0.47+0.53*along);
+    let red=vec3<f32>(1.0,0.085,0.005)*grain*heat*0.86;
+    let orange=vec3<f32>(1.0,0.39,0.018)*fissure*heat*(1.15+0.55*along);
+    let yellow=vec3<f32>(1.0,0.83,0.31)*fissure*heat*heat*0.65;
+    let stray=flame_shape(x,offset*3.1,0.055)*along*heat*detail*smoothstep(0.82,0.99,seed);
+    let coal=vec3<f32>(0.22,0.10,0.08)*exp(-1.6*d*d)*0.42;
+    return (coal+carbon+red+orange+yellow+vec3<f32>(1.0,0.24,0.008)*stray*0.55)*edge*life;
+}
+// Reflection/refraction-like water in the existing antialiased ribbon.
+// The dark body and signed displaced Fresnel-ish bands read as a material,
+// rather than as an emissive tube. No actual background sampling or fluid
+// simulation: a sparse advected cell provides isolated bead/foam silhouettes.
+fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
+    let clear=id==12.0;
+    let resolved=1.0-smoothstep(0.10,0.42,aa);
+    let phase=age*110.0*p.scene.w-p.right.w*0.105;
+    let wave=sin(phase*6.2831853)*resolved;
+    let ripple=sin(phase*28.274334+distance*0.68)*resolved;
+    let fresh=smoothstep(0.08,0.40,fade);
+    let shift=fade*(1.55*wave+0.72*ripple);
+    let width=max(0.75,select(6.6,4.0,clear)*fade*(0.87+0.22*wave));
+    let x=(distance-shift)/width;
+    let ax=abs(x);
+    let body=(1.0-smoothstep(0.78,1.12,ax))*fresh;
+    let rim=(1.0-smoothstep(0.12,0.47,abs(ax-0.84)))*fresh;
+    let glint=smoothstep(-0.24,0.62,0.62*wave+0.38*ripple);
+    // Cell-to-cell spacing, position and bead size vary without new vertices.
+    // Approximate screen-space length from the existing longitudinal AA.
+    let cell=phase*0.65;
+    let seed=fract(floor(cell)*0.61803398875);
+    let along=(fract(cell)-0.50)/max(0.009,aa*0.65);
+    let side=select(-1.0,1.0,seed>0.5);
+    let radius=max(0.7,select(1.35,1.65,clear)*fade);
+    let bead_center=side*(width+2.7*fade);
+    let local=vec2<f32>(along,distance-bead_center);
+    let bead=(1.0-smoothstep(0.20,0.82,abs(length(local)-radius)))
+        *fresh*resolved*step(0.28,seed);
+    let bead_light=0.25+0.75*smoothstep(-0.5,0.7,-local.y/max(radius,0.65));
+    if clear {
+        // Clear filament: nearly black interior, broken white specular
+        // edges, cold dark reflected alternate side, distinct hollow beads.
+        let key=smoothstep(-0.35,0.45,x*wave+0.18*ripple);
+        let streak=(1.0-smoothstep(0.05,0.29,abs(x-0.34*ripple)))*
+            smoothstep(0.18,0.78,wave)*fresh;
+        let glass=vec3<f32>(0.025,0.056,0.087)*body*0.62;
+        let blue_rim=vec3<f32>(0.19,0.31,0.48)*rim*(0.38+0.43*(1.0-key));
+        let silver=vec3<f32>(0.96,0.98,1.0)*rim*(0.27+0.73*key)*(0.35+1.25*glint);
+        let facet=vec3<f32>(1.0,0.91,0.77)*streak*0.78;
+        let droplets=vec3<f32>(0.85,0.93,1.0)*bead*bead_light*1.35;
+        return (glass+blue_rim+silver+facet+droplets+vec3<f32>(0.17,0.25,0.34)*core*0.17)*value;
+    }
+    // Deep ocean current: a dark asymmetric wave with pale, discontinuous
+    // white foam crest, diagonal refraction streaks and separated fragments.
+    let crest=0.61+0.19*wave+0.22*ripple;
+    let crest_band=(1.0-smoothstep(0.10,0.46,abs(x-crest)))*fresh;
+    let foam=smoothstep(-0.34,0.42,0.54*wave+0.46*ripple);
+    let stream=(1.0-smoothstep(0.06,0.27,abs(x+0.28+0.24*ripple)))*fresh;
+    let deep=vec3<f32>(0.018,0.075,0.14)*body*0.72;
+    let blue=vec3<f32>(0.009,0.075,0.16)*body*(0.34+0.46*glint);
+    let edge=vec3<f32>(0.13,0.29,0.42)*rim*(0.15+0.24*glint);
+    let surface=vec3<f32>(0.98,0.99,1.0)*crest_band*(0.12+1.48*foam);
+    let current=vec3<f32>(0.11,0.27,0.42)*stream*(0.21+0.47*glint);
+    let spray=vec3<f32>(0.92,0.97,1.0)*bead*bead_light*foam*1.15;
+    return (deep+blue+edge+surface+current+spray+vec3<f32>(0.09,0.23,0.35)*core*0.22)*value;
+}
+// Air is transparent: only fine suspended strands or airborne dust scatter
+// light. No emissive core or luminous tube. Reuse the original ribbon's
+// fixed geometry and conservative dense-view/oldest-history cull bounds;
+// feather subpixel strands.
+fn wind_strand(x:f32, center:f32, width:f32, aa:f32)->f32{
+    let inv=1.0/max(width,aa);
+    let t=max(0.0,1.0-abs(x-center)*inv*0.625);
+    return t*t*width*inv;
+}
+fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
+                       longitudinal_footprint:f32, value:f32)->vec3<f32>{
+    let x=v.uv.x;
+    let aa=0.55/max(v.radius,1.0);
+    let time=p.right.w;
+    let along=age*frequency;
+    let resolved=1.0-smoothstep(0.18,1.10,longitudinal_footprint);
+    let envelope=(1.0-smoothstep(0.66,1.0,abs(x)))*fade*smoothstep(0.07,0.22,v.freshness);
+    if p.geometry.w==14.0 {
+        // Three independent translucent ribbons can overlap, separate
+        // and curl with cross-flow. Their white scatter is deliberately
+        // desaturated; the broad veil is never a solid body.
+        let a=sin(along-time*0.42);
+        let b=sin(along*1.62+time*0.25+1.1);
+        let c=a*b;
+        let fold=0.55+0.45*b;
+        let s0=wind_strand(x,-0.44+0.30*a,0.13+0.045*fold,aa);
+        let s1=wind_strand(x,0.42+0.34*b,0.105+0.05*(1.0-fold),aa);
+        let s2=wind_strand(x,0.05+0.49*c,0.065,aa);
+        let veil=0.105*(1.0-x*x)*(0.65+0.35*a);
+        let scatter=(0.45*s0+0.36*s1+0.27*s2)*resolved+veil;
+        let unresolved=0.16*wind_strand(x,0.0,0.25,aa)*(1.0-resolved);
+        return vec3<f32>(0.82,0.88,0.96)*(scatter+unresolved)*value*envelope;
+    }
+    // Dry wind: pale fine sandy fibers and irregular, well-separated
+    // advecting elongated flecks, without new particles or a Gold core.
+    let gust=sin(along*0.69-time*0.85);
+    let drift=2.0*gust*gust-1.0;
+    let dust_phase=along*2.7+time*1.35;
+    let cell=floor(dust_phase);
+    let h=fract(cell*0.61803399+0.381966);
+    let grain_x=(h-0.5)*1.48+0.08*gust;
+    let grain_u=fract(dust_phase);
+    let grain_len=0.14+0.16*h;
+    let grain_window=max(0.0,1.0-abs(grain_u-0.5)/grain_len);
+    let grain_gate=grain_window*grain_window*clamp((h-0.28)*2.94,0.0,1.0)
+        *clamp(1.0-longitudinal_footprint*4.0,0.0,1.0);
+    let fleck=wind_strand(x,grain_x,0.035+0.025*h,aa)*grain_gate;
+    let fiber=wind_strand(x,-0.16+0.37*gust,0.050,aa);
+    let fiber2=wind_strand(x,0.24+0.25*drift,0.036,aa);
+    let grain=resolved*(1.25*fleck+0.30*fiber+0.21*fiber2);
+    let haze=0.080*(1.0-x*x)*(0.60+0.40*gust);
+    let unresolved=0.115*(1.0-resolved)*wind_strand(x,0.0,0.22,aa);
+    return (vec3<f32>(0.64,0.49,0.36)*(haze+unresolved)
+          +vec3<f32>(0.94,0.84,0.69)*grain)*value*envelope;
+}
+// Pastel bulbs are stable per distant anchor; no hue cycling or strobing.
+fn festive_glint_color(k:u32)->vec3<f32>{
+    switch k%6u {
+        case 0u: {return vec3<f32>(1.0,0.42,0.34);}
+        case 1u: {return vec3<f32>(1.0,0.87,0.43);}
+        case 2u: {return vec3<f32>(0.49,1.0,0.64);}
+        case 3u: {return vec3<f32>(0.42,0.81,1.0);}
+        case 4u: {return vec3<f32>(0.70,0.54,1.0);}
+        default: {return vec3<f32>(1.0,0.48,0.77);}
+    }
+}
+// Eight soft expanding spark points; computed inside one existing ambient
+// quad only during a rare burst. No extra instances or amplified footprint.
+fn festive_glint_burst(v:VertexOut)->vec3<f32>{
+    let age=v.freshness;
+    let rise=smoothstep(0.0,0.16,age);
+    let fade=1.0-smoothstep(0.55,1.0,age);
+    let radius=0.12+0.62*age;
+    let xy=abs(v.uv);
+    let axial=min(dot(vec2<f32>(xy.x-radius,xy.y),vec2<f32>(xy.x-radius,xy.y)),
+                  dot(vec2<f32>(xy.x,xy.y-radius),vec2<f32>(xy.x,xy.y-radius)));
+    let diag=xy-vec2<f32>(radius*0.70710678);
+    let diagonal=dot(diag,diag);
+    let aa=max(0.16,0.72/max(v.radius,1.0));
+    let inv=1.0/(aa*aa);
+    let a=exp(-axial*inv*1.6);
+    let b=exp(-diagonal*inv*1.6);
+    let core=exp(-dot(v.uv,v.uv)*7.0)*(1.0-smoothstep(0.1,0.48,age));
+    let color=festive_glint_color(u32(v.spot)-6u);
+    let alternate=festive_glint_color(u32(v.spot)-4u);
+    // Keep brightness and spatial support comparable to existing distant
+    // glints; near the quad edge the spark trails disappear smoothly.
+    let edge=1.0-smoothstep(0.74,0.98,length(v.uv));
+    return (color*a*0.23+alternate*b*0.18+vec3<f32>(1.0,0.96,0.83)*core*0.24)*rise*fade*edge;
 }
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
     // varying primitive-kind branches, and only for the new materials.
+    var fire_footprint=0.0;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        fire_footprint=clamp(fwidth(v.freshness)*215.0*p.scene.w,0.001,0.5);
+    }
     var element_footprint=0.0;
-    if p.geometry.w>=10.0 && p.geometry.w<=13.0 {
+    if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
         element_footprint=clamp(fwidth(v.freshness)*110.0*p.scene.w,0.001,0.5);
     }
     var wind_footprint=0.0;
     var wind_frequency=0.0;
     if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
-        wind_frequency=24.0*max(1.0,p.scene.w);
+        wind_frequency=190.0;
         wind_footprint=fwidth(v.freshness)*wind_frequency;
     }
     var arrow_footprint=0.0;
@@ -621,14 +787,17 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let warm=vec3<f32>(1.0,0.97,0.90);
         let tint=mix(p.tint.xyz,warm,0.13);
         if p.vertical.w>1.5 {
-            // A compact welding arc: saturated white-hot center, amber edge,
-            // and no decorative diffraction cross. The hot fragments carry
-            // the directional motion independently.
-            let px=v.uv*31.0;
+            // Small irregular molten contact, not a star-shaped diffraction
+            // icon or a broad spherical comet coma. Two joined asymmetric
+            // hot lobes and restrained amber heat around them.
+            let px=v.uv*33.0;
             let r2=dot(px,px);
-            let amber=mix(vec3<f32>(1.0,0.42,0.08),p.tint.xyz,0.22);
-            let halo=amber*(0.15*exp(-r2/110.0)+0.48*exp(-r2/32.0));
-            let core=vec3<f32>(1.0,0.99,0.92)*1.8*exp(-r2/7.2);
+            let flint=p.vertical.w>2.5;
+            let amber=mix(vec3<f32>(1.0,0.38,0.075),p.tint.xyz,0.12);
+            let q=(px-vec2<f32>(-1.0,0.35))*vec2<f32>(0.75,1.3);
+            let k=(px-vec2<f32>(1.8,-0.5))*vec2<f32>(1.05,0.85);
+            let halo=amber*(0.10*exp(-r2/105.0)+0.40*exp(-r2/29.0));
+            let core=vec3<f32>(1.0,0.98,0.90)*(1.55*exp(-dot(q,q)/5.8)+select(0.28,0.82,flint)*exp(-dot(k,k)/3.7));
             return vec4<f32>(halo+core,1.0);
         }
         if p.vertical.w>0.5 {
@@ -666,10 +835,40 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(halo+core,1.0);
     }
     if v.kind==7u {
+        if p.tint.w>0.5 && v.spot>=6.0 {
+            return vec4<f32>(festive_glint_burst(v),1.0);
+        }
         let d=dot(v.uv,v.uv);
-        let color=mix(vec3<f32>(0.66,0.80,1.0),vec3<f32>(1.0,0.87,0.64),v.depth);
+        let natural=mix(vec3<f32>(0.66,0.80,1.0),vec3<f32>(1.0,0.87,0.64),v.depth);
+        // Keep stars partly white/natural (especially the silver materials)
+        // while allowing the entire palette family to be recognizable.
+        var color=mix(natural,p.tint.xyz,0.72);
+        if p.tint.w>0.5 {color=mix(natural,festive_glint_color(u32(v.spot)),0.80);}
         let light=(0.18*exp(-d*2.8)+0.82*exp(-d*7.0))*v.freshness;
         return vec4<f32>(color*light,1.0);
+    }
+    if v.kind>=8u && v.kind<=10u {
+        // Needle is a sharply tapered, hot-to-cold metallic streak. Flint
+        // uses the same bounded line budget and a brighter individual tip.
+        let t=clamp((v.uv.x+1.0)*0.5,0.0,1.0);
+        let width=mix(0.22,0.72,sqrt(t));
+        let y=abs(v.uv.y)/width;
+        let edge=1.0-smoothstep(0.37,1.0,y);
+        let flank=1.0-smoothstep(0.6,1.0,abs(v.uv.y));
+        let longitudinal=smoothstep(0.0,0.14,t)*(1.0-smoothstep(0.80,1.0,t));
+        let flint=v.kind!=8u;
+        let hot=mix(vec3<f32>(1.0,0.25,0.018),vec3<f32>(1.0,0.91,0.57),t*(1.0-v.depth));
+        let cooling=mix(vec3<f32>(0.26,0.035,0.003),hot,1.0-v.depth);
+        var light=cooling*(edge+0.12*flank)*longitudinal*v.freshness*select(1.82,0.92,flint);
+        if v.kind==10u {
+            // Molten head at the forward end of the actual ballistic fragment.
+            let cap_dist=(v.uv.x-0.8)*v.radius;
+            let transverse=v.uv.y*v.spot;
+            let cap=exp(-(cap_dist*cap_dist+transverse*transverse)/2.4);
+            let bright=mix(vec3<f32>(0.92,0.22,0.015),vec3<f32>(1.0,0.94,0.61),1.0-v.depth);
+            light+=bright*cap*v.freshness*2.15;
+        }
+        return vec4<f32>(light,1.0);
     }
     if v.kind==6u {
         if p.vertical.w>1.5 {
@@ -728,9 +927,19 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
+        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        return vec4<f32>(material,1.0);
+    }
     if p.geometry.w==5.0 || p.geometry.w==6.0 {
         let material=shade_silver_material(v,fade,near_visibility);
         if material.z<0.002 {discard;}
+        return vec4<f32>(material,1.0);
+    }
+    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
+        let material=shade_wind_material(v,age,fade,wind_frequency,wind_footprint,near_light*near_visibility);
+        if max(max(material.r,material.g),material.b)<0.002{discard;}
         return vec4<f32>(material,1.0);
     }
     let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
@@ -772,17 +981,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if p.geometry.w==9.0 {
         return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
     }
-    if p.geometry.w>=10.0 && p.geometry.w<=13.0 {
+    if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
         let edge=smoothstep(0.002,0.012,strength*value);
-        if p.geometry.w<=11.0 {
-            return vec4<f32>(shade_fire(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
-        }
         return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
-    }
-    if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
-        let material=shade_wind_material(v,age,fade,wind_frequency,wind_footprint,value,distance,outer,middle,core);
-        if max(max(material.r,material.g),material.b)<0.002{discard;}
-        return vec4<f32>(material,1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
