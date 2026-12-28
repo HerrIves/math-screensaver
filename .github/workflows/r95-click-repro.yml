@@ -1,0 +1,117 @@
+name: R95 actual native tracking button reproduction
+on:
+  push:
+    branches: [lab/r95-track-click-repro]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 987dbb600deeab0678742b7a4384c248094b0c1e
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config xvfb xauth xdotool imagemagick
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Record actual native event and successful-render mode transitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence runtime profile
+          chmod 700 runtime
+          git rev-parse HEAD > evidence/revision.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("native/rust-prototype/src/main.rs")
+          s=p.read_text()
+          a='    let mut last_left: Option<(Instant, PhysicalPosition<f64>)> = None;'
+          assert s.count(a)==1
+          s=s.replace(a,a+'\n    let mut track_probe = None;')
+          a='                let response = state.on_window_event(window.as_ref(), &event);'
+          assert s.count(a)==1
+          s=s.replace(a,a+'''
+                          if let WindowEvent::MouseInput { state, button: MouseButton::Left, .. } = &event {
+                              eprintln!("R95_INPUT {:.3} {:?} consumed={} over={}", start.elapsed().as_secs_f64(), state, response.consumed, context.is_pointer_over_area());
+                          }
+          ''')
+          a='                                frames += 1;'
+          assert s.count(a)==1
+          s=s.replace(a,a+'''
+                                          let now_probe=(app.camera.follow,app.camera.auto_tracking(),app.focus);
+                                          if track_probe != Some(now_probe) {
+                                              eprintln!("R95_RENDER {:.3} {:?} auto={} focus={} zoom={:.3}", start.elapsed().as_secs_f64(), now_probe.0, now_probe.1, now_probe.2, app.camera.zoom);
+                                              track_probe=Some(now_probe);
+                                          }
+          ''')
+          p.write_text(s)
+          p=Path("native/rust-prototype/src/app.rs")
+          s=p.read_text()
+          a='''    fn cycle_tracking(&mut self) {
+                  self.camera.cycle_control();
+                  self.apply_fractal_tracking_zoom();
+              }'''
+          assert s.count(a)==1
+          s=s.replace(a,'''    fn cycle_tracking(&mut self) {
+                  eprintln!("R95_CYCLE before {:?} auto={}",self.camera.follow,self.camera.auto_tracking());
+                  self.camera.cycle_control();
+                  self.apply_fractal_tracking_zoom();
+                  eprintln!("R95_CYCLE after {:?} auto={} zoom={:.3}",self.camera.follow,self.camera.auto_tracking(),self.camera.zoom);
+              }''')
+          p.write_text(s)
+          PY
+          git diff -- native/rust-prototype/src/{main,app}.rs > evidence/logging-only.patch
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          printf '%s\n' '{"speed":0.6,"palette":"Gold","point_effect":"Comet"}' > profile/curves.json
+          touch profile/tour-seen
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n1)"
+          export VK_DRIVER_FILES="$VK_ICD_FILENAMES" WGPU_BACKEND=vulkan XDG_RUNTIME_DIR="$PWD/runtime"
+          xvfb-run -a -s '-screen 0 1600x900x24' bash -euo pipefail <<'SH'
+          bin=native/rust-prototype/target/release/math-saver-native
+          "$bin" --window --profile "$PWD/profile" --curve Trefoil --seconds 65 > evidence/native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            wid=$(xdotool search --name '^Math Screensaver$' 2>/dev/null | tail -1 || true)
+            if [ -n "$wid" ] && grep -q 'R95_RENDER' evidence/native.log; then break; fi
+            sleep .2
+          done
+          test -n "$wid"
+          eval "$(xdotool getwindowgeometry --shell "$wid")"
+          x=$(python3 -c "print(round($WIDTH*.04+27))")
+          y=$(python3 -c "print(round(max(15,min($HEIGHT*.87+15,min($HEIGHT*.95+13,$HEIGHT-15)-60))))")
+          echo "Native window $WIDTH x $HEIGHT; Track $x $y" | tee evidence/actions.txt
+          xdotool windowfocus --sync "$wid"
+          snap() { import -window "$wid" "evidence/$1.png"; }
+          state() { grep 'R95_RENDER' evidence/native.log | tail -1 >> evidence/actions.txt; }
+          stage() { echo "$1 $(date +%s.%N)" >> evidence/actions.txt; }
+          xdotool mousemove --window "$wid" "$x" "$y"
+          sleep 1
+          snap 00-orbit; state
+          for n in 01 02 03 04; do
+            stage "slow click $n"; xdotool click 1; sleep 1
+            snap "$n-click"; state
+          done
+          stage "keyboard G"; xdotool key g; sleep 1; snap 05-keyboard; state
+          stage "keyboard G"; xdotool key g; sleep 1; snap 06-keyboard; state
+          stage "keyboard G"; xdotool key g; sleep 1; snap 07-keyboard; state
+          stage "keyboard G"; xdotool key g; sleep 1; snap 08-keyboard; state
+          stage "idle disappearance"; sleep 4; snap 09-hidden; state
+          stage "click same position while hidden"; xdotool click 1; sleep 1; snap 10-wake-click; state
+          stage "click again once visible"; xdotool mousemove --window "$wid" "$x" "$y"; sleep .3; xdotool click 1; sleep 1; snap 11-visible-click; state
+          stage "two fast clicks"; xdotool click --repeat 2 --delay 100 1; sleep 1; snap 12-double; state
+          stage "Auto via keyboard/control"; xdotool key g; sleep .7; state; xdotool key g; sleep .7; state; xdotool key g; sleep .7; state
+          stage "wait Auto rotation"; sleep 6; snap 13-auto-after-6s; state
+          xdotool key Escape; wait "$pid" || true
+          cat evidence/actions.txt
+          grep 'R95_' evidence/native.log
+          SH
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r95-actual-click-repro
+          path: evidence
+          retention-days: 7
