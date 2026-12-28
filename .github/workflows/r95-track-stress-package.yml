@@ -1,0 +1,251 @@
+name: R95 exact actual tracking stress and Windows test package
+on:
+  push:
+    branches: [lab/r95-track-fix-package]
+permissions:
+  contents: read
+jobs:
+  package-windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bf095185f4f3e6f2cfead579db6c0634f70ba148
+          persist-credentials: false
+      - name: Pinned Rust and locked Windows non-GPU tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne 'bf095185f4f3e6f2cfead579db6c0634f70ba148') { throw 'Unexpected revision' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nvml = cargo test --release --locked --target x86_64-pc-windows-msvc nvml_units_and_unsupported_or_missing_functions_are_handled -- --test-threads=1 2>&1
+          $nvml | Write-Output
+          if ($LASTEXITCODE -ne 0 -or ($nvml -join "`n") -notmatch '1 passed; 0 failed') { throw 'NVML mock did not pass exactly one test' }
+      - name: Locked native build and unsigned test ZIP
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-R95-owner-test-UNSIGNED.zip --revision bf095185f4f3e6f2cfead579db6c0634f70ba148
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import hashlib,json,pathlib,struct,zipfile
+          p=pathlib.Path("MathSaver-R95-owner-test-UNSIGNED.zip")
+          with zipfile.ZipFile(p, "a", compression=zipfile.ZIP_DEFLATED) as z:
+              b=z.read("math-saver-native.exe")
+              z.writestr("MathSaver.exe", b)
+              for f in ["Compare-Backend.cmd","Run-DX12-Comparison.cmd","Run-Vulkan-Comparison.cmd","R94-OWNER-TEST.md"]:
+                  z.writestr(f,pathlib.Path(f).read_bytes())
+              for name,palette,effect in [
+                  ("fire-ember","Fire Ember","Comet"),("fire-molten","Fire Molten","Comet"),
+                  ("water-caustic","Water Caustic","Comet"),("water-current","Water Current","Comet"),
+                  ("wind-zephyr","Wind Zephyr","Comet"),("wind-sirocco","Wind Sirocco","Comet"),
+                  ("spark-needle","Gold","Star"),("spark-flint","Gold","Spark Flint"),
+                  ("dx12-test","Gold","Comet"),("vulkan-test","Gold","Comet")]:
+                  folder=name if name.endswith("-test") else "profiles/"+name
+                  z.writestr(folder+"/curves.json",json.dumps({"speed":0.6,"palette":palette,"point_effect":effect}))
+                  z.writestr(folder+"/tour-seen",b"")
+              z.writestr("TEST-ONLY-R94.txt", "EXPERIMENTAL OWNER TEST ONLY, UNSIGNED. R95 preserves multiple egui-owned Track clicks that otherwise collapsed into one delayed input frame; physical user-specific tracking issue not yet proven. Not a stable release or OS acceptance. Resource checks are not waived: source R90 cold startup +4.5ms, R93 CPU +2.47%, R92 first transitional software Vulkan draw 502ms; prior combined materials resource gate red. Read R94-OWNER-TEST.md for specific material costs and source pins. The included profiles are synthetic and isolated. Launch MathSaver.exe --window --profile profiles\\fire-ember (replace folder as needed). No physical GPU/Windows/macOS energy claim. Backend scripts are opt-in, use separate synthetic profiles, do not disable security protection. Exact source bf095185f4f3e6f2cfead579db6c0634f70ba148.\n")
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              m=json.loads(z.read("BUILD-INFO.json"))
+              assert m["source_revision"]=="bf095185f4f3e6f2cfead579db6c0634f70ba148"
+              assert m["target"]=="x86_64-pc-windows-msvc"
+              for name in ("MathSaver.exe","math-saver-native.exe","MathSaver.scr"):
+                  b=z.read(name); assert b[:2]==b"MZ"
+                  pe=struct.unpack_from("<I",b,0x3c)[0]
+                  assert b[pe:pe+4]==b"PE\0\0" and struct.unpack_from("<H",b,pe+4)[0]==0x8664
+                  assert hashlib.sha256(b).hexdigest()==m["binary_sha256"]
+              for name in ("dx12-test","vulkan-test"):
+                  assert json.loads(z.read(name+"/curves.json"))["palette"]=="Gold"
+              print(json.dumps({"revision":m["source_revision"],"binary_sha256":m["binary_sha256"],"zip_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"zip_bytes":p.stat().st_size,"crc":"pass","PE":"AMD64 all three","profiles":10}))
+          '@ | Set-Content -Encoding utf8 verify-r95.py
+          python verify-r95.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-AuthenticodeSignature target/x86_64-pc-windows-msvc/release/math-saver-native.exe | Select-Object Status | Format-List
+          Get-FileHash MathSaver-R95-owner-test-UNSIGNED.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MathSaver-R95-owner-test-UNSIGNED
+          path: native/rust-prototype/MathSaver-R95-owner-test-UNSIGNED.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+  native-paired-stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 987dbb600deeab0678742b7a4384c248094b0c1e
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bf095185f4f3e6f2cfead579db6c0634f70ba148
+          path: head
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev pkg-config xvfb xauth xdotool imagemagick
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Exact native visible Center next-click, Auto dwell, and cold delayed-click stress
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence runtime scratch
+          chmod 700 runtime
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n1)"
+          export VK_DRIVER_FILES="$VK_ICD_FILENAMES" WGPU_BACKEND=vulkan XDG_RUNTIME_DIR="$PWD/runtime" MESA_SHADER_CACHE_DISABLE=true
+          for n in base head; do
+            git -C "$n" rev-parse HEAD >> evidence/revisions.txt
+            python3 - "$n" <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])/"native/rust-prototype/src"
+          p=root/"main.rs";s=p.read_text()
+          a='    let mut last_left: Option<(Instant, PhysicalPosition<f64>)> = None;'
+          assert s.count(a)==1;s=s.replace(a,a+'\n    let mut track_probe = None;')
+          a='                let response = state.on_window_event(window.as_ref(), &event);'
+          assert s.count(a)==1;s=s.replace(a,a+'''
+                          if let WindowEvent::MouseInput { state, button: MouseButton::Left, .. } = &event {
+                              eprintln!("R95_INPUT {:.3} {:?} consumed={} over={}", start.elapsed().as_secs_f64(), state, response.consumed, context.is_pointer_over_area());
+                          }
+          ''')
+          a='                                frames += 1;'
+          assert s.count(a)==1;s=s.replace(a,a+'''
+                                          let now_probe=(app.camera.follow,app.camera.auto_tracking(),app.focus);
+                                          if track_probe != Some(now_probe) {
+                                              eprintln!("R95_RENDER {:.3} {:?} auto={} focus={} zoom={:.3}", start.elapsed().as_secs_f64(), now_probe.0, now_probe.1, now_probe.2, app.camera.zoom);
+                                              track_probe=Some(now_probe);
+                                          }
+          ''')
+          p.write_text(s)
+          p=root/"app.rs";s=p.read_text()
+          a='''    fn cycle_tracking(&mut self) {
+                  self.camera.cycle_control();
+                  self.apply_fractal_tracking_zoom();
+              }'''
+          assert s.count(a)==1
+          s=s.replace(a,'''    fn cycle_tracking(&mut self) {
+                  eprintln!("R95_CYCLE before {:?} auto={}",self.camera.follow,self.camera.auto_tracking());
+                  self.camera.cycle_control();
+                  self.apply_fractal_tracking_zoom();
+                  eprintln!("R95_CYCLE after {:?} auto={} zoom={:.3}",self.camera.follow,self.camera.auto_tracking(),self.camera.zoom);
+              }''')
+          p.write_text(s)
+          PY
+            git -C "$n" diff -- native/rust-prototype/src/{main,app}.rs > "evidence/$n-logging-only.patch"
+            export CARGO_TARGET_DIR="$PWD/target"
+            cargo +1.101.0 build --release --locked --manifest-path "$n/native/rust-prototype/Cargo.toml"
+            cp target/release/math-saver-native "scratch/$n"
+          done
+          xvfb-run -a -s '-screen 0 1600x900x24' bash -euo pipefail <<'SH'
+          failures=0
+          run_case() {
+            local revision=$1 case=$2; shift 2
+            local tag="$revision-$case"
+            mkdir -p "scratch/$tag-profile"
+            touch "scratch/$tag-profile/tour-seen"
+            # Fresh Tree/Garland profile is intentionally empty; named fractal
+            # scenario gets only its command-line selection, no owner data.
+            local log="evidence/$tag.log"
+            "./scratch/$revision" --window --profile "$PWD/scratch/$tag-profile" --seconds 65 "$@" > "$log" 2>&1 &
+            local pid=$!
+            local wid=""
+            for i in $(seq 1 80); do
+              wid=$(xdotool search --name '^Math Screensaver$' 2>/dev/null | tail -1 || true)
+              if [ -n "$wid" ] && grep -q 'R95_RENDER' "$log"; then break; fi
+              sleep .2
+            done
+            if [ -z "$wid" ] || ! grep -q 'R95_RENDER' "$log"; then cat "$log"; kill "$pid" 2>/dev/null || true; return 1; fi
+            eval "$(xdotool getwindowgeometry --shell "$wid")"
+            local x=$(python3 -c "print(round($WIDTH*.04+27))")
+            local y=$(python3 -c "print(round(max(15,min($HEIGHT*.87+15,min($HEIGHT*.95+13,$HEIGHT-15)-60))))")
+            stage() { printf '%s %s\n' "$tag" "$1" | tee -a evidence/actions.txt; }
+            snapshot() { import -window "$wid" "evidence/$tag-$1.png"; }
+            visible() { xdotool mousemove --window "$wid" "$((x+1))" "$y"; sleep .3; xdotool mousemove --window "$wid" "$x" "$y"; sleep .3; }
+            state() { grep 'R95_RENDER' "$log" | tail -1 | tee -a evidence/actions.txt; }
+            wait_state() {
+              local expect="$1" n
+              for n in $(seq 1 150); do
+                if grep 'R95_RENDER' "$log" | tail -1 | grep -q "$expect"; then state; return 0; fi
+                sleep .1
+              done
+              stage "TIMEOUT expected $expect"; state
+              return 1
+            }
+            xdotool windowfocus --sync "$wid"
+            visible
+            snapshot 00-orbit
+            local ok=0
+            if [ "$case" = "cold" ]; then
+              stage "three actual rapid clicks from cold Orbit"
+              xdotool click --repeat 3 --delay 100 1
+              if ! wait_state 'Chase auto=true'; then
+                stage "cold stress did not reach Auto"; ok=1
+              fi
+              snapshot 01-after-burst
+              sleep 1
+              state
+            else
+              stage "visible click to Center"
+              xdotool click 1
+              if wait_state 'Center auto=false'; then
+                snapshot 01-center
+                # Wait until a successful Center render is observed, then
+                # explicitly wake/hover actual visible control before clicking.
+                visible
+                stage "visible second click while Center tracking"
+                xdotool click 1
+                if wait_state 'Chase auto=false'; then
+                  snapshot 02-chase
+                  visible
+                  stage "visible third click enters Auto"
+                  xdotool click 1
+                  if wait_state 'Chase auto=true'; then
+                    snapshot 03-auto
+                    stage "Auto actual dwell; wait for its own next Orbit render"
+                    if wait_state 'Orbit auto=true'; then
+                      snapshot 04-auto-orbit
+                      visible
+                      xdotool click 1
+                      if ! wait_state 'Orbit auto=false'; then ok=1; fi
+                      snapshot 05-stop
+                    else ok=1; fi
+                  else ok=1; fi
+                else
+                  stage "second visible click did not switch; test G counterpart"
+                  xdotool key g
+                  wait_state 'Chase auto=false' || true
+                  snapshot 02-keyboard-counterpart
+                  ok=1
+                fi
+              else ok=1; fi
+            fi
+            xdotool key Escape || true
+            wait "$pid" || true
+            grep 'R95_' "$log" > "evidence/$tag-events.txt" || true
+            stage "case result $ok"
+            if [ "$revision" = head ] && [ "$ok" -ne 0 ]; then failures=$((failures+1)); fi
+          }
+          for revision in base head; do
+            run_case "$revision" tree
+            run_case "$revision" fractal --curve 'Heighway dragon' --experiment-fps 30
+            run_case "$revision" cold --curve Trefoil
+          done
+          cat evidence/actions.txt
+          test "$failures" -eq 0
+          SH
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r95-native-paired-click-stress
+          path: evidence
+          retention-days: 7
