@@ -1,0 +1,100 @@
+name: R108 exact camera interruption diagnostic
+on:
+  push:
+    branches: [lab/r108-auto-interruption-repro]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        ref: ['087413883a4a3ab0f13009dd1208081a2f45606e','f98f2deedf83cd96987ac577cb7d4f52957d19de']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - run: |
+          git rev-parse HEAD
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Inject diagnostic tests in scratch checkout only
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('native/rust-prototype/src/app.rs')
+          src=p.read_text()
+          anchor='mod tests {\n    use super::*;'
+          assert src.count(anchor)==1
+          test=r'''
+              fn r108_halfway() -> App {
+                  let mut a=app();
+                  a.choose_named("Trefoil").unwrap();
+                  for _ in 0..3 { a.shortcut(egui::Key::G); }
+                  assert!(a.camera.auto_tracking());
+                  assert_eq!(a.camera.follow, Follow::Chase);
+                  assert_eq!(a.camera.zoom,3.);
+                  for _ in 0..1300 {
+                      a.camera.advance(1./60., false);
+                      if a.camera.follow == Follow::Orbit { break; }
+                  }
+                  assert_eq!(a.camera.follow, Follow::Orbit);
+                  for _ in 0..44 { a.camera.advance(1./60.,false); }
+                  assert!((a.camera.zoom - 3_f32.sqrt()).abs()<0.001);
+                  a
+              }
+              #[test]
+              fn r108_repro_projection_and_curve_mid_transition() {
+                  let mut a=r108_halfway();
+                  let phase=a.camera.phase;
+                  println!("PROJECTION before: zoom={} full_rate={} auto={}",a.camera.zoom,a.full_rate(),a.camera.auto_tracking());
+                  a.camera.choose_projection(View::Xy);
+                  println!("PROJECTION after: zoom={} full_rate={} auto={}",a.camera.zoom,a.full_rate(),a.camera.auto_tracking());
+                  assert_eq!(a.camera.phase,phase);
+                  assert!(!a.camera.auto_tracking());
+                  assert!(a.full_rate());
+                  assert!((a.camera.zoom - 3_f32.sqrt()).abs()<0.001);
+                  for _ in 0..600 { a.camera.advance(1./60.,false); }
+                  assert!(a.full_rate());
+                  assert!((a.camera.zoom - 3_f32.sqrt()).abs()<0.001);
+                  let mut b=r108_halfway();
+                  b.choose_named("Christmas tree").unwrap();
+                  println!("CURVE after: zoom={} full_rate={} auto={}",b.camera.zoom,b.full_rate(),b.camera.auto_tracking());
+                  assert!(b.camera.auto_tracking());
+                  assert!((b.camera.zoom-3_f32.sqrt()).abs()<0.001);
+                  for _ in 0..1300 {
+                      b.camera.advance(1./60.,false);
+                      if b.camera.follow == Follow::Center { break; }
+                  }
+                  assert_eq!(b.camera.follow,Follow::Center);
+                  b.shortcut(egui::Key::G);
+                  println!("CURVE G restores poisoned zoom={} full_rate={}",b.camera.zoom,b.full_rate());
+                  assert!((b.camera.zoom-3_f32.sqrt()).abs()<0.001);
+              }
+              #[test]
+              fn r108_repro_auto_orbit_wheel_g_and_low_rate() {
+                  let mut a=r108_halfway();
+                  let mut early=false;
+                  for i in 0..60 {
+                      a.camera.advance(1./60.,false);
+                      if !a.full_rate() && i<44 { early=true; }
+                  }
+                  assert!(early, "automatic transition drops to low rate before reaching endpoint");
+                  assert_eq!(a.camera.zoom,1.);
+                  a.camera.change_zoom(2.);
+                  println!("WHEEL zoom={} full_rate={}",a.camera.zoom,a.full_rate());
+                  assert_eq!(a.camera.zoom,2.);
+                  a.shortcut(egui::Key::G);
+                  println!("G after wheel zoom={} full_rate={} auto={}",a.camera.zoom,a.full_rate(),a.camera.auto_tracking());
+                  assert_eq!(a.camera.zoom,1.);
+                  assert!(!a.camera.auto_tracking());
+              }
+          '''
+          p.write_text(src.replace(anchor,anchor+'\n'+test))
+          PY
+      - name: Actual pinned Rust reproduction
+        working-directory: native/rust-prototype
+        run: cargo +1.101.0 test --locked r108_repro_ -- --nocapture --test-threads=1
