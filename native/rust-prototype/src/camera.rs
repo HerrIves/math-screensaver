@@ -141,13 +141,16 @@ impl Camera {
     pub fn auto_tracking(&self) -> bool {
         self.auto_elapsed.is_some()
     }
-    pub fn enable_auto_tracking(&mut self) {
+    pub fn enable_auto_tracking_from_current(&mut self) {
         self.auto_center_weight = if self.follow == Follow::Orbit {
             0.
         } else {
             1.
         };
         self.auto_elapsed = Some(0.);
+    }
+    pub fn enable_auto_tracking(&mut self) {
+        self.enable_auto_tracking_from_current();
         self.auto_switch(Follow::Orbit);
     }
     // Preserve the manual three modes, then add a fourth control state that
