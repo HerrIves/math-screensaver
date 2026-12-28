@@ -11,7 +11,7 @@ mod math_layout;
 mod storage;
 mod tour;
 
-use app::App;
+use app::{benchmark::Stage, App};
 use camera::Follow;
 use gpu::{Renderer, Viewport};
 use host::Mode;
@@ -237,6 +237,26 @@ mod pacing_tests {
         );
     }
 }
+fn benchmark_scene_signature(app: &App) -> (u64, gpu::Palette, gpu::PointEffect, camera::View, Follow, [u64; 9]) {
+    (
+        app.revision,
+        app.palette,
+        app.point_effect,
+        app.camera.view,
+        app.camera.follow,
+        [
+            app.camera.zoom.to_bits() as u64,
+            app.camera.yaw.to_bits() as u64,
+            app.camera.pitch.to_bits() as u64,
+            app.camera.phase.to_bits(),
+            app.camera.speed().to_bits() as u64,
+            app.editor as u64,
+            app.focus as u64,
+            app.settings as u64,
+            app.diagnostics_enabled() as u64,
+        ],
+    )
+}
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args
@@ -269,6 +289,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.focus = options.focus;
     if let Some(path) = &options.capture {
+        app.benchmark.available = true; // Show the real desktop control in static capture, without starting it.
         if let Some(view) = options.capture_view {
             if app.camera.follow == Follow::Chase {
                 app.camera.set_follow(Follow::Orbit);
@@ -324,6 +345,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.preview = matches!(options.mode, Mode::Preview(_));
     app.measure_load = true;
+    app.benchmark.available = matches!(options.mode, Mode::Fullscreen | Mode::Window);
     let mut builder = EventLoopBuilder::new();
     #[cfg(target_os = "linux")]
     if matches!(options.mode, Mode::Preview(_)) {
@@ -386,6 +408,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut last_left: Option<(Instant, PhysicalPosition<f64>)> = None;
     let mut modifiers = ModifiersState::default();
     let mut shortcuts = Vec::new();
+    let mut benchmark_signature = None;
+    let mut benchmark_stage = None;
     event_loop.run(move |event, target| {
         match event {
             Event::WindowEvent { window_id, event } if window_id != window.id() => {
@@ -427,16 +451,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 match event {
                     WindowEvent::CloseRequested | WindowEvent::Destroyed => target.exit(),
                     WindowEvent::Focused(false) => {
+                        app.benchmark.stop("focus lost");
+                        if benchmark_stage.take().is_some() {
+                            renderer.set_benchmark_stage(false, false);
+                            app.reset_present_clock();
+                        }
                         drag = false;
                         shortcuts.clear();
                     }
                     WindowEvent::Resized(size) => {
+                        app.benchmark.stop("display resized");
+                        if benchmark_stage.take().is_some() {
+                            renderer.set_benchmark_stage(false, false);
+                        }
                         drawable = size.width > 0 && size.height > 0;
                         renderer.resize(size);
                         last = Instant::now();
                         app.reset_present_clock();
                     }
                     WindowEvent::Occluded(value) => {
+                        if value {
+                            app.benchmark.stop("window occluded");
+                            if benchmark_stage.take().is_some() {
+                                renderer.set_benchmark_stage(false, false);
+                            }
+                        }
                         occluded = value;
                         last = Instant::now();
                         app.reset_present_clock();
@@ -446,7 +485,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if event.state == ElementState::Pressed && !event.repeat =>
                     {
                         if event.logical_key == Key::Named(NamedKey::Escape) {
-                            target.exit();
+                            if app.benchmark.active() || app.benchmark.requested {
+                                app.benchmark.stop("Escape");
+                                if benchmark_stage.take().is_some() {
+                                    renderer.set_benchmark_stage(false, false);
+                                    app.reset_present_clock();
+                                }
+                            } else {
+                                target.exit();
+                            }
                         } else if !modifiers.control_key()
                             && !modifiers.alt_key()
                             && !modifiers.super_key()
@@ -515,8 +562,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     WindowEvent::RedrawRequested if !occluded && drawable => {
                         let now = Instant::now();
-                        app.camera
-                            .advance(now.duration_since(last).as_secs_f32(), !drag && !app.editor);
+                        if !app.benchmark.active() {
+                            app.camera.advance(
+                                now.duration_since(last).as_secs_f32(),
+                                !drag && !app.editor,
+                            );
+                        }
                         last = now;
                         let input = state.take_egui_input(window.as_ref());
                         let mut output = context.run(input, |ctx| app.ui(ctx));
@@ -528,6 +579,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             window.as_ref(),
                             std::mem::take(&mut output.platform_output),
                         );
+                        let elapsed = start.elapsed().as_secs_f64();
+                        if app.benchmark.requested && !app.benchmark.active() {
+                            if app.settings && !app.editor && !app.focus {
+                                app.benchmark.start(elapsed, renderer.benchmark_mode_name());
+                                benchmark_signature = Some(benchmark_scene_signature(&app));
+                            } else {
+                                app.benchmark.stop("settings unavailable");
+                            }
+                        }
+                        if app.benchmark.active()
+                            && benchmark_signature != Some(benchmark_scene_signature(&app))
+                        {
+                            app.benchmark.stop("scene or interface changed");
+                        }
+                        app.benchmark.tick(elapsed);
+                        let stage = app.benchmark.stage();
+                        if stage != benchmark_stage {
+                            renderer.set_benchmark_stage(stage.is_some(), stage == Some(Stage::Capacity));
+                            app.reset_present_clock();
+                            benchmark_stage = stage;
+                        }
                         let [w, h] = renderer.dimensions();
                         let vp = Viewport::for_scene(
                             w,
@@ -544,15 +616,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.palette,
                             app.point_effect,
                             vp,
-                            start.elapsed().as_secs_f32(),
+                            app.benchmark.snapshot_time().unwrap_or_else(|| start.elapsed().as_secs_f32()),
                         );
-                        app.record_cache_update(renderer.scene.take_cache_event());
+                        let cache_event = renderer.scene.take_cache_event();
+                        if !app.benchmark.active() {
+                            app.record_cache_update(cache_event);
+                        }
                         match renderer.render(vp, &context, output) {
                             Ok(()) => {
                                 frames += 1;
-                                app.record_present(start.elapsed().as_secs_f64());
+                                if app.benchmark.active() {
+                                    app.benchmark.present(start.elapsed().as_secs_f64(), renderer.take_benchmark_gpu_ms());
+                                } else {
+                                    app.record_present(start.elapsed().as_secs_f64());
+                                }
                             }
                             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                                app.benchmark.stop("surface lost");
+                                if benchmark_stage.take().is_some() {
+                                    renderer.set_benchmark_stage(false, false);
+                                }
                                 app.surface_error("Lost/outdated surface");
                                 app.reset_present_clock();
                                 renderer.resize(window.inner_size())
@@ -562,6 +645,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 target.exit();
                             }
                             Err(wgpu::SurfaceError::Timeout) => {
+                                app.benchmark.stop("surface timeout");
+                                if benchmark_stage.take().is_some() {
+                                    renderer.set_benchmark_stage(false, false);
+                                    app.reset_present_clock();
+                                }
                                 app.surface_error("Surface timeout");
                             }
                         }
@@ -612,7 +700,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     next = now;
                     target
                         .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
-                } else if app.full_rate() {
+                } else if benchmark_stage == Some(Stage::Capacity) || app.full_rate() {
                     // FIFO presentation already paces to the actual display cadence.
                     // A second fixed 60 Hz timer races vblank and can miss alternating intervals.
                     window.request_redraw();
