@@ -31,7 +31,7 @@ STAGE = os.environ.get("R72_STAGE","paired")
 NAME = os.environ["R72_CANDIDATE"]
 assert os.environ["R72_EXPECTED"] == REFS[NAME]
 assert MODE in ("mac", "linux")
-assert STAGE in ("paired", "wide-receipt")
+assert STAGE in ("paired", "wide-receipt", "index-diagnostic")
 assert STAGE!="wide-receipt" or MODE=="linux"
 if MODE == "mac":
     assert NAME == "c1" and platform.system() == "Darwin" and platform.machine() == "arm64"
@@ -318,7 +318,120 @@ def install_cpu(tree):
     d.mkdir(exist_ok=True)
     (d/"r72-cpu-probe.rs").write_text('#![allow(dead_code)]\n#[path="../camera.rs"] mod camera;\n#[path="../curve.rs"] mod curve;\n#[path="../gpu.rs"] mod gpu;\nfn main(){gpu::r72_cpu_entry();}\n')
 
+INDEX_TEST="gpu::tests::actual_gpu_ring_append_matches_fresh_scene_after_old_rebuild_boundary"
+INDEX_DIAGNOSTIC = r'''
+        // R72 lab-only diagnostic: isolate indexed addressing; original
+        // exact assertion remains active, no tolerance or render edits.
+        let diag_root = std::path::PathBuf::from(std::env::var("R72_DIAGNOSTIC_OUT").unwrap());
+        let total = fresh.cache.segments + 1;
+        let old_ranges = fresh.ranges.clone();
+        let old_indexed = fresh.indexed_enabled;
+        let old_head = fresh.head_count;
+        fresh.head_count = 0;
+        eprintln!("R72_INDEX_CONFIG total={} group_size={} packed={} original_ranges={:?}", total, INDEX_SEGMENTS, fresh.packed_enabled, old_ranges);
+        let fixtures = [
+            ("group0", 0, INDEX_SEGMENTS),
+            ("group0_no_max_index", 0, INDEX_SEGMENTS - 1),
+            ("group0_interior", 8192, 12288),
+            ("group1", INDEX_SEGMENTS, INDEX_SEGMENTS * 2),
+            ("group1_no_max_index", INDEX_SEGMENTS, INDEX_SEGMENTS * 2 - 1),
+            ("group1_interior", INDEX_SEGMENTS + 8192, INDEX_SEGMENTS + 12288),
+            ("group2", INDEX_SEGMENTS * 2, total),
+        ];
+        for (name, start, end) in fixtures {
+            let end = end.min(total);
+            if start >= end { continue; }
+            fresh.ranges = vec![start..end];
+            fresh.indexed_enabled = false;
+            let a = render(&fresh);
+            fresh.indexed_enabled = true;
+            let b = render(&fresh);
+            let changed = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(i,j)| i!=j).count();
+            let delta = a.iter().zip(&b).map(|(i,j)| i.abs_diff(*j)).max().unwrap_or(0);
+            let lit = |x: &[u8]| x.chunks_exact(4).filter(|p| p[..3].iter().any(|&v| v>4)).count();
+            eprintln!("R72_INDEX_RANGE {} {}..{} changed={} max_delta={} direct_lit={} indexed_lit={}",
+                      name,start,end,changed,delta,lit(&a),lit(&b));
+            std::fs::write(diag_root.join(format!("{}-direct.rgba",name)), &a).unwrap();
+            std::fs::write(diag_root.join(format!("{}-indexed.rgba",name)), &b).unwrap();
+        }
+        fresh.ranges = old_ranges;
+        fresh.indexed_enabled = old_indexed;
+        fresh.head_count = old_head;
+'''
+def targeted_index_test(key, diagnostic=False):
+    tree=TREES[key]
+    p=tree/RUST/"src/gpu.rs"
+    original=p.read_text()
+    label=f"{key}-index-"+("diagnostic" if diagnostic else "exact")
+    test_env=dict(env)
+    if diagnostic:
+        diag_root=OUT/(label+"-raster")
+        diag_root.mkdir()
+        test_env["R72_DIAGNOSTIC_OUT"]=str(diag_root)
+        anchor='        assert_eq!(\n            direct, indexed,\n            "indexed triangle order must preserve the exact raster output"\n        );'
+        assert original.count(anchor)==1
+        modified=original.replace(anchor,INDEX_DIAGNOSTIC+anchor,1)
+        start=modified.index("    fn actual_gpu_ring_append_matches_fresh_scene_after_old_rebuild_boundary()")
+        point=modified.index("        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();",start)
+        modified=modified[:point]+'        eprintln!("R72_INDEX_ADAPTER {:?} features {:?}", adapter.get_info(), adapter.features());\n'+modified[point:]
+        p.write_text(modified)
+    try:
+        r=run(["cargo","+"+TOOLCHAIN,"test","--release","--locked",INDEX_TEST,
+               "--","--exact","--nocapture","--test-threads=1"],tree/RUST,label,test_env,required=False)
+        details=[l for l in r.stdout.splitlines() if l.startswith(("R72_INDEX_","Exact ribbon GPU readback","Actual GPU ring append equality"))]
+        for line in details:print(line,flush=True)
+        RECEIPT.setdefault("index_tests",{})[label]={"returncode":r.returncode,"details":details,"diagnostic_only":diagnostic}
+        save()
+        return r.returncode==0
+    finally:
+        if diagnostic:
+            p.write_text(original)
+            assert not git(tree,"status","--porcelain"),"diagnostic checkout not restored"
+
 try:
+    if STAGE=="index-diagnostic":
+        RECEIPT["scope"]="Exact targeted indexed-vs-direct baseline/C1 Metal parity diagnosis; separate Vulkan control, temporary test instrumentation only"
+        keys=list(TREES) if MODE=="mac" else ["base"]
+        results=[]
+        for key in keys:
+            if MODE=="mac":
+                bins[key]={"app":build(key,"math-saver-native")}
+            results.append(targeted_index_test(key,False))
+        results.append(targeted_index_test("base",True))
+        if MODE=="linux":
+            RECEIPT.update(status="completed_with_evidence",index_tests_pass=all(results))
+            save()
+            sys.exit(0 if all(results) else 1)
+        # Native Metal app wide capture only, at supported width; FHD parity
+        # and CPU microbenchmark evidence already retained in stage1.
+        a=capture("base","Garland","tree-chase64-wide",True)
+        b=capture("candidate","Garland","tree-chase64-wide",True)
+        equal=bool(a.get("sha256") and a.get("sha256")==b.get("sha256")
+                   and a["adapter"]==b["adapter"]
+                   and a["profile_unchanged"] and b["profile_unchanged"])
+        RECEIPT["wide_app_capture_size"]="3456x1440"
+        RECEIPT["wide_capture_parity"]=equal
+        if equal:
+            for key,tree in TREES.items():
+                gate.install_harness(tree,fixed)
+                bins[key]["scene"]=build(key,"math-saver-resource-gate")
+            # Actual Metal timestamps mandatory for these supplemental scene
+            # measures; virtual-device support tested before starting pairs.
+            try:
+                smoke=scene_measure("base","Gold","trefoil-orbit-fhd","metal-feature-probe")
+                RECEIPT["metal_timestamp_probe"]={"status":"available","adapter":smoke["adapter"]}
+                for palette,case in [("Gold","trefoil-orbit-fhd"),("Garland","tree-chase64-wide")]:
+                    paired("metal-"+case+"-"+palette,lambda key,label:scene_measure(key,palette,case,label))
+            except Exception as e:
+                RECEIPT["metal_timestamp_probe"]={"status":"unavailable_or_failed","error":repr(e)}
+                print("Metal timestamp probe unavailable/failed:",repr(e),flush=True)
+        else:
+            RECEIPT["metal_timestamp_probe"]={"status":"not_measured_due_to_missing_or_changed_wide_capture"}
+        RECEIPT.update(status="completed_with_evidence",index_tests_pass=all(results))
+        save()
+        # Known exact parity failure remains red; never hide the failed
+        # original assertion behind successful diagnostics or CPU/Metal timing.
+        sys.exit(0 if all(results) and equal else 1)
     if STAGE=="wide-receipt":
         palette={"c1":"Garland","coherent":"Stardust Trail","silver-a":"Silver Chrome",
                  "silver-b":"Silver Chrome","stardust-glint":"Stardust Trail","projection":"Stardust Trail"}[NAME]
