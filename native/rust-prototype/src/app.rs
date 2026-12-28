@@ -4240,27 +4240,58 @@ mod tests {
         let tile = |out: &egui::FullOutput, palette: Palette| {
             let at = swatch_pos(out, palette)?;
             out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.stroke.width>0. && (r.rect.height()-44.).abs()<1.
-                    && r.rect.contains(at) && s.clip_rect.contains_rect(r.rect) => Some((r.rect,r.stroke.color)),
+                egui::Shape::Rect(r)
+                    if r.stroke.width > 0.
+                        && (r.rect.height() - 44.).abs() < 1.
+                        && r.rect.contains(at)
+                        && s.clip_rect.contains_rect(r.rect) =>
+                {
+                    Some((r.rect, r.stroke.color))
+                }
                 _ => None,
             })
         };
         let mut clicked = false;
         for i in 0..100 {
-            let events=if i<4 {vec![]} else {vec![egui::Event::PointerMoved(Pos2::new(130.,180.)),egui::Event::Scroll(Vec2::new(0.,-24.))]};
+            let events = if i < 4 {
+                vec![]
+            } else {
+                vec![
+                    egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                    egui::Event::Scroll(Vec2::new(0., -24.)),
+                ]
+            };
             frame(events);
-            let mut output=egui::FullOutput::default();
-            for _ in 0..4 {output=frame(vec![]);}
-            for (j,palette) in Palette::ALL.iter().enumerate(){found[j]|=swatch_pos(&output,*palette).is_some();}
+            let mut output = egui::FullOutput::default();
+            for _ in 0..4 {
+                output = frame(vec![]);
+            }
+            for (j, palette) in Palette::ALL.iter().enumerate() {
+                found[j] |= swatch_pos(&output, *palette).is_some();
+            }
             if !clicked {
-                if let Some((rect,_))=tile(&output,last) {
-                    let pos=rect.center();
-                    for pressed in [true,false] {frame(vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}]);}
-                    for _ in 0..4 {output=frame(vec![]);}
-                    clicked=tile(&output,last).is_some_and(|(_,color)|color==ACCENT);
+                if let Some((rect, _)) = tile(&output, last) {
+                    let pos = rect.center();
+                    for pressed in [true, false] {
+                        frame(vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ]);
+                    }
+                    for _ in 0..4 {
+                        output = frame(vec![]);
+                    }
+                    clicked = tile(&output, last).is_some_and(|(_, color)| color == ACCENT);
                 }
             }
-            if clicked && found.iter().all(|visible|*visible){break;}
+            if clicked && found.iter().all(|visible| *visible) {
+                break;
+            }
         }
         assert!(
             found.into_iter().all(|visible| visible),
