@@ -224,7 +224,6 @@ struct BottomLayout {
     /// Room for the graphs; otherwise the same readings are short text lines.
     graphs: bool,
     menu_bottom: f32,
-    collection_bottom: f32,
 }
 fn diagnostic_width(screen: Rect, graphs: bool) -> f32 {
     let w = screen.width();
@@ -280,11 +279,6 @@ fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
         diagnostics,
         graphs: graphs_top.is_some(),
         menu_bottom: (controls_top - 8.).max(screen.top() + 48.),
-        collection_bottom: if wanted.is_some() {
-            (diagnostics.top() - 8.).max(screen.top() + 48.)
-        } else {
-            screen.bottom()
-        },
     }
 }
 fn track_control_color(palette: Palette, follow: Follow, highlighted: bool) -> Color32 {
@@ -1545,14 +1539,14 @@ impl App {
                     opacity,
                 );
                 let c = r.center();
-                let stroke = Stroke::new(1.3, color);
+                let stroke = Stroke::new(1.3_f32, color);
                 for y in [-5., 0., 5.] {
                     ui.painter()
                         .line_segment([c + Vec2::new(-8., y), c + Vec2::new(8., y)], stroke);
                 }
                 if response.has_focus() {
                     ui.painter()
-                        .rect_stroke(r.shrink(1.), 4., Stroke::new(0.9, color));
+                        .rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
                 }
                 if response.on_hover_text("Menu").clicked() {
                     if self.editor || self.settings {
@@ -1699,9 +1693,9 @@ impl App {
                                     }
                                 });
                             }
-                            egui::Frame::none().fill(PANEL).stroke(Stroke::new(1.,BORDER)).rounding(5.).inner_margin(8.).show(ui, |ui| {
+                            egui::Frame::none().fill(PANEL).stroke(Stroke::new(1.0_f32,BORDER)).rounding(5.).inner_margin(8.).show(ui, |ui| {
                                 ui.set_width((w-16.).max(20.));
-                                ui.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1.,MUTED);
+                                ui.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1.0_f32,MUTED);
                                 ui.checkbox(&mut match_particle_palette,"Match particles to palette")
                                     .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
                             });
@@ -2205,14 +2199,14 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
                 } else {
                     PANEL
                 })
-                .stroke(Stroke::new(1., if selected { ACCENT } else { BORDER })),
+                .stroke(Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER })),
             );
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Button, selected, name)
             });
             if response.has_focus() {
                 ui.painter()
-                    .rect_stroke(response.rect.shrink(2.), 4., Stroke::new(1., TEXT));
+                    .rect_stroke(response.rect.shrink(2.), 4., Stroke::new(1.0_f32, TEXT));
             }
             if response.clicked() && !selected {
                 action = Some(target);
@@ -2269,7 +2263,7 @@ fn material_card(
         painter.rect_stroke(
             r,
             6.,
-            Stroke::new(1., if selected { ACCENT } else { BORDER }),
+            Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER }),
         );
         let u = (index % 3) as f32 / 3.;
         let v = (index / 3) as f32 / 6.;
@@ -2293,7 +2287,7 @@ fn material_card(
             if selected { ACCENT } else { TEXT },
         );
         if response.has_focus() || response.hovered() {
-            painter.rect_stroke(r.shrink(2.), 4., Stroke::new(1., TEXT));
+            painter.rect_stroke(r.shrink(2.), 4., Stroke::new(1.0_f32, TEXT));
         }
     }
     if response
@@ -2380,7 +2374,7 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
                 Vec2::new(-10., 4.),
                 Vec2::new(4., -2.),
             ] {
-                painter.line_segment([c, c + d], Stroke::new(1.0, ACCENT));
+                painter.line_segment([c, c + d], Stroke::new(1.0_f32, ACCENT));
             }
         }
         PointEffect::SparkFlint => {
@@ -2398,7 +2392,7 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
                 painter.line_segment(
                     [c + *d * 0.66, c + *d],
                     Stroke::new(
-                        1.,
+                        1.0_f32,
                         if i % 2 == 0 {
                             ACCENT
                         } else {
@@ -2412,13 +2406,13 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
             for d in [Vec2::new(11., 0.), Vec2::new(0., 11.)] {
                 painter.line_segment(
                     [c - d, c + d],
-                    Stroke::new(1.0, Color32::from_rgb(245, 248, 255)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(245, 248, 255)),
                 );
             }
             for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
                 painter.line_segment(
                     [c - d, c + d],
-                    Stroke::new(0.7, Color32::from_rgb(151, 192, 255)),
+                    Stroke::new(0.7_f32, Color32::from_rgb(151, 192, 255)),
                 );
             }
         }
@@ -4243,45 +4237,30 @@ mod tests {
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
             visible_label(out, palette_name(palette)).filter(|p| screen.contains(*p))
         };
+        let tile = |out: &egui::FullOutput, palette: Palette| {
+            let at = swatch_pos(out, palette)?;
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.width>0. && (r.rect.height()-44.).abs()<1.
+                    && r.rect.contains(at) && s.clip_rect.contains_rect(r.rect) => Some((r.rect,r.stroke.color)),
+                _ => None,
+            })
+        };
         let mut clicked = false;
         for i in 0..100 {
-            let events = if i < 4 {
-                vec![]
-            } else {
-                vec![
-                    egui::Event::PointerMoved(Pos2::new(130., 180.)),
-                    egui::Event::Scroll(Vec2::new(0., -40.)),
-                ]
-            };
-            let output = frame(events);
-            for (j, palette) in Palette::ALL.iter().enumerate() {
-                found[j] |= swatch_pos(&output, *palette).is_some();
-            }
-            if !clicked && swatch_pos(&output, last).is_some() {
-                let settled = frame(vec![]);
-                if let Some(pos) = swatch_pos(&settled, last) {
-                    frame(vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed: true,
-                            modifiers: Default::default(),
-                        },
-                    ]);
-                    frame(vec![egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers: Default::default(),
-                    }]);
-                    let selected = frame(vec![]);
-                    clicked=selected.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Rect(r) if r.stroke.color==ACCENT && r.rect.contains(pos)));
+            let events=if i<4 {vec![]} else {vec![egui::Event::PointerMoved(Pos2::new(130.,180.)),egui::Event::Scroll(Vec2::new(0.,-24.))]};
+            frame(events);
+            let mut output=egui::FullOutput::default();
+            for _ in 0..4 {output=frame(vec![]);}
+            for (j,palette) in Palette::ALL.iter().enumerate(){found[j]|=swatch_pos(&output,*palette).is_some();}
+            if !clicked {
+                if let Some((rect,_))=tile(&output,last) {
+                    let pos=rect.center();
+                    for pressed in [true,false] {frame(vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}]);}
+                    for _ in 0..4 {output=frame(vec![]);}
+                    clicked=tile(&output,last).is_some_and(|(_,color)|color==ACCENT);
                 }
             }
-            if clicked && found.iter().all(|visible| *visible) {
-                break;
-            }
+            if clicked && found.iter().all(|visible|*visible){break;}
         }
         assert!(
             found.into_iter().all(|visible| visible),
