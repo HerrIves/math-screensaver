@@ -158,8 +158,12 @@ jobs:
               if($h -eq [IntPtr]::Zero){throw 'No visible window'}
               [Probe]::SetForegroundWindow($h) | Out-Null
               if(!(Wait-State $path Orbit false 30)){throw 'Initial Orbit never presented'}
-              Start-Sleep -Milliseconds 600
-              $r=Capture $h "$name-initial"
+              Start-Sleep -Seconds 6
+              $r=$null
+              for($j=0;$j -lt 12;$j++){
+                try{$r=Capture $h "$name-initial";break}catch{Write-Host "Startup pixels not ready, wait: $_";Start-Sleep -Seconds 1}
+              }
+              if(!$r){throw 'Initial screen did not show actual rendered scene within bound'}
               $scale=[Probe]::GetDpiForWindow($h)/96.0
               $w=$r.w/$scale;$v=$r.h/$scale
               $lower=[Math]::Min(.95*$v+13,$v-15)
@@ -182,7 +186,7 @@ jobs:
                   $null=Capture $h "$name-keyG-after-timeout"
                   break
                 }
-                Start-Sleep -Milliseconds 350
+                Start-Sleep -Milliseconds 700
                 $null=Capture $h "$name-click$i"
               }
             } catch {Write-Host "INCONCLUSIVE $name : $_"; $_ | Out-File "evidence/$name-inconclusive.txt"}
