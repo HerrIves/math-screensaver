@@ -1877,7 +1877,7 @@ impl Renderer {
             _ => None,
         }
     }
-    pub fn set_benchmark_stage(&mut self, active: bool, capacity: bool) {
+    pub fn set_benchmark_stage(&mut self, active: bool, capacity: bool) -> bool {
         let mode = if active && capacity {
             self.capacity_mode().unwrap_or(wgpu::PresentMode::Fifo)
         } else {
@@ -1888,13 +1888,15 @@ impl Renderer {
             self.surface.configure(&self.device, &self.config);
             self.benchmark_timing = None;
         }
-        if active && self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+        let enabled = active && mode != wgpu::PresentMode::Fifo;
+        if enabled && self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             if self.benchmark_timing.is_none() {
                 self.benchmark_timing = Some(GpuTiming::new(&self.device));
             }
         } else {
             self.benchmark_timing = None;
         }
+        enabled
     }
     pub fn take_benchmark_gpu_ms(&mut self) -> Option<f64> {
         self.benchmark_timing.as_mut()?.value.take()
