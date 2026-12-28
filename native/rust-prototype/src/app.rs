@@ -2053,7 +2053,11 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
             }
         }
         PointEffect::Star => {
-            for d in [Vec2::new(-10., -4.), Vec2::new(-12., 1.), Vec2::new(-7., 5.)] {
+            for d in [
+                Vec2::new(-10., -4.),
+                Vec2::new(-12., 1.),
+                Vec2::new(-7., 5.),
+            ] {
                 painter.line_segment(
                     [c + Vec2::new(-1., 0.), c + d],
                     Stroke::new(1.0_f32, ACCENT),

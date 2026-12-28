@@ -477,7 +477,12 @@ fn christmas_ray_lengths(seconds: f32) -> [f32; 4] {
 }
 
 impl PointEffect {
-    pub const ALL: [Self; 4] = [Self::Comet, Self::Star, Self::SparkFlint, Self::ChristmasStar];
+    pub const ALL: [Self; 4] = [
+        Self::Comet,
+        Self::Star,
+        Self::SparkFlint,
+        Self::ChristmasStar,
+    ];
     pub fn is_star(self) -> bool {
         matches!(self, Self::Star | Self::SparkFlint | Self::ChristmasStar)
     }
@@ -681,13 +686,7 @@ impl StarSpark {
     fn ballistic(self, seconds: f32) -> Vec3 {
         self.origin + self.velocity * seconds + self.acceleration * (0.5 * seconds * seconds)
     }
-    fn molten_segment(
-        self,
-        time: f64,
-        start: f32,
-        end: f32,
-        tip: bool,
-    ) -> ([f32; 4], [f32; 4]) {
+    fn molten_segment(self, time: f64, start: f32, end: f32, tip: bool) -> ([f32; 4], [f32; 4]) {
         let seconds = (time - self.born).max(0.) as f32;
         let age = (seconds / self.lifetime as f32).clamp(0., 1.);
         let light = self.energy * smooth01(seconds / 0.045) * (1. - age).powf(1.15);
@@ -738,8 +737,8 @@ impl Sparkler {
             let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1)).normalize_or_zero();
             let side = (radial - tangent * radial.dot(tangent)).normalize_or_zero();
             let sweep = 0.18 + 1.05 * rand01(seed ^ 0x159d);
-            let velocity = (-tangent * 1.75 + side * sweep + radial * 0.15)
-                * (1.25 * speed / zoom.max(1.));
+            let velocity =
+                (-tangent * 1.75 + side * sweep + radial * 0.15) * (1.25 * speed / zoom.max(1.));
             (
                 velocity,
                 Vec3::ZERO,
