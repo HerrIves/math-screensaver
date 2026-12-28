@@ -878,9 +878,7 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             for s in h.summary_lines() {
-                let galley = ctx.fonts(|f| {
-                    f.layout_no_wrap(s, FontId::proportional(12.), MUTED)
-                });
+                let galley = ctx.fonts(|f| f.layout_no_wrap(s, FontId::proportional(12.), MUTED));
                 assert!(galley.size().x <= narrow(400.) - 25.);
             }
         });
