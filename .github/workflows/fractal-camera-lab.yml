@@ -1,0 +1,51 @@
+name: Fractal camera native comparison
+on:
+  push:
+    branches:
+      - experiment/fractal-camera-lab
+permissions:
+  contents: read
+jobs:
+  native-motion-and-resource:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/fractal-camera-lab'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0c9b293c474611d0c93606775efe5d491bcaeb92
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8631c837507b0287db0a296359e3013efa9b69a8
+          path: after
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: lab
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil python3-numpy ffmpeg time
+          rustup toolchain install 1.101.0 --profile minimal
+          cd before
+          icd=$(PYTHONPATH=ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
+      - name: Native matched motion and full-render work on exact baseline and candidate
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 lab/ci/experiments/fractal-camera-lab.py
+      - name: Preserve motion and resource receipts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Fractal-camera-paired-evidence
+          path: r90-evidence
+          retention-days: 3
+          if-no-files-found: warn
