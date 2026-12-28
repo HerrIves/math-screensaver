@@ -685,8 +685,8 @@ mod tests {
         assert_eq!(c.follow, Follow::Chase);
         c.cycle_control();
         assert!(c.auto_tracking());
-        assert_eq!(c.follow, Follow::Orbit);
-        for expected in [Follow::Center, Follow::Chase, Follow::Orbit] {
+        assert_eq!(c.follow, Follow::Chase, "enter Auto without reframing");
+        for expected in [Follow::Orbit, Follow::Center, Follow::Chase] {
             let previous = c.follow;
             for _ in 0..299 {
                 c.advance(1. / 60., false);
@@ -694,20 +694,164 @@ mod tests {
             }
             let zoom = c.zoom;
             let phase = c.phase;
-            let head = Vec3::new(1., 2., 3.);
-            let target = c.center_target(head);
             c.advance(1. / 60., false);
             assert_eq!(c.follow, expected);
-            assert!(c.zoom / zoom < 1.4 && zoom / c.zoom < 1.4);
+            assert!(c.transition.is_some());
+            assert!(c.zoom / zoom < 1.05 && zoom / c.zoom < 1.05);
             assert!(c.phase >= phase && c.phase - phase < 1.);
-            assert!(c.center_target(head).distance(target) < head.length() * 0.2);
         }
         c.cycle_control();
-        assert!(!c.auto_tracking());
+        assert!(!c.auto_tracking() && c.transition.is_none());
         assert_eq!(c.follow, Follow::Orbit);
         c.enable_auto_tracking();
         c.choose_projection(View::Xy);
-        assert!(!c.auto_tracking());
+        assert!(!c.auto_tracking() && c.transition.is_none());
+    }
+    fn projected_head(c: &mut Camera, curve: &Curve) -> (glam::Vec2, f32) {
+        let head = curve.track(c.phase);
+        let basis = if c.follow == Follow::Chase {
+            Some(c.basis(curve))
+        } else {
+            None
+        };
+        if let Some(pose) = c.transition_pose(curve, head, basis) {
+            let v = pose.camera(head);
+            let w = pose.projection_w(v.z);
+            (v.truncate() * c.zoom / (3.65 * w), w)
+        } else if let Some(b) = basis {
+            let d = head - b.eye;
+            let z = d.dot(b.forward);
+            (
+                glam::Vec2::new(d.dot(b.right), d.dot(b.vertical)) * c.zoom / (3.65 * z),
+                z,
+            )
+        } else {
+            let d = head - c.center_target(head);
+            let d = match c.view.shader_index(curve) {
+                0 | 4 => Vec3::new(d.x, -d.y, -d.z),
+                2 => Vec3::new(d.x, d.z, -d.y),
+                3 => Vec3::new(d.y, d.z, d.x),
+                _ => d,
+            };
+            let (sa, ca) = c.yaw.sin_cos();
+            let (sb, cb) = c.pitch.sin_cos();
+            let x = ca * d.x + sa * d.z;
+            let z = -sa * d.x + ca * d.z;
+            (
+                glam::Vec2::new(x, cb * d.y - sb * z) * c.zoom / 3.65,
+                1.,
+            )
+        }
+    }
+    #[test]
+    fn direct_transitions_keep_the_head_safe_through_wraps_and_frame_rates() {
+        let formulas = builtin_formulas().unwrap();
+        for name in ["Trefoil", "Koch snowflake", "Heighway dragon"] {
+            let curve = compile(formulas.iter().find(|f| f.name == name).unwrap()).unwrap();
+            for hz in [30, 60, 100] {
+                for view in [View::Iso, View::Xy, View::Xz, View::Yz] {
+                    let mut c = Camera::default();
+                    c.view = view;
+                    c.phase = 719.5;
+                    if name == "Koch snowflake" {
+                        c.set_tracking_zoom(Some(1.));
+                    } else if name == "Heighway dragon" {
+                        c.set_tracking_zoom(Some(3.7));
+                    }
+                    c.enable_auto_tracking_from_current();
+                    let dt = 1. / hz as f32;
+                    let (mut previous, _) = projected_head(&mut c, &curve);
+                    let mut max_boundary_jump = 0_f32;
+                    let mut min_w = 100_f32;
+                    let mut max_transition_head = 0_f32;
+                    let mut previous_transition = false;
+                    for _ in 0..(17 * hz) {
+                        let previous_phase = c.phase;
+                        c.advance(dt, true);
+                        assert!(c.phase >= previous_phase);
+                        let active = c.transition.is_some();
+                        let (point, w) = projected_head(&mut c, &curve);
+                        assert!(point.is_finite() && w.is_finite());
+                        if active {
+                            min_w = min_w.min(w);
+                            max_transition_head = max_transition_head.max(point.abs().max_element());
+                            assert!(w >= 0.69, "{name} {hz} {view:?}, w={w}");
+                            assert!(
+                                point.abs().max_element() < 1.05,
+                                "{name} {hz} {view:?}, point={point:?}"
+                            );
+                        }
+                        if active != previous_transition {
+                            max_boundary_jump = max_boundary_jump.max(point.distance(previous));
+                        }
+                        if c.follow != Follow::Orbit && !active {
+                            assert!(point.length() < 0.001);
+                        }
+                        previous = point;
+                        previous_transition = active;
+                    }
+                    eprintln!(
+                        "DIRECT_AUTO {name} {hz}Hz {view:?} max_boundary_ndc={max_boundary_jump:.6} min_w={min_w:.6} max_head_ndc={max_transition_head:.6}"
+                    );
+                    assert!(max_boundary_jump < 0.12, "{name} {hz} {view:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn interpolated_pose_matches_endpoint_coordinates_and_manual_interrupt() {
+        let curve = compile(&builtin_formulas().unwrap()[0]).unwrap();
+        for from in [Follow::Orbit, Follow::Center, Follow::Chase] {
+            for zoom in [1., 16., 64.] {
+                let mut c = Camera::default();
+                c.set_follow(from);
+                c.capture_zoom(zoom);
+                c.yaw = 0.7;
+                c.pitch = -0.3;
+                c.phase = 1439.8;
+                let head = curve.track(c.phase);
+                let from_basis = (from == Follow::Chase).then(|| c.basis(&curve));
+                c.enable_auto_tracking_from_current();
+                let next = match from {
+                    Follow::Orbit => Follow::Center,
+                    Follow::Center => Follow::Chase,
+                    Follow::Chase => Follow::Orbit,
+                };
+                c.auto_switch(next);
+                let to_basis = (next == Follow::Chase).then(|| c.basis(&curve));
+                let pose0 = c.transition_pose(&curve, head, to_basis).unwrap();
+                for world in [head, curve.track(c.phase - 8.), Vec3::ZERO] {
+                    let expected = if let Some(b) = from_basis {
+                        let d = world - b.eye;
+                        Vec3::new(d.dot(b.right), d.dot(b.vertical), d.dot(b.forward))
+                    } else {
+                        let offset = if from == Follow::Center { head } else { Vec3::ZERO };
+                        let d = world - offset;
+                        let d = Vec3::new(d.x, -d.y, -d.z);
+                        let (sa, ca) = c.yaw.sin_cos();
+                        let (sb, cb) = c.pitch.sin_cos();
+                        let z = -sa * d.x + ca * d.z;
+                        Vec3::new(ca * d.x + sa * d.z, cb * d.y - sb * z, 1.)
+                    };
+                    let actual = pose0.camera(world);
+                    assert!(actual.truncate().distance(expected.truncate()) < 2e-5);
+                    assert!((pose0.projection_w(actual.z) - expected.z).abs() < 2e-5);
+                }
+                let t = c.transition.as_mut().unwrap();
+                t.elapsed = TRANSITION_SECONDS;
+                c.zoom = t.to_zoom;
+                let pose1 = c.transition_pose(&curve, head, to_basis).unwrap();
+                let (p, w) = projected_head(&mut c, &curve);
+                c.transition = None;
+                let (manual, manual_w) = projected_head(&mut c, &curve);
+                assert!(p.distance(manual) < 0.001);
+                assert!((w - manual_w).abs() < 2e-5);
+                assert!(pose1.projection_w(pose1.camera(head).z) > 0.2 || next == Follow::Orbit);
+                c.auto_switch(from);
+                c.choose_projection(View::Yz);
+                assert!(!c.auto_tracking() && c.transition.is_none());
+            }
+        }
     }
     #[test]
     fn camera_cycle_and_projection() {
