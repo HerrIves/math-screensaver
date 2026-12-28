@@ -313,7 +313,12 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     if opt.capture_settings && opt.capture.is_none() {
         return Err("Capture settings requires --capture".into());
     }
-    if opt.capture_menu && (opt.capture.is_none() || opt.capture_settings || opt.capture_palette || opt.capture_tour.is_some()) {
+    if opt.capture_menu
+        && (opt.capture.is_none()
+            || opt.capture_settings
+            || opt.capture_palette
+            || opt.capture_tour.is_some())
+    {
         return Err("Capture menu requires --capture without another menu state".into());
     }
     if opt.capture_phase.is_some() && opt.capture.is_none() {
