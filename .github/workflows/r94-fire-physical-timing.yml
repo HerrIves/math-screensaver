@@ -21,7 +21,7 @@ jobs:
           ref: ${{ github.sha }}
           path: candidate
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Install signed Ubuntu graphics dependencies and pinned Rust
         run: |
           set -euo pipefail

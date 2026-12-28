@@ -59,13 +59,21 @@ def instrument(key):
   nonlocal part
   assert part.count(x)>=n,x
   part=part.replace(x,y,n)
- rep("required_features: wgpu::Features::empty(),","required_features: wgpu::Features::TIMESTAMP_QUERY,")
+ rep("request_device_features(adapter, wgpu::Features::empty()).await","request_device_features(adapter, wgpu::Features::TIMESTAMP_QUERY).await")
  rep("    let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);",'''    let q = device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 4 });
      let qb = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
      let qr = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
      let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);''')
- rep("timestamp_writes: None,","timestamp_writes: Some(wgpu::RenderPassTimestampWrites { query_set: &q, beginning_of_pass_write_index: Some(0), end_of_pass_write_index: Some(1) }),")
+ rep("""timestamp_writes: timing.map(|t| wgpu::RenderPassTimestampWrites {
+                query_set: &t.queries,
+                beginning_of_pass_write_index: Some(0),
+                end_of_pass_write_index: Some(1),
+            }),""","timestamp_writes: Some(wgpu::RenderPassTimestampWrites { query_set: &q, beginning_of_pass_write_index: Some(0), end_of_pass_write_index: Some(1) }),")
  rep("timestamp_writes: None,","timestamp_writes: Some(wgpu::RenderPassTimestampWrites { query_set: &q, beginning_of_pass_write_index: Some(2), end_of_pass_write_index: Some(3) }),")
+ rep("""    if let Some(t) = timing {
+        enc.resolve_query_set(&t.queries, 0..2, &t.resolve, 0);
+        enc.copy_buffer_to_buffer(&t.resolve, 0, &t.read, 0, 16);
+    }""","")
  rep("    queue.submit(commands.into_iter().chain(Some(enc.finish())));",'''    let count = if jobs.is_empty() { 2 } else { 4 };
      enc.resolve_query_set(&q, 0..count, &qb, 0);
      enc.copy_buffer_to_buffer(&qb, 0, &qr, 0, u64::from(count)*8);
