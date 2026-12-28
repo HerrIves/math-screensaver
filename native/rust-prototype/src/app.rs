@@ -45,6 +45,8 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WaterCurrent,
     Palette::WindZephyr,
     Palette::WindSirocco,
+    Palette::ElectricLightning,
+    Palette::ElectricCorona,
     Palette::Garland,
 ];
 
@@ -65,7 +67,6 @@ fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
         .find(|p| Some(p.label()) == name || Some(palette_name(*p)) == name)
 }
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
-const MENU_ICON: f32 = 0.85;
 pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,10 +83,12 @@ struct Entry {
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
         let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
-        let fractal_thumbnail = formula
-            .fractal
-            .is_some()
-            .then(|| Box::new(std::cell::RefCell::new(FractalThumbnail::default())));
+        let fractal_thumbnail = (formula.fractal.is_some()
+            || formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind.spatial()))
+        .then(|| Box::new(std::cell::RefCell::new(FractalThumbnail::default())));
         Ok(Self {
             formula,
             curve,
@@ -93,8 +96,17 @@ impl Entry {
         })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
-        if formula.fractal.is_some() {
-            formula.validate_fractal()?;
+        if formula.fractal.is_some()
+            || formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind.spatial())
+        {
+            if let Some(r) = formula.recurrence.as_ref() {
+                r.validate_spatial()?;
+            } else {
+                formula.validate_fractal()?;
+            }
             Ok(Self {
                 formula,
                 curve: std::cell::OnceCell::new(),
@@ -112,6 +124,14 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if let Some(r) = &formula.recurrence {
+        match r.kind {
+            crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
+            crate::curve::RecurrenceKind::ThomasFlow => return Some(2.5),
+            crate::curve::RecurrenceKind::ThreeBodyOrbit => return Some(2.4),
+            crate::curve::RecurrenceKind::SinCosMap => {}
+        }
+    }
     match formula.fractal.as_ref()?.kind {
         FractalKind::SpatialKoch => Some(1.),
         FractalKind::SpatialDragon => Some(3.7),
@@ -206,6 +226,16 @@ struct BottomLayout {
     menu_bottom: f32,
     collection_bottom: f32,
 }
+fn diagnostic_width(screen: Rect, graphs: bool) -> f32 {
+    let w = screen.width();
+    let left = screen.left() + w * 0.04 + 27. + PALETTE_RING + 22.;
+    let available = (screen.left() + w * 0.78).min(screen.right() - 8.) - left;
+    if graphs {
+        load_panel::preferred_width(available)
+    } else {
+        available.min(load_panel::GRAPH_WIDTH).max(1.)
+    }
+}
 /// `wanted` is the height of the diagnostics graphs while diagnostics is on.
 fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
     let h = screen.height();
@@ -222,10 +252,7 @@ fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
         Vec2::splat(26.),
     );
     let left = x + PALETTE_RING + 22.;
-    let right = (left + 365. * 1.5)
-        .min(screen.left() + w * 0.78)
-        .min(screen.right() - 8.)
-        .max(left + 1.);
+    let right = left + diagnostic_width(screen, wanted.is_some());
     let mut diagnostics = Rect::from_min_max(
         Pos2::new(left, track.center().y - TRACK_RING),
         Pos2::new(right, lower_anchor.center().y + PALETTE_RING),
@@ -236,6 +263,9 @@ fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
         .filter(|top| diagnostics.width() >= 400. && *top >= screen.top() + h * 0.5);
     if let Some(top) = graphs_top {
         diagnostics.min.y = top;
+    } else {
+        // Not enough height for graphs: retain the existing scrollable text width.
+        diagnostics.set_width(diagnostic_width(screen, false));
     }
     let controls_top = if graphs_top.is_some() {
         diagnostics.top().min(track.top())
@@ -265,6 +295,75 @@ fn track_control_color(palette: Palette, follow: Follow, highlighted: bool) -> C
     };
     palette.color().gamma_multiply(strength)
 }
+// Egui 0.27's Response records whether a click happened, not how many.
+// A slow render can queue multiple complete clicks before one UI frame.
+// Count the additional valid primary pairs only when egui owns the click;
+// never synthesize activation for a hidden, dragged or overlapping control.
+fn track_activations(
+    response: &egui::Response,
+    previous_press: Option<Pos2>,
+) -> (usize, Option<Pos2>) {
+    const CLICK_DISTANCE: f32 = 6.; // Egui 0.27 MAX_CLICK_DIST
+    let clicked = response.clicked();
+    // Ordinary steady frames do not scan input or allocate anything.
+    if !clicked && previous_press.is_none() && !response.is_pointer_button_down_on() {
+        return (0, None);
+    }
+    let rect = response.interact_rect;
+    let (completed, pending, button_down) = response.ctx.input(|input| {
+        let mut pending = previous_press;
+        let mut completed = 0;
+        for event in &input.events {
+            match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => pending = rect.contains(*pos).then_some(*pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } => {
+                    if pending.take().is_some_and(|origin| {
+                        rect.contains(*pos) && origin.distance(*pos) <= CLICK_DISTANCE
+                    }) {
+                        completed += 1;
+                    }
+                }
+                egui::Event::PointerMoved(pos) => {
+                    if pending.is_some_and(|origin| {
+                        !rect.contains(*pos) || origin.distance(*pos) > CLICK_DISTANCE
+                    }) {
+                        pending = None;
+                    }
+                }
+                egui::Event::PointerGone
+                | egui::Event::WindowFocused(false)
+                | egui::Event::PointerButton { pressed: true, .. } => pending = None,
+                _ => {}
+            }
+        }
+        (completed, pending, input.pointer.primary_down())
+    });
+    let keep_press = if button_down && response.is_pointer_button_down_on() {
+        pending
+    } else {
+        None
+    };
+    let count = if response.clicked_by(egui::PointerButton::Primary) {
+        completed.max(1)
+    } else if clicked {
+        // Keyboard/accessibility activation remains exactly one action.
+        1
+    } else {
+        0
+    };
+    (count, keep_press)
+}
+
 fn overlay_tint(color: Color32, opacity: f32) -> Color32 {
     if opacity == 1. {
         color
@@ -347,9 +446,11 @@ pub struct App {
     pub camera: Camera,
     pub palette: Palette,
     pub point_effect: PointEffect,
+    pub match_particle_palette: bool,
     pub display: Option<String>,
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
+    pub menu: bool,
     pub tour: Option<Tour>,
     tour_seen: bool,
     /// The small system preview: too small for the tour, however it is asked for.
@@ -357,6 +458,7 @@ pub struct App {
     pub focus: bool,
     fade_always: bool,
     last_ui_activity: Option<f64>,
+    track_press: Option<Pos2>,
     pub editor: bool,
     pub typing: bool,
     search: String,
@@ -453,6 +555,23 @@ impl App {
             camera.view = View::Xy;
         }
         camera.set_tracking_zoom(spatial_fractal_zoom(&entry.formula));
+        if entry
+            .formula
+            .recurrence
+            .as_ref()
+            .is_some_and(|r| r.kind.spatial())
+        {
+            camera.phase = if entry
+                .formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::RecursiveNebula)
+            {
+                4320.
+            } else {
+                2880.
+            };
+        }
         Ok(Self {
             current_formula: entry.formula.clone(),
             formula_layout: Default::default(),
@@ -467,15 +586,18 @@ impl App {
             camera,
             palette,
             point_effect,
+            match_particle_palette: data.match_particle_palette,
             display: data.display,
             display_choices: Vec::new(),
             settings: false,
+            menu: false,
             tour: None,
             tour_seen: store.tour_seen(),
             preview: false,
             focus: false,
             fade_always: false,
             last_ui_activity: None,
+            track_press: None,
             editor: configure,
             typing: false,
             search: String::new(),
@@ -548,6 +670,22 @@ impl App {
             self.camera.yaw = 0.;
             self.camera.pitch = 0.;
         }
+        if formula
+            .recurrence
+            .as_ref()
+            .is_some_and(|r| r.kind.spatial())
+            && formula != self.current_formula
+        {
+            self.camera.phase = if formula
+                .recurrence
+                .as_ref()
+                .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::RecursiveNebula)
+            {
+                4320.
+            } else {
+                2880.
+            };
+        }
         self.curve = curve;
         self.current_formula = formula;
         self.revision = self.revision.wrapping_add(1);
@@ -573,6 +711,7 @@ impl App {
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
             point_effect: Some(self.point_effect.profile_label().into()),
+            match_particle_palette: self.match_particle_palette,
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
             old_tour_seen: Default::default(),
@@ -628,6 +767,7 @@ impl App {
                     // new-file recovery mode while other settings change.
                     pending.palette = data.palette.clone();
                     pending.point_effect = data.point_effect.clone();
+                    pending.match_particle_palette = data.match_particle_palette;
                     pending.speed = data.speed;
                     pending.display = data.display.clone();
                     if label == "choice" {
@@ -736,6 +876,7 @@ impl App {
                     self.palette = color;
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
+                self.match_particle_palette = data.match_particle_palette;
                 self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
                 self.display = data.display;
                 self.save_succeeded(new_file);
@@ -1041,6 +1182,7 @@ impl App {
     fn open_collection(&mut self) {
         self.editor = true;
         self.settings = false;
+        self.menu = false;
         self.choose(self.selected, false);
     }
     fn close_collection(&mut self) {
@@ -1093,7 +1235,13 @@ impl App {
         ctx.set_visuals(visual);
     }
     fn overlay_opacity(&mut self, ctx: &egui::Context) -> f32 {
-        if self.fade_always || self.focus || self.editor || self.settings || self.tour.is_some() {
+        if self.fade_always
+            || self.focus
+            || self.editor
+            || self.settings
+            || self.menu
+            || self.tour.is_some()
+        {
             self.last_ui_activity = None;
             return 1.;
         }
@@ -1121,6 +1269,8 @@ impl App {
     }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.typing = false;
+        // If this frame does not draw the Track control, forget its old press.
+        let previous_track_press = self.track_press.take();
         let opacity = self.overlay_opacity(ctx);
         // Auto at rest has no overlays, widgets or hit targets. Keep the
         // scene mode unchanged; real input wakes the UI before it is built.
@@ -1130,17 +1280,19 @@ impl App {
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
-        let wanted = self.diagnostics.enabled.then(|| {
-            self.diagnostics
-                .history
-                .height(self.diagnostic_notes().len())
-        });
-        let bottom = bottom_layout(screen, wanted);
         if self.focus {
             // The one dimmed, clickable Fade control always remains available.
-            self.fade_control(ctx, bottom.fade, opacity);
+            // Hidden diagnostics do not allocate/lay out their text or graphs.
+            self.fade_control(ctx, bottom_layout(screen, None).fade, opacity);
             return;
         }
+        let wanted = self.diagnostics.enabled.then(|| {
+            self.diagnostics.history.height_for_width(
+                self.diagnostic_notes().len(),
+                diagnostic_width(screen, true),
+            )
+        });
+        let bottom = bottom_layout(screen, wanted);
         if self.settings && !self.editor && height < 360. {
             // The compact overlay uses the full height; do not paint other
             // controls through its readable, translucent settings controls.
@@ -1158,7 +1310,7 @@ impl App {
             let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
             let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
             let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
-            if !self.settings && !tour_at_settings {
+            if !self.settings && !self.menu && !tour_at_settings {
                 let area = egui::Area::new(egui::Id::new("formula"))
                     .fixed_pos(formula_at)
                     .show(ctx, |ui| {
@@ -1177,72 +1329,10 @@ impl App {
                     });
                 formula_rect = area.response.rect;
             }
-            egui::Area::new(egui::Id::new("collection-toggle"))
-                .fixed_pos(Pos2::new(width * 0.04, height * 0.02))
-                .show(ctx, |ui| {
-                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open collection")
-                    });
-                    let c = r.center();
-                    let paint = ui.painter();
-                    let stroke = Stroke::new(
-                        1.3_f32,
-                        overlay_tint(
-                            if response.hovered() || response.has_focus() {
-                                TEXT
-                            } else {
-                                overlay
-                            },
-                            opacity,
-                        ),
-                    );
-                    // The two overlapping sheets are centered half a point off `c`.
-                    let middle = c + Vec2::new(0.5, -0.5);
-                    let shift = Vec2::new(2.5, -2.5) * MENU_ICON;
-                    let sheet = Vec2::new(16., 12.) * MENU_ICON;
-                    paint.rect_stroke(Rect::from_center_size(middle + shift, sheet), 2., stroke);
-                    paint.rect_filled(
-                        Rect::from_center_size(middle - shift, sheet),
-                        2.,
-                        overlay_tint(Color32::BLACK, opacity),
-                    );
-                    paint.rect_stroke(Rect::from_center_size(middle - shift, sheet), 2., stroke);
-                    if response.on_hover_text("Open collection").clicked() {
-                        self.open_collection()
-                    }
-                });
-            egui::Area::new(egui::Id::new("settings-toggle"))
-                .fixed_pos(Pos2::new(width * 0.04 + 34., height * 0.02))
-                .show(ctx, |ui| {
-                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, "Open settings")
-                    });
-                    let c = r.center();
-                    let stroke = Stroke::new(
-                        1.3_f32,
-                        overlay_tint(
-                            if self.settings || response.hovered() || response.has_focus() {
-                                TEXT
-                            } else {
-                                overlay
-                            },
-                            opacity,
-                        ),
-                    );
-                    let paint = ui.painter();
-                    paint.circle_stroke(c, 8. * MENU_ICON, stroke);
-                    paint.circle_stroke(c, 3. * MENU_ICON, stroke);
-                    for i in 0..8 {
-                        let angle = i as f32 * std::f32::consts::TAU / 8.;
-                        let d = Vec2::new(angle.cos(), angle.sin()) * MENU_ICON;
-                        paint.line_segment([c + d * 8., c + d * 12.], stroke);
-                    }
-                    if response.on_hover_text("Open settings").clicked() {
-                        self.settings = !self.settings;
-                    }
-                });
+            self.menu_control(ctx, screen, overlay, opacity);
+            if self.menu && !self.settings && !self.editor {
+                self.menu_ui(ctx, screen);
+            }
             if self.settings && !self.editor {
                 self.settings_ui(ctx, screen, bottom.menu_bottom);
             }
@@ -1299,21 +1389,24 @@ impl App {
                             color,
                         );
                     }
-                    if response.on_hover_text(title).clicked() {
-                        self.cycle_tracking()
+                    let response = response.on_hover_text(title);
+                    let (count, pending) = track_activations(&response, previous_track_press);
+                    self.track_press = pending;
+                    for _ in 0..count {
+                        self.cycle_tracking();
                     }
                 });
             self.fade_control(ctx, bottom.fade, opacity);
             if self.focus {
                 return;
             }
-            if self.tour.is_some() && !self.editor && !self.settings {
+            if self.tour.is_some() && !self.editor && !self.settings && !self.menu {
                 let targets = Targets {
                     formula: formula_rect,
                     controls: bottom.track.union(bottom.fade),
                     controls_top: bottom.track.top(),
                     settings: Rect::from_min_size(
-                        Pos2::new(width * 0.04 + 34., height * 0.02),
+                        Pos2::new(width * 0.04, height * 0.02),
                         Vec2::splat(30.),
                     ),
                 };
@@ -1415,6 +1508,92 @@ impl App {
                 });
         }
     }
+    fn menu_control(&mut self, ctx: &egui::Context, screen: Rect, overlay: Color32, opacity: f32) {
+        egui::Area::new(egui::Id::new("menu-toggle"))
+            .fixed_pos(Pos2::new(screen.width() * 0.04, screen.height() * 0.02))
+            .show(ctx, |ui| {
+                let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        self.menu || self.settings,
+                        "Menu",
+                    )
+                });
+                let color = overlay_tint(
+                    if self.menu || self.settings || response.hovered() || response.has_focus() {
+                        TEXT
+                    } else {
+                        overlay
+                    },
+                    opacity,
+                );
+                let c = r.center();
+                let stroke = Stroke::new(1.3, color);
+                for y in [-5., 0., 5.] {
+                    ui.painter()
+                        .line_segment([c + Vec2::new(-8., y), c + Vec2::new(8., y)], stroke);
+                }
+                if response.has_focus() {
+                    ui.painter()
+                        .rect_stroke(r.shrink(1.), 4., Stroke::new(0.9, color));
+                }
+                if response.on_hover_text("Menu").clicked() {
+                    if self.settings {
+                        self.settings = false;
+                    } else {
+                        self.menu = !self.menu;
+                    }
+                }
+            });
+    }
+    fn menu_ui(&mut self, ctx: &egui::Context, screen: Rect) {
+        let w = 220.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
+        let y = screen.top() + screen.height() * 0.02 + 36.;
+        let compact = screen.height() < 360.;
+        let row_height = if compact { 30. } else { 36. };
+        let margin = if compact { 6. } else { 12. };
+        let mut collection = false;
+        let mut settings = false;
+        let mut close = false;
+        egui::Area::new(egui::Id::new("main-menu"))
+            .fixed_pos(Pos2::new(screen.width() * 0.02, y))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1., BORDER))
+                    .rounding(12.)
+                    .inner_margin(margin)
+                    .show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.horizontal(|ui| {
+                            ui.heading("Menu");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    close = ui.button("×").on_hover_text("Close menu").clicked();
+                                },
+                            );
+                        });
+                        ui.add_space(4.);
+                        collection = ui
+                            .add_sized([w, row_height], egui::Button::new("Collection"))
+                            .clicked();
+                        settings = ui
+                            .add_sized([w, row_height], egui::Button::new("Settings"))
+                            .clicked();
+                    });
+            });
+        if collection {
+            self.open_collection();
+        } else if settings {
+            self.menu = false;
+            self.settings = true;
+        } else if close {
+            self.menu = false;
+        }
+    }
     fn fade_control(&mut self, ctx: &egui::Context, rect: Rect, opacity: f32) {
         let hidden = self.focus;
         let mut clicked = false;
@@ -1489,7 +1668,7 @@ impl App {
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
         let w = 320.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
-        // Below the gear in ordinary windows. In a short preview, use the
+        // Below the menu button in ordinary windows. In a short preview, use the
         // full height of the overlay so the three effect choices remain
         // directly visible and the remainder is reachable by scrolling.
         let compact = screen.height() < 360.;
@@ -1504,8 +1683,10 @@ impl App {
             (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom)
         };
         let mut close = false;
+        let mut back = false;
         let mut chosen = None;
         let mut chosen_palette = None;
+        let mut match_particle_palette = self.match_particle_palette;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
@@ -1531,6 +1712,7 @@ impl App {
                 frame.show(ui, |ui| {
                     ui.set_width(w);
                     ui.horizontal(|ui| {
+                        back = ui.button("‹ Menu").on_hover_text("Back to menu").clicked();
                         ui.heading("Settings");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("×").on_hover_text("Close settings").clicked() {
@@ -1550,7 +1732,13 @@ impl App {
                                 ui.label(RichText::new(&self.message).color(ACCENT));
                             }
                             ui.add_space(4.);
-                            ui.label("Point effect");
+                            ui.horizontal(|ui| {
+                                ui.label("Point effect");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.checkbox(&mut match_particle_palette, "Match particles to palette")
+                                        .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
+                                });
+                            });
                             for row in PointEffect::ALL.chunks(2) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.;
@@ -1563,7 +1751,6 @@ impl App {
                                     }
                                 });
                             }
-                            ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Palette");
                                 ui.with_layout(
@@ -1703,6 +1890,10 @@ impl App {
         if let Some(effect) = chosen {
             self.choose_point_effect(effect);
         }
+        if match_particle_palette != self.match_particle_palette {
+            self.match_particle_palette = match_particle_palette;
+            self.remember_settings("particle color");
+        }
         if let Some(color) = chosen_palette {
             self.choose_palette(color);
         }
@@ -1738,8 +1929,9 @@ impl App {
         if tour {
             self.tour = Some(Tour::new(false, self.tour_seen));
         }
-        if close || tour {
+        if close || tour || back {
             self.settings = false;
+            self.menu = back && !tour && !close;
         }
     }
     /// What failed, what it means and what to do. Returns whether to
@@ -1839,6 +2031,7 @@ impl App {
             .min((screen.width() - 12.).max(80.));
         let max_height = (collection_bottom - screen.top() - screen.height() * 0.03 - 24.).max(30.);
         let mut close = false;
+        let mut back = false;
         let mut selected = None;
         let mut changed = false;
         let mut save = false;
@@ -1856,7 +2049,7 @@ impl App {
         egui::Area::new(egui::Id::new("collection-panel")).fixed_pos(Pos2::new(screen.width()*0.02,screen.height()*0.03)).show(ctx,|ui|{
             frame.show(ui,|ui|{
                 ui.set_width((width-24.).max(60.));ui.set_max_height(max_height);
-                ui.horizontal(|ui|{ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
+                ui.horizontal(|ui|{back=ui.button("‹ Menu").on_hover_text("Back to menu").clicked();ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
                 egui::ScrollArea::vertical().id_source("collection-scroll").max_height((max_height-46.).max(12.)).show(ui,|ui|{
                     let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
                     self.typing|=r.has_focus();
@@ -1884,6 +2077,14 @@ impl App {
                                 changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
                             }
                         });
+                    } else if self.draft.recurrence.as_ref().is_some_and(|r| r.kind.spatial()) {
+                        let r = self.draft.recurrence.as_ref().unwrap();
+                        ui.label(r.kind.title());
+                        ui.small(r.kind.mathematical_caption());
+                        ui.small("Fixed numerical preset; 16,384 samples, rolling history. Playback reverses at the finite endpoints.");
+                        ui.label("Name");
+                        let field=ui.add(egui::TextEdit::singleline(&mut self.draft.name).char_limit(42));
+                        changed|=field.changed(); self.typing|=field.has_focus();
                     } else {
                     formula_help(ui, self.draft.recurrence.is_some());
                     if self.draft.recurrence.is_some(){
@@ -1952,10 +2153,10 @@ impl App {
         }
         // Selection, draft edits and saves invalidate the review snapshot above.
         // Never open or export a freshly edited, unreviewed formula.
-        if cancel_proposal || close {
+        if cancel_proposal || close || back {
             self.export_json = None;
         }
-        if !changed && selected.is_none() && !save && !prepare && !close {
+        if !changed && selected.is_none() && !save && !prepare && !close && !back {
             if open_issue {
                 self.message = match self.open_reviewed_issue_with(CollectionProposal::open_form) {
                     Ok(()) => "Requested browser open. Review and submit on GitHub.".into(),
@@ -1980,8 +2181,9 @@ impl App {
         if recover {
             self.retry_save(true);
         }
-        if close {
-            self.close_collection()
+        if close || back {
+            self.close_collection();
+            self.menu = back && !close;
         }
     }
 }
@@ -2224,7 +2426,7 @@ fn miniature_curve_shape(
     step: usize,
     dpi: f32,
 ) -> egui::Shape {
-    if !curve.fractal {
+    if !curve.spatial_discrete() {
         return projected_curve_shape(r, curve, view, color, step);
     }
     let center = r.center();
@@ -2334,12 +2536,12 @@ impl ProjectionCache {
         let options = ui.ctx().tessellation_options(|o| *o);
         if !ui.is_visible()
             || !ui.is_enabled()
-            || (curve.recurrence_steps.is_some() && !curve.fractal)
+            || (curve.recurrence_steps.is_some() && !curve.spatial_discrete())
             || options.debug_paint_clip_rects
             || options.debug_ignore_clip_rects
         {
             self.0 = None;
-            if curve.fractal {
+            if curve.spatial_discrete() {
                 draw_axes(painter, r, view, axes);
                 painter.add(miniature_curve_shape(
                     r,
@@ -3296,6 +3498,169 @@ mod tests {
         assert!(has_label(&settings, "Settings"));
     }
     #[test]
+    fn actual_track_button_cycles_coalesced_native_clicks_and_rendered_control() {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let track = bottom_layout(screen, None).track;
+        let pos = track.center();
+        a.fade_always = true;
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let native_click = |a: &mut App, t: &mut f64| {
+            frame(
+                a,
+                &ctx,
+                t,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    },
+                ],
+            )
+        };
+        for (follow, auto, zoom) in [
+            (Follow::Center, false, crate::camera::MAX_ZOOM),
+            (Follow::Chase, false, 3.),
+            (Follow::Chase, true, 3.),
+            (Follow::Orbit, false, 1.),
+        ] {
+            native_click(&mut a, &mut time);
+            eprintln!(
+                "R95_CLICK follow={:?} auto={} zoom={}",
+                a.camera.follow,
+                a.camera.auto_tracking(),
+                a.camera.zoom
+            );
+            assert_eq!(a.camera.follow, follow);
+            assert_eq!(a.camera.auto_tracking(), auto);
+            assert_eq!(a.camera.zoom, zoom);
+            let output = frame(&mut a, &ctx, &mut time, vec![]);
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && track.contains(c.center) && c.stroke.width==if follow==Follow::Orbit {1.3} else {2.})));
+            assert_eq!(has_label(&output, "A"), auto);
+        }
+        a.fade_always = false;
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(pos)],
+        );
+        time += AUTO_FADE_DELAY + AUTO_FADE_DURATION + 1.;
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(hidden
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        // No invisible target: pointer movement wakes the UI before clicking.
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(pos + Vec2::new(1., 0.))],
+        );
+        native_click(&mut a, &mut time);
+        assert_eq!(a.camera.follow, Follow::Center);
+    }
+    #[test]
+    fn track_button_preserves_two_clicks_in_one_delayed_input_frame() {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        a.fade_always = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let pos = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            None,
+        )
+        .track
+        .center();
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![
+                egui::Event::PointerMoved(pos),
+                press(true),
+                press(false),
+                press(true),
+                press(false),
+            ],
+        );
+        eprintln!(
+            "R95_DOUBLE follow={:?} auto={} zoom={}",
+            a.camera.follow,
+            a.camera.auto_tracking(),
+            a.camera.zoom
+        );
+        assert_eq!(a.camera.follow,Follow::Chase,"two completed intentional clicks must not collapse even if the previous expensive render delayed the event loop");
+        assert_eq!(a.camera.zoom, 3.);
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && c.center.distance(pos)<1. && c.stroke.width==2.)));
+        // A release from a press owned in the previous frame and one full
+        // new click must also be retained. Here Chase -> Auto -> Orbit.
+        frame(&mut a, &ctx, &mut time, vec![press(true)]);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![press(false), press(true), press(false)],
+        );
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        assert!(!a.camera.auto_tracking());
+        // Unrelated outside pairs and a dragged press must not add activations.
+        let outside = Pos2::new(700., 350.);
+        let outside_event = |pressed| egui::Event::PointerButton {
+            pos: outside,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![
+                egui::Event::PointerMoved(outside),
+                outside_event(true),
+                outside_event(false),
+                egui::Event::PointerMoved(pos),
+                press(true),
+                egui::Event::PointerMoved(outside),
+                outside_event(false),
+                egui::Event::PointerMoved(pos),
+                press(true),
+                press(false),
+            ],
+        );
+        assert_eq!(a.camera.follow, Follow::Center);
+        assert!(!a.camera.auto_tracking());
+    }
+    #[test]
     fn actual_egui_pointer_and_text_workflow() {
         let mut a = app();
         let ctx = egui::Context::default();
@@ -3308,9 +3673,10 @@ mod tests {
         let xy = label_position(&out, "XY");
         click(&mut a, &ctx, &mut time, xy + Vec2::new(0., 60.));
         assert_eq!(a.camera.view, View::Xy);
-        let gear = Pos2::new(66., 29.);
-        click(&mut a, &ctx, &mut time, gear);
-        assert!(a.editor);
+        click(&mut a, &ctx, &mut time, Pos2::new(66., 29.));
+        let menu = settle(&mut a, &ctx, &mut time);
+        click(&mut a, &ctx, &mut time, label_position(&menu, "Collection"));
+        assert!(a.editor && !a.menu);
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
@@ -3422,6 +3788,56 @@ mod tests {
         assert!(a.export_json.is_none());
     }
     #[test]
+    fn particle_palette_checkbox_preserves_effect_and_profile_when_clicked() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-particle-palette-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(
+            path.join("curves.json"),
+            r#"{"curves":[],"point_effect":"Spark Flint","palette":"Neon Arc","speed":0.55}"#,
+        )
+        .unwrap();
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert!(!a.match_particle_palette);
+        let old_formula = a.current_formula.clone();
+        let old_speed = a.camera.speed();
+        let old_palette = a.palette;
+        assert_eq!(old_palette, Palette::NeonArc);
+        let old_effect = a.point_effect;
+        assert_eq!(old_effect, PointEffect::SparkFlint);
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let out = settle(&mut a, &ctx, &mut time);
+        let pos = label_position(&out, "Match particles to palette");
+        assert!(pos.y < label_position(&out, "Palette").y);
+        click(&mut a, &ctx, &mut time, pos);
+        assert!(a.match_particle_palette);
+        let b = App::new(Some(path.clone()), false).unwrap();
+        assert!(b.match_particle_palette);
+        assert_eq!(b.point_effect, old_effect);
+        assert_eq!(b.palette, old_palette);
+        assert_eq!(b.camera.speed(), old_speed);
+        assert_eq!(b.current_formula, old_formula);
+        let out = settle(&mut a, &ctx, &mut time);
+        click(
+            &mut a,
+            &ctx,
+            &mut time,
+            label_position(&out, "Match particles to palette"),
+        );
+        assert!(
+            !App::new(Some(path.clone()), false)
+                .unwrap()
+                .match_particle_palette
+        );
+        let data = std::fs::read_to_string(path.join("curves.json")).unwrap();
+        assert!(!data.contains("match_particle_palette"));
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
     fn palette_click_survives_restart_and_preserves_selection() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-palette-test-{}", std::process::id()));
@@ -3457,7 +3873,9 @@ mod tests {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
         assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 10. && c.fill == Palette::Gold.color())));
-        click(&mut a, &ctx, &mut time, Pos2::new(100., 29.));
+        click(&mut a, &ctx, &mut time, Pos2::new(66., 29.));
+        let menu = settle(&mut a, &ctx, &mut time);
+        click(&mut a, &ctx, &mut time, label_position(&menu, "Settings"));
         assert!(a.settings);
         out = settle(&mut a, &ctx, &mut time);
         assert!(label_position(&out, "Point effect").y < label_position(&out, "Palette").y);
@@ -3566,7 +3984,7 @@ mod tests {
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 24);
+        assert_eq!(Palette::ALL.len(), 26);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let out = settle(&mut a, &ctx, &mut time);
@@ -4125,7 +4543,11 @@ mod tests {
     fn diagnostic_width_is_one_and_half_times_prior_width_when_room_exists() {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
         let b = bottom_layout(bounds, WANTED);
-        assert!((b.diagnostics.width() - 547.5).abs() < 0.01);
+        assert!((load_panel::graph_width(b.diagnostics.width()) - 547.5).abs() < 0.01);
+        assert!(
+            b.diagnostics.width() > 547.5,
+            "reserve a separate text column"
+        );
         let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
         let b = bottom_layout(small, WANTED);
         assert!(small.contains_rect(b.diagnostics));
@@ -4344,18 +4766,19 @@ mod tests {
                             assert_eq!(c, color, "{palette:?}: {}", text.galley.text());
                         }
                     }
-                    egui::Shape::Circle(c) => {
+                    egui::Shape::LineSegment { points, stroke }
+                        if points.iter().all(|p| {
+                            Rect::from_min_size(Pos2::new(51.2, 14.4), Vec2::splat(30.))
+                                .contains(*p)
+                        }) =>
+                    {
                         icons += 1;
-                        assert_eq!(c.stroke.color, color, "{palette:?}: gear");
-                    }
-                    egui::Shape::Rect(b) if b.stroke.width > 0. => {
-                        icons += 1;
-                        assert_eq!(b.stroke.color, color, "{palette:?}: collection");
+                        assert_eq!(stroke.color, color, "{palette:?}: menu");
                     }
                     _ => {}
                 }
             }
-            assert!(texts > 3 && icons == 4, "{texts} texts, {icons} icon parts");
+            assert!(texts > 3 && icons == 3, "{texts} texts, {icons} icon parts");
         }
     }
     #[test]
@@ -4505,6 +4928,20 @@ mod tests {
             label_position(&out, "Show diagnostics"),
         );
         assert!(a.diagnostics.enabled);
+        let out = settle(&mut a, &ctx, &mut t);
+        let graph = label_position(&out, "GPU");
+        let text = label_position(&out, "Measuring frame intervals…");
+        assert!(text.x > graph.x + 150. && (text.y - graph.y).abs() < 60.);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Show diagnostics"),
+        );
+        let out = settle(&mut a, &ctx, &mut t);
+        assert!(!a.diagnostics.enabled);
+        assert!(a.diagnostics.sampler.is_none());
+        assert!(!has_label(&out, "Measuring frame intervals…"));
     }
     #[test]
     fn settings_small_viewport_scroll_reaches_last_link_without_overflow() {
@@ -4921,6 +5358,143 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
+    fn unified_menu_pointer_back_close_and_visibility_modes() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        let menu_pos = Pos2::new(66., 29.);
+        let _ = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, menu_pos);
+        let menu = settle(&mut a, &ctx, &mut t);
+        assert!(a.menu && !a.settings && !a.editor);
+        assert!(has_label(&menu, "Collection") && has_label(&menu, "Settings"));
+        t += 60.;
+        let menu = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(
+            has_label(&menu, "Collection"),
+            "open menu must not fade away"
+        );
+        click(&mut a, &ctx, &mut t, label_position(&menu, "Collection"));
+        let gallery = settle(&mut a, &ctx, &mut t);
+        assert!(a.editor && !a.menu && !a.settings);
+        assert!(has_label(&gallery, "Search curves"));
+        click(&mut a, &ctx, &mut t, label_position(&gallery, "‹ Menu"));
+        assert!(a.menu && !a.editor);
+        let menu = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&menu, "Settings"));
+        let settings = settle(&mut a, &ctx, &mut t);
+        assert!(a.settings && !a.menu && !a.editor);
+        assert!(has_label(&settings, "Advanced"));
+        click(&mut a, &ctx, &mut t, label_position(&settings, "‹ Menu"));
+        assert!(a.menu && !a.settings);
+        a.native_shortcut(&ctx, egui::Key::F);
+        let hidden = settle(&mut a, &ctx, &mut t);
+        assert_only_fade(&hidden);
+        a.native_shortcut(&ctx, egui::Key::F);
+        let menu = settle(&mut a, &ctx, &mut t);
+        assert!(a.menu && has_label(&menu, "Collection"));
+        click(&mut a, &ctx, &mut t, label_position(&menu, "×"));
+        assert!(!a.menu && !a.editor && !a.settings);
+        a.fade_always = true;
+        click(&mut a, &ctx, &mut t, menu_pos);
+        assert!(a.menu);
+        click(&mut a, &ctx, &mut t, menu_pos);
+        assert!(!a.menu);
+        a.fade_always = false;
+        frame(&mut a, &ctx, &mut t, vec![]);
+        t += 60.;
+        let auto = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(auto
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+    }
+    #[test]
+    fn unified_menu_compact_pointer_targets_are_visible() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut t = 0.;
+        let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+            t += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for _ in 0..4 {
+            draw(&mut a, vec![]);
+        }
+        let menu = Pos2::new(27.8, 19.8);
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(menu), pointer(menu, true)],
+        );
+        draw(&mut a, vec![pointer(menu, false)]);
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = draw(&mut a, vec![]);
+        }
+        assert!(a.menu);
+        let track = bottom_layout(screen, None).track;
+        let panel = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == PANEL && r.rect.top() < track.top() => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("menu panel");
+        assert!(
+            panel.bottom() <= track.top(),
+            "{panel:?} overlaps {track:?}"
+        );
+        for label in ["Collection", "Settings"] {
+            let at = label_position(&out, label);
+            assert!(
+                screen.contains(at)
+                    && out.shapes.iter().any(
+                        |s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == label)
+                            && s.clip_rect.contains(at)
+                    ),
+                "{label}"
+            );
+        }
+        let at = label_position(&out, "Settings");
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(at), pointer(at, true)],
+        );
+        draw(&mut a, vec![pointer(at, false)]);
+        for _ in 0..4 {
+            out = draw(&mut a, vec![]);
+        }
+        assert!(a.settings);
+        let back = label_position(&out, "‹ Menu");
+        assert!(screen.contains(back));
+        draw(
+            &mut a,
+            vec![egui::Event::PointerMoved(back), pointer(back, true)],
+        );
+        draw(&mut a, vec![pointer(back, false)]);
+        assert!(a.menu && !a.settings);
+    }
+    #[test]
     fn settings_effect_choice_is_immediate_persistent_and_hidden_in_focus() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-effect-test-{}", std::process::id()));
@@ -4933,7 +5507,9 @@ mod tests {
         for _ in 0..4 {
             frame(&mut a, &ctx, &mut time, vec![]);
         }
-        click(&mut a, &ctx, &mut time, Pos2::new(100., 29.));
+        click(&mut a, &ctx, &mut time, Pos2::new(66., 29.));
+        let menu = settle(&mut a, &ctx, &mut time);
+        click(&mut a, &ctx, &mut time, label_position(&menu, "Settings"));
         assert!(a.settings && !a.editor);
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
         for _ in 0..3 {

@@ -72,6 +72,7 @@ pub struct Options {
     pub capture: Option<std::path::PathBuf>,
     pub capture_phase: Option<f32>,
     pub capture_settings: bool,
+    pub capture_menu: bool,
     pub capture_view: Option<crate::camera::View>,
     pub capture_tour: Option<usize>,
     pub capture_zoom: Option<f32>,
@@ -100,6 +101,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture: None,
         capture_phase: None,
         capture_settings: false,
+        capture_menu: false,
         capture_view: None,
         capture_tour: None,
         capture_zoom: None,
@@ -190,6 +192,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 opt.capture = Some(args.get(i).ok_or("Missing capture path")?.into());
             }
             "--capture-settings" => opt.capture_settings = true,
+            "--capture-menu" => opt.capture_menu = true,
             "--capture-xy" => opt.capture_view = Some(crate::camera::View::Xy),
             "--capture-xz" => opt.capture_view = Some(crate::camera::View::Xz),
             "--capture-yz" => opt.capture_view = Some(crate::camera::View::Yz),
@@ -309,6 +312,14 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     }
     if opt.capture_settings && opt.capture.is_none() {
         return Err("Capture settings requires --capture".into());
+    }
+    if opt.capture_menu
+        && (opt.capture.is_none()
+            || opt.capture_settings
+            || opt.capture_palette
+            || opt.capture_tour.is_some())
+    {
+        return Err("Capture menu requires --capture without another menu state".into());
     }
     if opt.capture_phase.is_some() && opt.capture.is_none() {
         return Err("Capture phase requires --capture".into());
