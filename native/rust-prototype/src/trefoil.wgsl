@@ -394,7 +394,8 @@ fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> 
     let q=mod_positive(v.spot,1440.0);
     let along=select(mod_positive(q,720.0),min(q,1440.0-q),p.focus.w>0.5);
     let studio=0.5+0.5*cos(along*0.026179939+v.depth*0.72);
-    let key=select(smoothstep(0.07,0.87,studio),smoothstep(0.58,0.91,studio),chrome);
+    // Select constant material endpoints before evaluating one smoothstep.
+    let key=smoothstep(select(0.07,0.58,chrome),select(0.87,0.91,chrome),studio);
     let shift=clamp(v.depth*0.14,-0.34,0.34);
     let aa=mix(0.90,0.54,fade);
     let body=silver_lobe(distance,0.0,select(2.0,1.9,chrome)*cross,aa);
