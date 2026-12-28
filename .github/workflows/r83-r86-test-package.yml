@@ -1,0 +1,63 @@
+name: R83-R86 integrated final Windows package
+on:
+  push:
+    branches: [lab/r83-r86-integrated-advanced-final]
+permissions:
+  contents: read
+jobs:
+  windows-native:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 93f3be720bde4acd86d3fb7fc8b04f897df3e6ea
+      - name: Locked Windows release build and native tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.101.0 test --release --locked --target x86_64-pc-windows-msvc load::windows_gpu::tests::nvml_units_and_unsupported_or_missing_functions_are_handled -- --exact --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.101.0 test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package exact unsigned owner test
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'MathSaver-R83-R86'
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          Copy-Item 'target/x86_64-pc-windows-msvc/release/math-saver-native.exe' "$dest/MathSaver.exe"
+          Copy-Item Compare-Backend.cmd,Run-DX12-Comparison.cmd,Run-Vulkan-Comparison.cmd,BACKEND-COMPARISON.md,BENCHMARK-THROUGHPUT.md $dest
+          foreach ($profile in @('auto-test','dx12-test','vulkan-test')) {
+              $dir = New-Item -ItemType Directory -Path (Join-Path $dest $profile)
+              '{"palette":"Gold","point_effect":"Comet","speed":0.6,"curves":[]}' | Set-Content -Encoding utf8 -NoNewline (Join-Path $dir.FullName 'curves.json')
+          }
+          @'
+          @echo off
+          setlocal
+          start "" /wait "%~dp0MathSaver.exe" --window --profile "%~dp0auto-test"
+          if errorlevel 1 pause
+          '@ | Set-Content -Encoding ascii "$dest/Run-Auto-Test.cmd"
+          @'
+          EXPERIMENTAL TEST ONLY. Unsigned native Windows x64, not a release.
+          Run-Auto-Test.cmd: normal default backend, separate synthetic profile.
+          Settings > Advanced: Frame rate (test): Current / 30 / 60 / Display. Session only.
+          Max FPS: continuously attempts uncapped non-FIFO; overrides cap until unchecked.
+          Run-DX12-Comparison.cmd / Run-Vulkan-Comparison.cmd: unique physical NVIDIA only, same 30 FPS cap, 180 seconds, separate profiles.
+          Keep Max FPS unchecked when comparing backends. Actual display FPS or energy is not proven by this build.
+          Run only if your normal system protection permits; do not bypass antivirus.
+          Do not use the test scripts with your live profile. No install or changes to OS settings.
+          '@ | Set-Content -Encoding utf8 "$dest/README-TEST.txt"
+          git rev-parse HEAD | Set-Content -Encoding ascii "$dest/commit.txt"
+          Get-FileHash "$dest/MathSaver.exe" -Algorithm SHA256 | Format-List
+          Get-AuthenticodeSignature "$dest/MathSaver.exe" | Select-Object Status | Format-List
+          Compress-Archive -Path "$dest/*" -DestinationPath "$env:RUNNER_TEMP/MathSaver-R83-R86-Windows-x64.zip"
+          Get-FileHash "$env:RUNNER_TEMP/MathSaver-R83-R86-Windows-x64.zip" -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r83-r86-windows-test
+          path: ${{ runner.temp }}/MathSaver-R83-R86-Windows-x64.zip
+          retention-days: 3
