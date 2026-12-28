@@ -2809,6 +2809,72 @@ mod tests {
         }
         assert!(!a.benchmark.active() && !a.benchmark.requested);
     }
+    #[test]
+    fn compact_max_fps_is_reachable_in_advanced_settings() {
+        let mut a = app();
+        a.benchmark.available = true;
+        a.settings = true;
+        a.editor = false;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        for label in ["Advanced", "Max FPS"] {
+            let mut found = false;
+            for step in 0..30 {
+                let events = if step == 0 {
+                    vec![]
+                } else {
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                        egui::Event::Scroll(Vec2::new(0., -40.)),
+                    ]
+                };
+                frame(events);
+                let mut out = egui::FullOutput::default();
+                for _ in 0..4 {
+                    out = frame(vec![]);
+                }
+                let pos = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        let p = t.pos + t.galley.size() * 0.5;
+                        (screen.contains(p) && s.clip_rect.contains(p)).then_some(p)
+                    }
+                    _ => None,
+                });
+                if let Some(pos) = pos {
+                    for pressed in [true, false] {
+                        frame(vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ]);
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            assert!(found, "compact settings must reach {label}");
+        }
+        drop(frame);
+        assert!(a.benchmark.requested);
+    }
     fn frame(
         a: &mut App,
         ctx: &egui::Context,
