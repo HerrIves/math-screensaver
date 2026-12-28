@@ -1,0 +1,104 @@
+name: Spatial fractal visual receipts
+on:
+  push:
+    branches:
+      - experiment/spatial-fractal-native-receipts
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/spatial-fractal-native-receipts'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: baseline
+            sha: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          - label: spatial
+            sha: a89dcc873926808b1769952927075dc366f7821a
+          - label: map-last
+            sha: 46e9cecd72521112b69a8838d35993bc5a03708a
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          icd=$(PYTHONPATH=ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
+      - name: Compile exact revision and capture native frames
+        env:
+          LABEL: ${{ matrix.label }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHA"
+          mkdir -p evidence
+          cargo +1.101.0 build --locked --release --manifest-path native/rust-prototype/Cargo.toml
+          bin=native/rust-prototype/target/release/math-saver-native
+          sha256sum "$bin" > evidence/binary-sha.txt
+          echo "$SHA" > evidence/revision.txt
+          if [[ "$LABEL" != map-last ]]; then
+            for name in 'Koch snowflake' 'Heighway dragon'; do
+              slug=${name%% *}
+              zoom=1
+              [[ "$slug" != Heighway ]] || zoom=3.7
+              for view in orbit xy xz yz center chase; do
+                args=()
+                case "$view" in
+                  xy|xz|yz) args+=("--capture-$view");;
+                  center) args+=(--follow --capture-zoom "$zoom");;
+                  chase) args+=(--chase --capture-zoom "$zoom");;
+                esac
+                "$bin" --profile "$RUNNER_TEMP/profile-$slug-$view" --curve "$name" --garland --capture "evidence/$slug-$view.ppm" --capture-phase 343.2 --capture-size 1280x720 "${args[@]}"
+              done
+              "$bin" --profile "$RUNNER_TEMP/profile-$slug-4k" --curve "$name" --garland --capture "evidence/$slug-4k.ppm" --capture-phase 343.2 --capture-size 3840x2160
+              "$bin" --profile "$RUNNER_TEMP/profile-$slug-motion" --curve "$name" --garland --capture "evidence/$slug-motion.ppm" --capture-phase 343.2 --capture-size 1280x720 --capture-frames 8 --chase --capture-zoom "$zoom"
+            done
+          fi
+          if [[ "$LABEL" != spatial ]]; then
+            "$bin" /c --profile "$RUNNER_TEMP/profile-gallery" --curve 'Sin-Cos Map' --capture evidence/gallery.ppm --capture-size 1280x720
+          fi
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          from pathlib import Path
+          import hashlib
+          p = Path("evidence")
+          rows = []
+          for f in p.glob("*.ppm"):
+              im = Image.open(f)
+              rgb = im.tobytes()
+              rows.append(f"{f.name} {im.size} {hashlib.sha256(rgb).hexdigest()}")
+              im.save(f.with_suffix(".png"))
+              f.unlink()
+          (p / "pixels-sha.txt").write_text("\n".join(sorted(rows)))
+          for slug in ("Koch", "Heighway"):
+              names = [f"{slug}-{x}.png" for x in ("orbit","xy","xz","yz","center","chase")]
+              if not all((p / f).exists() for f in names):
+                  continue
+              sheet=Image.new("RGB",(1280, 3*384),(18,18,18))
+              draw=ImageDraw.Draw(sheet)
+              for i,n in enumerate(names):
+                  x,y=(i%2)*640,(i//2)*384
+                  im=Image.open(p/n).resize((640,360), Image.Resampling.LANCZOS)
+                  sheet.paste(im,(x,y+24))
+                  draw.text((x+8,y+6),n,fill="white")
+              sheet.save(p / f"{slug}-sheet.png")
+          PY
+      - name: Retain native captures even if a later step fails
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fractal-${{ matrix.label }}
+          path: evidence
+          retention-days: 3
+          if-no-files-found: warn
