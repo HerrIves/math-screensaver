@@ -3441,7 +3441,7 @@ mod tests {
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(
             path.join("curves.json"),
-            r#"{"curves":[],"point_effect":"Spark Flint","palette":"NeonArc","speed":0.55}"#,
+            r#"{"curves":[],"point_effect":"Spark Flint","palette":"Neon Arc","speed":0.55}"#,
         )
         .unwrap();
         let mut a = App::new(Some(path.clone()), false).unwrap();
@@ -3449,7 +3449,9 @@ mod tests {
         let old_formula = a.current_formula.clone();
         let old_speed = a.camera.speed();
         let old_palette = a.palette;
+        assert_eq!(old_palette, Palette::NeonArc);
         let old_effect = a.point_effect;
+        assert_eq!(old_effect, PointEffect::SparkFlint);
         a.settings = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
