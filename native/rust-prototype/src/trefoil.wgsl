@@ -538,28 +538,28 @@ fn shade_fire(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle
 fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
     let clear=id==12.0;
     let resolved=1.0-smoothstep(0.10,0.42,aa);
-    let phase=age*110.0*p.scene.w-p.right.w*0.065;
+    let phase=age*110.0*p.scene.w-p.right.w*0.105;
     let wave=sin(phase*6.2831853)*resolved;
-    let ripple=sin(phase*15.707963+distance*0.36)*resolved;
-    let fresh=smoothstep(0.12,0.58,fade);
-    let shift=fade*(0.68*wave+0.33*ripple);
-    let width=max(0.65,select(5.2,2.85,clear)*fade);
+    let ripple=sin(phase*28.274334+distance*0.68)*resolved;
+    let fresh=smoothstep(0.08,0.40,fade);
+    let shift=fade*(1.55*wave+0.72*ripple);
+    let width=max(0.75,select(6.6,4.0,clear)*fade*(0.87+0.22*wave));
     let x=(distance-shift)/width;
     let ax=abs(x);
     let body=(1.0-smoothstep(0.78,1.12,ax))*fresh;
-    let rim=(1.0-smoothstep(0.10,0.40,abs(ax-0.86)))*fresh;
-    let glint=smoothstep(-0.15,0.77,0.75*wave+0.25*ripple);
+    let rim=(1.0-smoothstep(0.12,0.47,abs(ax-0.84)))*fresh;
+    let glint=smoothstep(-0.24,0.62,0.62*wave+0.38*ripple);
     // Cell-to-cell spacing, position and bead size vary without new vertices.
     // Approximate screen-space length from the existing longitudinal AA.
-    let cell=phase*0.17;
+    let cell=phase*0.65;
     let seed=fract(floor(cell)*0.61803398875);
-    let along=(fract(cell)-0.50)/max(0.012,aa*0.17);
+    let along=(fract(cell)-0.50)/max(0.009,aa*0.65);
     let side=select(-1.0,1.0,seed>0.5);
-    let radius=max(0.65,select(1.0,1.35,clear)*fade);
-    let bead_center=side*(width+2.1*fade);
+    let radius=max(0.7,select(1.35,1.65,clear)*fade);
+    let bead_center=side*(width+2.7*fade);
     let local=vec2<f32>(along,distance-bead_center);
     let bead=(1.0-smoothstep(0.20,0.82,abs(length(local)-radius)))
-        *fresh*resolved*step(0.57,seed);
+        *fresh*resolved*step(0.28,seed);
     let bead_light=0.25+0.75*smoothstep(-0.5,0.7,-local.y/max(radius,0.65));
     if clear {
         // Clear filament: nearly black interior, broken white specular
@@ -567,25 +567,25 @@ fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middl
         let key=smoothstep(-0.35,0.45,x*wave+0.18*ripple);
         let streak=(1.0-smoothstep(0.05,0.29,abs(x-0.34*ripple)))*
             smoothstep(0.18,0.78,wave)*fresh;
-        let glass=vec3<f32>(0.018,0.046,0.076)*body*0.40;
-        let blue_rim=vec3<f32>(0.14,0.28,0.45)*rim*(0.25+0.28*(1.0-key));
-        let silver=vec3<f32>(0.89,0.96,1.0)*rim*key*(0.19+0.85*glint);
-        let facet=vec3<f32>(1.0,0.91,0.77)*streak*0.34;
-        let droplets=vec3<f32>(0.75,0.88,1.0)*bead*bead_light*0.64;
+        let glass=vec3<f32>(0.025,0.056,0.087)*body*0.62;
+        let blue_rim=vec3<f32>(0.19,0.31,0.48)*rim*(0.38+0.43*(1.0-key));
+        let silver=vec3<f32>(0.96,0.98,1.0)*rim*(0.27+0.73*key)*(0.35+1.25*glint);
+        let facet=vec3<f32>(1.0,0.91,0.77)*streak*0.78;
+        let droplets=vec3<f32>(0.85,0.93,1.0)*bead*bead_light*1.35;
         return (glass+blue_rim+silver+facet+droplets+vec3<f32>(0.17,0.25,0.34)*core*0.17)*value;
     }
     // Deep ocean current: a dark asymmetric wave with pale, discontinuous
     // white foam crest, diagonal refraction streaks and separated fragments.
-    let crest=0.69+0.12*wave+0.10*ripple;
-    let crest_band=(1.0-smoothstep(0.08,0.35,abs(x-crest)))*fresh;
-    let foam=smoothstep(-0.18,0.70,0.55*wave+0.45*ripple);
+    let crest=0.61+0.19*wave+0.22*ripple;
+    let crest_band=(1.0-smoothstep(0.10,0.46,abs(x-crest)))*fresh;
+    let foam=smoothstep(-0.34,0.42,0.54*wave+0.46*ripple);
     let stream=(1.0-smoothstep(0.06,0.27,abs(x+0.28+0.24*ripple)))*fresh;
     let deep=vec3<f32>(0.018,0.075,0.14)*body*0.72;
-    let blue=vec3<f32>(0.03,0.24,0.39)*body*(0.25+0.50*glint);
-    let edge=vec3<f32>(0.28,0.55,0.72)*rim*(0.16+0.22*glint);
-    let surface=vec3<f32>(0.82,0.92,1.0)*crest_band*(0.12+0.97*foam);
-    let current=vec3<f32>(0.17,0.42,0.62)*stream*(0.25+0.38*glint);
-    let spray=vec3<f32>(0.78,0.91,1.0)*bead*bead_light*foam*0.60;
+    let blue=vec3<f32>(0.009,0.075,0.16)*body*(0.34+0.46*glint);
+    let edge=vec3<f32>(0.13,0.29,0.42)*rim*(0.15+0.24*glint);
+    let surface=vec3<f32>(0.98,0.99,1.0)*crest_band*(0.12+1.48*foam);
+    let current=vec3<f32>(0.11,0.27,0.42)*stream*(0.21+0.47*glint);
+    let spray=vec3<f32>(0.92,0.97,1.0)*bead*bead_light*foam*1.15;
     return (deep+blue+edge+surface+current+spray+vec3<f32>(0.09,0.23,0.35)*core*0.22)*value;
 }
 // Wind is visible through suspended fine material, not through an opaque
