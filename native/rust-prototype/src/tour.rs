@@ -25,8 +25,8 @@ pub const STEPS: [(&str, &str); 4] = [
         "Follow the moving point (G). Fade cycles Auto, Hide, Always; F toggles figure-only.",
     ),
     (
-        "The rest is in Menu",
-        "Open Menu for Collection or Settings: palette, speed, effects and this tour. Press Esc to leave.",
+        "Collections and Settings",
+        "Open the menu to choose a curve. Its Settings tab has palette, speed, effects and this tour. Press Esc to leave.",
     ),
 ];
 
