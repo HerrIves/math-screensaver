@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - label: spatial-v2
-            sha: e825f67d1b4782b65facf9d39e85bc7dd99556aa
+            sha: 70a2789ab4d52e4608076d0f57ba53edc2412dbc
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -44,7 +44,7 @@ jobs:
           sha256sum "$bin" > evidence/binary-sha.txt
           echo "$SHA" > evidence/revision.txt
           if [[ "$LABEL" != map-last ]]; then
-            for name in 'Heighway dragon'; do
+            for name in 'Koch snowflake' 'Heighway dragon'; do
               slug=${name%% *}
               zoom=1
               [[ "$slug" != Heighway ]] || zoom=3.7
