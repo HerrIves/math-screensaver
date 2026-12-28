@@ -28,6 +28,8 @@ struct PathCache {
     revision: Option<u64>,
     bounds: BTreeMap<i64, BlockBounds>,
     fine: BTreeMap<i64, BlockBounds>,
+    #[cfg(test)]
+    reference_pruning: bool,
 }
 const BLOCK: i64 = 256;
 const MINI: i64 = 32;
@@ -106,6 +108,21 @@ impl Frustum {
     }
 }
 const CACHE_PREFETCH: i64 = 64;
+// Cache keys are ordered block indices. With a positive block width, exactly
+// the expired prefix satisfies the existing boundary predicate. The block
+// touching oldest is retained (including an incomplete/shared endpoint).
+fn prune_expired_bounds(map: &mut BTreeMap<i64, BlockBounds>, oldest: i64, width: i64) {
+    while map
+        .first_key_value()
+        .is_some_and(|(&key, _)| (key + 1) * width < oldest)
+    {
+        let _ = map.pop_first();
+    }
+}
+#[cfg(test)]
+fn retain_bounds_reference(map: &mut BTreeMap<i64, BlockBounds>, oldest: i64, width: i64) {
+    map.retain(|&key, _| (key + 1) * width >= oldest);
+}
 impl PathCache {
     fn capacity(segments: u32) -> u32 {
         segments + CACHE_EXTRA + 4
@@ -193,11 +210,19 @@ impl PathCache {
         }
         if segments >= 16_384 && !points.is_empty() {
             let oldest = self.end - cap + 1;
+            #[cfg(test)]
+            let prune: fn(&mut BTreeMap<i64, BlockBounds>, i64, i64) = if self.reference_pruning {
+                retain_bounds_reference
+            } else {
+                prune_expired_bounds
+            };
+            #[cfg(not(test))]
+            let prune = prune_expired_bounds;
             aggregate(&mut self.bounds, first, &points, BLOCK);
-            self.bounds.retain(|&key, _| (key + 1) * BLOCK >= oldest);
+            prune(&mut self.bounds, oldest, BLOCK);
             if segments >= MINI_MIN_SEGMENTS {
                 aggregate(&mut self.fine, first, &points, MINI);
-                self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
+                prune(&mut self.fine, oldest, MINI);
             }
         }
         (self.slot(grid - i64::from(segments)), slot, points, full)
@@ -1974,6 +1999,95 @@ mod tests {
     }
 
     #[test]
+    fn silver_material_early_fragment_discard_is_conservative() {
+        // Independent numerical check of the actual old optical profile.
+        // The global inequality has >4x headroom below the original .002
+        // cutoff even before the near/freshness fades are applied.
+        assert!(3.02_f32 * 2.28 * 1.05 * (-9.6_f32).exp() < 0.00050);
+        let smooth = |lo: f32, hi: f32, x: f32| {
+            let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let lobe = |d: f32, center: f32, width: f32, aa: f32| {
+            let variance = width * width + aa * aa;
+            let z = d - center;
+            (-z * z / variance * 1.6).exp() * width / variance.sqrt()
+        };
+        let mut discarded = 0;
+        let mut kept = 0;
+        for fade in [
+            0.0_f32, 0.000001, 0.00001, 0.017, 0.10, 0.27, 0.5, 0.65, 0.85, 1.,
+        ] {
+            let cross = fade.max(0.00001);
+            let aa = 0.90 * (1. - fade) + 0.54 * fade;
+            let limit = 1.40 * cross + (6. * (4. * cross * cross + 0.81)).sqrt();
+            // Both sides, just inside/outside threshold, complete ribbon width.
+            for scale in [0., 0.5, 0.99999, 1., 1.00001, 1.1, 1.5, 2.] {
+                for sign in [-1., 1.] {
+                    let d = sign * scale * limit;
+                    let delta = d.abs() - 1.40 * cross;
+                    let early = delta > 0. && delta * delta >= 6. * (4. * cross * cross + 0.81);
+                    if early {
+                        discarded += 1;
+                    } else {
+                        kept += 1;
+                    }
+                    for chrome in [false, true] {
+                        for depth in [-100., -3., -1., 0., 1., 3., 100.] {
+                            let depth: f32 = depth;
+                            let shift = (depth * 0.14).clamp(-0.34, 0.34);
+                            let body = lobe(d, 0., (if chrome { 1.9 } else { 2. }) * cross, aa);
+                            let bright = lobe(
+                                d,
+                                ((if chrome { 0.95 } else { 0.66 }) + shift) * cross,
+                                (if chrome { 0.48 } else { 1.20 }) * cross,
+                                aa,
+                            );
+                            let rim = lobe(
+                                d,
+                                (-1.05 + shift) * cross,
+                                (if chrome { 0.52 } else { 0.65 }) * cross,
+                                aa,
+                            );
+                            for key in [0., 0.25, 0.5, 0.75, 1.] {
+                                let dark = body * if chrome { 0.13 } else { 0.18 };
+                                let reflected = bright
+                                    * ((if chrome { 0.32 } else { 0.38 })
+                                        + key * if chrome { 1.65 } else { 0.94 });
+                                let edge = rim
+                                    * ((if chrome { 0.68 } else { 0.34 })
+                                        + key * if chrome { 0.19 } else { 0.18 });
+                                for close in [0., 0.5, 1.] {
+                                    let lift = 1.
+                                        + close
+                                            * smooth(0.10, 0.65, fade)
+                                            * (1. - 0.44 * key)
+                                            * if chrome { 1.28 } else { 0.90 };
+                                    for visibility in [0., 0.002, 0.5, 1.] {
+                                        let gain = fade
+                                            * visibility
+                                            * (0.90 + 0.10 * depth).clamp(0.65, 1.05)
+                                            * lift;
+                                        // Blue is maximal of the positive RGB coefficients.
+                                        let blue = (0.66 * dark + reflected + 0.91 * edge) * gain;
+                                        if early {
+                                            assert!(
+                                                blue < 0.002,
+                                                "{fade} {d} {chrome} {depth} {key} {close}: {blue}"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(discarded > 0 && kept > 0);
+    }
+
+    #[test]
     fn high_zoom_raises_mesh_density_only_as_needed() {
         use super::segments_for_zoom;
         assert_eq!(segments_for_zoom(1.), 4096);
@@ -2359,6 +2473,219 @@ mod tests {
             .collect();
         assert_eq!(visible, (0..100).collect::<Vec<_>>());
     }
+    fn assert_bound_maps_exact(
+        a: &std::collections::BTreeMap<i64, super::BlockBounds>,
+        b: &std::collections::BTreeMap<i64, super::BlockBounds>,
+    ) {
+        assert_eq!(a.len(), b.len(), "cache map size");
+        for ((key_a, va), (key_b, vb)) in a.iter().zip(b.iter()) {
+            assert_eq!(key_a, key_b, "cache key order");
+            assert_eq!(va.count, vb.count, "sample count in block {key_a}");
+            assert_eq!(
+                va.min.to_array().map(f32::to_bits),
+                vb.min.to_array().map(f32::to_bits),
+                "min bits in block {key_a}"
+            );
+            assert_eq!(
+                va.max.to_array().map(f32::to_bits),
+                vb.max.to_array().map(f32::to_bits),
+                "max bits in block {key_a}"
+            );
+        }
+    }
+    #[test]
+    fn expired_prefix_pruning_matches_retain_at_negative_and_exact_boundaries() {
+        use super::*;
+        for width in [BLOCK, MINI] {
+            let mut initial = BTreeMap::new();
+            // Deliberately sparse map, with complete and incomplete bounds,
+            // negative keys and their exact touching endpoints.
+            let min_safe = i64::MIN / width;
+            let max_safe = i64::MAX / width - 1;
+            for key in [min_safe, -137_i64, -12, -3, -1, 0, 2, 8, 41, max_safe] {
+                initial.insert(
+                    key,
+                    BlockBounds {
+                        min: Vec3::new(key as f32, -0.0, -2.),
+                        max: Vec3::new(key as f32 + 1., 0.0, 2.),
+                        count: if key.rem_euclid(2) == 0 {
+                            (width + 1) as u16
+                        } else {
+                            1
+                        },
+                    },
+                );
+            }
+            for key in [
+                min_safe, -140_i64, -137, -12, -3, -1, 0, 2, 8, 41, 42, max_safe,
+            ] {
+                for delta in [-1, 0, 1] {
+                    let oldest = (key + 1) * width + delta;
+                    let mut a = initial.clone();
+                    let mut b = initial.clone();
+                    prune_expired_bounds(&mut a, oldest, width);
+                    retain_bounds_reference(&mut b, oldest, width);
+                    assert_bound_maps_exact(&a, &b);
+                    if delta == 0 && initial.contains_key(&key) {
+                        assert!(a.contains_key(&key), "touching block was removed");
+                    }
+                }
+            }
+            let mut a = BTreeMap::new();
+            prune_expired_bounds(&mut a, 0, width);
+            assert!(a.is_empty());
+        }
+    }
+    fn compare_pruned_cache_step(
+        curve: &crate::curve::Curve,
+        a: &mut super::PathCache,
+        b: &mut super::PathCache,
+        grid: i64,
+        segments: u32,
+        revision: u64,
+    ) -> (bool, bool, bool) {
+        use super::*;
+        let history = if curve.recurrence_steps.is_some() {
+            720.
+        } else {
+            HISTORY
+        };
+        let step = history / f64::from(segments);
+        let (offset_a, slot_a, points_a, full_a) = a.update(curve, grid, segments, revision, step);
+        let (offset_b, slot_b, points_b, full_b) = b.update(curve, grid, segments, revision, step);
+        assert_eq!((offset_a, slot_a, full_a), (offset_b, slot_b, full_b));
+        assert_eq!(
+            (a.origin, a.end, a.segments, a.revision),
+            (b.origin, b.end, b.segments, b.revision)
+        );
+        assert_eq!(points_a.len(), points_b.len());
+        assert!(
+            points_a
+                .iter()
+                .zip(&points_b)
+                .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits)),
+            "exact ring upload bytes grid={grid} segments={segments}"
+        );
+        assert_bound_maps_exact(&a.bounds, &b.bounds);
+        assert_bound_maps_exact(&a.fine, &b.fine);
+        for perspective in [false, true] {
+            for (origin, right, up, forward, scale) in [
+                (Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, [1.2, 2.4]),
+                (
+                    Vec3::new(0.7, -0.4, -1.2),
+                    Vec3::new(0.6, 0.8, 0.),
+                    Vec3::new(-0.8, 0.6, 0.),
+                    Vec3::Z,
+                    [7., 12.],
+                ),
+            ] {
+                let frustum = Frustum {
+                    origin,
+                    right,
+                    up,
+                    forward,
+                    scale,
+                    margin: [1.03, 1.06],
+                    perspective,
+                };
+                assert_eq!(
+                    a.visible_ranges(grid, frustum),
+                    b.visible_ranges(grid, frustum),
+                    "ordered coarse ranges grid={grid} segments={segments}"
+                );
+                if segments >= MINI_MIN_SEGMENTS {
+                    assert_eq!(
+                        a.visible_minis(grid, frustum),
+                        b.visible_minis(grid, frustum),
+                        "ordered fine offsets grid={grid} segments={segments}"
+                    );
+                }
+            }
+        }
+        let count = points_a.len();
+        let wraps = slot_a as usize + count > PathCache::capacity(segments) as usize;
+        (full_a, !full_a && count > 0, wraps)
+    }
+    #[test]
+    fn expired_prefix_pruning_preserves_exact_cache_for_all_builtin_curves() {
+        use super::*;
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        for formula in &formulas {
+            let curve = crate::curve::compile(formula).unwrap();
+            let mut actual = PathCache::default();
+            let mut reference = PathCache {
+                reference_pruning: true,
+                ..Default::default()
+            };
+            let n = MINI_MIN_SEGMENTS;
+            let c = i64::from(PathCache::capacity(n));
+            let g = -i64::from(n) - 137;
+            let mut seen_full = 0;
+            let mut seen_append = 0;
+            for (grid, segments, revision) in [
+                (g, n, 5),
+                (g + 1, n, 5),
+                (g + 1025, n, 5),
+                (g + 1090, n, 5),
+                (g + c * 2, n, 5),
+                (g + c * 2 + 1025, n, 5),
+                (g - 61, 16_384, 6),
+                (g - 61 + 1025, 16_384, 6),
+                (g + 4, 8_192, 7),
+            ] {
+                let (full, append, _) = compare_pruned_cache_step(
+                    &curve,
+                    &mut actual,
+                    &mut reference,
+                    grid,
+                    segments,
+                    revision,
+                );
+                seen_full += full as usize;
+                seen_append += append as usize;
+            }
+            assert!(
+                seen_full >= 4 && seen_append >= 3,
+                "{} did not exercise both update paths",
+                formula.name
+            );
+        }
+    }
+    #[test]
+    fn expired_prefix_pruning_preserves_ring_wrap_and_maximum_zoom_cache() {
+        use super::*;
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let curve =
+            crate::curve::compile(formulas.iter().find(|f| f.name == "Trefoil").unwrap()).unwrap();
+        let mut actual = PathCache::default();
+        let mut reference = PathCache {
+            reference_pruning: true,
+            ..Default::default()
+        };
+        let n = 16_384;
+        let c = i64::from(PathCache::capacity(n));
+        let g = -2_000_i64;
+        let mut split_upload = false;
+        for grid in [
+            g,
+            g + 1025,
+            g + c / 3 + 1024,
+            g + 2 * c / 3 + 1024,
+            g + c + 1070,
+        ] {
+            let (_, _, wraps) =
+                compare_pruned_cache_step(&curve, &mut actual, &mut reference, grid, n, 11);
+            split_upload |= wraps;
+        }
+        assert!(
+            split_upload,
+            "fixture must cross physical ring upload boundary"
+        );
+        for grid in [-393_290_i64, -392_265, -392_200] {
+            compare_pruned_cache_step(&curve, &mut actual, &mut reference, grid, MAX_SEGMENTS, 12);
+        }
+    }
+
     #[test]
     fn ring_cache_updates_small_batches_without_periodic_rebuilds() {
         use super::{phase_grid, PathCache, CACHE_PREFETCH};
