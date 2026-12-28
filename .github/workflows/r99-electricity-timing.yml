@@ -1,0 +1,45 @@
+name: R99 electricity paired timing (experimental)
+on:
+  push:
+    branches:
+      - experiment/r99-electricity-v3-timing
+permissions:
+  contents: read
+jobs:
+  timing:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r99-electricity-v3-timing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 987dbb600deeab0678742b7a4384c248094b0c1e
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Calibrated A/A and paired A/B native timing
+        env:
+          CANDIDATE_SHA: ${{ github.sha }}
+        run: |
+          git -C candidate merge-base --is-ancestor 27236025344b22c6122630719d4989204f30f3c6 HEAD
+          /usr/bin/python3 candidate/ci/experiments/R99-electricity-timing.py
+      - name: Retain evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r99-electricity-paired-timing
+          path: electricity-timing
+          retention-days: 3
+          if-no-files-found: warn
