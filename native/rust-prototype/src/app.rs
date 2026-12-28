@@ -4173,7 +4173,11 @@ mod tests {
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        let out = settle(&mut a, &ctx, &mut time);
+        let mut out = settle(&mut a, &ctx, &mut time);
+        if !has_label(&out, "Frame rate (test)") {
+            click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
+            out = settle(&mut a, &ctx, &mut time);
+        }
         assert!(has_label(&out, "Frame rate (test)"));
         assert!(has_label(&out, "30 FPS"));
         assert_eq!(app().experiment_fps, ExperimentFps::Current);
