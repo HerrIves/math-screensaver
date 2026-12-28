@@ -1377,7 +1377,7 @@ impl SceneGpu {
             elapsed,
             camera.zoom,
             point_effect,
-            camera.speed(),
+            camera.effective_speed(),
         );
         let (dust_positions, dust_vectors) = self.comet.dust_data(elapsed);
         let appearance = if point_effect == PointEffect::Comet {
@@ -1387,7 +1387,7 @@ impl SceneGpu {
             let (sb, cb) = b.sin_cos();
             let mut projected = [glam::Vec2::ZERO; 13];
             for (i, p) in projected.iter_mut().enumerate() {
-                let q = camera.phase - i as f64 * 2.2 * f64::from(camera.speed() / 0.6);
+                let q = camera.phase - i as f64 * 2.2 * f64::from(camera.effective_speed() / 0.6);
                 let world = curve.track(q);
                 let v = if camera.follow == Follow::Chase {
                     let d = world - eye;
@@ -1425,7 +1425,7 @@ impl SceneGpu {
             elapsed,
             camera.zoom,
             point_effect,
-            camera.speed(),
+            camera.effective_speed(),
         );
         let drift = if viewport.ambient {
             self.distant_drift.update(
