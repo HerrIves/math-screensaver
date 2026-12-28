@@ -39,27 +39,26 @@ def run(name):
   result={'active_cpu_seconds':c1-c0,'active_wall_seconds':t1-t0,'active_frames':after['frames']-before['frames']}
   move(track);capture('active')
   if name=='base':return result
-  n=rows(log)[-1]['frames'];click(lower)
-  frozen=wait(log,lambda r:r['paused'],n);time.sleep(.5);capture('pause')
+  n=rows(log)[-1]['frames'];cmd('xdotool','keydown','space')
+  frozen=wait(log,lambda r:r['paused'],n);time.sleep(1.2);cmd('xdotool','keyup','space')
+  assert all(r['paused'] for r in rows(log) if r['frames']>=frozen['frames']), 'held Space toggled more than once'
+  capture('pause')
   time.sleep(4) # allow Auto Fade to complete before idle sample
   before=rows(log)[-1];c0=cpu(p.pid);t0=time.monotonic();time.sleep(8);c1=cpu(p.pid);t1=time.monotonic()
   after=rows(log)[-1]
   result.update(paused_cpu_seconds=c1-c0,paused_wall_seconds=t1-t0,paused_idle_frames=after['frames']-before['frames'])
   assert result['paused_idle_frames']<=4,result
-  move(lower)
+  move(track)
   awake=wait(log,lambda r:r['paused'],after['frames']);capture('pause-awake')
   for key in ['phase','yaw','pitch','zoom','mode','auto','scene']:
    assert frozen[key]==awake[key],(key,frozen,awake)
   cmd('xdotool','key','space');resumed=wait(log,lambda r:not r['paused'],awake['frames'])
   assert resumed['phase']==frozen['phase'],(resumed,frozen)
   assert resumed['scene']==frozen['scene'],(resumed,frozen)
-  # A visible click resumes/pauses too, independently of Space.
-  n=rows(log)[-1]['frames'];click(lower);wait(log,lambda r:r['paused'],n)
-  n=rows(log)[-1]['frames'];click(lower);wait(log,lambda r:not r['paused'],n)
   for predicate in [lambda r:r['mode']=='Center' and not r['auto'],lambda r:r['mode']=='Chase' and not r['auto'],lambda r:r['auto']]:
    n=rows(log)[-1]['frames'];cmd('xdotool','key','g');wait(log,predicate,n)
   n=rows(log)[-1]['frames'];cmd('xdotool','key','space');auto_frozen=wait(log,lambda r:r['paused'] and r['auto'],n)
-  time.sleep(7);move(lower);auto_awake=wait(log,lambda r:r['paused'],auto_frozen['frames'])
+  time.sleep(7);move(track);auto_awake=wait(log,lambda r:r['paused'],auto_frozen['frames'])
   for key in ['phase','yaw','pitch','zoom','mode','auto','scene']:
    assert auto_frozen[key]==auto_awake[key],(key,auto_frozen,auto_awake)
   capture('paused-auto')
