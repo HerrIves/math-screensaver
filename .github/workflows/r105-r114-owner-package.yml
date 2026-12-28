@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: d84561f57fb1b33e2af364cf45eb428ca9808d6e
+          ref: 1dc98f28bd4e98d2c4cde97b64cb36865680d985
           persist-credentials: false
       - name: Pinned Rust and locked Windows non-GPU tests
         shell: pwsh
         working-directory: native/rust-prototype
         run: |
-          if ((git rev-parse HEAD).Trim() -ne 'd84561f57fb1b33e2af364cf45eb428ca9808d6e') { throw 'Unexpected revision' }
+          if ((git rev-parse HEAD).Trim() -ne '1dc98f28bd4e98d2c4cde97b64cb36865680d985') { throw 'Unexpected revision' }
           rustup toolchain install 1.101.0 --profile minimal
           rustup default 1.101.0
           rustc --version
@@ -35,7 +35,7 @@ jobs:
         run: |
           cargo build --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-R105-R114-owner-test-UNSIGNED.zip --revision d84561f57fb1b33e2af364cf45eb428ca9808d6e
+          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-R105-R114-owner-test-UNSIGNED.zip --revision 1dc98f28bd4e98d2c4cde97b64cb36865680d985
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @'
           import hashlib,json,pathlib,struct,zipfile
@@ -61,11 +61,11 @@ jobs:
                       profile["selected"]=json.loads(pathlib.Path("collections/r102-"+name+".json").read_text())
                   z.writestr(folder+"/curves.json",json.dumps(profile))
                   z.writestr(folder+"/tour-seen",b"")
-              z.writestr("TEST-ONLY-R105-R114.txt","EXPERIMENTAL OWNER TEST ONLY, UNSIGNED. Exact source d84561f57fb1b33e2af364cf45eb428ca9808d6e. Includes new tabbed UI, Space pause, Auto interval, background twinkle, centered Graphite diagnostics, Spark color correction and both R113/R114 P2 fixes. Read R105-R114-OWNER-TEST.md before use. Resource gates remain strict and are NOT waived. First Auto transition can stall on software DX12 (~1.6s previous test); no physical GPU or OS acceptance. Synthetic profiles are separate; never open these experimental synthetic profiles in the old program. Launch MathSaver.exe --window --profile profiles\\electric-lightning or MathSaver.exe --window --profile profiles\\recursive-nebula --curve \"Recursive Nebula\". Never overwrite your real profile; keep protection enabled.\n")
+              z.writestr("TEST-ONLY-R105-R114.txt","EXPERIMENTAL OWNER TEST ONLY, UNSIGNED. Exact source 1dc98f28bd4e98d2c4cde97b64cb36865680d985. Includes new tabbed UI, Space pause, Auto interval, background twinkle, centered Graphite diagnostics, Spark color correction and both R113/R114 P2 fixes. Read R105-R114-OWNER-TEST.md before use. Resource gates remain strict and are NOT waived. First Auto transition can stall on software DX12 (~1.6s previous test); no physical GPU or OS acceptance. Synthetic profiles are separate; never open these experimental synthetic profiles in the old program. Launch MathSaver.exe --window --profile profiles\\electric-lightning or MathSaver.exe --window --profile profiles\\recursive-nebula --curve \"Recursive Nebula\". Never overwrite your real profile; keep protection enabled.\n")
           with zipfile.ZipFile(p) as z:
               assert z.testzip() is None
               m=json.loads(z.read("BUILD-INFO.json"))
-              assert m["source_revision"]=="d84561f57fb1b33e2af364cf45eb428ca9808d6e"
+              assert m["source_revision"]=="1dc98f28bd4e98d2c4cde97b64cb36865680d985"
               assert m["target"]=="x86_64-pc-windows-msvc"
               for name in ("MathSaver.exe","math-saver-native.exe","MathSaver.scr"):
                   b=z.read(name); assert b[:2]==b"MZ"
@@ -238,7 +238,7 @@ jobs:
               if(Test-Path $path) {
                 $lines=Get-Content $path -ErrorAction SilentlyContinue
                 $hits=@($lines | Select-Object -Skip $after | Where-Object {$_ -match $pattern})
-                if($hits.Count -gt 0){return $hits[-1]}
+                if($hits.Count -gt 0){return $hits[0]}
               }
               Start-Sleep -Milliseconds 150
             } while((Get-Date) -lt $deadline)
@@ -249,10 +249,11 @@ jobs:
             [Probe]::keybd_event($vk,0,2,[UIntPtr]::Zero)
           }
           function Click-Logged($path,$label,$r,$scale,$after=0) {
-            $line=Wait-Match $path ("RECT "+$label+" [0-9.]+ [0-9.]+") 20 $after
+            $null=Wait-Match $path ("RECT "+$label+" [0-9.]+ [0-9.]+") 20 $after
+            $line=@(Get-Content $path | Select-Object -Skip $after | Where-Object {$_ -match ("RECT "+$label+" [0-9.]+ [0-9.]+")})[-1]
             if($line -notmatch 'RECT \S+ ([0-9.]+) ([0-9.]+)$'){throw "No rect: $line"}
             $cx=[int]($r.x+[double]$Matches[1]*$scale);$cy=[int]($r.y+[double]$Matches[2]*$scale)
-            [Probe]::SetCursorPos($cx,$cy) | Out-Null; Start-Sleep -Milliseconds 120
+            [Probe]::SetCursorPos($cx,$cy) | Out-Null; Start-Sleep -Milliseconds 350
             [Probe]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[Probe]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
           }
           function Probe-App($name) {
@@ -387,7 +388,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: d84561f57fb1b33e2af364cf45eb428ca9808d6e
+          ref: 1dc98f28bd4e98d2c4cde97b64cb36865680d985
           path: head
           persist-credentials: false
       - name: Pinned Linux native build, old-scene parity, combined new variant captures
