@@ -81,7 +81,7 @@ try {
  $lower=[Math]::Min(.95*$v+13,$v-15)
  $x=[int]($r.x+(.04*$w+27)*$scale);$y=[int]($r.y+$lower*$scale)
  $n=(Rows $path)[-1].frames
- Click-At $x $y
+ Key 32
  $frozen=Wait-Row $path {param($r)$r.paused -eq 'true'} $n
  Start-Sleep -Milliseconds 900
  $null=Capture $h 'windows-paused'
