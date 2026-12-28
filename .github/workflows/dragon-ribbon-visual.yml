@@ -1,0 +1,81 @@
+name: Spatial Dragon ribbon native comparison
+on:
+  push:
+    branches:
+      - experiment/spatial-dragon-ribbon-visual
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/spatial-dragon-ribbon-visual'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: spatial
+            sha: 70a2789ab4d52e4608076d0f57ba53edc2412dbc
+          - label: exact-ribbon
+            sha: 68cafe8de9137c908895281154ef7383c04b4945
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          icd=$(PYTHONPATH=ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
+      - name: Compile exact revision and capture native high-zoom comparison
+        env:
+          SHA: ${{ matrix.sha }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHA"
+          mkdir -p evidence
+          if [[ "$LABEL" == exact-ribbon ]]; then
+            cargo +1.101.0 test --locked --manifest-path native/rust-prototype/Cargo.toml dragon_ribbon_support -- --nocapture | tee evidence/ribbon-tests.log
+          fi
+          cargo +1.101.0 build --locked --release --manifest-path native/rust-prototype/Cargo.toml
+          bin=native/rust-prototype/target/release/math-saver-native
+          sha256sum "$bin" > evidence/binary-sha.txt
+          echo "$SHA" > evidence/revision.txt
+          for zoom in 3.7 16 32 64; do
+            for mode in chase center; do
+              flag=--chase
+              [[ "$mode" != center ]] || flag=--follow
+              "$bin" --profile "$RUNNER_TEMP/$mode$zoom" --curve 'Heighway dragon' --garland --capture "evidence/$mode-$zoom.ppm" --capture-phase 343.2 --capture-size 1920x1080 --capture-zoom "$zoom" "$flag"
+            done
+          done
+          "$bin" --profile "$RUNNER_TEMP/orbit" --curve 'Heighway dragon' --garland --capture evidence/orbit.ppm --capture-phase 343.2 --capture-size 1920x1080 --capture-zoom 1
+          "$bin" --profile "$RUNNER_TEMP/chase4k" --curve 'Heighway dragon' --garland --capture evidence/chase4k.ppm --capture-phase 343.2 --capture-size 3840x2160 --capture-zoom 3.7 --chase
+          "$bin" --profile "$RUNNER_TEMP/motion" --curve 'Heighway dragon' --garland --capture evidence/motion.ppm --capture-phase 343.2 --capture-size 1920x1080 --capture-frames 8 --chase --capture-zoom 3.7
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import hashlib
+          p=Path("evidence")
+          rows=[]
+          for f in p.glob("*.ppm"):
+              im=Image.open(f)
+              rows.append(f"{f.name} {im.size} {hashlib.sha256(im.tobytes()).hexdigest()}")
+              im.save(f.with_suffix(".png"))
+              f.unlink()
+          (p/"pixels-sha.txt").write_text("\n".join(sorted(rows)))
+          PY
+      - name: Preserve actual visual evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: dragon-ribbon-${{ matrix.label }}
+          path: evidence
+          retention-days: 3
+          if-no-files-found: warn
