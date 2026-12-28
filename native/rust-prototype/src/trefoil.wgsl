@@ -794,56 +794,21 @@ fn spark_palette_seed(k:u32,camera_z:f32)->f32{
 // Existing normalized age and longitudinal progress preserve the peak
 // intensity, silhouette and lifetime; no new geometry or sampling.
 fn spark_material_color(rgb:vec3<f32>,seed:f32,heat:f32)->vec3<f32>{
-    var cool=p.tint.xyz;
-    var hot=p.tint.xyz;
+    var cool=p.sparks[8u].xyz;
+    var hot=p.sparks[9u].xyz;
     if p.tint.w>0.5 {
-        // Individual Garland sparks retain an independent bulb hue from
-        // emission until death; neighbors may be different bulbs.
-        switch min(5u,u32(clamp(seed,0.0,1.0)*6.0)) {
-            case 0u:{cool=vec3<f32>(1.0,0.08,0.08);}
-            case 1u:{cool=vec3<f32>(1.0,0.80,0.06);}
-            case 2u:{cool=vec3<f32>(0.10,1.0,0.22);}
-            case 3u:{cool=vec3<f32>(0.03,0.72,1.0);}
-            case 4u:{cool=vec3<f32>(0.24,0.20,1.0);}
-            default:{cool=vec3<f32>(0.98,0.13,0.80);}
-        }
+        // Independent, stable bulb color; the CPU supplies the exact bulb table.
+        cool=p.sparks[8u+min(5u,u32(clamp(seed,0.0,1.0)*6.0))].xyz;
         hot=mix(cool,vec3<f32>(1.0),0.38);
-    } else {
-        switch u32(p.geometry.w) {
-            // Neon Tube sheath/filament; Neon Arc violet-blue-cyan plasma.
-            case 1u:{cool=vec3<f32>(1.0,0.18,0.028);hot=vec3<f32>(1.0,0.82,0.54);}
-            case 2u:{
-                cool=mix(vec3<f32>(0.50,0.025,1.0),vec3<f32>(0.10,0.55,1.0),seed);
-                hot=mix(vec3<f32>(0.79,0.83,1.0),vec3<f32>(0.61,1.0,1.0),seed);
-            }
-            // Satin / mirror retain bronze-to-champagne conductor shading.
-            case 3u:{cool=vec3<f32>(0.98,0.42,0.09);hot=vec3<f32>(1.0,0.76,0.38);}
-            case 4u:{cool=vec3<f32>(0.82,0.44,0.11);hot=vec3<f32>(1.0,0.96,0.85);}
-            case 5u:{cool=vec3<f32>(0.70,0.80,0.91);hot=vec3<f32>(0.96,0.98,1.0);}
-            case 6u:{cool=vec3<f32>(0.53,0.59,0.66);hot=vec3<f32>(0.96,0.98,1.0);}
-            // Stardust mist blue/violet/rose, occasional warm pearl.
-            case 7u:{
-                cool=mix(vec3<f32>(0.23,0.57,1.0),mix(vec3<f32>(0.53,0.40,0.95),vec3<f32>(1.0,0.54,0.77),seed),seed);
-                hot=mix(cool,vec3<f32>(0.85,0.87,1.0),0.60);
-            }
-            case 8u:{
-                cool=mix(vec3<f32>(0.23,0.57,1.0),vec3<f32>(0.53,0.40,0.95),seed);
-                hot=mix(vec3<f32>(0.85,0.87,1.0),vec3<f32>(1.0,0.72,0.43),max(0.0,seed*2.0-0.8));
-            }
-            case 9u:{cool=vec3<f32>(1.0,0.46,0.012);hot=vec3<f32>(1.0,0.99,0.73);}
-            // Fire, clear water, and current: heat vs cold reflection.
-            case 10u:{cool=vec3<f32>(1.0,0.20,0.009);hot=vec3<f32>(1.0,0.65,0.13);}
-            case 11u:{cool=vec3<f32>(1.0,0.085,0.005);hot=vec3<f32>(1.0,0.83,0.31);}
-            case 12u:{cool=vec3<f32>(0.65,0.81,1.0);hot=vec3<f32>(0.96,0.98,1.0);}
-            case 13u:{cool=vec3<f32>(0.14,0.37,1.0);hot=vec3<f32>(0.72,0.86,1.0);}
-            // Zephyr near-neutral cold scatter; Sirocco pale sand haze.
-            case 14u:{cool=vec3<f32>(0.82,0.88,0.96);hot=vec3<f32>(0.96,0.98,1.0);}
-            case 15u:{cool=vec3<f32>(0.72,0.59,0.40);hot=vec3<f32>(0.94,0.85,0.67);}
-            // Existing electrical visual material colors, not geometry.
-            case 16u:{cool=vec3<f32>(0.12,0.36,1.0);hot=vec3<f32>(0.77,0.92,1.0);}
-            case 17u:{cool=vec3<f32>(0.48,0.24,1.0);hot=vec3<f32>(0.82,0.70,1.0);}
-            default:{}
-        }
+    } else if p.geometry.w==2.0 {
+        cool=mix(p.sparks[8u].xyz,p.sparks[9u].xyz,seed);
+        hot=mix(p.sparks[10u].xyz,p.sparks[11u].xyz,seed);
+    } else if p.geometry.w==7.0 {
+        cool=mix(p.sparks[8u].xyz,mix(p.sparks[9u].xyz,p.sparks[10u].xyz,seed),seed);
+        hot=mix(cool,p.sparks[11u].xyz,0.60);
+    } else if p.geometry.w==8.0 {
+        cool=mix(p.sparks[8u].xyz,p.sparks[9u].xyz,seed);
+        hot=mix(p.sparks[10u].xyz,p.sparks[11u].xyz,max(0.0,seed*2.0-0.8));
     }
     let ink=mix(cool,hot,clamp(heat,0.0,1.0));
     let peak=max(max(rgb.r,rgb.g),rgb.b);

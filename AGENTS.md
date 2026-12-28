@@ -190,3 +190,11 @@ These inform measurement and optimization; actual application evidence is author
   texture writes, preview scene rendering or extra passes when closed/hidden.
   Verify real menu and tab clicks, first-open texture lifetime, compact scroll,
   and active/hidden rendered parity; preserve existing resource acceptance.
+
+- When a native shader compiler demonstrably fails on an oversized material
+  branch, prefer moving exact per-palette constants to already-unused uniform
+  components in the specific effect, retaining real shader interpolation. Do
+  not hide a native crash by increasing stack reserves, relaxing physical
+  adapter validation, reducing quality, or silently changing default behavior.
+  Verify the default native executable on the actual failing backend, every
+  affected ON/OFF mode, complete Auto transitions and unchanged uniform size.

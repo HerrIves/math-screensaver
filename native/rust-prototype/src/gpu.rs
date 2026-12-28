@@ -786,6 +786,73 @@ struct Sparkler {
     serial: u32,
     effect: Option<PointEffect>,
 }
+// Spark match uses slots 0..7 for the 32 per-emission seeds. Comet
+// position slots 8..15 are otherwise unused in Needle/Flint mode; provide
+// exact material endpoint constants there instead of a large fragment switch.
+fn spark_material_ink(palette: Palette, output: &mut [[f32; 4]; SPARKS]) {
+    let v = |r, g, b| [r, g, b, 0.];
+    match palette {
+        Palette::Garland => {
+            output[8..14].copy_from_slice(&[
+                v(1., 0.08, 0.08),
+                v(1., 0.80, 0.06),
+                v(0.10, 1., 0.22),
+                v(0.03, 0.72, 1.),
+                v(0.24, 0.20, 1.),
+                v(0.98, 0.13, 0.80),
+            ]);
+            return;
+        }
+        Palette::NeonArc => {
+            output[8..12].copy_from_slice(&[
+                v(0.50, 0.025, 1.),
+                v(0.10, 0.55, 1.),
+                v(0.79, 0.83, 1.),
+                v(0.61, 1., 1.),
+            ]);
+            return;
+        }
+        Palette::StardustNebula => {
+            output[8..12].copy_from_slice(&[
+                v(0.23, 0.57, 1.),
+                v(0.53, 0.40, 0.95),
+                v(1., 0.54, 0.77),
+                v(0.85, 0.87, 1.),
+            ]);
+            return;
+        }
+        Palette::StardustTrail => {
+            output[8..12].copy_from_slice(&[
+                v(0.23, 0.57, 1.),
+                v(0.53, 0.40, 0.95),
+                v(0.85, 0.87, 1.),
+                v(1., 0.72, 0.43),
+            ]);
+            return;
+        }
+        _ => (),
+    }
+    let (cool, hot) = match palette {
+        Palette::NeonTube => (v(1., 0.18, 0.028), v(1., 0.82, 0.54)),
+        Palette::GoldSatin => (v(0.98, 0.42, 0.09), v(1., 0.76, 0.38)),
+        Palette::GoldMirror => (v(0.82, 0.44, 0.11), v(1., 0.96, 0.85)),
+        Palette::SilverMercury => (v(0.70, 0.80, 0.91), v(0.96, 0.98, 1.)),
+        Palette::SilverChrome => (v(0.53, 0.59, 0.66), v(0.96, 0.98, 1.)),
+        Palette::YellowArrow => (v(1., 0.46, 0.012), v(1., 0.99, 0.73)),
+        Palette::FireEmber => (v(1., 0.20, 0.009), v(1., 0.65, 0.13)),
+        Palette::FireMolten => (v(1., 0.085, 0.005), v(1., 0.83, 0.31)),
+        Palette::WaterCaustic => (v(0.65, 0.81, 1.), v(0.96, 0.98, 1.)),
+        Palette::WaterCurrent => (v(0.14, 0.37, 1.), v(0.72, 0.86, 1.)),
+        Palette::WindZephyr => (v(0.82, 0.88, 0.96), v(0.96, 0.98, 1.)),
+        Palette::WindSirocco => (v(0.72, 0.59, 0.40), v(0.94, 0.85, 0.67)),
+        Palette::ElectricLightning => (v(0.12, 0.36, 1.), v(0.77, 0.92, 1.)),
+        Palette::ElectricCorona => (v(0.48, 0.24, 1.), v(0.82, 0.70, 1.)),
+        _ => return, // Simple palettes use unchanged particle_color().
+    };
+    output[8] = cool;
+    output[9] = hot;
+}
+
 impl Sparkler {
     fn write_palette_seeds(&self, effect: PointEffect, output: &mut [[f32; 4]; SPARKS]) {
         let slots = if effect == PointEffect::SparkFlint {
@@ -1785,6 +1852,7 @@ impl SceneGpu {
             && (palette == Palette::Garland || palette.material_id() > 0.)
         {
             self.sparkler.write_palette_seeds(point_effect, &mut sparks);
+            spark_material_ink(palette, &mut sparks);
         }
         let drift = if viewport.ambient {
             self.distant_drift.update(
@@ -4033,6 +4101,26 @@ mod tests {
             assert_eq!(seed(&after, i), seed(&flint, i * 2));
             assert_eq!(seed(&flint, i * 2), seed(&flint, i * 2 + 1));
         }
+    }
+    #[test]
+    fn spark_material_endpoints_use_only_reserved_non_seed_slots() {
+        use super::{spark_material_ink, Palette, SPARKS};
+        let sentinel = [-1.; 4];
+        for palette in Palette::ALL {
+            let mut output = [sentinel; SPARKS];
+            spark_material_ink(palette, &mut output);
+            assert_eq!(output[..8], [sentinel; 8]);
+            assert_eq!(output[14..], [sentinel; 2]);
+            if palette == Palette::Garland || palette.material_id() > 0. {
+                assert!(output[8][..3].iter().all(|v| (0.0..=1.0).contains(v)));
+                assert!(output[9][..3].iter().all(|v| (0.0..=1.0).contains(v)));
+            } else {
+                assert_eq!(output, [sentinel; SPARKS]);
+            }
+        }
+        let mut output = [sentinel; SPARKS];
+        spark_material_ink(Palette::Garland, &mut output);
+        assert_eq!(output[8..14].iter().filter(|v| **v != sentinel).count(), 6);
     }
     #[test]
     fn welding_sparks_are_backward_biased_short_lived_and_legacy_label_compatible() {
