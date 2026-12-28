@@ -686,7 +686,6 @@ pub fn draw(
     } else {
         rect
     };
-    let mut y = if side { rect.top() + 18. } else { floor + 16. };
     let mut hidden_text = None;
     // On wide screens all three status components remain separately readable.
     // The original compact graph layout keeps the short camera line at rest.
@@ -714,6 +713,17 @@ pub fn draw(
         }
         status[0] = Some(line);
     }
+    let mut y = if side {
+        // Center the block as a whole beside the actual graph stack. If
+        // text is taller, retain the top padding and let the existing
+        // panel-height calculation reserve the remaining space.
+        let lines = notes.len() + summary.len() + status.iter().flatten().count();
+        let graph_top = rect.top() + 18.;
+        let text_span = LINE_H * lines.saturating_sub(1) as f32;
+        graph_top + ((floor - graph_top - text_span).max(0.) * 0.5)
+    } else {
+        floor + 16.
+    };
     for (i, s) in notes
         .iter()
         .copied()
@@ -1002,7 +1012,16 @@ mod tests {
             .1;
         let graphs_right = panel.left() + narrow(GRAPH_WIDTH);
         assert!(text.left() > graphs_right + COLUMN_GAP);
-        assert!(text.top() < panel.top() + 30.);
+        let last = texts(&rest)
+            .into_iter()
+            .find(|(t, _)| t == "3440x1440")
+            .unwrap()
+            .1;
+        let graph_center =
+            panel.top() + 18. + (GPU_H + POWER_H + ROW_GAP + 2. * (ROW_H + ROW_GAP)) * 0.5;
+        let text_center = (text.center().y + last.center().y) * 0.5;
+        assert!((text_center - graph_center).abs() < 0.01);
+        assert!((text.left() - last.left()).abs() < 0.01);
         assert!(has(&rest, "Chase | zoom 1.00x | speed 1.00x"));
         assert!(has(&rest, "Intel Iris Xe Graphics (Vulkan)"));
         assert!(has(&rest, "3440x1440"));
@@ -1026,6 +1045,46 @@ mod tests {
         assert_eq!(preferred_width(500.), 500.);
         assert_eq!(graph_width(preferred_width(500.)), 500.);
         assert_eq!(preferred_width(320.), 320.);
+    }
+    #[test]
+    fn side_text_is_centered_when_short_and_keeps_top_padding_when_tall() {
+        let ctx = egui::Context::default();
+        let width = preferred_width(900.);
+        let h = History::default();
+        let (panel, rest) = paint_width(&ctx, &h, &[], None, width);
+        let first = texts(&rest)
+            .into_iter()
+            .find(|(t, _)| t == "Measuring frame intervals…")
+            .unwrap()
+            .1;
+        let last = texts(&rest)
+            .into_iter()
+            .find(|(t, _)| t == "3440x1440")
+            .unwrap()
+            .1;
+        let graph_center = panel.top() + 18. + (GPU_H + 2. * (ROW_H + ROW_GAP)) * 0.5;
+        assert!(((first.center().y + last.center().y) * 0.5 - graph_center).abs() < 0.01);
+        let (_, open) = paint_width(&ctx, &h, &[], Some(CORNER), width);
+        let open_first = texts(&open)
+            .into_iter()
+            .find(|(t, _)| t == "Measuring frame intervals…")
+            .unwrap()
+            .1;
+        assert!((open_first.center().y - first.center().y).abs() < 0.01);
+        assert!(open_first.left() > first.left());
+        assert_clean(panel, &open, "centered open text");
+
+        let notes = [
+            "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+        ];
+        let (panel, rest) = paint_width(&ctx, &h, &notes, None, width);
+        let first = texts(&rest)
+            .into_iter()
+            .find(|(t, _)| t == "One")
+            .unwrap()
+            .1;
+        assert!((first.center().y - panel.top() - 18.).abs() < 0.01);
+        assert_clean(at_rest(panel), &rest, "tall text remains inside the panel");
     }
     #[test]
     fn graph_height_is_the_true_share_of_its_scale() {
