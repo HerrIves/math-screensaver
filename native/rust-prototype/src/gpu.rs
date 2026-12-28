@@ -1233,11 +1233,13 @@ impl SceneGpu {
                 },
             ],
         });
-        let pl = Arc::new(device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
-        }));
+        let pl = Arc::new(
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[&layout],
+                push_constant_ranges: &[],
+            }),
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native ribbon shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
@@ -4008,16 +4010,7 @@ mod tests {
                 0.,
             );
             encode_frame(
-                &device,
-                &queue,
-                scene,
-                &mut ui,
-                &view,
-                &depth,
-                vp,
-                &ctx,
-                output,
-                size,
+                &device, &queue, scene, &mut ui, &view, &depth, vp, &ctx, output, size,
             );
             device.poll(wgpu::Maintain::Wait);
             time.elapsed().as_secs_f64() * 1000.

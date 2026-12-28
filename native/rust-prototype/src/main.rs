@@ -766,7 +766,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             Err(()) => {
                                 app.camera.cancel_auto_pipeline();
                                 app.surface_error("Auto camera pipeline unavailable");
-                                eprintln!("Auto camera pipeline unavailable; retaining current view");
+                                eprintln!(
+                                    "Auto camera pipeline unavailable; retaining current view"
+                                );
                             }
                         }
                         renderer.scene.prepare(
