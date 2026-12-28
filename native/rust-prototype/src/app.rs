@@ -2808,6 +2808,7 @@ mod tests {
         assert!(!a.benchmark.requested && !a.benchmark.active());
         a.benchmark.available = true;
         a.experiment_fps_available = true;
+        a.experiment_fps = ExperimentFps::Thirty;
         a.settings = true;
         a.editor = false;
         let ctx = egui::Context::default();
@@ -2822,6 +2823,7 @@ mod tests {
         click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
         let out = settle(&mut a, &ctx, &mut time);
         assert!(has_label(&out, "Frame rate (test)"));
+        assert!(has_label(&out, "30 FPS"));
         let label = "Max FPS";
         let pos = label_position(&out, label);
         let profile_before = serde_json::to_value(a.data()).unwrap();
@@ -4169,17 +4171,8 @@ mod tests {
         }
         assert_eq!(a.diagnostics.history.latest().unwrap().target, 30.);
         assert_eq!(serde_json::to_vec(&a.data()).unwrap(), before);
-        a.settings = true;
-        let ctx = egui::Context::default();
-        App::apply_style(&ctx);
-        let mut time = 0.;
-        let mut out = settle(&mut a, &ctx, &mut time);
-        if !has_label(&out, "Frame rate (test)") {
-            click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
-            out = settle(&mut a, &ctx, &mut time);
-        }
-        assert!(has_label(&out, "Frame rate (test)"));
-        assert!(has_label(&out, "30 FPS"));
+        // Visible placement and selection are exercised separately in the
+        // desktop and compact Advanced-settings interaction tests above.
         assert_eq!(app().experiment_fps, ExperimentFps::Current);
     }
     #[test]
