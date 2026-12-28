@@ -397,6 +397,8 @@ impl Layout<'_> {
             let (prefix, base, note) = match fractal.kind {
                 crate::curve::FractalKind::KochSnowflake => ("N = 3 ·", "4", ", 60° peaks"),
                 crate::curve::FractalKind::HeighwayDragon => ("N =", "2", ", turns ±90°"),
+                crate::curve::FractalKind::SpatialKoch => ("N = 3 ·", "4", ", spatial peaks"),
+                crate::curve::FractalKind::SpatialDragon => ("N =", "2", ", spatial folds"),
             };
             // The installed font does not guarantee a Unicode superscript n.
             // Use the native math layout's actual raised exponent instead.
@@ -413,9 +415,14 @@ impl Layout<'_> {
                 rule,
                 self.text(
                     format!(
-                        "n = {} (max {}), z = 0",
+                        "n = {} (max {}), {}",
                         fractal.depth,
-                        fractal.kind.max_depth()
+                        fractal.kind.max_depth(),
+                        match fractal.kind {
+                            crate::curve::FractalKind::SpatialKoch
+                            | crate::curve::FractalKind::SpatialDragon => "3D",
+                            _ => "z = 0",
+                        }
                     ),
                     size * 0.8,
                 ),

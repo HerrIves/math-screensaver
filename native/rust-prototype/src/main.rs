@@ -251,7 +251,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
+        println!("MathSaver: /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -260,6 +260,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if options.chase {
         app.camera.set_follow(Follow::Chase);
+    }
+    if options.auto_track {
+        app.camera.enable_auto_tracking_from_current();
     }
     if let Some(name) = &options.curve {
         app.choose_named(name)?;
