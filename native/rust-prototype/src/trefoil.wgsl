@@ -531,30 +531,62 @@ fn shade_fire(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle
     let thread=vec3<f32>(1.0,0.94,0.62)*core*(0.95+0.28*warm);
     return (crust+liquid+thread)*value;
 }
+// Reflection/refraction-like water in the existing antialiased ribbon.
+// The dark body and signed displaced Fresnel-ish bands read as a material,
+// rather than as an emissive tube. No actual background sampling or fluid
+// simulation: a sparse advected cell provides isolated bead/foam silhouettes.
 fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
-    let wave=element_wave(age,aa,p.right.w,0.58);
-    let glint=0.5+0.5*wave;
-    let w=max(0.75,1.45*fade);
-    if id==12.0 {
-        // Caustic: refracted sun streaks braid through clear aquamarine;
-        // the two light lobes wander with opposing transverse phases.
-        let shift=(2.7+wave*1.4)*fade;
-        let a=(distance-shift)/w;
-        let b=(distance+shift)/w;
-        let caustic=(exp(-a*a*1.8)+exp(-b*b*1.8))*middle;
-        let glass=vec3<f32>(0.018,0.46,0.61)*(outer*3.2+middle*1.55);
-        let reflection=vec3<f32>(0.65,1.0,0.96)*caustic*(2.6+0.8*glint);
-        let thread=vec3<f32>(0.35,0.94,0.85)*core*0.55;
-        return (glass+reflection+thread)*value;
+    let clear=id==12.0;
+    let resolved=1.0-smoothstep(0.10,0.42,aa);
+    let phase=age*110.0*p.scene.w-p.right.w*0.065;
+    let wave=sin(phase*6.2831853)*resolved;
+    let ripple=sin(phase*15.707963+distance*0.36)*resolved;
+    let fresh=smoothstep(0.12,0.58,fade);
+    let shift=fade*(0.68*wave+0.33*ripple);
+    let width=max(0.65,select(5.2,2.85,clear)*fade);
+    let x=(distance-shift)/width;
+    let ax=abs(x);
+    let body=(1.0-smoothstep(0.78,1.12,ax))*fresh;
+    let rim=(1.0-smoothstep(0.10,0.40,abs(ax-0.86)))*fresh;
+    let glint=smoothstep(-0.15,0.77,0.75*wave+0.25*ripple);
+    // Cell-to-cell spacing, position and bead size vary without new vertices.
+    // Approximate screen-space length from the existing longitudinal AA.
+    let cell=phase*0.17;
+    let seed=fract(floor(cell)*0.61803398875);
+    let along=(fract(cell)-0.50)/max(0.012,aa*0.17);
+    let side=select(-1.0,1.0,seed>0.5);
+    let radius=max(0.65,select(1.0,1.35,clear)*fade);
+    let bead_center=side*(width+2.1*fade);
+    let local=vec2<f32>(along,distance-bead_center);
+    let bead=(1.0-smoothstep(0.20,0.82,abs(length(local)-radius)))
+        *fresh*resolved*step(0.57,seed);
+    let bead_light=0.25+0.75*smoothstep(-0.5,0.7,-local.y/max(radius,0.65));
+    if clear {
+        // Clear filament: nearly black interior, broken white specular
+        // edges, cold dark reflected alternate side, distinct hollow beads.
+        let key=smoothstep(-0.35,0.45,x*wave+0.18*ripple);
+        let streak=(1.0-smoothstep(0.05,0.29,abs(x-0.34*ripple)))*
+            smoothstep(0.18,0.78,wave)*fresh;
+        let glass=vec3<f32>(0.018,0.046,0.076)*body*0.40;
+        let blue_rim=vec3<f32>(0.14,0.28,0.45)*rim*(0.25+0.28*(1.0-key));
+        let silver=vec3<f32>(0.89,0.96,1.0)*rim*key*(0.19+0.85*glint);
+        let facet=vec3<f32>(1.0,0.91,0.77)*streak*0.34;
+        let droplets=vec3<f32>(0.75,0.88,1.0)*bead*bead_light*0.64;
+        return (glass+blue_rim+silver+facet+droplets+vec3<f32>(0.17,0.25,0.34)*core*0.17)*value;
     }
-    // Current: deep indigo water with a generous cyan body, smooth
-    // traveling foam at the edge, narrower bright turbulent center.
-    let d=(distance-wave*3.8*fade)/max(1.2,2.9*fade);
-    let swell=exp(-d*d*2.1)*middle;
-    let depth=vec3<f32>(0.035,0.12,0.85)*(outer*4.0+middle*0.8);
-    let stream=vec3<f32>(0.018,0.67,1.0)*(middle*2.9+swell*(1.4+0.7*glint));
-    let foam=vec3<f32>(0.71,0.95,1.0)*core*(0.77+0.32*glint);
-    return (depth+stream+foam)*value;
+    // Deep ocean current: a dark asymmetric wave with pale, discontinuous
+    // white foam crest, diagonal refraction streaks and separated fragments.
+    let crest=0.69+0.12*wave+0.10*ripple;
+    let crest_band=(1.0-smoothstep(0.08,0.35,abs(x-crest)))*fresh;
+    let foam=smoothstep(-0.18,0.70,0.55*wave+0.45*ripple);
+    let stream=(1.0-smoothstep(0.06,0.27,abs(x+0.28+0.24*ripple)))*fresh;
+    let deep=vec3<f32>(0.018,0.075,0.14)*body*0.72;
+    let blue=vec3<f32>(0.03,0.24,0.39)*body*(0.25+0.50*glint);
+    let edge=vec3<f32>(0.28,0.55,0.72)*rim*(0.16+0.22*glint);
+    let surface=vec3<f32>(0.82,0.92,1.0)*crest_band*(0.12+0.97*foam);
+    let current=vec3<f32>(0.17,0.42,0.62)*stream*(0.25+0.38*glint);
+    let spray=vec3<f32>(0.78,0.91,1.0)*bead*bead_light*foam*0.60;
+    return (deep+blue+edge+surface+current+spray+vec3<f32>(0.09,0.23,0.35)*core*0.22)*value;
 }
 // Wind is visible through suspended fine material, not through an opaque
 // tube. Both variants use only the existing antialiased ribbon and preserve
