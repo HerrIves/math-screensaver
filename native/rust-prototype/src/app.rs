@@ -1575,7 +1575,6 @@ impl App {
                                     }
                                 });
                             }
-                            ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Palette");
                                 ui.with_layout(
