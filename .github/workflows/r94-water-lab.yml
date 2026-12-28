@@ -1,4 +1,4 @@
-name: R94 native water visual iteration
+name: R94 native water iteration two and full parity/workload
 on:
   push:
     branches:
@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: eca7f351e6e17e2e4458833f33ff534a992a0e2d
+          ref: be5815c4eb4b8f2f2b99b2bd7fdf3bb6767031d4
           path: after
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -37,11 +37,11 @@ jobs:
           echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
           echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
       - name: Native paired visual iteration
-        run: /usr/bin/python3 lab/ci/experiments/water-lab.py
+        run: FULL_WATER_LAB=1 /usr/bin/python3 lab/ci/experiments/water-lab.py
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: R94-water-v1
+          name: R94-water-v2
           path: water-evidence
           retention-days: 3
           if-no-files-found: warn
