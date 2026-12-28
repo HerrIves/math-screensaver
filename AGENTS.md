@@ -324,8 +324,11 @@ boundary predicates, negative keys, incomplete blocks, ring wrap, large jumps,
 ordered upload spans and rendered output with differential tests. Measure the
 actual long-running update path separately from first-image and whole-process
 metrics. [R72 prefix-eviction experiment #63](https://github.com/HerrIves/math-screensaver/pull/63) reduced targeted small append time
-by 63–75%, but was held because a separate first-image RSS increase remained
-unexplained. A local stage win alone is not permission to accept the change.
+by 63–75% on x86_64; an independent ARM64 CPU-only harness later showed
+68–84% less time in the same append stage and about 6% less whole-harness CPU
+time. The initial first-image RSS increase did not reproduce in the independent
+same-path build or hosted run; keep the original receipt and remaining gate
+uncertainty. A local stage win alone is not permission to accept the change.
 
 Validate the actual runtime state of each varied benchmark or visual fixture
 before accepting its comparison (selected curve, palette, effect, projection,
@@ -344,3 +347,44 @@ explicit Garland lighting dispatch improved Gold Orbit GPU time by about 12%
 in both local and hosted software Vulkan, but hosted Garland high-zoom frame
 time increased 1.3–1.8%, so the standalone change was rejected. Preserve
 those separate workload results; no general GPU or Apple speed claim follows.
+
+
+### Portability, exact arithmetic and qualified resource gains
+
+- Prefer proven conservative early rejection to approximate math, reduced
+  detail or changed draw coverage. For an optical fragment, derive a bound
+  over all supported widths, AA, opacity, depth and material coefficients
+  that stays below an existing discard threshold with margin. Apply it only
+  to the relevant material and pass. Keep the CPU proof synchronized with the
+  actual shader constants and test boundary inputs, near clipping, phase seams,
+  native images and animated zoom transitions. [Silver A #66](https://github.com/HerrIves/math-screensaver/pull/66)
+  and [combined #75](https://github.com/HerrIves/math-screensaver/pull/75)
+  demonstrate this method in targeted software-Vulkan cases; eight native
+  combined captures matched exactly and selected Silver GPU times fell
+  2–3.3%, but the full gate remains inconclusive and physical GPU performance
+  is not established. A tiny arithmetic change that alters expected pixels is
+  not exact preservation.
+- An allocator counter, draw count or eliminated arithmetic operation is a
+  diagnostic, not a performance result. Measure latency and memory on the
+  actual path as well as overall workload. [Inline history #70](https://github.com/HerrIves/math-screensaver/pull/70)
+  reduced ARM64 allocation calls by 72.5% and allocated bytes by 86.8%, yet
+  some append/startup stages slowed; reject that standalone implementation.
+  [Hidden submission #72](https://github.com/HerrIves/math-screensaver/pull/72)
+  preserved actual awake/idle/wake pixels and texture lifetime but did not
+  measurably improve the already-empty rendering path. Do not retain needless
+  complexity on the basis of potential savings.
+- Validate indexed, packed and direct render paths on every supported backend,
+  including nonzero base-vertex/base-instance, group boundaries, partial
+  ranges, high zoom and actual materials. Compare the same prepared ranges,
+  group-split direct draws and full direct output on that backend before
+  blaming culling or floating-point math. Preserve exact original checks when
+  diagnosing a problem; separately instrument enough states to isolate it.
+  [Native backend experiment #73](https://github.com/HerrIves/math-screensaver/pull/73)
+  showed that an Apple Paravirtual Metal adapter ignored a nonzero base vertex;
+  a test-only instance-origin alternative restored exact indexed addressing,
+  but exposed a separate material-specific raster mismatch. A software-Vulkan
+  PASS does not establish Metal correctness. Do not silently relax image
+  equality or disable a fast path; fix and requalify it. This VM also lacked
+  GPU timestamp queries: record unsupported measurements as unavailable,
+  not zero. A virtual Apple/ARM result is not physical Apple Silicon power,
+  GPU performance or release qualification.
