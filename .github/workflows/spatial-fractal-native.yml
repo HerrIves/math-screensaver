@@ -14,12 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: baseline
-            sha: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-          - label: spatial
-            sha: a89dcc873926808b1769952927075dc366f7821a
-          - label: map-last
-            sha: 46e9cecd72521112b69a8838d35993bc5a03708a
+          - label: spatial-v2
+            sha: e825f67d1b4782b65facf9d39e85bc7dd99556aa
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -48,7 +44,7 @@ jobs:
           sha256sum "$bin" > evidence/binary-sha.txt
           echo "$SHA" > evidence/revision.txt
           if [[ "$LABEL" != map-last ]]; then
-            for name in 'Koch snowflake' 'Heighway dragon'; do
+            for name in 'Heighway dragon'; do
               slug=${name%% *}
               zoom=1
               [[ "$slug" != Heighway ]] || zoom=3.7
@@ -65,7 +61,7 @@ jobs:
               "$bin" --profile "$RUNNER_TEMP/profile-$slug-motion" --curve "$name" --garland --capture "evidence/$slug-motion.ppm" --capture-phase 343.2 --capture-size 1280x720 --capture-frames 8 --chase --capture-zoom "$zoom"
             done
           fi
-          if [[ "$LABEL" != spatial ]]; then
+          if [[ "$LABEL" == map-last ]]; then
             "$bin" /c --profile "$RUNNER_TEMP/profile-gallery" --curve 'Sin-Cos Map' --capture evidence/gallery.ppm --capture-size 1280x720
           fi
           /usr/bin/python3 - <<'PY'
