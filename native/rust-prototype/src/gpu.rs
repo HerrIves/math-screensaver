@@ -106,6 +106,9 @@ impl Frustum {
     }
 }
 const CACHE_PREFETCH: i64 = 64;
+// One ordinary rolling update contains CACHE_PREFETCH+1 samples. Bound the
+// inline path to 128 samples (2 KiB); never retain a second full curve.
+const INLINE_APPEND_SAMPLES: usize = 128;
 impl PathCache {
     fn capacity(segments: u32) -> u32 {
         segments + CACHE_EXTRA + 4
@@ -122,7 +125,8 @@ impl PathCache {
         segments: u32,
         revision: u64,
         step: f64,
-    ) -> (u32, u32, Vec<[f32; 4]>, bool) {
+        consume: impl FnOnce(u32, &[[f32; 4]]),
+    ) -> (u32, u32, usize, bool) {
         let cap = i64::from(Self::capacity(segments));
         let needed_start = grid - i64::from(segments) - 1;
         let needed_end = grid + 2;
@@ -146,13 +150,30 @@ impl PathCache {
             (self.end + 1, 0)
         };
         let slot = self.slot(first);
-        let points: Vec<[f32; 4]> = (0..count)
-            .map(|i| {
-                let phase = curve.mesh_phase((first + i) as f64 * step);
-                let p = curve.track(phase);
-                [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
-            })
-            .collect();
+        let sample = |i| {
+            let phase = curve.mesh_phase((first + i) as f64 * step);
+            let p = curve.track(phase);
+            [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
+        };
+        let mut inline;
+        let heap: Vec<[f32; 4]>;
+        let points: &[[f32; 4]] = if count == 0 {
+            &[]
+        } else if !full && count <= INLINE_APPEND_SAMPLES as i64 {
+            // Initialized only for a nonempty bounded append. The consumer
+            // borrows this stack slice synchronously; no returned large enum,
+            // heap allocation, unsafe code or persistent scratch buffer.
+            inline = [[0.; 4]; INLINE_APPEND_SAMPLES];
+            for (i, dst) in inline[..count as usize].iter_mut().enumerate() {
+                *dst = sample(i as i64);
+            }
+            &inline[..count as usize]
+        } else {
+            // Cold/full rebuild and larger jumps retain the exact original
+            // heap allocation and sampling path.
+            heap = (0..count).map(sample).collect();
+            &heap
+        };
         // Aggregate contiguous samples before touching the BTreeMap: one
         // lookup per block, not one lookup per sample during a cold rebuild.
         fn aggregate(
@@ -193,14 +214,22 @@ impl PathCache {
         }
         if segments >= 16_384 && !points.is_empty() {
             let oldest = self.end - cap + 1;
-            aggregate(&mut self.bounds, first, &points, BLOCK);
+            aggregate(&mut self.bounds, first, points, BLOCK);
             self.bounds.retain(|&key, _| (key + 1) * BLOCK >= oldest);
             if segments >= MINI_MIN_SEGMENTS {
-                aggregate(&mut self.fine, first, &points, MINI);
+                aggregate(&mut self.fine, first, points, MINI);
                 self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
             }
         }
-        (self.slot(grid - i64::from(segments)), slot, points, full)
+        // Preserve the original order: generate, aggregate/prune, then
+        // upload the exact contiguous/wrapped bytes before the slice expires.
+        consume(slot, points);
+        (
+            self.slot(grid - i64::from(segments)),
+            slot,
+            points.len(),
+            full,
+        )
     }
     fn visible_minis(&self, grid: i64, frustum: Frustum) -> Vec<i32> {
         let start = grid - i64::from(self.segments);
@@ -1243,20 +1272,27 @@ impl SceneGpu {
             (continuous_detail, grid, step)
         };
         let cache_start = std::time::Instant::now();
-        let (offset, slot, points, full) = self.cache.update(curve, grid, segments, revision, step);
-        if !points.is_empty() {
-            let capacity = PathCache::capacity(segments) as usize;
-            let first = points.len().min(capacity - slot as usize);
-            queue.write_buffer(
-                &self.curve,
-                u64::from(slot) * 16,
-                bytemuck::cast_slice(&points[..first]),
-            );
-            if first < points.len() {
-                queue.write_buffer(&self.curve, 0, bytemuck::cast_slice(&points[first..]));
-            }
+        let curve_buffer = &self.curve;
+        let (offset, _, count, full) =
+            self.cache
+                .update(curve, grid, segments, revision, step, |slot, points| {
+                    if points.is_empty() {
+                        return;
+                    }
+                    let capacity = PathCache::capacity(segments) as usize;
+                    let first = points.len().min(capacity - slot as usize);
+                    queue.write_buffer(
+                        curve_buffer,
+                        u64::from(slot) * 16,
+                        bytemuck::cast_slice(&points[..first]),
+                    );
+                    if first < points.len() {
+                        queue.write_buffer(curve_buffer, 0, bytemuck::cast_slice(&points[first..]));
+                    }
+                });
+        if count != 0 {
             self.cache_event = Some((
-                points.len() as u32,
+                count as u32,
                 cache_start.elapsed().as_secs_f32() * 1000.,
                 full,
             ));
@@ -2370,13 +2406,15 @@ mod tests {
         let mut ring = vec![[0.; 4]; cap];
         for advance in 0..(cap as i64 * 3) {
             let grid = g + advance;
-            let (offset, slot, points, full) = cache.update(&curve, grid, n, 42, step);
+            let (offset, _, count, full) =
+                cache.update(&curve, grid, n, 42, step, |slot, points| {
+                    for (i, p) in points.iter().enumerate() {
+                        ring[(slot as usize + i) % cap] = *p;
+                    }
+                });
             assert_eq!(full, advance == 0);
             if advance > 0 {
-                assert!(points.len() <= CACHE_PREFETCH as usize + 1);
-            }
-            for (i, p) in points.iter().enumerate() {
-                ring[(slot as usize + i) % cap] = *p;
+                assert!(count <= CACHE_PREFETCH as usize + 1);
             }
             for k in [
                 -1,
@@ -2395,8 +2433,52 @@ mod tests {
                 );
             }
         }
-        assert!(cache.update(&curve, g, n, 42, step).3);
-        assert!(cache.update(&curve, g, n, 43, step).3);
+        assert!(cache.update(&curve, g, n, 42, step, |_, _| {}).3);
+        assert!(cache.update(&curve, g, n, 43, step, |_, _| {}).3);
+    }
+    #[test]
+    fn rolling_append_storage_boundary_preserves_exact_sample_order() {
+        use super::{phase_grid, PathCache, CACHE_PREFETCH, INLINE_APPEND_SAMPLES};
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let n = 4096;
+        let (g, step) = phase_grid(165., n);
+        let cap = PathCache::capacity(n) as usize;
+        assert_eq!(INLINE_APPEND_SAMPLES, 128);
+        for delta in [0, 1, 64, 65] {
+            let mut cache = PathCache::default();
+            let first = g - i64::from(n) - 1;
+            let (_, _, count, full) = cache.update(&curve, g, n, 42, step, |slot, points| {
+                assert_eq!(slot, 0);
+                assert_eq!(points.len(), cap);
+                for (i, actual) in points.iter().enumerate() {
+                    let phase = curve.mesh_phase((first + i as i64) as f64 * step);
+                    let p = curve.track(phase);
+                    assert_eq!(*actual, [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]);
+                }
+            });
+            assert!(full);
+            assert_eq!(count, cap);
+            let first = cache.end + 1;
+            let grid = cache.end - 2 + delta;
+            let expected = if delta == 0 {
+                0
+            } else {
+                (delta + CACHE_PREFETCH) as usize
+            };
+            let expected_slot = cache.slot(first);
+            let (_, slot, count, full) = cache.update(&curve, grid, n, 42, step, |slot, points| {
+                assert_eq!(slot, expected_slot);
+                assert_eq!(points.len(), expected);
+                for (i, actual) in points.iter().enumerate() {
+                    let phase = curve.mesh_phase((first + i as i64) as f64 * step);
+                    let p = curve.track(phase);
+                    assert_eq!(*actual, [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]);
+                }
+            });
+            assert!(!full);
+            assert_eq!(slot, expected_slot);
+            assert_eq!(count, expected);
+        }
     }
     #[test]
     fn old_dust_keeps_its_emission_direction_across_turn_and_expires() {
