@@ -1,0 +1,120 @@
+name: R73 issue80 spatial line capture (experimental only)
+on:
+  push:
+    branches:
+      - experiment/r73-issue80-spatial-capture
+permissions:
+  contents: read
+jobs:
+  visual:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r73-issue80-spatial-capture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - variant: frozen
+            head: d103538ddd2e8918b1f9d68909c331354902f7b3
+          - variant: pr61
+            head: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          - variant: pr75
+            head: 85527e188e31135b98dc838ea5e0ae346ff94c76
+          - variant: pr76
+            head: 7cf51c625e8f25fc7e138f14766fc953c63e6ed7
+          - variant: pr77
+            head: e9a0b3318e9d07c14eb00fe8076e76957241e533
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.head }}
+          path: source
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Capture actual full-resolution spatial line cases
+        env:
+          EXPECTED_REVISION: ${{ matrix.head }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,subprocess
+          root=pathlib.Path.cwd()
+          evidence=root/'evidence'
+          env=os.environ.copy()
+          icds=list(pathlib.Path('/usr/share/vulkan/icd.d').glob('lvp_icd*.json'))
+          assert len(icds)==1,icds
+          env.update(WGPU_BACKEND='vulkan',VK_DRIVER_FILES=str(icds[0]),VK_ICD_FILENAMES=str(icds[0]))
+          cases=[
+            ('Gold-Center16','Gold','--follow','348','16','1920x1080',1),
+            ('Gold-Center32','Gold','--follow','348','32','1920x1080',1),
+            ('Gold-Chase64-wide','Gold','--chase','320','64','3456x1440',1),
+            ('Gold-Center32-motion','Gold','--follow','348','32','1920x1080',8),
+          ]
+          if os.environ['VARIANT']!='frozen':
+              cases.extend([('Neon-Tube-Center32','Neon Tube','--follow','348','32','1920x1080',1),
+                 ('Neon-Tube-Chase64-wide','Neon Tube','--chase','320','64','3456x1440',1),
+                 ('Neon-Tube-Center32-motion','Neon Tube','--follow','348','32','1920x1080',8)])
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          tree=root/'source'
+          revision=os.environ['EXPECTED_REVISION']
+          assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=tree,text=True).strip()==revision
+          app=tree/'native/rust-prototype'
+          target=root/'target'
+          build_env=dict(env,CARGO_TARGET_DIR=str(target))
+          with (evidence/'build.log').open('w') as log:
+              subprocess.run(['cargo','+1.101.0','build','--release','--locked','--bin','math-saver-native'],cwd=app,env=build_env,stdout=log,stderr=subprocess.STDOUT,check=True)
+          exe=target/'release/math-saver-native'
+          receipt={'revision':revision,'variant':os.environ['VARIANT'],'binary_sha256':sha(exe.read_bytes()),
+             'scope':'Assumed representative spatial-line quality cases, not the exact reported settings. Full-resolution captures, no resource timing.','cases':{}}
+          for tag,palette,follow,phase,zoom,size,frames in cases:
+              folder=evidence/tag
+              folder.mkdir()
+              profile=folder/'profile'
+              profile.mkdir()
+              config=profile/'curves.json'
+              config.write_text(json.dumps({'curves':[],'palette':palette,'point_effect':'Comet','speed':0.6}))
+              (profile/'tour-seen').write_bytes(b'')
+              before=config.read_bytes()
+              ppm=folder/'frame.ppm'
+              args=[str(exe),'--profile',str(profile),'--capture',str(ppm),'--capture-frames',str(frames),
+                 '--curve','Christmas tree','--capture-phase',phase,'--capture-zoom',zoom,'--capture-size',size,follow,'--focus']
+              result=subprocess.run(args,cwd=app,env=env,capture_output=True,text=True,timeout=300)
+              log=result.stdout+result.stderr
+              (folder/'capture.log').write_text(log)
+              assert result.returncode==0,(tag,result.returncode)
+              assert 'llvmpipe' in log.lower() and 'Vulkan' in log
+              assert config.read_bytes()==before
+              ppms=sorted(folder.glob('frame-*.ppm')) if frames>1 else [ppm]
+              assert len(ppms)==frames,(tag,len(ppms))
+              hashes={}
+              for f in ppms:
+                  data=f.read_bytes()
+                  header=re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\n',data)
+                  assert header and tuple(map(int,header.groups()))==tuple(map(int,size.split('x')))
+                  assert len(data)==header.end()+int(header[1])*int(header[2])*3
+                  assert any(data[header.end():]),tag
+                  hashes[f.name]=sha(data)
+              if frames>1: assert len(set(hashes.values()))==frames,tag
+              receipt['cases'][tag]={'hashes':hashes,'size':size,'palette':palette,'effect':'Comet',
+                'curve':'Christmas tree','mode':follow,'phase':phase,'zoom':zoom,'frames':frames,
+                'profile_sha256':sha(before),'adapter':next((l for l in log.splitlines() if 'Offscreen adapter:' in l),'')}
+              (evidence/'receipt.json').write_text(json.dumps(receipt,indent=2))
+              print(tag,hashes,flush=True)
+          PY
+      - name: Retain evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r73-issue80-${{ matrix.variant }}
+          path: evidence
+          retention-days: 3
+          if-no-files-found: warn
