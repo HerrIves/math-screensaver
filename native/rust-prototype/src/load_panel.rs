@@ -132,16 +132,11 @@ impl History {
         let mut lines = Vec::new();
         if let Some(g) = self.latest().and_then(|r| r.load.gpu) {
             let (own, dwm, other) = g.rounded_parts();
-            lines.push(format!(
-                "MathSaver own max {:.0}% ({})",
-                g.saver_peak,
-                g.saver_engine.label()
-            ));
-            lines.push(format!(
-                "Busiest {}: saver {own:.0}%",
-                g.total_engine.label()
-            ));
-            lines.push(format!("DWM {dwm:.0}% · other {other:.0}%"));
+            lines.push(format!("MathSaver max {:.0}%", g.saver_peak));
+            lines.push(format!("Own engine: {}", g.saver_engine.label()));
+            lines.push(format!("Busiest: {}", g.total_engine.label()));
+            lines.push(format!("Saver {own:.0}% · DWM {dwm:.0}%"));
+            lines.push(format!("Other {other:.0}%"));
         } else {
             lines.push("MathSaver own max: n/a".into());
             lines.push("Total-engine shares: n/a".into());
@@ -855,8 +850,9 @@ mod tests {
         assert!(h
             .summary_lines()
             .iter()
-            .any(|s| s.contains("Busiest engine: saver 30%")));
-        assert!(h.summary_lines().iter().any(|s| s == "DWM 30% · other 0%"));
+            .any(|s| s == "Busiest: engine"));
+        assert!(h.summary_lines().iter().any(|s| s == "Saver 30% · DWM 30%"));
+        assert!(h.summary_lines().iter().any(|s| s == "Other 0%"));
         assert_clean(panel, &shapes, "NVIDIA power");
         r.load.gpu_watts = None;
         r.load.gpu = None;
@@ -878,8 +874,8 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             for s in h.summary_lines() {
-                let galley = ctx.fonts(|f| f.layout_no_wrap(s, FontId::proportional(12.), MUTED));
-                assert!(galley.size().x <= narrow(400.) - 25.);
+                let galley = ctx.fonts(|f| f.layout_no_wrap(s.clone(), FontId::proportional(12.), MUTED));
+                assert!(galley.size().x <= narrow(400.) - 25., "{s}: {}", galley.size().x);
             }
         });
     }
