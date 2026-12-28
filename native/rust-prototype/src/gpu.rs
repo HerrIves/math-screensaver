@@ -689,7 +689,7 @@ impl StarSpark {
     fn molten_segment(self, time: f64, start: f32, end: f32, tip: bool) -> ([f32; 4], [f32; 4]) {
         let seconds = (time - self.born).max(0.) as f32;
         let age = (seconds / self.lifetime as f32).clamp(0., 1.);
-        let light = self.energy * smooth01(seconds / 0.045) * (1. - age).powf(1.15);
+        let light = self.energy * smooth01(seconds / 0.012) * (1. - age).powf(1.15);
         let tip_pos = self.ballistic(end);
         let tail_pos = self.ballistic(start);
         (
@@ -736,25 +736,25 @@ impl Sparkler {
             // it does not rotate with the current path tangent.
             let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1)).normalize_or_zero();
             let side = (radial - tangent * radial.dot(tangent)).normalize_or_zero();
-            let sweep = 0.18 + 1.05 * rand01(seed ^ 0x159d);
+            let sweep = 0.70 + 1.30 * rand01(seed ^ 0x159d);
             let velocity =
-                (-tangent * 1.75 + side * sweep + radial * 0.15) * (1.25 * speed / zoom.max(1.));
+                (-tangent * 0.95 + side * sweep + radial * 0.15) * (1.58 * speed / zoom.max(1.));
             (
                 velocity,
                 Vec3::ZERO,
-                0.13 + 0.12 * rand01(seed ^ 0xa2f9),
-                0.39 + 0.28 * f64::from(rand01(seed ^ 0x9b1d)),
+                0.17 + 0.11 * rand01(seed ^ 0xa2f9),
+                0.32 + 0.18 * f64::from(rand01(seed ^ 0x9b1d)),
             )
         } else if effect == PointEffect::SparkFlint {
             let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1)).normalize_or_zero();
-            let velocity = (radial * 1.30 - tangent * 0.45) * (1.05 * speed / zoom.max(1.));
+            let velocity = (radial * 1.60 - tangent * 0.35) * (1.28 * speed / zoom.max(1.));
             // Sparse individual fragments cool while their world-space
             // ballistic trajectory bends away from the contact point.
             (
                 velocity,
                 Vec3::NEG_Y * (3.4 / zoom.max(1.)),
                 0.10 + 0.065 * rand01(seed ^ 0xa2f9),
-                0.34 + 0.28 * f64::from(rand01(seed ^ 0x9b1d)),
+                0.34 + 0.20 * f64::from(rand01(seed ^ 0x9b1d)),
             )
         } else {
             (
@@ -800,7 +800,9 @@ impl Sparkler {
             self.effect = Some(effect);
         }
         let interval = if effect == PointEffect::SparkFlint {
-            0.078
+            0.056
+        } else if effect == PointEffect::Star {
+            0.018
         } else {
             STAR_INTERVAL
         };

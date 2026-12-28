@@ -660,7 +660,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let q=(px-vec2<f32>(-1.0,0.35))*vec2<f32>(0.75,1.3);
             let k=(px-vec2<f32>(1.8,-0.5))*vec2<f32>(1.05,0.85);
             let halo=amber*(0.10*exp(-r2/105.0)+0.40*exp(-r2/29.0));
-            let core=vec3<f32>(1.0,0.98,0.85)*(1.55*exp(-dot(q,q)/5.8)+select(0.28,0.82,flint)*exp(-dot(k,k)/3.7));
+            let core=vec3<f32>(1.0,0.98,0.90)*(1.55*exp(-dot(q,q)/5.8)+select(0.28,0.82,flint)*exp(-dot(k,k)/3.7));
             return vec4<f32>(halo+core,1.0);
         }
         if p.vertical.w>0.5 {
@@ -715,7 +715,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let flint=v.kind!=8u;
         let hot=mix(vec3<f32>(1.0,0.25,0.018),vec3<f32>(1.0,0.91,0.57),t*(1.0-v.depth));
         let cooling=mix(vec3<f32>(0.26,0.035,0.003),hot,1.0-v.depth);
-        var light=cooling*(edge+0.12*flank)*longitudinal*v.freshness*select(1.55,0.82,flint);
+        var light=cooling*(edge+0.12*flank)*longitudinal*v.freshness*select(1.82,0.92,flint);
         if v.kind==10u {
             // Molten head at the forward end of the actual ballistic fragment.
             let cap_dist=(v.uv.x-0.8)*v.radius;
