@@ -1,0 +1,143 @@
+name: R76 Garland visual-only experiment
+on:
+  push:
+    branches:
+      - experiment/r76-garland-capture
+permissions:
+  contents: read
+jobs:
+  visual:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r76-garland-capture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b9b0124272e03aa2dee857f73d2bd542eb479708
+          path: old62
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5c024e4ea67de5803fe612b16171167ab29648b8
+          path: new78
+          persist-credentials: false
+      - name: Install pinned compiler and signed Mesa dependencies
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          rustc +1.101.0 -Vv
+      - name: Build exact three sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p r76-evidence
+          for pair in base:e9e7aa2a6dd2b52e2a0400e9f177862e37166455 old62:b9b0124272e03aa2dee857f73d2bd542eb479708 new78:5c024e4ea67de5803fe612b16171167ab29648b8; do
+            key="${pair%:*}"; sha="${pair#*:}"
+            test "$(git -C "$key" rev-parse HEAD)" = "$sha"
+            (cd "$key/native/rust-prototype" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-$key" cargo +1.101.0 build --release --locked --bin math-saver-native) 2>&1 | tee "r76-evidence/build-$key.log"
+            sha256sum "target-$key/release/math-saver-native" >> r76-evidence/binary-sha256.txt
+          done
+      - name: Capture actual application images and compare pixel equality
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          from PIL import Image, ImageChops, ImageDraw
+          root=Path.cwd()
+          out=root/'r76-evidence'
+          env=os.environ.copy()
+          icds=list(Path('/usr/share/vulkan/icd.d').glob('lvp_icd*.json'))
+          assert len(icds)==1, icds
+          env['VK_ICD_FILENAMES']=str(icds[0])
+          env['WGPU_BACKEND']='vulkan'
+          xdg=root/'r76-runtime'
+          xdg.mkdir(mode=0o700)
+          env['XDG_RUNTIME_DIR']=str(xdg)
+          variants={'base':'#61 baseline','old62':'#62 coherent branch','new78':'#78 bounded wrap'}
+          cases=[
+            ('gold-orbit','Gold','Trefoil',[],165,1,'1920x1080',1),
+            ('garland-orbit','Garland','Trefoil',[],165,1,'1920x1080',1),
+            ('garland-center32','Garland','Christmas tree',['--follow'],348,32,'3456x1440',1),
+            ('gold-chase64','Gold','Christmas tree',['--chase'],320,64,'1920x1080',8),
+            ('garland-chase64','Garland','Christmas tree',['--chase'],320,64,'1920x1080',8),
+          ]
+          receipts={}
+          images={}
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          for key in variants:
+            for name,palette,figure,flags,phase,zoom,size,count in cases:
+              folder=out/key/name
+              folder.mkdir(parents=True)
+              prof=folder/'profile'
+              prof.mkdir()
+              cfg=prof/'curves.json'
+              cfg.write_text(json.dumps({'curves':[],'palette':palette,'point_effect':'Comet','speed':0.6}))
+              (prof/'tour-seen').write_bytes(b'')
+              before=sha(cfg.read_bytes())
+              ppm=folder/'native.ppm'
+              args=[str(root/f'target-{key}/release/math-saver-native'),'--profile',str(prof),'--focus','--curve',figure,*flags,'--capture-phase',str(phase),'--capture-zoom',str(zoom),'--capture-size',size,'--capture-frames',str(count),'--capture',str(ppm)]
+              r=subprocess.run(args,cwd=root/key/'native/rust-prototype',env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=300)
+              (folder/'capture.log').write_text(r.stdout)
+              assert r.returncode==0,(key,name,r.returncode)
+              assert 'llvmpipe' in r.stdout.lower() and 'Vulkan' in r.stdout,(key,name,'unexpected adapter')
+              assert sha(cfg.read_bytes())==before,(key,name,'profile changed')
+              files=sorted(folder.glob('native-*.ppm')) if count>1 else [ppm]
+              assert len(files)==count and all(x.is_file() for x in files),(key,name,files)
+              frame_receipts=[]
+              for idx,p in enumerate(files):
+                raw=p.read_bytes()
+                pic=Image.open(p).convert('RGB')
+                assert pic.size==tuple(map(int,size.split('x'))),(key,name,pic.size)
+                png=folder/f'frame-{idx:02d}.png'
+                pic.save(png)
+                assert Image.open(png).convert('RGB').tobytes()==pic.tobytes()
+                frame_receipts.append({'file':str(png.relative_to(out)),'ppm_sha256':sha(raw),'rgb_sha256':sha(pic.tobytes()),'png_sha256':sha(png.read_bytes())})
+                p.unlink()
+              receipts[f'{key}/{name}']={'profile_sha256':before,'args':args[1:],'palette':palette,'figure':figure,'frames':frame_receipts}
+              images[key,name]=folder
+          comparisons=[]
+          for name,_,_,_,_,_,_,count in cases:
+            for key in ('old62','new78'):
+              for idx in range(count):
+                a=Image.open(images['base',name]/f'frame-{idx:02d}.png').convert('RGB')
+                b=Image.open(images[key,name]/f'frame-{idx:02d}.png').convert('RGB')
+                d=ImageChops.difference(a,b)
+                different=sum(1 for px in d.getdata() if px!=(0,0,0))
+                max_delta=max(max(p) for p in d.getextrema())
+                comparisons.append({'case':name,'candidate':key,'frame':idx,'different_pixels':different,'max_channel_delta':max_delta})
+          for key in variants:
+            assert receipts[f'{key}/gold-orbit']['frames'][0]['rgb_sha256'] != receipts[f'{key}/garland-orbit']['frames'][0]['rgb_sha256'],'palette fixtures not distinct'
+          sheet=Image.new('RGB',(3*640,5*386+36),(12,15,20))
+          draw=ImageDraw.Draw(sheet)
+          for col,(key,title) in enumerate(variants.items()):
+            draw.text((col*640+12,12),title,fill=(245,245,245))
+            for row,(name,_,_,_,_,_,_,count) in enumerate(cases):
+              y=36+row*386
+              im=Image.open(images[key,name]/f'frame-{count-1:02d}.png').convert('RGB')
+              im.thumbnail((640,360),Image.Resampling.LANCZOS)
+              sheet.paste(im,(col*640+(640-im.width)//2,y+(360-im.height)//2))
+              draw.text((col*640+12,y+364),name+' frame '+str(count),fill=(240,240,240))
+          sheet.save(out/'R76-Gold-Garland-contact-sheet.png')
+          result={'variants':variants,'cases':receipts,'comparisons':comparisons,'exact':all(x['different_pixels']==0 for x in comparisons)}
+          (out/'comparison.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps({'compared':len(comparisons),'exact':result['exact'],'differences':[x for x in comparisons if x['different_pixels']]}))
+          if not result['exact']:
+            raise SystemExit('Exact visual parity failed; all evidence retained.')
+          PY
+      - name: Retain actual PNGs and receipts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r76-garland-visual-only
+          path: r76-evidence
+          retention-days: 3
+          if-no-files-found: warn
