@@ -2,7 +2,7 @@ use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
     gpu::{Palette, PointEffect},
-    host::ScreenOption,
+    host::{ExperimentFps, ScreenOption},
     load::Sampler,
     load_panel::{self, History, Reading},
     storage::{
@@ -315,6 +315,9 @@ pub struct App {
     pub measure_load: bool,
     /// Refresh rate of the current display, for the FPS target.
     pub refresh_hz: f32,
+    /// Nonpersistent pacing experiment, exposed only by the native test host.
+    pub experiment_fps: ExperimentFps,
+    pub experiment_fps_available: bool,
     save_error: String,
     pending_profile: Option<LocalData>,
     can_save_new: bool,
@@ -428,6 +431,8 @@ impl App {
             diagnostics: Diagnostics::default(),
             measure_load: false,
             refresh_hz: 60.,
+            experiment_fps: ExperimentFps::Current,
+            experiment_fps_available: false,
             save_error: String::new(),
             pending_profile: None,
             can_save_new: false,
@@ -731,11 +736,7 @@ impl App {
         self.diagnostics.enabled
     }
     pub fn record_present(&mut self, elapsed: f64) {
-        let target = if self.full_rate() {
-            self.refresh_hz
-        } else {
-            30.
-        };
+        let target = self.experiment_fps.target(self.refresh_hz, self.full_rate());
         let d = &mut self.diagnostics;
         if !d.enabled {
             return;
@@ -1452,6 +1453,7 @@ impl App {
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
+        let mut experiment_fps = self.experiment_fps;
         let mut display = self.display.clone();
         let mut donate = false;
         let mut project = false;
@@ -1570,6 +1572,23 @@ impl App {
                                     |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
                                 );
                             });
+                            if self.experiment_fps_available {
+                                ui.add_space(6.);
+                                ui.label("Frame rate (test)");
+                                egui::ComboBox::from_id_source("experiment-frame-rate")
+                                    .width(ui.available_width())
+                                    .selected_text(experiment_fps.label())
+                                    .show_ui(ui, |ui| {
+                                        for mode in ExperimentFps::ALL {
+                                            ui.selectable_value(
+                                                &mut experiment_fps,
+                                                mode,
+                                                mode.label(),
+                                            );
+                                        }
+                                    });
+                                ui.label(RichText::new("This session only").size(11.5).color(MUTED));
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
@@ -1654,6 +1673,10 @@ impl App {
         }
         if display != self.display {
             self.choose_display(display);
+        }
+        if self.experiment_fps != experiment_fps {
+            self.experiment_fps = experiment_fps;
+            self.reset_present_clock();
         }
         if diagnostic_enabled != self.diagnostics.enabled {
             self.toggle_diagnostics(diagnostic_enabled);
@@ -3966,6 +3989,31 @@ mod tests {
         ] {
             assert!(has_label(&out, problem), "{problem}");
         }
+    }
+    #[test]
+    fn experimental_frame_rate_is_nonpersistent_and_reported_in_diagnostics() {
+        let mut a = app();
+        assert_eq!(a.experiment_fps, ExperimentFps::Current);
+        assert!(!a.experiment_fps_available);
+        let before = serde_json::to_vec(&a.data()).unwrap();
+        a.experiment_fps = ExperimentFps::Thirty;
+        a.experiment_fps_available = true;
+        a.refresh_hz = 100.;
+        a.camera.set_follow(Follow::Chase);
+        a.toggle_diagnostics(true);
+        for i in 0..40 {
+            a.record_present(1. + f64::from(i) / 30.);
+        }
+        assert_eq!(a.diagnostics.history.latest().unwrap().target, 30.);
+        assert_eq!(serde_json::to_vec(&a.data()).unwrap(), before);
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let out = settle(&mut a, &ctx, &mut time);
+        assert!(has_label(&out, "Frame rate (test)"));
+        assert!(has_label(&out, "30 FPS"));
+        assert_eq!(app().experiment_fps, ExperimentFps::Current);
     }
     #[test]
     fn fps_target_follows_the_presentation_rate() {
