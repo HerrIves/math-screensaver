@@ -316,6 +316,21 @@ mod pacing_tests {
         }
     }
     #[test]
+    fn paused_redraw_event_does_not_request_itself() {
+        assert!(!paused_event_needs_redraw(
+            &WindowEvent::RedrawRequested,
+            true
+        ));
+        assert!(paused_event_needs_redraw(
+            &WindowEvent::Focused(true),
+            false
+        ));
+        assert!(paused_event_needs_redraw(
+            &WindowEvent::Occluded(false),
+            true
+        ));
+    }
+    #[test]
     fn paused_playback_freezes_auto_dwell_and_scene_time_until_resume() {
         let start = Instant::now();
         let mut clock = PlaybackClock::default();
@@ -411,6 +426,23 @@ impl PlaybackClock {
             .saturating_duration_since(start)
             .saturating_sub(self.paused_total)
     }
+}
+fn paused_event_needs_redraw(event: &WindowEvent, egui_repaint: bool) -> bool {
+    // egui-winit reports repaint=true for RedrawRequested itself.
+    // Requesting another redraw in response creates an infinite feedback loop.
+    !matches!(event, WindowEvent::RedrawRequested)
+        && (egui_repaint
+            || matches!(
+                event,
+                WindowEvent::CursorMoved { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::Focused(_)
+                    | WindowEvent::Occluded(false)
+            ))
 }
 fn effective_timer_hz(rate: ExperimentFps, full_rate: bool, max_active: bool) -> Option<u32> {
     if max_active {
@@ -637,6 +669,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut previous_max_fps_active = false;
     let mut playback_clock = PlaybackClock::default();
     let mut paused_repaint_at: Option<Instant> = None;
+    let mut last_paused_input = start;
     event_loop.run(move |event, target| {
         match event {
             Event::WindowEvent { window_id, event } if window_id != window.id() => {
@@ -675,20 +708,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::WindowEvent { window_id, event } if window_id == window.id() => {
                 let response = state.on_window_event(window.as_ref(), &event);
-                if app.paused
-                    && (response.repaint
-                        || matches!(
-                            &event,
-                            WindowEvent::CursorMoved { .. }
-                                | WindowEvent::MouseInput { .. }
-                                | WindowEvent::MouseWheel { .. }
-                                | WindowEvent::KeyboardInput { .. }
-                                | WindowEvent::Resized(_)
-                                | WindowEvent::ScaleFactorChanged { .. }
-                                | WindowEvent::Focused(_)
-                                | WindowEvent::Occluded(false)
-                        ))
-                {
+                if app.paused && paused_event_needs_redraw(&event, response.repaint) {
+                    last_paused_input = Instant::now();
                     window.request_redraw();
                 }
                 match event {
@@ -868,14 +889,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 ) && !matches!(e, egui::Event::Text(text) if text == " ")
                             });
                         }
+                        if shortcuts.contains(&egui::Key::Space) && !app.editor && !app.typing {
+                            app.wake_ui();
+                        }
                         let mut output = context.run(input, |ctx| app.ui(ctx));
                         // UI first: a text field clicked in this same frame must protect typed F/G.
                         for key in shortcuts.drain(..) {
                             app.native_shortcut(&context, key);
                         }
-                        if playback_clock.sync(now, app.paused) {
+                        let playback_changed = playback_clock.sync(now, app.paused);
+                        if playback_changed {
                             last = now;
                             next = now;
+                            last_paused_input = now;
                             app.reset_present_clock();
                             app.benchmark.reset_comparison();
                         }
@@ -885,11 +911,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .get(&egui::ViewportId::ROOT)
                                 .map(|v| v.repaint_delay)
                                 .unwrap_or(Duration::MAX);
-                            let delay = app
-                                .paused_redraw_delay(&context)
-                                .unwrap_or(Duration::MAX)
-                                .min(ui_delay);
-                            now.checked_add(delay.max(Duration::from_millis(16)))
+                            let recent_input = now.saturating_duration_since(last_paused_input)
+                                < Duration::from_secs(1);
+                            app.paused_redraw_delay(&context, ui_delay, recent_input)
+                                .and_then(|delay| {
+                                    now.checked_add(delay.max(Duration::from_millis(16)))
+                                })
                         } else {
                             None
                         };
@@ -947,6 +974,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         renderer
                             .scene
                             .set_particle_palette(app.match_particle_palette);
+                        let scene_elapsed = playback_clock.elapsed(
+                            start,
+                            if playback_changed {
+                                now
+                            } else {
+                                Instant::now()
+                            },
+                        );
                         renderer.scene.prepare(
                             &renderer.queue,
                             &app.curve,
@@ -955,7 +990,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.palette,
                             app.point_effect,
                             vp,
-                            playback_clock.elapsed(start, Instant::now()).as_secs_f32(),
+                            scene_elapsed.as_secs_f32(),
                         );
                         app.record_cache_update(renderer.scene.take_cache_event());
                         match renderer.render(vp, &context, output) {

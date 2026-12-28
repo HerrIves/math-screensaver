@@ -1214,7 +1214,12 @@ impl App {
 
     /// The scene is static while paused. Only UI activity, the remaining Fade
     /// animation, or visible diagnostics need future presents.
-    pub fn paused_redraw_delay(&self, ctx: &egui::Context) -> Option<std::time::Duration> {
+    pub fn paused_redraw_delay(
+        &self,
+        ctx: &egui::Context,
+        ui_delay: std::time::Duration,
+        recent_input: bool,
+    ) -> Option<std::time::Duration> {
         use std::time::Duration;
         let always = self.fade_always
             || self.focus
@@ -1240,12 +1245,18 @@ impl App {
         };
         let diagnostics =
             (self.diagnostics.enabled && visible && !self.focus).then_some(Duration::from_secs(1));
-        match (fade, diagnostics) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        // The only continuous UI animations while paused are actual panel
+        // interaction (e.g. text cursor) and a short hover/tooltip window.
+        // An idle egui repaint hint is not permission to redraw a static scene.
+        let panel = self.editor || self.settings || self.menu || self.tour.is_some();
+        let requested = (visible && (recent_input || panel) && ui_delay != Duration::MAX)
+            .then_some(ui_delay.max(Duration::from_millis(33)));
+        [fade, diagnostics, requested].into_iter().flatten().min()
     }
 
+    pub fn wake_ui(&mut self) {
+        self.last_ui_activity = None;
+    }
     pub fn shortcut(&mut self, key: egui::Key) {
         if self.typing {
             return;
@@ -3431,6 +3442,32 @@ mod tests {
         assert!(label_position(&out, "Frame rate (test)").y < label_position(&out, "Max FPS").y);
         assert!(label_position(&out, "Max FPS").y < label_position(&out, "Show diagnostics").y);
         let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn paused_idle_only_schedules_visible_diagnostics_or_real_ui_activity() {
+        use std::time::Duration;
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        a.fade_always = true;
+        a.shortcut(egui::Key::Space);
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert_eq!(a.paused_redraw_delay(&ctx, Duration::ZERO, false), None);
+        a.toggle_diagnostics(true);
+        assert_eq!(
+            a.paused_redraw_delay(&ctx, Duration::ZERO, false),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            a.paused_redraw_delay(&ctx, Duration::ZERO, true),
+            Some(Duration::from_millis(33))
+        );
+        a.fade_always = false;
+        a.last_ui_activity = Some(-100.);
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert_eq!(a.paused_redraw_delay(&ctx, Duration::ZERO, false), None);
     }
 
     #[test]
