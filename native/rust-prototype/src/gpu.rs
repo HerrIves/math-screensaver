@@ -2278,6 +2278,46 @@ mod tests {
         }
     }
     #[test]
+    fn internal_ribbon_side_reject_keeps_full_maximum_width_outside_clip() {
+        // Model the shader's side plane in signed screen-pixel units.
+        // This is a geometric bound test, not a substitute for GPU readback.
+        for freshness in [0_f32, 0.1, 0.5, 0.9, 1.] {
+            for bevel in [0.14_f32, 0.5, 1.] {
+                let f = freshness.powf(1.5);
+                let width = (12. * f).max(1.2 * f + 2.4) * bevel;
+                assert!(width <= 12.);
+            }
+        }
+        for [w, h] in [[320_f32, 240.], [1920., 1080.], [3440., 1440.]] {
+            for span in [w, h] {
+                let pixel = 2. / span;
+                let margin = 1. + 16. * pixel;
+                for weights in [[1_f32, 1.], [0.2, 4.], [4., 0.2]] {
+                    for sign in [-1_f32, 1.] {
+                        let same_side = |a: f32, b: f32| {
+                            sign * a > weights[0] * margin && sign * b > weights[1] * margin
+                        };
+                        let a = sign * weights[0] * (1. + 17. * pixel);
+                        let b = sign * weights[1] * (1. + 19. * pixel);
+                        assert!(same_side(a, b));
+                        assert!(!same_side(a, -b));
+                        assert!(!same_side(a, sign * weights[1] * margin));
+                        assert!(!same_side(a, sign * weights[1] * (1. + 12. * pixel)));
+                        // Even the inward-most corner of each endpoint is
+                        // outside the homogeneous plane; both triangles
+                        // remain outside by convexity.
+                        for (center, weight) in [(a, weights[0]), (b, weights[1])] {
+                            for offset in [-12_f32, 0., 12.] {
+                                let corner = center + weight * offset * pixel;
+                                assert!(sign * corner > weight);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn block_culling_only_removes_complete_outside_geometry() {
         use super::*;
         let f = Frustum {
