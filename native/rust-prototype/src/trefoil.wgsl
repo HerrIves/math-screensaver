@@ -306,7 +306,9 @@ fn vertex(i:u32)->VertexOut{
     }
     let normal=vec2<f32>(-t.y,t.x)/max(length(t),0.00001);
     let f=pow(clamp(freshness,0.0,1.0),1.5);
-    let width=max(12.0*f,1.2*f+2.4)*bevel;
+    // Fire plumes occupy at most 14px, inside the existing conservative 16px cull margin.
+    let flame_width=select(12.0,14.0,p.geometry.w==10.0 || p.geometry.w==11.0);
+    let width=max(flame_width*f,1.2*f+2.4)*bevel;
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
     // Existing ribbon uv.y is otherwise unused. A signed screen-normal
@@ -315,6 +317,8 @@ fn vertex(i:u32)->VertexOut{
     var reflected_key=0.0;
     if p.geometry.w==3.0 || p.geometry.w==4.0 {
         reflected_key=dot(normal,vec2<f32>(0.66,-0.75));
+    } else if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        reflected_key=normal.y;
     }
     out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
@@ -506,30 +510,71 @@ fn element_wave(age:f32, aa:f32, time:f32, rate:f32)->f32{
     let resolved=1.0-smoothstep(0.10,0.42,aa);
     return sin(phase*6.2831853-time*rate)*resolved;
 }
-fn shade_fire(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
-    let wave=element_wave(age,aa,p.right.w,1.1);
-    let warm=0.5+0.5*wave;
-    if id==10.0 {
-        // Ember: asymmetric soft flames move alongside a thin hot filament.
-        // Shift the broad emissive tongue while keeping the core unchanged.
-        let shift=wave*4.5*fade;
-        let width=max(1.0,4.0*fade);
-        let d=(distance-shift)/width;
-        let tongue=exp(-d*d*2.0)*outer*(2.15+1.25*warm);
-        let ash=vec3<f32>(0.62,0.018,0.008)*(outer*3.1+tongue);
-        let flame=vec3<f32>(1.0,0.21,0.012)*(middle*(1.9+1.8*warm)+tongue*0.9);
-        let glow=vec3<f32>(1.0,0.78,0.31)*core*(0.62+0.62*warm);
-        return (ash+flame+glow)*value;
+// Physical fire approximation: a lean attached flame sheet, and dark
+// irregular cooling carbon with tiny emissive pockets. Both retain the
+// existing trajectory/mesh. Only selected fire material enters this path.
+fn flame_shape(x:f32, center:f32, width:f32)->f32{
+    return 1.0-smoothstep(0.1,1.0,abs(x-center)/max(0.07,width));
+}
+fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
+    let x=v.uv.x;
+    let d=x*v.radius;
+    let phase=age*185.0*p.scene.w;
+    let time=p.right.w;
+    let resolved=1.0-smoothstep(0.14,0.48,fire_footprint);
+    // Explicit taper above CPU oldest-tail cutoff (.065). No new
+    // old-tail fragments can survive behind that conservative cull.
+    let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+    if p.geometry.w==10.0 {
+        // Flame is shaped by two slowly advected, skewed tongues. The
+        // narrow core remains fixed; translucent folds curl outward only
+        // where the contiguous plume rises. Screen-up bias is projected
+        // onto the ribbon normal, avoiding a sign discontinuity at turns.
+        let wave=sin(phase*6.2831853-time*1.35);
+        let eddy=sin(phase*2.399963-time*0.72+wave*0.82);
+        let crest=(0.5+0.5*wave)*resolved+0.42*(1.0-resolved);
+        let pulse=crest*crest;
+        let lean=clamp(0.52*v.uv.y+0.54*eddy*resolved,-0.92,0.92);
+        let rise=(0.23+0.55*pulse)*lean;
+        let fold=flame_shape(x,rise,0.18+0.37*pulse)*pulse;
+        let lick=flame_shape(x,rise*1.46,0.11+0.13*pulse)*(0.32+0.68*pulse);
+        let mantle=flame_shape(x,rise*0.64,0.28+0.30*pulse);
+        // Pixel-sized thermal filament through transparent orange vapour;
+        // the flame contour, not only the central line, carries light.
+        let core_width=max(0.75,1.05*fade);
+        let spine=exp(-2.2*d*d/(core_width*core_width));
+        let base=vec3<f32>(1.0,0.48,0.065)*spine*0.68;
+        let orange=vec3<f32>(1.0,0.17,0.008)*(0.40*mantle+0.54*fold);
+        let hot=vec3<f32>(1.0,0.62,0.10)*(0.31*fold+0.52*lick);
+        return (base+(orange+hot)*edge)*life;
     }
-    // Molten fire: continuous, hotter lava ribbon with crimson skin and
-    // white-yellow channels where the molten body swells. No hard cuts.
-    let width=max(0.95,2.1*fade);
-    let d=(distance-wave*1.6*fade)/width;
-    let molten=exp(-d*d*2.4)*middle;
-    let crust=vec3<f32>(0.69,0.026,0.004)*(outer*4.8+middle*0.7);
-    let liquid=vec3<f32>(1.0,0.27,0.015)*(middle*2.0+molten*(1.8+1.5*warm));
-    let thread=vec3<f32>(1.0,0.94,0.62)*core*(0.95+0.28*warm);
-    return (crust+liquid+thread)*value;
+    // Cooling cinders: interlocked compact grains with different size,
+    // height and heat, a dark rough carbon skin and glowing red-orange
+    // crevices. No new geometry or particle allocation. Grain envelopes
+    // go to zero at their cell boundaries; distant subpixels blend to
+    // an average instead of blinking when crossing the pixel grid.
+    let grain_phase=phase*5.0+0.35*x;
+    let cell=floor(grain_phase);
+    let frac=fract(grain_phase);
+    let seed=fract(cell*0.61803398875+0.37);
+    let seed2=fract(cell*0.41421356237+0.13);
+    let detail=1.0-smoothstep(0.07,0.23,fire_footprint);
+    let along=1.0-smoothstep(0.19,0.5,abs(frac-0.5));
+    let offset=(seed2-0.5)*0.46*detail;
+    let width=(0.12+0.17*seed)*mix(1.0,along,detail);
+    let grain=flame_shape(x,offset,width+0.06);
+    let hot_cluster=0.5+0.5*sin(phase*0.94-time*0.44);
+    let heat=mix(0.40,0.13+0.87*smoothstep(0.54,0.96,seed),detail)
+        *smoothstep(0.18,0.88,hot_cluster);
+    let fissure=flame_shape(x,offset*0.72,0.055+0.075*heat);
+    let carbon=vec3<f32>(0.16,0.095,0.09)*grain*(0.47+0.53*along);
+    let red=vec3<f32>(1.0,0.085,0.005)*grain*heat*0.86;
+    let orange=vec3<f32>(1.0,0.39,0.018)*fissure*heat*1.45;
+    let yellow=vec3<f32>(1.0,0.83,0.31)*fissure*heat*heat*0.65;
+    let stray=flame_shape(x,offset*3.1,0.055)*along*heat*detail*smoothstep(0.82,0.99,seed);
+    let coal=vec3<f32>(0.22,0.10,0.08)*exp(-1.6*d*d)*0.42;
+    return (coal+carbon+red+orange+yellow+vec3<f32>(1.0,0.24,0.008)*stray*0.55)*edge*life;
 }
 fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
     let wave=element_wave(age,aa,p.right.w,0.58);
@@ -600,8 +645,12 @@ fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
     // varying primitive-kind branches, and only for the new materials.
+    var fire_footprint=0.0;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        fire_footprint=clamp(fwidth(v.freshness)*185.0*p.scene.w,0.001,0.5);
+    }
     var element_footprint=0.0;
-    if p.geometry.w>=10.0 && p.geometry.w<=13.0 {
+    if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
         element_footprint=clamp(fwidth(v.freshness)*110.0*p.scene.w,0.001,0.5);
     }
     var wind_footprint=0.0;
@@ -728,6 +777,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
+        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        return vec4<f32>(material,1.0);
+    }
     if p.geometry.w==5.0 || p.geometry.w==6.0 {
         let material=shade_silver_material(v,fade,near_visibility);
         if material.z<0.002 {discard;}
@@ -772,11 +826,8 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if p.geometry.w==9.0 {
         return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
     }
-    if p.geometry.w>=10.0 && p.geometry.w<=13.0 {
+    if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
         let edge=smoothstep(0.002,0.012,strength*value);
-        if p.geometry.w<=11.0 {
-            return vec4<f32>(shade_fire(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
-        }
         return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
     }
     if p.geometry.w>=14.0 && p.geometry.w<=15.0 {
