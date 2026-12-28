@@ -847,10 +847,7 @@ mod tests {
         let ctx = egui::Context::default();
         let (panel, shapes) = paint(&ctx, &h, &[], Some(CORNER));
         assert!(has(&shapes, "Board") && has(&shapes, "126.5 W"));
-        assert!(h
-            .summary_lines()
-            .iter()
-            .any(|s| s == "Busiest: engine"));
+        assert!(h.summary_lines().iter().any(|s| s == "Busiest: engine"));
         assert!(h.summary_lines().iter().any(|s| s == "Saver 30% · DWM 30%"));
         assert!(h.summary_lines().iter().any(|s| s == "Other 0%"));
         assert_clean(panel, &shapes, "NVIDIA power");
@@ -874,8 +871,13 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             for s in h.summary_lines() {
-                let galley = ctx.fonts(|f| f.layout_no_wrap(s.clone(), FontId::proportional(12.), MUTED));
-                assert!(galley.size().x <= narrow(400.) - 25., "{s}: {}", galley.size().x);
+                let galley =
+                    ctx.fonts(|f| f.layout_no_wrap(s.clone(), FontId::proportional(12.), MUTED));
+                assert!(
+                    galley.size().x <= narrow(400.) - 25.,
+                    "{s}: {}",
+                    galley.size().x
+                );
             }
         });
     }
