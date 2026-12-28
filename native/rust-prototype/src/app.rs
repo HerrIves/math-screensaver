@@ -1687,7 +1687,7 @@ impl App {
                                 ui.label(RichText::new(&self.message).color(ACCENT));
                             }
                             ui.add_space(4.);
-                            ui.label(RichText::new("Point effect").strong());
+                            ui.label(RichText::new("Point effect").size(15.).strong());
                             for row in PointEffect::ALL.chunks(2) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 8.;
@@ -1701,12 +1701,13 @@ impl App {
                             }
                             egui::Frame::none().fill(PANEL).stroke(Stroke::new(1.,BORDER)).rounding(5.).inner_margin(8.).show(ui, |ui| {
                                 ui.set_width((w-16.).max(20.));
+                                ui.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1.,MUTED);
                                 ui.checkbox(&mut match_particle_palette,"Match particles to palette")
                                     .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
                             });
                             ui.separator();
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Palette").strong());
+                                ui.label(RichText::new("Palette").size(15.).strong());
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(RichText::new(palette_name(self.palette)).color(ACCENT));
                                 });
@@ -1727,6 +1728,8 @@ impl App {
                             let material_columns = if w >= 360. { 3 } else if w >= 200. { 2 } else { 1 };
                             let material_width = (w - 8. * (material_columns - 1) as f32) / material_columns as f32;
                             for (label, palettes, offset) in [("Materials", MATERIAL_PALETTES, 0), ("Elements & celebration", ELEMENT_PALETTES, MATERIAL_PALETTES.len())] {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().item_spacing.y=4.;
                                 ui.label(RichText::new(label).color(MUTED));
                                 for (row_index, row) in palettes.chunks(material_columns).enumerate() {
                                     ui.horizontal(|ui| {
@@ -1738,10 +1741,11 @@ impl App {
                                         }
                                     });
                                 }
+                                });
                             }
                             ui.separator();
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Movement speed").strong());
+                                ui.label(RichText::new("Movement speed").size(15.).strong());
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| ui.label(format!("{speed:.2}×")),
@@ -2036,7 +2040,7 @@ impl App {
                         ui.small(format!("Recursive depth 1–{}. Higher depth adds exact corners; finite approximation of an infinite mathematical curve.",fractal.kind.max_depth()));
                         egui::Grid::new("fractal-fields").num_columns(2).show(ui,|ui|{
                             for(label,field,limit) in [("Name",&mut self.draft.name,42),("Depth",&mut fractal.depth,2)] {
-                                ui.add_sized([68.,28.],egui::Label::new(label));
+                                ui.allocate_ui_with_layout(Vec2::new(68.,28.),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_width(68.);ui.label(label);});
                                 let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-76.).max(28.)));
                                 changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
                             }
@@ -2065,7 +2069,7 @@ impl App {
                     };
                     egui::Grid::new("formula-fields").num_columns(2).show(ui,|ui|{
                         for(label,field,limit) in fields{
-                            ui.add_sized([68.,28.],egui::Label::new(label));
+                            ui.allocate_ui_with_layout(Vec2::new(68.,28.),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_width(68.);ui.label(label);});
                             let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-76.).max(28.)));
                             changed|=r.changed();self.typing|=r.has_focus();ui.end_row();
                         }
@@ -2251,7 +2255,7 @@ fn material_card(
     width: f32,
     selected: bool,
 ) -> bool {
-    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 46.), Sense::click());
+    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 44.), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::RadioButton,
@@ -4105,6 +4109,20 @@ mod tests {
     }
 
     #[test]
+    fn native_material_atlas_has_eighteen_distinct_nonempty_cells() {
+        let image=material_atlas_image();
+        assert_eq!(image.size,[MATERIAL_ATLAS_W,MATERIAL_ATLAS_H]);
+        let mut cells=Vec::new();
+        for index in 0..18 {
+            let x=(index%3)*96;
+            let y=(index/3)*28;
+            let cell:Vec<_>=(y..y+28).flat_map(|row|image.pixels[row*MATERIAL_ATLAS_W+x..row*MATERIAL_ATLAS_W+x+96].iter().copied()).collect();
+            assert!(cell.iter().any(|c|*c!=Color32::BLACK));
+            assert!(!cells.contains(&cell));
+            cells.push(cell);
+        }
+    }
+    #[test]
     fn settings_places_labeled_palettes_on_aligned_rows() {
         let mut a = app();
         a.settings = true;
@@ -4543,64 +4561,38 @@ mod tests {
     }
     #[test]
     fn settings_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
-        let mut a = app();
-        a.toggle_diagnostics(true);
-        a.settings = true;
-        let ctx = egui::Context::default();
-        App::apply_style(&ctx);
-        for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
-            let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
-            let b = bottom_layout(screen, WANTED);
-            let mut out = egui::FullOutput::default();
-            for i in 0..4 {
-                out = ctx.run(
-                    egui::RawInput {
-                        screen_rect: Some(screen),
-                        time: Some(i as f64 * 0.2),
-                        ..Default::default()
-                    },
-                    |ctx| a.ui(ctx),
-                );
+        for dimensions in [Vec2::new(640.,360.),Vec2::new(320.,240.)] {
+            let mut a=app();
+            a.toggle_diagnostics(true);
+            a.settings=true;
+            let ctx=egui::Context::default();
+            App::apply_style(&ctx);
+            let screen=Rect::from_min_size(Pos2::ZERO,dimensions);
+            let b=bottom_layout(screen,WANTED);
+            let mut t=0.;
+            let mut draw=|events:Vec<egui::Event>|{t+=0.2;ctx.run(egui::RawInput {screen_rect:Some(screen),time:Some(t),events,..Default::default()},|ctx|a.ui(ctx))};
+            let mut out=egui::FullOutput::default();
+            for _ in 0..4{out=draw(vec![]);}
+            let visible = |o:&egui::FullOutput| o.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==10. && s.clip_rect.contains(c.center)));
+            for direction in [-1.,1.] {
+                for _ in 0..50 {
+                    if visible(&out){break;}
+                    draw(vec![egui::Event::PointerMoved(Pos2::new(130.,180.)),egui::Event::Scroll(Vec2::new(0.,direction*40.))]);
+                    for _ in 0..4{out=draw(vec![]);}
+                }
+                if visible(&out){break;}
             }
-            // The redesigned, labeled material grid is intentionally below the fold.
-            // Scroll the same panel until base swatches become visible.
-            for i in 4..20 {
-                if out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==10. && s.clip_rect.contains(c.center))) { break; }
-                out = ctx.run(
-                    egui::RawInput {
-                        screen_rect: Some(screen),
-                        time: Some(i as f64 * 0.2),
-                        events: vec![
-                            egui::Event::PointerMoved(Pos2::new(130., dimensions.y * 0.5)),
-                            egui::Event::Scroll(Vec2::new(0., -48.)),
-                        ],
-                        ..Default::default()
-                    },
-                    |ctx| a.ui(ctx),
-                );
-            }
-            let circles: Vec<_> = out
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Circle(c) if c.radius == 10. => {
-                        // ScrollArea lays out every swatch, including offscreen ones.
-                        // Only the clipped painted region can overlap another panel.
-                        let painted = Rect::from_center_size(c.center, Vec2::splat(22.))
-                            .intersect(s.clip_rect);
-                        painted.is_positive().then_some(painted)
-                    }
-                    _ => None,
-                })
-                .collect();
-            assert!(!circles.is_empty(), "at least one palette is visible");
-            assert!(circles.iter().all(|r| screen.contains_rect(*r)));
-            if dimensions.y >= 360. {
-                assert!(
-                    circles.iter().all(|r| !b.diagnostics.intersects(*r)),
-                    "painted swatch {circles:?} overlaps diagnostics {:?}",
-                    b.diagnostics
-                );
+            let circles:Vec<_>=out.shapes.iter().filter_map(|s|match &s.shape{
+                egui::Shape::Circle(c) if c.radius==10.=>{
+                    let painted=Rect::from_center_size(c.center,Vec2::splat(22.)).intersect(s.clip_rect);
+                    painted.is_positive().then_some(painted)
+                }
+                _=>None,
+            }).collect();
+            assert!(!circles.is_empty(),"at least one palette is reachable at {dimensions:?}");
+            assert!(circles.iter().all(|r|screen.contains_rect(*r)));
+            if dimensions.y>=360.{
+                assert!(circles.iter().all(|r|!b.diagnostics.intersects(*r)),"painted swatch {circles:?} overlaps diagnostics {:?}",b.diagnostics);
             }
         }
     }
@@ -5507,7 +5499,7 @@ mod tests {
         click(&mut a, &ctx, &mut t, label_position(&gallery, "Settings"));
         let settings = settle(&mut a, &ctx, &mut t);
         assert!(a.settings && !a.editor);
-        assert!(a.material_preview.is_some());
+        let texture_id=a.material_preview.as_ref().unwrap().id();
         assert_eq!(a.draft, draft);
         assert!(a.export_json.is_some());
         assert!(has_label(&settings, "Match particles to palette"));
@@ -5537,6 +5529,9 @@ mod tests {
         click(&mut a, &ctx, &mut t, label_position(&settings, "×"));
         assert!(!a.editor && !a.settings && !a.draft_session);
         assert!(a.export_json.is_none());
+        let closed=settle(&mut a,&ctx,&mut t);
+        assert!(closed.textures_delta.set.iter().all(|(id,_)|*id!=texture_id));
+        assert_eq!(a.material_preview.as_ref().unwrap().id(),texture_id);
         a.fade_always = true;
         click(&mut a, &ctx, &mut t, menu_pos);
         assert!(a.editor && !a.settings);
