@@ -1,0 +1,38 @@
+name: R75 Yellow Arrow paired timing (experimental)
+on:
+  push:
+    branches:
+      - experiment/r75-yellow-arrow-timing
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r75-yellow-arrow-timing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Fixed 3AA and 5AB complete-frame comparison
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD~2)" = df4372a452daf2cde807b9be506cd0183f6b6bbd
+          /usr/bin/python3 candidate/ci/experiments/R75-yellow-timing.py
+      - name: Retain evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r75-yellow-arrow-paired-raw
+          path: yellow-timing
+          retention-days: 3
+          if-no-files-found: warn
