@@ -44,8 +44,7 @@ jobs:
               "koch-center1-fhd": ["--curve", "Koch snowflake", "--garland", "--follow", "--capture-phase", "343.2", "--capture-zoom", "1", "--capture-size", "1920x1080"],
               "dragon-chase37-fhd": ["--curve", "Heighway dragon", "--garland", "--chase", "--capture-phase", "343.2", "--capture-zoom", "3.7", "--capture-size", "1920x1080"],
           }'''+src[end:]
-          old='''        if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):
-                  break'''
+          old='        if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):\n            break'
           assert src.count(old)==1
           src=src.replace(old,"        # Always complete five preregistered comparison blocks.")
           driver.write_text(src)
