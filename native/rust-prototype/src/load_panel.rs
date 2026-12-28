@@ -605,7 +605,14 @@ pub fn draw(
     if let (Some(r), Some(mean)) = (latest, mean(&fps)) {
         let lowest = known(&fps).into_iter().fold(f32::MAX, f32::min);
         rows.push(("Average, 1 min", format!("{mean:.1}")));
-        rows.push(("Target", if target > 0. { format!("{target:.0}") } else { "Uncapped attempt".into() }));
+        rows.push((
+            "Target",
+            if target > 0. {
+                format!("{target:.0}")
+            } else {
+                "Uncapped attempt".into()
+            },
+        ));
         rows.push(("Lowest, 1 min", format!("{lowest:.0}")));
         rows.push(("95% of frames within", format!("{:.1} ms", r.p95_ms)));
         rows.push(("Long gaps, last second", r.gaps.to_string()));
@@ -616,7 +623,11 @@ pub fn draw(
         max: peak(&fps).unwrap_or(0.).max(target * 1.1).max(1.),
         value: latest.map(|r| format!("{:.0}", r.fps)),
         level: if target > 0. { history.fps.shown } else { None },
-        scale: if target > 0. { vec![(target, format!("{target:.0}"))] } else { Vec::new() },
+        scale: if target > 0. {
+            vec![(target, format!("{target:.0}"))]
+        } else {
+            Vec::new()
+        },
         details: rows,
         values: fps,
     };

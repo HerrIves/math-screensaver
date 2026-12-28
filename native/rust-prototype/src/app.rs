@@ -785,7 +785,8 @@ impl App {
         let target = if self.benchmark.active() {
             0.
         } else {
-            self.experiment_fps.target(self.refresh_hz, self.full_rate())
+            self.experiment_fps
+                .target(self.refresh_hz, self.full_rate())
         };
         let d = &mut self.diagnostics;
         if !d.enabled {
@@ -1680,7 +1681,11 @@ impl App {
                                     if compact {
                                         ui.separator();
                                         if self.experiment_fps_available {
-                                            frame_rate_ui(ui, &mut experiment_fps, self.benchmark.active());
+                                            frame_rate_ui(
+                                                ui,
+                                                &mut experiment_fps,
+                                                self.benchmark.active(),
+                                            );
                                         }
                                         max_fps_ui(ui, &mut self.benchmark);
                                     }

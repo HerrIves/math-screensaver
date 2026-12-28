@@ -42,7 +42,10 @@ fn capture(
     let adapter = pollster::block_on(backend.request_adapter(&instance, None, nvidia))?;
     eprintln!("Offscreen adapter: {:?}", adapter.get_info());
     let info = adapter.get_info();
-    app.set_adapter(&backend.display_name(&info), load::AdapterKey::from_info(&info));
+    app.set_adapter(
+        &backend.display_name(&info),
+        load::AdapterKey::from_info(&info),
+    );
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
@@ -322,7 +325,10 @@ fn max_fps_overrides_then_restores_every_experimental_cap() {
     for rate in ExperimentFps::ALL {
         for full_rate in [false, true] {
             assert_eq!(effective_timer_hz(rate, full_rate, true), None);
-            assert_eq!(effective_timer_hz(rate, full_rate, false), rate.timer_hz(full_rate));
+            assert_eq!(
+                effective_timer_hz(rate, full_rate, false),
+                rate.timer_hz(full_rate)
+            );
         }
     }
 }
@@ -679,7 +685,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     WindowEvent::RedrawRequested if !occluded && drawable => {
                         let now = Instant::now();
                         if app.experiment_fps != ExperimentFps::Current {
-                            if let Some(hz) = effective_timer_hz(app.experiment_fps, app.full_rate(), max_fps_active) {
+                            if let Some(hz) = effective_timer_hz(
+                                app.experiment_fps,
+                                app.full_rate(),
+                                max_fps_active,
+                            ) {
                                 // Unsolicited redraws are also bounded; consume
                                 // the deadline on actual render, not its request.
                                 if now < next {
