@@ -1,0 +1,93 @@
+name: R106 native pause playback evidence
+on:
+  push:
+    branches: [lab/r106-pause-native-evidence]
+permissions:
+  contents: read
+jobs:
+  native-x11-paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: lab
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 087413883a4a3ab0f13009dd1208081a2f45606e
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 415e0b57c3a2b6ac4c4a9196e8bfd495f1f141b2
+          path: head
+          persist-credentials: false
+      - name: Actual X11/Vulkan motion and process CPU comparisons
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev pkg-config xvfb xauth xdotool imagemagick
+          rustup toolchain install 1.101.0 --profile minimal
+          export VK_DRIVER_FILES=$(PYTHONPATH=base/ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+          export WGPU_BACKEND=vulkan
+          export CARGO_TARGET_DIR="$PWD/shared-target"
+          mkdir -p evidence
+          for tree in base head; do
+            git -C "$tree" rev-parse HEAD | tee "evidence/$tree-revision.txt"
+            python3 lab/ci/lab_r106_trace.py "$tree"
+            git -C "$tree" diff > "evidence/$tree-logging-only.patch"
+            (cd "$tree/native/rust-prototype" && cargo +1.101.0 build --release --locked)
+            cp "$CARGO_TARGET_DIR/release/math-saver-native" "$tree-bin"
+            mkdir -p "$tree-fixed-profile";touch "$tree-fixed-profile/tour-seen"
+            for mode in orbit center chase; do
+              args=()
+              if [ "$mode" = center ]; then args+=(--follow); fi
+              if [ "$mode" = chase ]; then args+=(--chase); fi
+              ./"$tree-bin" --profile "$PWD/$tree-fixed-profile" --curve Trefoil --garland --focus "${args[@]}" --capture "$PWD/evidence/$tree-$mode.ppm" --capture-size 960x540 --capture-phase 171 --capture-zoom 3
+            done
+          done
+          for mode in orbit center chase; do cmp "evidence/base-$mode.ppm" "evidence/head-$mode.ppm"; done
+          xvfb-run -a -s '-screen 0 1280x720x24' python3 lab/ci/lab_r106_x11.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R106-X11-Vulkan-pause-and-idle-CPU
+          path: evidence
+          retention-days: 7
+  native-windows-foreground:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: lab
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 415e0b57c3a2b6ac4c4a9196e8bfd495f1f141b2
+          path: head
+          persist-credentials: false
+      - name: Actual native Windows pause, keyboard and Auto sequence
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          python lab/ci/lab_r106_trace.py head
+          if($LASTEXITCODE -ne 0){throw 'Trace patch failure'}
+          git -C head rev-parse HEAD | Out-File evidence/head-revision.txt
+          git -C head diff | Out-File evidence/head-logging-only.patch
+          rustup toolchain install 1.101.0 --profile minimal
+          Push-Location head/native/rust-prototype
+          cargo +1.101.0 build --release --locked --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE -ne 0){throw 'Native Windows build failure'}
+          Copy-Item target/x86_64-pc-windows-msvc/release/math-saver-native.exe ../../../head.exe
+          Pop-Location
+          & ./lab/ci/lab_r106_windows.ps1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R106-actual-Windows-pause
+          path: evidence
+          retention-days: 7
