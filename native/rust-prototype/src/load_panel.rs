@@ -18,6 +18,30 @@ const OPEN_SECONDS: f32 = 0.15;
 /// Room for the names and the numbers beside the graphs.
 const NAMES_W: f32 = 60.;
 const VALUES_W: f32 = 82.;
+/// Keep the same full graph size on large screens. Text occupies its own column.
+pub const GRAPH_WIDTH: f32 = 547.5;
+const MIN_GRAPH_WIDTH: f32 = 400.;
+const TEXT_WIDTH: f32 = 272.;
+const COLUMN_GAP: f32 = 16.;
+const TEXT_EXTRA: f32 = TEXT_WIDTH + COLUMN_GAP;
+
+pub fn preferred_width(available: f32) -> f32 {
+    if available >= MIN_GRAPH_WIDTH + TEXT_EXTRA {
+        available.min(GRAPH_WIDTH + TEXT_EXTRA)
+    } else {
+        available.min(GRAPH_WIDTH).max(1.)
+    }
+}
+pub fn graph_width(full: f32) -> f32 {
+    if full >= MIN_GRAPH_WIDTH + TEXT_EXTRA {
+        full - TEXT_EXTRA
+    } else {
+        full
+    }
+}
+fn side_by_side(full: f32) -> bool {
+    graph_width(full) < full
+}
 const GPU_H: f32 = 58.;
 const POWER_H: f32 = 30.;
 const ROW_H: f32 = 24.;
@@ -168,11 +192,28 @@ impl History {
         }
         lines
     }
+    #[cfg(test)]
     pub fn height(&self, notes: usize) -> f32 {
+        self.height_for_width(notes, GRAPH_WIDTH)
+    }
+    pub fn height_for_width(&self, notes: usize, width: f32) -> f32 {
         let power = self.peak_watts.map_or(0., |_| POWER_H + ROW_GAP);
-        let lines = notes + self.summary_lines().len();
-        // Space for 100%, four rows, then the text lines.
-        18. + GPU_H + power + 2. * (ROW_H + ROW_GAP) + 32. + LINE_H * lines as f32
+        let lines = notes + self.summary_count();
+        let graph_end = 18. + GPU_H + power + 2. * (ROW_H + ROW_GAP);
+        if side_by_side(width) {
+            // The camera summary, adapter and resolution have their own lines.
+            (graph_end + 16.).max(26. + LINE_H * (lines + 3) as f32)
+        } else {
+            graph_end + 32. + LINE_H * lines as f32
+        }
+    }
+    /// Layout needs counts only, not allocating or formatting the readings.
+    fn summary_count(&self) -> usize {
+        let Some(r) = self.latest() else { return 1 };
+        let mut lines = if r.load.gpu.is_some() { 5 } else { 2 };
+        lines += usize::from(r.load.gpu_watts.is_none());
+        lines += usize::from(r.load.graphics_mhz.is_some() || r.load.memory_mhz.is_some());
+        lines + usize::from(self.chip_watts().is_some())
     }
 }
 /// A round upper limit for the power graph.
@@ -432,13 +473,13 @@ fn narrow(full: f32) -> f32 {
 }
 /// How far the panel is open, from 0 to 1. Only the visible part reacts, so
 /// that the figure beside a narrow panel can still be dragged.
-fn opening(ui: &egui::Ui, full: Rect) -> (bool, f32) {
+fn opening(ui: &egui::Ui, full: Rect, closed_width: f32) -> (bool, f32) {
     let ctx = ui.ctx();
     let id = ui.id().with("open");
     let was_open = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
     let mut area = full;
     if !was_open {
-        area.set_width(narrow(full.width()));
+        area.set_width(closed_width);
     }
     let own = ui.layer_id();
     let inside = ctx.pointer_hover_pos().is_some_and(|at| {
@@ -465,15 +506,20 @@ pub fn draw(
     show_details: bool,
 ) {
     let ctx = ui.ctx().clone();
-    let (open, part) = opening(ui, full);
-    let mut rect = full;
-    rect.set_width(egui::lerp(narrow(full.width())..=full.width(), part));
+    let wide_graph = graph_width(full.width());
+    let text_extra = full.width() - wide_graph;
+    let (open, part) = opening(ui, full, narrow(wide_graph) + text_extra);
+    let shown_graph = egui::lerp(narrow(wide_graph)..=wide_graph, part);
+    let mut graph = full;
+    graph.set_width(shown_graph);
+    let mut rect = graph;
+    rect.set_width(shown_graph + text_extra);
     ui.allocate_exact_size(rect.size(), egui::Sense::hover());
     let plot = Plot {
         painter: ui.painter(),
-        rect,
+        rect: graph,
         color,
-        step: (full.width() - NAMES_W - VALUES_W) / (SAMPLES - 1) as f32,
+        step: (wide_graph - NAMES_W - VALUES_W) / (SAMPLES - 1) as f32,
         outlined: part < 1.,
         pointer: ctx.pointer_hover_pos().filter(|_| open && show_details),
     };
@@ -634,35 +680,58 @@ pub fn draw(
     show(floor, row, None);
 
     let summary = history.summary_lines();
-    let mut y = floor + 16.;
-    let mut hidden_text = None;
-    // The narrow panel shows the first parts of the camera line.
-    let fits = |s: &str| {
-        let size = p.layout_no_wrap(s.into(), FontId::proportional(12.), MUTED);
-        size.size().x <= rect.width() - 25.
+    let side = text_extra > 0.;
+    let text_rect = if side {
+        Rect::from_min_max(pos2(graph.right() + COLUMN_GAP, rect.top()), rect.max)
+    } else {
+        rect
     };
-    let mut line = line;
-    while !open && !fits(line) {
-        match line.rfind(" | ") {
-            Some(end) => line = &line[..end],
-            None => break,
+    let mut y = if side { rect.top() + 18. } else { floor + 16. };
+    let mut hidden_text = None;
+    // On wide screens all three status components remain separately readable.
+    // The original compact graph layout keeps the short camera line at rest.
+    let mut status = [None; 3];
+    if side {
+        let mut parts = line.rsplitn(3, " | ");
+        if let (Some(size), Some(adapter), Some(camera)) =
+            (parts.next(), parts.next(), parts.next())
+        {
+            status = [Some(camera), Some(adapter), Some(size)];
+        } else {
+            status[0] = Some(line);
         }
+    } else {
+        let fits = |s: &str| {
+            let size = p.layout_no_wrap(s.into(), FontId::proportional(12.), MUTED);
+            size.size().x <= text_rect.width() - 25.
+        };
+        let mut line = line;
+        while !open && !fits(line) {
+            match line.rfind(" | ") {
+                Some(end) => line = &line[..end],
+                None => break,
+            }
+        }
+        status[0] = Some(line);
     }
     for (i, s) in notes
         .iter()
         .copied()
         .chain(summary.iter().map(String::as_str))
-        .chain([line])
+        .chain(status.into_iter().flatten())
         .enumerate()
     {
         let color = if i < notes.len() { TEXT } else { MUTED };
         let mut job = LayoutJob::simple_singleline(s.into(), FontId::proportional(12.), color);
-        job.wrap.max_width = rect.width() - 25.;
+        job.wrap.max_width = text_rect.width() - 25.;
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let galley = p.layout_job(job);
-        let at = pos2(rect.left() + 13., y - galley.size().y / 2.);
-        let area = Rect::from_center_size(pos2(rect.center().x, y), vec2(rect.width(), LINE_H));
+        let at = pos2(text_rect.left() + 13., y - galley.size().y / 2.);
+        let area = Rect::from_center_size(
+            pos2(text_rect.center().x, y),
+            vec2(text_rect.width(), LINE_H),
+        );
         if galley.elided && plot.pointer.is_some_and(|at| area.contains(at)) {
             hidden_text = Some(s);
         }
@@ -684,7 +753,7 @@ pub fn draw(
             s.into(),
             FontId::proportional(12.),
             TEXT,
-            rect.width() - 24.,
+            text_rect.width() - 24.,
         );
         let size = galley.size() + vec2(24., 16.);
         tip(&ctx, rect, size, |p, tip| {
@@ -735,7 +804,19 @@ mod tests {
         notes: &[&str],
         pointer: Option<Pos2>,
     ) -> (Rect, Vec<Shape>) {
-        let panel = Rect::from_min_size(pos2(60., TOP), vec2(547.5, h.height(notes.len())));
+        paint_width(ctx, h, notes, pointer, GRAPH_WIDTH)
+    }
+    fn paint_width(
+        ctx: &egui::Context,
+        h: &History,
+        notes: &[&str],
+        pointer: Option<Pos2>,
+        width: f32,
+    ) -> (Rect, Vec<Shape>) {
+        let panel = Rect::from_min_size(
+            pos2(60., TOP),
+            vec2(width, h.height_for_width(notes.len(), width)),
+        );
         let mut shapes = Vec::new();
         // One second per frame: the panel finishes opening or closing.
         for _ in 0..4 {
@@ -765,7 +846,8 @@ mod tests {
         (panel, shapes)
     }
     fn at_rest(mut panel: Rect) -> Rect {
-        panel.set_width(narrow(panel.width()));
+        let graph = graph_width(panel.width());
+        panel.set_width(narrow(graph) + panel.width() - graph);
         panel
     }
     /// Opens the panel, but is on no row.
@@ -893,6 +975,48 @@ mod tests {
                 );
             }
         });
+    }
+    #[test]
+    fn side_by_side_keeps_graph_geometry_and_text_in_the_same_row() {
+        let mut r = reading(60., Some(126.5), 4., 60., 60.);
+        r.load.power_source = PowerSource::NvidiaBoard;
+        r.load.graphics_mhz = Some(1700);
+        r.load.memory_mhz = Some(7500);
+        let h = full(r);
+        assert_eq!(h.summary_count(), h.summary_lines().len());
+        let ctx = egui::Context::default();
+        let (_, stack) = paint(&ctx, &h, &[], None);
+        let width = preferred_width(900.);
+        let (panel, rest) = paint_width(&ctx, &h, &[], None, width);
+        let panel_rest = at_rest(panel);
+        assert_eq!(heads(&stack), heads(&rest), "same graph sample positions and spans");
+        assert_clean(panel_rest, &rest, "side-by-side diagnostics");
+        let text = texts(&rest)
+            .into_iter()
+            .find(|(t, _)| t == "MathSaver max 30%")
+            .unwrap()
+            .1;
+        let graphs_right = panel.left() + narrow(GRAPH_WIDTH);
+        assert!(text.left() > graphs_right + COLUMN_GAP);
+        assert!(text.top() < panel.top() + 30.);
+        assert!(has(&rest, "Chase | zoom 1.00x | speed 1.00x"));
+        assert!(has(&rest, "Intel Iris Xe Graphics (Vulkan)"));
+        assert!(has(&rest, "3440x1440"));
+        let (_, open) = paint_width(&ctx, &h, &[], Some(CORNER), width);
+        assert_clean(panel, &open, "open side-by-side");
+        assert!(heads(&open)[0].x > heads(&rest)[0].x);
+        let (_, tip) = paint_width(
+            &ctx, &h, &[], Some(pos2(150., panel.top() + 47.)), width
+        );
+        assert!(has(&tip, "MathSaver share"));
+        let (_, text_hover) = paint_width(
+            &ctx, &h, &[], Some(pos2(panel.right() - 70., panel.top() + 48.)), width
+        );
+        assert!(!has(&text_hover, "MathSaver share"), "text is not a graph hit target");
+        // Preserve the prior graph width or compact stack when window is narrow.
+        assert_eq!(preferred_width(500.), 500.);
+        assert_eq!(graph_width(preferred_width(500.)), 500.);
+        assert_eq!(preferred_width(320.), 320.);
     }
     #[test]
     fn graph_height_is_the_true_share_of_its_scale() {
