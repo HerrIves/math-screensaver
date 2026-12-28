@@ -200,6 +200,11 @@ impl PathCache {
                 self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
             }
         }
+        if curve.spatial_dragon && segments >= 4096 && !points.is_empty() {
+            let oldest = self.end - cap + 1;
+            aggregate(&mut self.fine, first, &points, MINI);
+            self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
+        }
         (self.slot(grid - i64::from(segments)), slot, points, full)
     }
     fn visible_minis(&self, grid: i64, frustum: Frustum) -> Vec<i32> {
@@ -255,6 +260,45 @@ impl PathCache {
         if let Some(last) = ranges
             .last_mut()
             .filter(|last| last.end + BLOCK as u32 >= self.segments)
+        {
+            last.end = self.segments + 1;
+        } else {
+            ranges.push(self.segments..self.segments + 1);
+        }
+        // Bound CPU draw submission overhead; merging only adds geometry.
+        while ranges.len() > 64 {
+            ranges = ranges
+                .chunks(2)
+                .map(|p| p[0].start..p.last().unwrap().end)
+                .collect();
+        }
+        ranges
+    }
+    fn visible_dragon_ranges(&self, grid: i64, frustum: Frustum) -> Vec<Range<u32>> {
+        let start = grid - i64::from(self.segments);
+        let mut ranges: Vec<Range<u32>> = Vec::new();
+        let mut pos = start;
+        while pos < grid {
+            let block = pos.div_euclid(MINI);
+            let end = ((block + 1) * MINI).min(grid);
+            if !self.fine.get(&block).is_some_and(|&b| frustum.outside_width(b, MINI)) {
+                let r = (pos - start) as u32..(end - start) as u32;
+                // Coalesce short rejected gaps to avoid excessive draw calls.
+                if let Some(last) = ranges
+                    .last_mut()
+                    .filter(|last| last.end + MINI as u32 >= r.start)
+                {
+                    last.end = r.end;
+                } else {
+                    ranges.push(r);
+                }
+            }
+            pos = end;
+        }
+        // Exact moving head is not a cache endpoint. Always draw it.
+        if let Some(last) = ranges
+            .last_mut()
+            .filter(|last| last.end + MINI as u32 >= self.segments)
         {
             last.end = self.segments + 1;
         } else {
@@ -1235,8 +1279,18 @@ impl SceneGpu {
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let segments = recurrence_segments(baseline, iterations);
-            let (grid, step) = phase_grid_with_history(camera.phase, segments, 720.);
+            let target = if curve.spatial_dragon {
+                baseline.min(iterations as u32 * 4)
+            } else {
+                baseline
+            };
+            let segments = recurrence_segments(target, iterations);
+            let coordinate = if curve.spatial_dragon {
+                curve.mesh_coordinate(camera.phase)
+            } else {
+                camera.phase
+            };
+            let (grid, step) = phase_grid_with_history(coordinate, segments, 720.);
             (segments, grid, step)
         } else {
             let (grid, step) = phase_grid(curve.mesh_coordinate(camera.phase), continuous_detail);
@@ -1285,7 +1339,8 @@ impl SceneGpu {
                 glam::Vec3::Z,
                 glam::Vec3::ZERO,
             ));
-        if segments >= 16_384 {
+        let dragon_cull = curve.spatial_dragon && segments >= 4096;
+        if segments >= 16_384 || dragon_cull {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
             let (sb, cb) = camera.pitch.sin_cos();
@@ -1319,11 +1374,15 @@ impl SceneGpu {
                 margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
                 perspective: camera.follow == Follow::Chase,
             };
-            self.ranges = self.cache.visible_ranges(grid, frustum);
+            self.ranges = if dragon_cull {
+                self.cache.visible_dragon_ranges(grid, frustum)
+            } else {
+                self.cache.visible_ranges(grid, frustum)
+            };
             self.packed_enabled = false;
             self.packed_count = 0;
             let old_count = self.ranges.iter().map(|r| r.len()).sum::<usize>();
-            if segments >= MINI_MIN_SEGMENTS && old_count < 16_000 {
+            if !dragon_cull && segments >= MINI_MIN_SEGMENTS && old_count < 16_000 {
                 let blocks = self.cache.visible_minis(grid, frustum);
                 let count = blocks.len() * MINI as usize;
                 if count + 1 < old_count * 60 / 100 {
