@@ -1,3 +1,5 @@
+// Position in full precision; two 0..1 values share 32 bits (see unpair).
+struct Parcel { at: vec3<f32>, bits: u32 }
 struct Params {
     scene: vec4<f32>,       // phase, viewport width, height, zoom
     camera: vec4<f32>,      // yaw, pitch, follow mode, projection
@@ -8,21 +10,30 @@ struct Params {
     forward: vec4<f32>, // xyz chase forward, w phase remainder in grid cell
     eye: vec4<f32>, // xyz chase eye, w segment count
     head: vec4<f32>, // CPU path center, w offset into cached world samples
-    sparks: array<vec4<f32>,16>, // independent world positions and remaining light
-    dust_positions: array<vec4<f32>,30>, // advected xyz, normalized age
-    dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
+    sparks: array<Parcel,16>, // independent world positions; remaining light, half age
+    dust_positions: array<Parcel,30>, // advected xyz; normalized age, remaining light
+    dust_vectors: array<vec4<f32>,23>, // own emission directions, tight xyz triples
     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
-    spark_ages: array<vec4<f32>,4>,
     geometry: vec4<f32>, // curve warp, packed path, point head light, material ID
-    star_positions: array<vec4<f32>,32>,
-    star_origins: array<vec4<f32>,32>,
-    ambient_field: array<vec4<f32>,64>,
+    star_positions: array<Parcel,32>, // advected xyz; remaining light, normalized age
+    star_origins: array<vec4<f32>,24>, // tight xyz triples
+    ambient_field: array<vec4<f32>,32>, // two screen positions each
+    ambient_bits: array<vec4<u32>,16>, // light, radius / 8
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> curve: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> mini_blocks: array<i32>;
 const HISTORY:f32=10080.0;
 
+fn unpair(bits:u32)->vec2<f32>{return vec2<f32>(f32(bits&0xffffu),f32(bits>>16u))/65535.0;}
+fn dust_vector(k:u32)->vec3<f32>{
+    let i=k*3u;
+    return vec3<f32>(p.dust_vectors[i/4u][i%4u],p.dust_vectors[(i+1u)/4u][(i+1u)%4u],p.dust_vectors[(i+2u)/4u][(i+2u)%4u]);
+}
+fn star_origin(k:u32)->vec3<f32>{
+    let i=k*3u;
+    return vec3<f32>(p.star_origins[i/4u][i%4u],p.star_origins[(i+1u)/4u][(i+1u)%4u],p.star_origins[(i+2u)/4u][(i+2u)%4u]);
+}
 fn mod_positive(x:f32,y:f32)->f32{return x-floor(x/y)*y;}
 const NEAR:f32=0.15;
 const CLEAR_NEAR:f32=0.20;
@@ -124,7 +135,10 @@ fn vertex(i:u32)->VertexOut{
         // Ambient glints are a separate screen-space layer, never attached
         // to the curve or subjected to camera culling.
         if spark>=47u {
-            let k=spark-47u;let star=p.ambient_field[k];
+            let k=spark-47u;
+            let places=p.ambient_field[k/2u];
+            let glow=unpair(p.ambient_bits[k/4u][k%4u]);
+            let star=vec4<f32>(select(places.xy,places.zw,k%2u==1u),glow.x,glow.y*8.0);
             out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
             if star.z<=0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
             out.uv=uv;out.freshness=star.z;out.depth=f32(k%3u)/2.0;out.spot=0.0;out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
@@ -140,7 +154,8 @@ fn vertex(i:u32)->VertexOut{
             return out;
         }
         if p.vertical.w>0.5 {
-            let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
+            let k=spark-1u;let raw=p.star_positions[k];let state=unpair(raw.bits);
+            let parcel=vec4<f32>(raw.at,state.x);let birth=vec4<f32>(star_origin(k),state.y);
             let v=camera(parcel.xyz);let origin=camera(birth.xyz);
             let radial=screen_delta(v,origin);let translation=screen_delta(origin,head);
             let a=birth.w;let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.65,1.4);
@@ -162,8 +177,9 @@ fn vertex(i:u32)->VertexOut{
         }
         if spark>16u {
             let k=spark-17u;
-            let parcel=p.dust_positions[k];
-            let emission=p.dust_vectors[k];
+            let raw=p.dust_positions[k];let state=unpair(raw.bits);
+            let parcel=vec4<f32>(raw.at,state.x);
+            let emission=vec4<f32>(dust_vector(k),state.y);
             let v=camera(parcel.xyz);
             let behind=p.camera.z>1.5 && v.z<CLEAR_NEAR;
             let age=parcel.w;
@@ -187,12 +203,13 @@ fn vertex(i:u32)->VertexOut{
             // Each parcel stays broad and diffuse, and snowballing overlap
             // during a turn is bounded by the local density of old particles.
             let neighbor_k=select(k+1u,k-1u,k==29u);
-            let neighbor=p.dust_positions[neighbor_k];
+            let neighbor_raw=p.dust_positions[neighbor_k];let neighbor_state=unpair(neighbor_raw.bits);
+            let neighbor=vec4<f32>(neighbor_raw.at,neighbor_state.x);
             let neighbor_v=camera(neighbor.xyz);
             let nd=screen_delta(neighbor_v,head);
             let neighbor_extent=max(0.1,max_extent*neighbor.w*(1.35-0.35*neighbor.w));
             let nc=nd*inverseSqrt(1.0+dot(nd,nd)/(neighbor_extent*neighbor_extent));
-            let spacing=select(width*0.55,length(nc-compact),p.dust_vectors[neighbor_k].w>0.0);
+            let spacing=select(width*0.55,length(nc-compact),neighbor_state.y>0.0);
             let density=clamp(spacing/(nominal_width*stretch*0.40),0.12,1.0);
             out.pos=clip(head,(compact+offset)*pixel());
             if emission.w<=0.0 || p.vertical.w>0.5 || behind {
@@ -202,8 +219,9 @@ fn vertex(i:u32)->VertexOut{
             return out;
         }
         let index=spark-1u;
-        let particle=p.sparks[index];
-        let age=p.spark_ages[index/4u][index%4u];
+        let raw=p.sparks[index];let state=unpair(raw.bits);
+        let particle=vec4<f32>(raw.at,state.x);
+        let age=state.y*2.0;
         let v=camera(particle.xyz); 
         let trail=p.geometry.w==8.0;
         let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x*select(1.0,1.08,trail);
