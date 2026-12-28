@@ -356,8 +356,24 @@ impl Camera {
         let d = curve.track(self.phase + half * 0.5);
         let e = curve.track(self.phase + half);
         let target = (a + 4. * b + 6. * head + 4. * d + e) / 16.;
-        let tangent = (e - a + 2. * (d - b)) / 3.;
-        let span = a.distance(b) + b.distance(head) + head.distance(d) + d.distance(e);
+        // At slow user speeds, the camera should not turn harder just
+        // because the position kernel covers fewer phase samples.
+        let relative = (self.effective_speed() / DEFAULT_SPEED).min(1.);
+        let orientation_half = half.max(f64::from(5. * (1. - relative)));
+        let (orientation_a, orientation_e) =
+            if orientation_half > half && self.follow == Follow::Chase {
+                (
+                    curve.track(self.phase - orientation_half),
+                    curve.track(self.phase + orientation_half),
+                )
+            } else {
+                (a, e)
+            };
+        let tangent = (orientation_e - orientation_a + 2. * (d - b)) / 3.;
+        let span = orientation_a.distance(b)
+            + b.distance(head)
+            + head.distance(d)
+            + d.distance(orientation_e);
         let confidence = (tangent.length() / span.max(1e-6)).clamp(0., 1.);
         let (mut pose, dt) = if let Some(prev) = self.fractal_pose {
             let elapsed = (self.phase - prev.phase) as f32 / self.phase_rate.max(0.01);
@@ -432,7 +448,9 @@ impl Camera {
             let axis = unit(prev.forward.cross(target), prev.vertical);
             // At a reversal or an almost closed local path, the tangent can
             // be ambiguous. Coast/decelerate instead of snapping to it.
-            let desired = axis * (angle / 0.40).min(0.90) * confidence;
+            let relative = (self.effective_speed() / DEFAULT_SPEED).min(1.);
+            let speed_weight = relative * relative.sqrt();
+            let desired = axis * (angle / 0.40).min(0.90) * confidence * speed_weight;
             let pose = self.fractal_pose.as_mut().expect("fractal camera pose");
             let blend = 1. - (-dt / 0.18).exp();
             pose.angular_velocity = pose.angular_velocity.lerp(desired, blend);
@@ -568,6 +586,26 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn slow_fractal_chase_has_gentler_angular_velocity() {
+        for formula in builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.fractal.is_some())
+        {
+            let curve = compile(&formula).unwrap();
+            let mut c = Camera::default();
+            c.set_follow(Follow::Chase);
+            c.initialize_speed(0.1);
+            c.phase = 719.;
+            for _ in 0..180 {
+                c.advance(1. / 60., false);
+                c.basis(&curve);
+                assert!(c.fractal_pose.unwrap().angular_velocity.length() <= 0.022);
             }
         }
     }
