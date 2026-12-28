@@ -1,0 +1,209 @@
+name: R112 exact native material tint and paired timing
+on:
+  push:
+    branches: [lab/r112-material-spark-proof]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c87cd110859903be1ce035d567c757a448b72f64
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil python3-numpy
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - name: Build exact baseline and candidate
+        run: |
+          set -eux
+          mkdir -p "$RUNNER_TEMP/r112/evidence"
+          git worktree add --detach "$RUNNER_TEMP/r112-base" 087413883a4a3ab0f13009dd1208081a2f45606e
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/r112-target"
+          cargo +1.101.0 build --release --locked --manifest-path "$RUNNER_TEMP/r112-base/native/rust-prototype/Cargo.toml"
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r112/base"
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r112/head"
+          sha256sum "$RUNNER_TEMP/r112/"{base,head}
+      - name: Native exact pairs and perceptual color audit
+        run: |
+          cd "$RUNNER_TEMP/r112"
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import json,subprocess,hashlib,numpy as np
+          from concurrent.futures import ThreadPoolExecutor
+          palettes=['Gold','Teal','Blue','Violet','Pink','Garland','Neon','Silver','Stardust','Neon Tube','Neon Arc','Gold Satin','Gold Mirror','Silver Mercury','Silver Chrome','Stardust Nebula','Stardust Trail','Yellow Arrow','Fire Ember','Fire Molten','Water Caustic','Water Current','Wind Zephyr','Wind Sirocco','Electric Lightning','Electric Corona']
+          effects=['Star','Spark Flint']
+          simple=set(palettes[:9])-{'Garland'}
+          p=Path('evidence')
+          X,Y=np.meshgrid(np.arange(960),np.arange(540))
+          def capture(palette,effect,bin,mode,zoom=64,focus=True,frames=1,keep=False):
+              tag=(palette+'-'+effect+'-'+bin+'-'+mode+'-'+str(zoom)+('-visible' if not focus else '')+('-motion' if frames>1 else '')).replace(' ','_')
+              prof=Path('profile')/tag;prof.mkdir(parents=True,exist_ok=True)
+              data={'palette':palette,'point_effect':effect,'speed':0.6,'curves':[]}
+              if mode=='on':data['match_particle_palette']=True
+              (prof/'curves.json').write_text(json.dumps(data))
+              path=p/(tag+'.ppm')
+              command=['./'+bin,'--profile',str(prof.resolve()),'--curve','Christmas tree','--capture',str(path.resolve()),'--capture-size','960x540','--capture-phase','320','--capture-zoom',str(zoom)]
+              if focus:command+=['--focus']
+              if zoom==64:command+=['--chase']
+              elif zoom>1:command+=['--follow']
+              if frames>1:command+=['--capture-frames',str(frames)]
+              subprocess.run(command,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              assert json.loads((prof/'curves.json').read_text())==data
+              files=[path] if frames==1 else [path.with_name(path.stem+f'-{i:03}.ppm') for i in range(frames)]
+              imgs=[]
+              for f in files:
+                  im=Image.open(f).convert('RGB');imgs.append(np.asarray(im,dtype=np.int16))
+                  if keep:im.save(f.with_suffix('.png'))
+                  f.unlink()
+              return imgs[0] if frames==1 else imgs
+          def metrics(rgb):
+              mx=rgb.max(1);mn=rgb.min(1);sat=(mx-mn)/np.maximum(mx,1)
+              keep=(mx>=20);rgb=rgb[keep];sat=sat[keep]
+              if not len(rgb):return {'n':0}
+              q=rgb[np.argsort(rgb.max(1))]
+              h=np.asarray(Image.fromarray(rgb.astype(np.uint8).reshape(-1,1,3),'RGB').convert('HSV')).reshape(-1,3)
+              hue=h[:,0]*360./255
+              bins=np.histogram(hue[sat>0.20],bins=np.arange(0,361,30))[0]
+              return {'n':int(len(rgb)),'median_rgb':[int(x) for x in np.median(rgb,axis=0)],'median_sat':float(np.median(sat)),'hue_hist_30deg':bins.tolist(),'brightest_rgb':[int(x) for x in np.median(q[int(len(q)*.8):],axis=0)]}
+          def digest(a):return hashlib.sha256(a.astype(np.uint8).tobytes()).hexdigest()
+          def case(combo):
+              palette,effect,zoom=combo
+              a=capture(palette,effect,'base','off',zoom)
+              b=capture(palette,effect,'head','off',zoom)
+              assert np.array_equal(a,b),('OFF mismatch',palette,effect,zoom)
+              old=capture(palette,effect,'base','on',zoom,keep=True)
+              new=capture(palette,effect,'head','on',zoom,keep=True)
+              delta=np.max(np.abs(old-new),axis=2)
+              if palette in simple:assert np.array_equal(old,new),('simple ON mismatch',palette,effect,zoom)
+              else:assert np.any(delta>0),('material ON unchanged',palette,effect,zoom)
+              union=(np.max(np.abs(a-old),axis=2)>=3)|(np.max(np.abs(a-new),axis=2)>=3)
+              material=(~union)&(a.max(2)>15)&(X>50)&(X<910)&(Y>65)&(Y<480)&(((X-480)**2+(Y-270)**2)>18**2)
+              # Exclude tiny nearly black residuals; white tips are reported separately
+              # through brightest RGB, not treated as an erroneous hue.
+              particles=union&(old.max(2)>10)&(new.max(2)>10)
+              return {'palette':palette,'effect':effect,'zoom':zoom,'off_sha256':digest(a),'old_on_sha256':digest(old),'new_on_sha256':digest(new),'changed':int((delta>0).sum()),'old_particle':metrics(old[particles]),'new_particle':metrics(new[particles]),'material':metrics(a[material])}
+          def unchanged(combo):
+              palette,effect=combo
+              a=capture(palette,effect,'base','on')
+              b=capture(palette,effect,'head','on')
+              assert np.array_equal(a,b),(palette,effect,'unrelated ON mismatch')
+              return {'palette':palette,'effect':effect,'same':True,'sha256':digest(a)}
+          combos=[(p,e,64) for p in palettes for e in effects]+[(p,e,16) for p in ['Garland','Neon Arc','Water Caustic','Wind Zephyr','Stardust Nebula','Electric Corona'] for e in effects]
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              result=list(pool.map(case,combos))
+              other=list(pool.map(unchanged,[(p,e) for p in palettes for e in ['Comet','Christmas Star']]))
+          motion=[]
+          for palette in ['Garland','Neon Arc']:
+              for effect in effects:
+                  a=capture(palette,effect,'base','on',frames=8,keep=True)
+                  b=capture(palette,effect,'head','on',frames=8,keep=True)
+                  motion.append({'palette':palette,'effect':effect,'frames':8,'changed':[int(np.any(x!=y,axis=2).sum()) for x,y in zip(a,b)]})
+          for palette in ['Garland','Electric Corona']:
+              for effect in ['Comet','Christmas Star']:
+                  a=capture(palette,effect,'base','on',1,focus=False)
+                  b=capture(palette,effect,'head','on',1,focus=False)
+                  assert np.array_equal(a,b),('visible ambient/other mismatch',palette,effect)
+          (p/'receipt.json').write_text(json.dumps({'base':'087413883a4a3ab0f13009dd1208081a2f45606e','head':'c87cd110859903be1ce035d567c757a448b72f64','spark_pairs':result,'other_on':other,'motion':motion,'ambient_visible_pairs':4},indent=2))
+          print('OFF identical',len(result),'Other enabled identical',len(other),'Simple ON identical',sum(r['changed']==0 for r in result))
+          # Actual native unretouched same-phase 1:1 crops.
+          for group,items in [('base',palettes[:9]),('materials',palettes[9:18]),('elements',palettes[18:])]:
+              canvas=Image.new('RGB',(960,len(items)*180),'#111417');d=ImageDraw.Draw(canvas)
+              for i,palette in enumerate(items):
+                  for j,(effect,bin) in enumerate([('Star','base'),('Star','head'),('Spark Flint','base'),('Spark Flint','head')]):
+                      name=(palette+'-'+effect+'-'+bin+'-on-64').replace(' ','_')+'.png'
+                      im=Image.open(p/name).crop((300,210,540,370))
+                      x=j*240;y=i*180
+                      canvas.paste(im,(x,y+20));d.text((x+4,y+3),palette+' / '+('Needle' if effect=='Star' else 'Flint')+' / '+('old' if bin=='base' else 'new'),fill='white')
+              canvas.save(p/f'{group}-palette-pairs.png')
+          for palette in ['Garland','Neon Arc']:
+              canvas=Image.new('RGB',(960,760),'#111417');d=ImageDraw.Draw(canvas)
+              for i,(effect,bin) in enumerate([('Star','base'),('Star','head'),('Spark Flint','base'),('Spark Flint','head')]):
+                  for j,k in enumerate([0,2,4,7]):
+                      name=(palette+'-'+effect+'-'+bin+'-on-64-motion').replace(' ','_')+f'-{k:03}.png'
+                      im=Image.open(p/name).crop((300,210,540,380));x=j*240;y=i*190
+                      canvas.paste(im,(x,y+20));d.text((x+4,y+3),('Needle' if effect=='Star' else 'Flint')+' / '+bin+f' / frame {k}',fill='white')
+              canvas.save(p/(palette.replace(' ','_')+'-motion-pairs.png'))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r112-native
+          path: ${{ runner.temp }}/r112/evidence
+          retention-days: 3
+  targeted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c87cd110859903be1ce035d567c757a448b72f64
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Paired enabled material timing
+        run: |
+          python3 - <<'PY'
+          import sys,os,subprocess,tempfile,json,statistics,hashlib
+          from pathlib import Path
+          sys.path.insert(0,'ci')
+          import perf_gate as g
+          repo=Path.cwd()
+          output=Path(os.environ['RUNNER_TEMP'])/'r112-timing';output.mkdir()
+          base='087413883a4a3ab0f13009dd1208081a2f45606e'
+          head='c87cd110859903be1ce035d567c757a448b72f64'
+          fixed=(repo/'ci/perf_gate_harness.rs').read_text().replace('let mut scene = SceneGpu::new(&device,format);','let mut scene = SceneGpu::new(&device,format); scene.set_particle_palette(true);').replace('PointEffect::Star,','PointEffect::from_label(Some(&std::env::var("SPARK_LABEL").unwrap())),')
+          assert 'set_particle_palette' in fixed and 'SPARK_LABEL' in fixed
+          affinity=sorted(os.sched_getaffinity(0))[:2];os.sched_setaffinity(0,set(affinity))
+          icd=g.discover_lavapipe_icd()
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp);runtime=root/'xdg';runtime.mkdir()
+              env={**os.environ,'CARGO_TARGET_DIR':str(root/'target'),'CARGO_BUILD_JOBS':'2','WGPU_BACKEND':'vulkan','VK_DRIVER_FILES':str(icd),'VK_ICD_FILENAMES':str(icd),'LP_NUM_THREADS':str(len(affinity)),'XDG_RUNTIME_DIR':str(runtime),'LC_ALL':'C'}
+              builds={'base':g.build(repo,base,root,fixed,env),'head':g.build(repo,head,root,fixed,env)}
+              cases=['tree-chase64']
+              measurements=[]
+              def run(binary,effect,label):
+                  record=g.measure(builds,binary,cases,root,{**env,'SPARK_LABEL':effect},output,label,False)
+                  measurements.append({'binary':binary,'effect':effect,'label':label,'record':record})
+                  return record['metrics']
+              summary={}
+              for effect in ['Star','Spark Flint']:
+                  aa=[];ab=[]
+                  for i in range(3):
+                      a=run('base',effect,f'{effect}-aa-{i}-a');b=run('base',effect,f'{effect}-aa-{i}-b');aa.append((a,b))
+                  for i in range(5):
+                      if i%2==0:
+                          a=run('base',effect,f'{effect}-ab-{i}-a');b=run('head',effect,f'{effect}-ab-{i}-b')
+                      else:
+                          b=run('head',effect,f'{effect}-ab-{i}-b');a=run('base',effect,f'{effect}-ab-{i}-a')
+                      ab.append((a,b))
+                  keys=['tree-chase64/gpu_p50_ms','tree-chase64/gpu_p95_ms','tree-chase64/prepare_p50_ms','tree-chase64/wall_p50_ms','scene_process/cpu_seconds','scene_process/rss_kib']
+                  summary[effect]={}
+                  for k in keys:
+                      envelope=max(abs((b[k]/a[k]-1)*100) for a,b in aa)
+                      deltas=[(b[k]/a[k]-1)*100 for a,b in ab]
+                      summary[effect][k]={'aa_max_percent':envelope,'deltas':deltas,'median':statistics.median(deltas),'up':sum(d>envelope for d in deltas),'down':sum(d<-envelope for d in deltas)}
+                  for table in (aa,ab):
+                      for a,b in table:
+                          for k in ('tree-chase64/submitted_segments','tree-chase64/submitted_vertices'):
+                              assert a[k]==b[k],(k,a[k],b[k])
+              receipt={'harness_sha256':hashlib.sha256(fixed.encode()).hexdigest(),'base':base,'head':head,'aa_each':3,'ab_each':5,'affinity':affinity,'summary':summary,'raw':measurements}
+              (output/'receipt.json').write_text(json.dumps(receipt,indent=2))
+              print(json.dumps(summary,indent=2))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r112-targeted
+          path: ${{ runner.temp }}/r112-timing
+          retention-days: 3
