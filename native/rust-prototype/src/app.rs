@@ -38,11 +38,7 @@ const MATERIAL_PALETTES: &[Palette] = &[
     Palette::StardustTrail,
     Palette::YellowArrow,
 ];
-const ELEMENT_PALETTES: &[Palette] = &[
-    Palette::WindZephyr,
-    Palette::WindSirocco,
-    Palette::Garland,
-];
+const ELEMENT_PALETTES: &[Palette] = &[Palette::WindZephyr, Palette::WindSirocco, Palette::Garland];
 
 // Display names are separate from persisted identifiers and the renderer ABI.
 fn palette_name(palette: Palette) -> &'static str {
