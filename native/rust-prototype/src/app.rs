@@ -206,6 +206,16 @@ struct BottomLayout {
     menu_bottom: f32,
     collection_bottom: f32,
 }
+fn diagnostic_width(screen: Rect, graphs: bool) -> f32 {
+    let w = screen.width();
+    let left = screen.left() + w * 0.04 + 27. + PALETTE_RING + 22.;
+    let available = (screen.left() + w * 0.78).min(screen.right() - 8.) - left;
+    if graphs {
+        load_panel::preferred_width(available)
+    } else {
+        available.min(load_panel::GRAPH_WIDTH).max(1.)
+    }
+}
 /// `wanted` is the height of the diagnostics graphs while diagnostics is on.
 fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
     let h = screen.height();
@@ -222,10 +232,7 @@ fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
         Vec2::splat(26.),
     );
     let left = x + PALETTE_RING + 22.;
-    let right = (left + 365. * 1.5)
-        .min(screen.left() + w * 0.78)
-        .min(screen.right() - 8.)
-        .max(left + 1.);
+    let right = left + diagnostic_width(screen, wanted.is_some());
     let mut diagnostics = Rect::from_min_max(
         Pos2::new(left, track.center().y - TRACK_RING),
         Pos2::new(right, lower_anchor.center().y + PALETTE_RING),
@@ -236,6 +243,9 @@ fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
         .filter(|top| diagnostics.width() >= 400. && *top >= screen.top() + h * 0.5);
     if let Some(top) = graphs_top {
         diagnostics.min.y = top;
+    } else {
+        // Not enough height for graphs: retain the existing scrollable text width.
+        diagnostics.set_width(diagnostic_width(screen, false));
     }
     let controls_top = if graphs_top.is_some() {
         diagnostics.top().min(track.top())
@@ -1130,17 +1140,18 @@ impl App {
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
+        if self.focus {
+            // The one dimmed, clickable Fade control always remains available.
+            // Hidden diagnostics do not allocate/lay out their text or graphs.
+            self.fade_control(ctx, bottom_layout(screen, None).fade, opacity);
+            return;
+        }
         let wanted = self.diagnostics.enabled.then(|| {
             self.diagnostics
                 .history
-                .height(self.diagnostic_notes().len())
+                .height_for_width(self.diagnostic_notes().len(), diagnostic_width(screen, true))
         });
         let bottom = bottom_layout(screen, wanted);
-        if self.focus {
-            // The one dimmed, clickable Fade control always remains available.
-            self.fade_control(ctx, bottom.fade, opacity);
-            return;
-        }
         if self.settings && !self.editor && height < 360. {
             // The compact overlay uses the full height; do not paint other
             // controls through its readable, translucent settings controls.
@@ -4125,7 +4136,8 @@ mod tests {
     fn diagnostic_width_is_one_and_half_times_prior_width_when_room_exists() {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
         let b = bottom_layout(bounds, WANTED);
-        assert!((b.diagnostics.width() - 547.5).abs() < 0.01);
+        assert!((load_panel::graph_width(b.diagnostics.width()) - 547.5).abs() < 0.01);
+        assert!(b.diagnostics.width() > 547.5, "reserve a separate text column");
         let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
         let b = bottom_layout(small, WANTED);
         assert!(small.contains_rect(b.diagnostics));
@@ -4505,6 +4517,15 @@ mod tests {
             label_position(&out, "Show diagnostics"),
         );
         assert!(a.diagnostics.enabled);
+        let out = settle(&mut a, &ctx, &mut t);
+        let graph = label_position(&out, "GPU");
+        let text = label_position(&out, "Measuring frame intervals…");
+        assert!(text.x > graph.x + 150. && (text.y - graph.y).abs() < 60.);
+        click(&mut a, &ctx, &mut t, label_position(&out, "Show diagnostics"));
+        let out = settle(&mut a, &ctx, &mut t);
+        assert!(!a.diagnostics.enabled);
+        assert!(a.diagnostics.sampler.is_none());
+        assert!(!has_label(&out, "Measuring frame intervals…"));
     }
     #[test]
     fn settings_small_viewport_scroll_reaches_last_link_without_overflow() {
