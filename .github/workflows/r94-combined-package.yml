@@ -1,0 +1,190 @@
+name: R94 exact combined owner test package and native visuals
+on:
+  push:
+    branches: [lab/r94-combined-owner-package]
+permissions:
+  contents: read
+jobs:
+  package-windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 987dbb600deeab0678742b7a4384c248094b0c1e
+          persist-credentials: false
+      - name: Pinned Rust and locked Windows non-GPU tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne '987dbb600deeab0678742b7a4384c248094b0c1e') { throw 'Unexpected revision' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nvml = cargo test --release --locked --target x86_64-pc-windows-msvc nvml_units_and_unsupported_or_missing_functions_are_handled -- --test-threads=1 2>&1
+          $nvml | Write-Output
+          if ($LASTEXITCODE -ne 0 -or ($nvml -join "`n") -notmatch '1 passed; 0 failed') { throw 'NVML mock did not pass exactly one test' }
+      - name: Locked native build and unsigned test ZIP
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-R94-owner-test-UNSIGNED.zip --revision 987dbb600deeab0678742b7a4384c248094b0c1e
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import hashlib,json,pathlib,struct,zipfile
+          p=pathlib.Path("MathSaver-R94-owner-test-UNSIGNED.zip")
+          with zipfile.ZipFile(p, "a", compression=zipfile.ZIP_DEFLATED) as z:
+              b=z.read("math-saver-native.exe")
+              z.writestr("MathSaver.exe", b)
+              for f in ["Compare-Backend.cmd","Run-DX12-Comparison.cmd","Run-Vulkan-Comparison.cmd","R94-OWNER-TEST.md"]:
+                  z.writestr(f,pathlib.Path(f).read_bytes())
+              for name,palette,effect in [
+                  ("fire-ember","Fire Ember","Comet"),("fire-molten","Fire Molten","Comet"),
+                  ("water-caustic","Water Caustic","Comet"),("water-current","Water Current","Comet"),
+                  ("wind-zephyr","Wind Zephyr","Comet"),("wind-sirocco","Wind Sirocco","Comet"),
+                  ("spark-needle","Gold","Star"),("spark-flint","Gold","Spark Flint"),
+                  ("dx12-test","Gold","Comet"),("vulkan-test","Gold","Comet")]:
+                  folder=name if name.endswith("-test") else "profiles/"+name
+                  z.writestr(folder+"/curves.json",json.dumps({"speed":0.6,"palette":palette,"point_effect":effect}))
+                  z.writestr(folder+"/tour-seen",b"")
+              z.writestr("TEST-ONLY-R94.txt", "EXPERIMENTAL OWNER TEST ONLY, UNSIGNED. Not a stable release or OS acceptance. Resource checks are not waived: source R90 cold startup +4.5ms, R93 CPU +2.47%, R92 first transitional software Vulkan draw 502ms; prior combined materials resource gate red. Read R94-OWNER-TEST.md for specific material costs and source pins. The included profiles are synthetic and isolated. Launch MathSaver.exe --window --profile profiles\\fire-ember (replace folder as needed). No physical GPU/Windows/macOS energy claim. Backend scripts are opt-in, use separate synthetic profiles, do not disable security protection. Exact source 987dbb600deeab0678742b7a4384c248094b0c1e.\n")
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              m=json.loads(z.read("BUILD-INFO.json"))
+              assert m["source_revision"]=="987dbb600deeab0678742b7a4384c248094b0c1e"
+              assert m["target"]=="x86_64-pc-windows-msvc"
+              for name in ("MathSaver.exe","math-saver-native.exe","MathSaver.scr"):
+                  b=z.read(name); assert b[:2]==b"MZ"
+                  pe=struct.unpack_from("<I",b,0x3c)[0]
+                  assert b[pe:pe+4]==b"PE\0\0" and struct.unpack_from("<H",b,pe+4)[0]==0x8664
+                  assert hashlib.sha256(b).hexdigest()==m["binary_sha256"]
+              for name in ("dx12-test","vulkan-test"):
+                  assert json.loads(z.read(name+"/curves.json"))["palette"]=="Gold"
+              print(json.dumps({"revision":m["source_revision"],"binary_sha256":m["binary_sha256"],"zip_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"zip_bytes":p.stat().st_size,"crc":"pass","PE":"AMD64 all three","profiles":10}))
+          '@ | Set-Content -Encoding utf8 verify-r94.py
+          python verify-r94.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-AuthenticodeSignature target/x86_64-pc-windows-msvc/release/math-saver-native.exe | Select-Object Status | Format-List
+          Get-FileHash MathSaver-R94-owner-test-UNSIGNED.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MathSaver-R94-owner-test-UNSIGNED
+          path: native/rust-prototype/MathSaver-R94-owner-test-UNSIGNED.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+  native-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 987dbb600deeab0678742b7a4384c248094b0c1e
+          persist-credentials: false
+      - name: Pinned Linux native renderer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 987dbb600deeab0678742b7a4384c248094b0c1e
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil ffmpeg
+          rustup toolchain install 1.101.0 --profile minimal
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n1)"
+          export VK_DRIVER_FILES="$VK_ICD_FILENAMES"
+          export WGPU_BACKEND=vulkan
+          export XDG_RUNTIME_DIR="$PWD/runtime"
+          mkdir -p runtime evidence profiles scratch
+          chmod 700 runtime
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          git rev-parse HEAD > evidence/revision.txt
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import subprocess,json,os,hashlib
+          binary="native/rust-prototype/target/release/math-saver-native"
+          ev=Path("evidence"); root=Path("profiles"); scratch=Path("scratch")
+          variants=[
+              ("fire-ember","Fire Ember","Comet"),("fire-molten","Fire Molten","Comet"),
+              ("water-caustic","Water Caustic","Comet"),("water-current","Water Current","Comet"),
+              ("wind-zephyr","Wind Zephyr","Comet"),("wind-sirocco","Wind Sirocco","Comet"),
+              ("spark-needle","Gold","Star"),("spark-flint","Gold","Spark Flint")]
+          def profile(name,palette=None,effect=None):
+              p=root/name;p.mkdir(exist_ok=True)
+              if palette is not None:
+                  (p/"curves.json").write_text(json.dumps({"speed":0.6,"palette":palette,"point_effect":effect}))
+              (p/"tour-seen").touch()
+              return str(p.resolve())
+          def capture(tag,prof,args,count=1):
+              target=scratch/(tag+".ppm")
+              cmd=[binary,"--profile",prof,"--capture",str(target),"--capture-size","640x360",*args]
+              if count>1: cmd+=["--capture-frames",str(count),"--experiment-fps","30"]
+              with (ev/(tag+".log")).open("w") as log:
+                  subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=420)
+              if count==1:
+                  im=Image.open(target).convert("RGB")
+                  target.unlink()
+                  return im
+              return [scratch/f"{tag}-{i:03}.ppm" for i in range(count)]
+          def movie(tag,files,indices=None,hz=30):
+              seq=scratch/"movie";seq.mkdir(exist_ok=True)
+              if indices is None: indices=range(len(files))
+              for n,i in enumerate(indices):
+                  Image.open(files[i]).convert("RGB").save(seq/f"{n:03}.png")
+              subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-framerate",str(hz),"-i",str(seq/"%03d.png"),"-c:v","libx264","-crf","15","-pix_fmt","yuv420p",str(ev/(tag+".mp4"))],check=True)
+              for p in seq.glob("*.png"):p.unlink()
+          board=Image.new("RGB",(2*640,8*390),(12,12,12))
+          draw=ImageDraw.Draw(board)
+          for n,(name,palette,effect) in enumerate(variants):
+              prof=profile(name,palette,effect)
+              args=["--curve","Trefoil","--capture-phase","320","--focus"]
+              overview=capture(name+"-overview",prof,args+["--capture-zoom","1"])
+              zoom="16" if name.startswith("spark") else "4"
+              frames=capture(name+"-motion",prof,args+["--follow","--capture-zoom",zoom],60)
+              close=Image.open(frames[30]).convert("RGB")
+              overview.save(ev/(name+"-overview.png"));close.save(ev/(name+"-close.png"))
+              y=n*390;draw.text((10,y+6),name+" / 1x overview",fill="white")
+              draw.text((650,y+6),name+" / "+zoom+"x tracking",fill="white")
+              board.paste(overview,(0,y+25));board.paste(close,(640,y+25))
+              movie(name,frames)
+              for f in frames:f.unlink()
+          board.save(ev/"R94-eight-variants.png")
+          # Fresh separate profile and live-layout capture; never use an owner's profile.
+          fresh=profile("fresh")
+          capture("default",fresh,["--capture-phase","320"]).save(ev/"default.png")
+          prof=profile("controls","Fire Ember","Comet")
+          # The CLI dimensions are selected once; use actual 320x240 setting capture separately.
+          pp=scratch/"settings320.ppm"
+          with (ev/"settings320.log").open("w") as log:
+              subprocess.run([binary,"--profile",prof,"--capture",str(pp),"--capture-size","320x240","--capture-settings"],stdout=log,stderr=subprocess.STDOUT,check=True,timeout=120)
+          Image.open(pp).convert("RGB").save(ev/"settings-320x240.png");pp.unlink()
+          # Actual integrated Auto motion at 30 Hz, preserve all render steps.
+          spark_auto=profile("auto-spark","Fire Ember","Spark Flint")
+          for mode,controls in [("orbit",[]),("center",["--follow"]),("chase",["--chase"])]:
+              args=["--curve","Heighway dragon","--capture-phase","719.5","--auto-track","--focus","--capture-zoom","1" if mode=="orbit" else "3.7",*controls]
+              files=capture("auto-"+mode,spark_auto if mode=="chase" else prof,args,201)
+              movie("auto-"+mode,files,range(141,201))
+              sheet=Image.new("RGB",(640*2,390*3),(12,12,12));d=ImageDraw.Draw(sheet)
+              for n,i in enumerate([144,150,156,168,183,198]):
+                  x=(n%2)*640;y=(n//2)*390;d.text((x+10,y+6),f"{mode} / {i/30:.2f}s",fill="white")
+                  sheet.paste(Image.open(files[i]).convert("RGB"),(x,y+25))
+              sheet.save(ev/("auto-"+mode+".png"))
+              for f in files:f.unlink()
+          # Garland distant glints use the actual ambient shader, not focus mode.
+          prof=profile("ambient","Garland","Comet")
+          frames=capture("garland-ambient",prof,["--curve","Christmas tree","--capture-phase","320"],180)
+          movie("garland-ambient",frames)
+          Image.open(frames[120]).convert("RGB").save(ev/"garland-ambient.png")
+          for f in frames:f.unlink()
+          (ev/"profiles.json").write_text(json.dumps(variants))
+          print("Actual integrated native captures complete; software Vulkan, no physical GPU or OS acceptance")
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R94-combined-native-visuals
+          path: evidence
+          retention-days: 7
