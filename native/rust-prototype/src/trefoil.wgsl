@@ -479,7 +479,8 @@ fn shade_stardust_material(v:VertexOut, q_pixel:f32, fade:f32, value:f32,
 // The screen-space derivative washes distant windows into their mean;
 // neither extra geometry nor any new particle allocation is needed.
 fn shade_yellow_arrow(age:f32, aa:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
-    let cell=fract(age*120.0);
+    let distance_in_cars=age*120.0*p.scene.w;
+    let cell=fract(distance_in_cars);
     let seam=abs(cell-0.5);
     let car=1.0-smoothstep(0.39-aa,0.46+aa,seam);
     let pane=abs(fract(cell*2.0)-0.5);
@@ -488,11 +489,11 @@ fn shade_yellow_arrow(age:f32, aa:f32, outer:f32, middle:f32, core:f32, value:f3
     let carriage=mix(0.80,car,resolved);
     let windows=mix(0.50,window*car,resolved);
     // Warm cabin windows give way to a dark amber, unbroken history.
-    let train=1.0-smoothstep(0.045,0.16,age);
-    let lamp=1.0-smoothstep(0.0,0.007,age);
-    let rail=vec3<f32>(0.95,0.47,0.025)*(0.60*core+1.10*middle+1.65*outer);
-    let enamel=vec3<f32>(1.0,0.79,0.028)*(core*carriage*0.94+middle*carriage*1.95);
-    let cabin=vec3<f32>(1.0,0.97,0.64)*core*windows*0.95;
+    let train=1.0-smoothstep(4.0,18.0,distance_in_cars);
+    let lamp=1.0-smoothstep(0.0,0.34,distance_in_cars);
+    let rail=vec3<f32>(0.92,0.38,0.012)*(0.32*core+0.80*middle+1.10*outer);
+    let enamel=vec3<f32>(1.0,0.84,0.015)*(core*carriage*0.65+middle*carriage*3.35);
+    let cabin=vec3<f32>(1.0,0.99,0.73)*core*windows*1.75;
     let head=vec3<f32>(1.0,0.99,0.88)*(core*1.5+middle*0.85)*lamp;
     return (rail+(enamel+cabin)*train+head)*value;
 }
@@ -501,7 +502,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
     // varying primitive-kind branches, and only for the new materials.
     var arrow_footprint=0.0;
-    if p.geometry.w==9.0 {arrow_footprint=clamp(fwidth(v.freshness)*120.0,0.001,0.5);}
+    if p.geometry.w==9.0 {arrow_footprint=clamp(fwidth(v.freshness)*120.0*p.scene.w,0.001,0.5);}
     var stardust_footprint=0.0;
     if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
         stardust_footprint=fwidth(v.spot);
