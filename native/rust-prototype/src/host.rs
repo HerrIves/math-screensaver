@@ -18,6 +18,7 @@ pub enum Mode {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub mode: Mode,
+    pub backend: crate::gpu::BackendChoice,
     pub seconds: Option<u64>,
     pub profile: Option<std::path::PathBuf>,
     pub follow: bool,
@@ -42,6 +43,7 @@ pub struct Options {
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut opt = Options {
         mode: Mode::Fullscreen,
+        backend: crate::gpu::BackendChoice::Auto,
         seconds: None,
         profile: None,
         follow: false,
@@ -71,6 +73,20 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             "/s" | "-s" | "--fullscreen" => opt.mode = Mode::Fullscreen,
             "/c" | "-c" | "--configure" => opt.mode = Mode::Configure,
             "--window" => opt.mode = Mode::Window,
+            "--backend" => {
+                i += 1;
+                opt.backend = match args
+                    .get(i)
+                    .ok_or("Missing backend: auto, dx12 or vulkan")?
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "auto" => crate::gpu::BackendChoice::Auto,
+                    "dx12" => crate::gpu::BackendChoice::Dx12,
+                    "vulkan" => crate::gpu::BackendChoice::Vulkan,
+                    _ => return Err("Unknown backend: use auto, dx12 or vulkan".into()),
+                };
+            }
             "--follow" => opt.follow = true,
             "--auto-track" => opt.auto_track = true,
             "--chase" => opt.chase = true,
@@ -919,6 +935,28 @@ mod tests {
             assert!(parse(&[flag]).is_err());
         }
         assert!(parse(&["--capture", "sample.ppm", "--capture-zoom", "64.1"]).is_err());
+    }
+    #[test]
+    fn backend_argument_defaults_and_rejects_invalid_values() {
+        use crate::gpu::BackendChoice;
+        let parse =
+            |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse(&[]).unwrap().backend, BackendChoice::Auto);
+        for (name, choice) in [
+            ("auto", BackendChoice::Auto),
+            ("DX12", BackendChoice::Dx12),
+            ("vulkan", BackendChoice::Vulkan),
+        ] {
+            assert_eq!(parse(&["--window", "--backend", name]).unwrap().backend, choice);
+            assert_eq!(
+                parse(&["--capture", "frame.ppm", "--backend", name])
+                    .unwrap()
+                    .backend,
+                choice
+            );
+        }
+        assert!(parse(&["--backend"]).is_err());
+        assert!(parse(&["--backend", "cuda"]).is_err());
     }
     #[test]
     fn args_and_parent_are_validated() {
