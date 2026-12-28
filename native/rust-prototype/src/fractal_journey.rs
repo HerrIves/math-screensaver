@@ -122,9 +122,9 @@ mod tests {
         assert_eq!(points.len(), 4usize.pow(DETAIL as u32) + 1);
         assert!(points.iter().all(|p| p.is_finite()));
         let length = 3f32.powi(-(DETAIL as i32));
-        assert!(points.windows(2).all(|p| {
-            (p[0].distance(p[1]) / length - 1.).abs() < 0.001
-        }));
+        assert!(points
+            .windows(2)
+            .all(|p| { (p[0].distance(p[1]) / length - 1.).abs() < 0.001 }));
     }
     #[test]
     fn child_scope_matches_parent_subtree_at_same_recursive_depth() {

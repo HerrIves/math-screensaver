@@ -268,9 +268,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.focus = options.focus;
     if let Some(path) = &options.capture {
         if let Ok(address) = std::env::var("MATHSAVER_CAPTURE_KOCH_SCOPE") {
-            if !app.current_formula.fractal.as_ref().is_some_and(|f| {
-                f.kind == curve::FractalKind::SpatialKoch
-            }) {
+            if !app
+                .current_formula
+                .fractal
+                .as_ref()
+                .is_some_and(|f| f.kind == curve::FractalKind::SpatialKoch)
+            {
                 return Err("Koch scope capture requires the spatial Koch curve".into());
             }
             fractal_journey::apply_capture_scope(Arc::make_mut(&mut app.curve), &address)?;
