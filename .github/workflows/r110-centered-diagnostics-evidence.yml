@@ -1,0 +1,131 @@
+name: R110 centered diagnostics native evidence
+on:
+  push:
+    branches: [lab/r110-centered-diagnostics-evidence]
+permissions:
+  contents: read
+jobs:
+  native-captures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Pinned native toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libxkbcommon-dev libx11-dev libwayland-dev
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt
+          rustup default 1.101.0
+          mkdir -p "$RUNNER_TEMP/results"
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)
+          test -n "$icd"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/runtime"
+          chmod 700 "$RUNNER_TEMP/runtime"
+      - name: Preserve exact rustfmt output
+        run: |
+          cargo fmt --manifest-path native/rust-prototype/Cargo.toml --all
+          git diff -- native/rust-prototype > "$RUNNER_TEMP/results/format.patch"
+      - name: Native test suite, including actual egui input and graph geometry
+        working-directory: native/rust-prototype
+        run: |
+          set -o pipefail
+          cargo test --locked -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/results/tests.log"
+      - name: Native matched captures with explicitly synthetic monitoring inputs
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+          BASE: 087413883a4a3ab0f13009dd1208081a2f45606e
+        run: |
+          set -euxo pipefail
+          git fetch --depth=1 origin "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          python3 - <<'PY'
+          import os,pathlib
+          roots=[(pathlib.Path(os.environ["RUNNER_TEMP"])/"base"),pathlib.Path.cwd()]
+          for root in roots:
+              p=root/"native/rust-prototype/src/app.rs"
+              s=p.read_text()
+              start=s.index("    pub(crate) fn toggle_diagnostics(")
+              method_end=s.index("\n    /// Problems",start)
+              end=s.rfind("\n    }",start,method_end)
+              assert end>start
+              patch='''
+                  // Lab only: actual native egui paint with a synthetic one-minute history.
+                  if enabled && std::env::var_os("DIAG_LAB_FIXTURE").is_some() {
+                      d.latest = "60.0 FPS · CPU 12% · GPU 60% · NVIDIA board 126.5 W · RAM 250 MB".into();
+                      for i in 0..60 {
+                          let v = 45. + (i as f32 * 0.21).sin() * 15.;
+                          d.history.push(Reading {
+                              fps: 60., target: 60., p95_ms: 16.7, gaps: 0,
+                              load: crate::load::Load {
+                                  gpu: Some(crate::load::GpuLoad {
+                                      total: v, saver: 0., windows: 18.,
+                                      saver_peak: 45., saver_engine: crate::load::EngineKind::ThreeD,
+                                      total_engine: crate::load::EngineKind::VideoDecode,
+                                  }),
+                                  gpu_watts: Some(126.5+ (i as f32 * 0.31).sin()*10.),
+                                  cpu: Some(12.+(i as f32*0.25).cos()*3.),
+                                  memory_mb: Some(250.),
+                                  power_source: crate::load::PowerSource::NvidiaBoard,
+                                  graphics_mhz: Some(1700), memory_mhz: Some(7500), board_energy_j: Some(42000.),
+                                  ..Default::default()
+                              }
+                          });
+                      }
+                  }
+              '''
+              p.write_text(s[:end]+patch+s[end:])
+              p=root/"native/rust-prototype/src/main.rs"
+              s=p.read_text()
+              old='time: Some(i as f64 * 0.2 + if i == 3 { idle.unwrap_or(0.) } else { 0. }),'
+              assert s.count(old)==1
+              new=old+'''
+                          events: if std::env::var_os("DIAG_LAB_HOVER").is_some() {
+                              let lower=(h as f32 * 0.95 + 13.).min(h as f32 - 15.);
+                              vec![egui::Event::PointerMoved(egui::pos2(
+                                  w as f32 * 0.04 + 27. + 12.5 + 22. + 3.,
+                                  lower + 12.5 - 224. + 4.,
+                              ))]
+                          } else { Vec::new() },
+              '''
+              p.write_text(s.replace(old,new))
+          PY
+          capture() {
+            local side="$1"
+            for size in 1920x1080 1280x720 640x360 320x240; do
+              local profile="$RUNNER_TEMP/profiles/$side/$size"
+              mkdir -p "$profile"
+              DIAG_LAB_FIXTURE=1 "$CARGO_TARGET_DIR/release/math-saver-native" --profile "$profile" --capture "$RUNNER_TEMP/results/$side-$size.ppm" --capture-size "$size" --capture-phase 165 --capture-diagnostics --capture-frames 1
+            done
+            for size in 1280x720 1920x1080; do
+              local profile="$RUNNER_TEMP/profiles/$side/$size-hover"
+              mkdir -p "$profile"
+              DIAG_LAB_FIXTURE=1 DIAG_LAB_HOVER=1 "$CARGO_TARGET_DIR/release/math-saver-native" --profile "$profile" --capture "$RUNNER_TEMP/results/$side-$size-hover.ppm" --capture-size "$size" --capture-phase 165 --capture-diagnostics --capture-frames 1
+            done
+            for state in off idle manual; do
+              local profile="$RUNNER_TEMP/profiles/$side/$state"
+              mkdir -p "$profile"
+              local flags=()
+              if [[ "$state" == idle ]]; then flags+=(--capture-diagnostics --capture-idle-seconds 10); fi
+              if [[ "$state" == manual ]]; then flags+=(--capture-diagnostics --focus); fi
+              DIAG_LAB_FIXTURE=1 "$CARGO_TARGET_DIR/release/math-saver-native" --profile "$profile" --capture "$RUNNER_TEMP/results/$side-$state.ppm" --capture-size 1280x720 --capture-phase 165 --capture-frames 1 "${flags[@]}"
+            done
+          }
+          (cd "$RUNNER_TEMP/base/native/rust-prototype" && cargo build --release --locked)
+          capture before
+          (cd native/rust-prototype && cargo build --release --locked)
+          capture after
+          printf 'Actual native matched PPM frames from the baseline and candidate; synthetic diagnostic metrics, no physical board telemetry. 1920x1080, 1280x720, 640x360, 320x240 (compact), active hover at 1920/1280; off, auto idle and manual hide at 1280x720.\n' > "$RUNNER_TEMP/results/README.txt"
+          sha256sum "$RUNNER_TEMP/results/"*.ppm
+          for state in off idle manual; do cmp "$RUNNER_TEMP/results/before-$state.ppm" "$RUNNER_TEMP/results/after-$state.ppm"; done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r110-native-centered-evidence
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: error
