@@ -1,8 +1,8 @@
 """ARM Linux CPU-only supplemental diagnostic, separate from required gate."""
 import argparse,hashlib,importlib.util,json,math,os,platform,shutil,statistics,subprocess,sys,time
 from pathlib import Path
-D=Path(__file__).parent.resolve();p=argparse.ArgumentParser();p.add_argument('--experiment',choices=['c1','inline'],required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
-repo=D.parent.parent.resolve();base='e9e7aa2a6dd2b52e2a0400e9f177862e37166455';head={'c1':'726d80677590b888f710de17927dc8050b181017','inline':'3f744d5ebe2371da9576db3a50c3059d10dbc545'}[a.experiment];blobs={base:'206493ef5b3f2cfd9d5e0fb666a67381a073c8e1',head:{'c1':'fb2ee7f96bbb0f357de84d68c45d304454472d3f','inline':'3cf71b85babbac63195b95bff690420bf54d7d8b'}[a.experiment]};src=out/'source';target=out/'target';bins=out/'bins';bins.mkdir();logs=out/'logs';logs.mkdir()
+D=Path(__file__).parent.resolve();p=argparse.ArgumentParser();p.add_argument('--experiment',choices=['c1','inline','combined'],required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
+repo=D.parent.parent.resolve();base='e9e7aa2a6dd2b52e2a0400e9f177862e37166455';head={'c1':'726d80677590b888f710de17927dc8050b181017','inline':'3f744d5ebe2371da9576db3a50c3059d10dbc545','combined':'85527e188e31135b98dc838ea5e0ae346ff94c76'}[a.experiment];blobs={base:'206493ef5b3f2cfd9d5e0fb666a67381a073c8e1',head:{'c1':'fb2ee7f96bbb0f357de84d68c45d304454472d3f','inline':'3cf71b85babbac63195b95bff690420bf54d7d8b','combined':'6929262239000ff70902d448178b338ff50df8ac'}[a.experiment]};src=out/'source';target=out/'target';bins=out/'bins';bins.mkdir();logs=out/'logs';logs.mkdir()
 assert platform.machine()=='aarch64',platform.machine()
 def cmd(args,cwd=repo,log=None,env=None):
  if log:
@@ -24,11 +24,16 @@ for label,rev in [('base',base),('candidate',head)]:
   assert git('rev-parse','HEAD',cwd=src)==rev
   gpu=src/'native/rust-prototype/src/gpu.rs';assert git('hash-object',str(gpu),cwd=src)==blobs[rev]
   work=src/'native/rust-prototype';receipt['sources'][label]={'tree':git('rev-parse','HEAD^{tree}',cwd=src),'gpu_sha256':digest(gpu),'lock_sha256':digest(work/'Cargo.lock')}
+  if a.experiment=='combined':
+   shader=work/'src/trefoil.wgsl';shader_blob=git('hash-object',str(shader),cwd=src);assert shader_blob==('8edd1b5337948bb0c8517f22a3fc5b0cbd193f83' if label=='base' else '8076f7e5dee147eb12797839c215c88effe15847');receipt['sources'][label]['shader_blob']=shader_blob;receipt['sources'][label]['shader_sha256']=digest(shader)
   if label=='candidate':
    # Existing exact differential tests, no GPU context needed. Do not run full GPU suite here.
-   test='expired_prefix_pruning' if a.experiment=='c1' else 'rolling_append_storage_boundary_preserves_exact_sample_order'
+   test='expired_prefix_pruning' if a.experiment in ('c1','combined') else 'rolling_append_storage_boundary_preserves_exact_sample_order'
    log=logs/'candidate-differential-tests.log';cmd(['cargo','+1.101.0','test','--release','--locked','--bin','math-saver-native',test,'--','--test-threads=1'],work,log,buildenv)
-   txt=log.read_text();assert 'test result: ok.' in txt and (('3 passed' in txt) if a.experiment=='c1' else ('1 passed' in txt)),txt[-4000:];receipt['validation']['differential_tests']=txt.splitlines()[-4:];save()
+   txt=log.read_text();assert 'test result: ok.' in txt and (('3 passed' in txt) if a.experiment in ('c1','combined') else ('1 passed' in txt)),txt[-4000:];receipt['validation']['differential_tests']=txt.splitlines()[-4:];save()
+   if a.experiment=='combined':
+    silver=logs/'combined-silver-numeric-test.log';cmd(['cargo','+1.101.0','test','--release','--locked','--bin','math-saver-native','silver_material_early_fragment_discard_is_conservative','--','--test-threads=1'],work,silver,buildenv)
+    result=silver.read_text();assert 'test result: ok.' in result and '1 passed' in result,result[-4000:];receipt['validation']['silver_numeric_test']=result.splitlines()[-4:];save()
   adapter='inline' if label=='candidate' and a.experiment=='inline' else 'vec'
   for mode in ('timed','alloc'):
    assert git('hash-object',str(gpu),cwd=src)==blobs[rev]

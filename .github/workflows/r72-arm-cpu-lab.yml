@@ -1,21 +1,21 @@
-name: R72 ARM CPU scratch lab (experimental only)
+name: R72 ARM combined CPU verification (experimental only)
 on:
   push:
-    branches: [experiment/r72-arm-cpu-lab]
+    branches: [experiment/r72-arm-cpu-combined-lab]
 permissions:
   contents: read
 concurrency:
-  group: r72-arm-cpu-lab-${{ github.ref }}
+  group: r72-arm-cpu-combined-lab-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   cpu:
-    if: github.repository == 'HerrIves/math-screensaver' && github.event.repository.private == false && github.ref == 'refs/heads/experiment/r72-arm-cpu-lab'
+    if: github.repository == 'HerrIves/math-screensaver' && github.event.repository.private == false && github.ref == 'refs/heads/experiment/r72-arm-cpu-combined-lab'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        experiment: [c1, inline]
+        experiment: [combined]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
