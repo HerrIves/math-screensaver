@@ -26,6 +26,7 @@ struct PathCache {
     end: i64,
     segments: u32,
     revision: Option<u64>,
+    dragon_epsilon: f64,
     bounds: BTreeMap<i64, BlockBounds>,
     fine: BTreeMap<i64, BlockBounds>,
 }
@@ -123,10 +124,22 @@ impl PathCache {
         revision: u64,
         step: f64,
     ) -> (u32, u32, Vec<[f32; 4]>, bool) {
+        self.update_ribbon(curve, grid, segments, revision, step, 0.)
+    }
+    fn update_ribbon(
+        &mut self,
+        curve: &Curve,
+        grid: i64,
+        segments: u32,
+        revision: u64,
+        step: f64,
+        dragon_epsilon: f64,
+    ) -> (u32, u32, Vec<[f32; 4]>, bool) {
         let cap = i64::from(Self::capacity(segments));
         let needed_start = grid - i64::from(segments) - 1;
         let needed_end = grid + 2;
         let full = self.segments != segments
+            || self.dragon_epsilon != dragon_epsilon
             || self.revision != Some(revision)
             || needed_start < self.end - cap + 1
             || needed_end > self.end + cap / 2;
@@ -136,6 +149,7 @@ impl PathCache {
             self.origin = needed_start;
             self.segments = segments;
             self.revision = Some(revision);
+            self.dragon_epsilon = dragon_epsilon;
             self.end = needed_start + cap - 1;
             (needed_start, cap)
         } else if needed_end > self.end {
@@ -148,7 +162,12 @@ impl PathCache {
         let slot = self.slot(first);
         let points: Vec<[f32; 4]> = (0..count)
             .map(|i| {
-                let phase = curve.mesh_phase((first + i) as f64 * step);
+                let coordinate = (first + i) as f64 * step;
+                let phase = if dragon_epsilon > 0. {
+                    curve.dragon_ribbon_phase(coordinate, false, dragon_epsilon)
+                } else {
+                    curve.mesh_phase(coordinate)
+                };
                 let p = curve.track(phase);
                 [p.x, p.y, p.z, phase.rem_euclid(1440.) as f32]
             })
@@ -199,6 +218,11 @@ impl PathCache {
                 aggregate(&mut self.fine, first, &points, MINI);
                 self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
             }
+        }
+        if dragon_fine_cull(curve, segments) && !points.is_empty() {
+            let oldest = self.end - cap + 1;
+            aggregate(&mut self.fine, first, &points, MINI);
+            self.fine.retain(|&key, _| (key + 1) * MINI >= oldest);
         }
         (self.slot(grid - i64::from(segments)), slot, points, full)
     }
@@ -269,6 +293,54 @@ impl PathCache {
         }
         ranges
     }
+    fn visible_dragon_ranges(&self, grid: i64, frustum: Frustum) -> Vec<Range<u32>> {
+        let start = grid - i64::from(self.segments);
+        let mut ranges: Vec<Range<u32>> = Vec::new();
+        let mut pos = start;
+        while pos < grid {
+            let block = pos.div_euclid(MINI);
+            let end = ((block + 1) * MINI).min(grid);
+            if !self
+                .fine
+                .get(&block)
+                .is_some_and(|&b| frustum.outside_width(b, MINI))
+            {
+                let r = (pos - start) as u32..(end - start) as u32;
+                // Coalesce short rejected gaps to avoid excessive draw calls.
+                if let Some(last) = ranges
+                    .last_mut()
+                    .filter(|last| last.end + MINI as u32 >= r.start)
+                {
+                    last.end = r.end;
+                } else {
+                    ranges.push(r);
+                }
+            }
+            pos = end;
+        }
+        // Exact moving head is not a cache endpoint. Always draw it.
+        if let Some(last) = ranges
+            .last_mut()
+            .filter(|last| last.end + MINI as u32 >= self.segments)
+        {
+            last.end = self.segments + 1;
+        } else {
+            ranges.push(self.segments..self.segments + 1);
+        }
+        // Bound CPU draw submission overhead; merging only adds geometry.
+        while ranges.len() > 64 {
+            ranges = ranges
+                .chunks(2)
+                .map(|p| p[0].start..p.last().unwrap().end)
+                .collect();
+        }
+        ranges
+    }
+}
+fn dragon_fine_cull(curve: &Curve, segments: u32) -> bool {
+    curve.spatial_dragon
+        && segments >= 4096
+        && segments <= curve.recurrence_steps.unwrap_or(0) as u32 * 4
 }
 fn segments_for_zoom(zoom: f32) -> u32 {
     // At 8x, the previous 2.46 phase-unit chord is visibly angular.
@@ -1234,16 +1306,51 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
-        let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let segments = recurrence_segments(baseline, iterations);
-            let (grid, step) = phase_grid_with_history(camera.phase, segments, 720.);
-            (segments, grid, step)
+        let (segments, grid, step, dragon_epsilon) = if let Some(iterations) =
+            curve.recurrence_steps
+        {
+            let original = recurrence_segments(baseline, iterations);
+            // Preserve the original near-corner support at the current
+            // projection/zoom bucket. Interior straight spans can collapse
+            // without moving any real corner or changing the path.
+            // Extreme perspective magnifies near-clip/raster precision. The
+            // original dense path remains the fallback beyond the verified
+            // compact Chase range, including its original visibility rules.
+            let compact =
+                curve.spatial_dragon && !(camera.follow == Follow::Chase && camera.zoom >= 32.);
+            let (segments, epsilon) = if compact && original > iterations as u32 * 4 {
+                (
+                    iterations as u32 * 4,
+                    iterations as f64 / f64::from(original),
+                )
+            } else {
+                (original, 0.)
+            };
+            let coordinate = if epsilon > 0. {
+                curve.dragon_ribbon_phase(camera.phase, true, epsilon)
+            } else {
+                camera.phase
+            };
+            let (grid, step) = phase_grid_with_history(coordinate, segments, 720.);
+            (segments, grid, step, epsilon)
         } else {
             let (grid, step) = phase_grid(curve.mesh_coordinate(camera.phase), continuous_detail);
-            (continuous_detail, grid, step)
+            (continuous_detail, grid, step, 0.)
+        };
+        let sample_phase = |coordinate| {
+            if dragon_epsilon > 0. {
+                curve.dragon_ribbon_phase(coordinate, false, dragon_epsilon)
+            } else {
+                curve.mesh_phase(coordinate)
+            }
         };
         let cache_start = std::time::Instant::now();
-        let (offset, slot, points, full) = self.cache.update(curve, grid, segments, revision, step);
+        let (offset, slot, points, full) = if dragon_epsilon > 0. {
+            self.cache
+                .update_ribbon(curve, grid, segments, revision, step, dragon_epsilon)
+        } else {
+            self.cache.update(curve, grid, segments, revision, step)
+        };
         if !points.is_empty() {
             let capacity = PathCache::capacity(segments) as usize;
             let first = points.len().min(capacity - slot as usize);
@@ -1266,7 +1373,7 @@ impl SceneGpu {
         // Extra segment joins the last anchored grid sample to the precise head.
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
-        let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
+        let fraction = (camera.phase - sample_phase(grid as f64 * step)).max(0.) as f32;
         let target = if camera.follow == Follow::Center {
             head
         } else {
@@ -1285,7 +1392,8 @@ impl SceneGpu {
                 glam::Vec3::Z,
                 glam::Vec3::ZERO,
             ));
-        if segments >= 16_384 {
+        let dragon_cull = dragon_fine_cull(curve, segments);
+        if segments >= 16_384 || dragon_cull {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
             let (sb, cb) = camera.pitch.sin_cos();
@@ -1319,11 +1427,15 @@ impl SceneGpu {
                 margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
                 perspective: camera.follow == Follow::Chase,
             };
-            self.ranges = self.cache.visible_ranges(grid, frustum);
+            self.ranges = if dragon_cull {
+                self.cache.visible_dragon_ranges(grid, frustum)
+            } else {
+                self.cache.visible_ranges(grid, frustum)
+            };
             self.packed_enabled = false;
             self.packed_count = 0;
             let old_count = self.ranges.iter().map(|r| r.len()).sum::<usize>();
-            if segments >= MINI_MIN_SEGMENTS && old_count < 16_000 {
+            if !dragon_cull && segments >= MINI_MIN_SEGMENTS && old_count < 16_000 {
                 let blocks = self.cache.visible_minis(grid, frustum);
                 let count = blocks.len() * MINI as usize;
                 if count + 1 < old_count * 60 / 100 {
@@ -1355,7 +1467,7 @@ impl SceneGpu {
         let mut hi = segments;
         while lo < hi {
             let mid = lo + (hi - lo + 1) / 2;
-            if curve.mesh_phase((start + i64::from(mid)) as f64 * step) <= cutoff {
+            if sample_phase((start + i64::from(mid)) as f64 * step) <= cutoff {
                 lo = mid;
             } else {
                 hi = mid - 1;
@@ -1483,7 +1595,11 @@ impl SceneGpu {
             appearance,
             spark_ages: self.comet.spark_ages(elapsed),
             geometry: [
-                if curve.has_mesh_warp() { 1. } else { 0. },
+                if curve.has_mesh_warp() || dragon_epsilon > 0. {
+                    1.
+                } else {
+                    0.
+                },
                 if self.packed_enabled { 1. } else { 0. },
                 if point_effect == PointEffect::Star {
                     ordinary_star_head_gain(camera.zoom)

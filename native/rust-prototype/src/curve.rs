@@ -268,6 +268,7 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
         xy_upright: false,
         recurrence_steps: Some(definition.kind.edges(depth)),
         fractal: true,
+        spatial_dragon: definition.kind == FractalKind::SpatialDragon,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -382,6 +383,7 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
         xy_upright: false,
         recurrence_steps: Some(p.iterations),
         fractal: false,
+        spatial_dragon: false,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -396,6 +398,7 @@ pub struct Curve {
     pub xy_upright: bool,
     pub recurrence_steps: Option<usize>,
     pub fractal: bool,
+    pub(crate) spatial_dragon: bool,
     preview_phases: Vec<f32>,
     mesh_forward: Vec<f32>,
     mesh_inverse: Vec<f32>,
@@ -446,6 +449,31 @@ impl Curve {
     }
     pub fn has_mesh_warp(&self) -> bool {
         !self.mesh_inverse.is_empty()
+    }
+    // Discrete Dragon edges are exactly straight. Four support segments keep
+    // the bevel close to real corners while retaining the whole centerline.
+    // The true phase is still interpolated by the existing warped ribbon path.
+    pub(crate) fn dragon_ribbon_phase(&self, q: f64, inverse: bool, epsilon: f64) -> f64 {
+        let edge = 720. / self.recurrence_steps.expect("discrete spatial dragon") as f64;
+        let u = q / edge;
+        let whole = u.floor();
+        let t = u - whole;
+        let mapped = if inverse {
+            if t < epsilon {
+                t / (4. * epsilon)
+            } else if t > 1. - epsilon {
+                0.75 + (t - (1. - epsilon)) / (4. * epsilon)
+            } else {
+                0.25 + (t - epsilon) / (2. * (1. - 2. * epsilon))
+            }
+        } else if t < 0.25 {
+            t * 4. * epsilon
+        } else if t > 0.75 {
+            1. - epsilon + (t - 0.75) * 4. * epsilon
+        } else {
+            epsilon + (t - 0.25) * 2. * (1. - 2. * epsilon)
+        };
+        (whole + mapped) * edge
     }
     fn map_mesh(&self, q: f64, table: &[f32]) -> f64 {
         if table.is_empty() {
@@ -874,6 +902,7 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         xy_upright,
         recurrence_steps: None,
         fractal: false,
+        spatial_dragon: false,
         preview_phases,
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
@@ -1010,6 +1039,37 @@ mod tests {
         let mut ambiguous = map.clone();
         ambiguous.x = "0".into();
         assert!(compile(&ambiguous).is_err());
+    }
+    #[test]
+    fn dragon_ribbon_support_preserves_every_corner_and_centerline() {
+        let f = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Heighway dragon")
+            .unwrap();
+        let c = compile(&f).unwrap();
+        assert!(c.spatial_dragon);
+        let n = c.recurrence_steps.unwrap();
+        let edge = 720. / n as f64;
+        for epsilon in [1. / 8., 1. / 16., 1. / 32., 1. / 64., 1. / 128.] {
+            for i in 0..n {
+                for (u, t) in [
+                    (0., 0.),
+                    (0.25, epsilon),
+                    (0.5, 0.5),
+                    (0.75, 1. - epsilon),
+                    (1., 1.),
+                ] {
+                    let mesh = (i as f64 + u) * edge;
+                    let phase = c.dragon_ribbon_phase(mesh, false, epsilon);
+                    assert!((phase - (i as f64 + t) * edge).abs() < 1e-8);
+                    assert!((c.dragon_ribbon_phase(phase, true, epsilon) - mesh).abs() < 1e-8);
+                    let actual = c.track(phase);
+                    let expected = c.points[i].lerp(c.points[i + 1], t as f32);
+                    assert!(actual.distance(expected) < 2e-6);
+                }
+            }
+        }
     }
     #[test]
     fn spatial_fractals_keep_exact_edges_and_nonplanar_extent() {
