@@ -1,0 +1,87 @@
+name: R82 explicit backend verification
+on:
+  push:
+    branches:
+      - experiment/r82-backend-evidence
+permissions:
+  contents: read
+jobs:
+  windows-native:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r82-backend-evidence'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6fbe106a20f10aa3c22208eedcde7cc7e1ea1394
+          persist-credentials: false
+      - name: Native Windows parser and backend dispatch tests
+        working-directory: native/rust-prototype
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.101.0 test --locked backend_ -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.101.0 build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package exact unsigned comparison build
+        shell: pwsh
+        run: |
+          $p = New-Item -ItemType Directory -Path "evidence"
+          Copy-Item native/rust-prototype/target/release/math-saver-native.exe "$p/MathSaver.exe"
+          Copy-Item native/rust-prototype/Compare-Backend.cmd "$p/"
+          Copy-Item native/rust-prototype/BACKEND-COMPARISON.md "$p/"
+          Get-FileHash "$p/MathSaver.exe" -Algorithm SHA256 | Format-List | Out-File "$p/SHA256.txt"
+          git rev-parse HEAD | Out-File "$p/revision.txt"
+          Get-AuthenticodeSignature "$p/MathSaver.exe" | Select-Object Status | Out-File "$p/signature.txt"
+      - name: Retain Windows package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r82-backend-windows-x64-unsigned
+          path: evidence
+          retention-days: 3
+  linux-explicit-refusal:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r82-backend-evidence'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6fbe106a20f10aa3c22208eedcde7cc7e1ea1394
+          persist-credentials: false
+      - name: Install native graphics and pinned compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Confirm Auto still renders; explicit backend/vendor refuses software
+        working-directory: native/rust-prototype
+        run: |
+          set -euo pipefail
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          export WGPU_BACKEND=vulkan
+          test -f "$VK_ICD_FILENAMES"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/r82-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR" "$RUNNER_TEMP/r82-evidence"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          cargo +1.101.0 build --locked --release
+          exe=target/release/math-saver-native
+          p="$RUNNER_TEMP/r82-evidence"
+          for variant in auto vulkan nvidia dx12; do mkdir -p "$p/$variant-profile"; done
+          "$exe" --backend auto --capture "$p/auto.ppm" --capture-size 640x360 --profile "$p/auto-profile" >"$p/auto.log" 2>&1
+          test -s "$p/auto.ppm"
+          if "$exe" --backend vulkan --capture "$p/vulkan.ppm" --profile "$p/vulkan-profile" >"$p/vulkan.log" 2>&1; then echo "Unexpected software acceptance"; exit 1; fi
+          grep -E 'Requested physical Vulkan adapter.*Cpu|No compatible Vulkan graphics adapter' "$p/vulkan.log"
+          if "$exe" --backend vulkan --adapter-vendor nvidia --capture "$p/nvidia.ppm" --profile "$p/nvidia-profile" >"$p/nvidia.log" 2>&1; then echo "Unexpected NVIDIA acceptance"; exit 1; fi
+          grep 'No compatible physical NVIDIA Vulkan adapter' "$p/nvidia.log"
+          if "$exe" --backend dx12 --capture "$p/dx12.ppm" --profile "$p/dx12-profile" >"$p/dx12.log" 2>&1; then echo "Unexpected DX12 acceptance"; exit 1; fi
+          grep 'DX12 requires Windows' "$p/dx12.log"
+          test ! -e "$p/vulkan.ppm" && test ! -e "$p/nvidia.ppm" && test ! -e "$p/dx12.ppm"
+      - name: Preserve refusal receipts and Auto capture
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r82-linux-backend-refusal
+          path: ${{ runner.temp }}/r82-evidence
+          retention-days: 3
