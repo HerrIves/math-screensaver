@@ -711,11 +711,12 @@ fn ambient_field(
         let cycle = t * star.inverse_period + star.phase;
         let fraction = cycle.fract();
         let age = (fraction / 0.75) as f32;
-        // Same active duty cycle and footprint as the prior ambient pass;
-        // retain most starlight with a brief, gently eased, independent flare.
+        // A faint resting glint with a perceptible, independently timed
+        // bright pulse. Smooth rise and fall, unchanged duty cycle and
+        // footprint; the sky's average light is not increased.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
-        let flare = smooth01(1. - (age - star.flare_center).abs() / 0.12);
-        let mut light = star.peak * envelope * (0.72 + 0.28 * flare);
+        let flare = smooth01(1. - (age - star.flare_center).abs() / 0.10);
+        let mut light = star.peak * envelope * (0.40 + 1.85 * flare);
         // A rare Garland burst occupies the end of the existing dark interval.
         // Encode signed progress in the otherwise-zero light slot: same
         // four-float ABI, anchors, count and quad size, no new particle state.
@@ -786,6 +787,20 @@ struct Sparkler {
     effect: Option<PointEffect>,
 }
 impl Sparkler {
+    fn write_palette_seeds(&self, effect: PointEffect, output: &mut [[f32; 4]; SPARKS]) {
+        let slots = if effect == PointEffect::SparkFlint {
+            2
+        } else {
+            1
+        };
+        for (i, spark) in self.sparks.iter().take(STAR_SPARKS / slots).enumerate() {
+            let seed = ((spark.energy - 0.66) / 0.33).clamp(0., 1.);
+            for j in 0..slots {
+                let slot = i * slots + j;
+                output[slot / 4][slot % 4] = seed;
+            }
+        }
+    }
     fn emit(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32, effect: PointEffect) {
         let seed = self.serial.wrapping_mul(0x9e3779b9);
         self.serial = self.serial.wrapping_add(1);
@@ -1704,7 +1719,7 @@ impl SceneGpu {
         // path when there are few visible segments (same exact triangles).
         self.indexed_enabled =
             !self.packed_enabled && self.ranges.iter().map(|r| r.len()).sum::<usize>() >= 16_000;
-        let sparks = self.comet.update(
+        let mut sparks = self.comet.update(
             curve,
             revision,
             camera.phase,
@@ -1765,6 +1780,12 @@ impl SceneGpu {
             point_effect,
             camera.effective_speed(),
         );
+        if self.match_particle_palette
+            && matches!(point_effect, PointEffect::Star | PointEffect::SparkFlint)
+            && (palette == Palette::Garland || palette.material_id() > 0.)
+        {
+            self.sparkler.write_palette_seeds(point_effect, &mut sparks);
+        }
         let drift = if viewport.ambient {
             self.distant_drift.update(
                 elapsed,
@@ -3988,6 +4009,32 @@ mod tests {
         }
     }
     #[test]
+    fn material_spark_seeds_are_stable_across_retirement_and_flint_halves() {
+        use super::{PointEffect, Sparkler, SPARKS};
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let mut sparkler = Sparkler::default();
+        for i in 0..12 {
+            sparkler.emit(&curve, 300., f64::from(i), 1., PointEffect::Star);
+        }
+        let mut before = [[0.; 4]; SPARKS];
+        sparkler.write_palette_seeds(PointEffect::Star, &mut before);
+        let seed = |values: &[[f32; 4]; SPARKS], i: usize| values[i / 4][i % 4];
+        assert!((0..12).all(|i| (0.0..=1.0).contains(&seed(&before, i))));
+        assert!((1..12).any(|i| seed(&before, i) != seed(&before, 0)));
+        sparkler.sparks.remove(0);
+        let mut after = [[0.; 4]; SPARKS];
+        sparkler.write_palette_seeds(PointEffect::Star, &mut after);
+        for i in 0..11 {
+            assert_eq!(seed(&before, i + 1), seed(&after, i));
+        }
+        let mut flint = [[0.; 4]; SPARKS];
+        sparkler.write_palette_seeds(PointEffect::SparkFlint, &mut flint);
+        for i in 0..11 {
+            assert_eq!(seed(&after, i), seed(&flint, i * 2));
+            assert_eq!(seed(&flint, i * 2), seed(&flint, i * 2 + 1));
+        }
+    }
+    #[test]
     fn welding_sparks_are_backward_biased_short_lived_and_legacy_label_compatible() {
         use super::{PointEffect, Sparkler};
         assert_eq!(PointEffect::from_label(Some("Star")), PointEffect::Star);
@@ -4031,7 +4078,7 @@ mod tests {
         assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
-            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.44));
+            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.98));
         let mut previous = ambient_field(0., vp, Vec2::ZERO, false).0;
         let mut flare_counts = [0; AMBIENT_MAX];
         let mut light_sum = 0_f64;
@@ -4047,15 +4094,15 @@ mod tests {
             {
                 // No random teleport, even at the exact cycle wrap.
                 assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
-                assert!((a[2] - b[2]).abs() < 0.015);
+                assert!((a[2] - b[2]).abs() < 0.035);
                 let star = DISTANT_STARS[j];
                 let age = ((f64::from(i as f32 / 60.) * star.inverse_period + star.phase).fract()
                     / 0.75) as f32;
                 let prior = star.peak * smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
-                assert!(b[2] >= 0.72 * prior - 1e-6 && b[2] <= prior + 1e-6);
+                assert!(b[2] >= 0.40 * prior - 1e-6 && b[2] <= 2.25 * prior + 1e-6);
                 light_sum += f64::from(b[2]);
                 prior_envelope_sum += f64::from(prior);
-                if b[2] > prior * 0.72 + 0.03 {
+                if b[2] > prior * 0.40 + 0.10 {
                     flare_counts[j] += 1;
                     active_flares += 1;
                 }
@@ -4071,9 +4118,8 @@ mod tests {
                 .count()
                 > 25
         );
-        // Retain a substantial fraction of the undimmed prior envelope;
-        // the rare additional pulse never exceeds that original peak.
-        assert!((0.72..=0.85).contains(&(light_sum / prior_envelope_sum)));
+        // Brighter isolated peaks, but less average sky light than before.
+        assert!((0.58..=0.75).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
         assert_eq!(ambient_field(3., clean, Vec2::ZERO, false).1, 0);
     }
@@ -4102,7 +4148,7 @@ mod tests {
                     assert!((0. ..=1.).contains(&age));
                     if last[k] >= 0. {
                         starts += 1;
-                        assert!(smooth01(age / 0.16) < 0.06);
+                        assert!(smooth01(age / 0.22) < 0.06);
                     } else {
                         assert!((b[2] - last[k]).abs() < 0.025);
                     }
@@ -4110,7 +4156,7 @@ mod tests {
                 } else {
                     assert_eq!(a[2], b[2]);
                     if last[k] < 0. {
-                        assert!(smooth01((1. + last[k]) / 0.35) < 0.04);
+                        assert!(smooth01((1. + last[k]) / 0.52) < 0.04);
                     }
                 }
                 last[k] = b[2];
@@ -4535,7 +4581,7 @@ mod tests {
         assert!(scene.transition_core.is_some());
         // One actual post-dwell transitional draw, then the original shader
         // is used again at manual interruption and the optional pair drops.
-        for _ in 0..300 {
+        for _ in 0..600 {
             camera.advance(1. / 60., false);
         }
         let transition_ms = frame(&mut scene, &mut camera, Palette::Gold);

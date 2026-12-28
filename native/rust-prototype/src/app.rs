@@ -13,10 +13,38 @@ use crate::{
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
-pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
-pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
-pub(crate) const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
-const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(219, 224, 230);
+pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(27, 30, 34, 200);
+pub(crate) const BORDER: Color32 = Color32::from_rgb(65, 73, 80);
+const NEUTRAL_ACCENT: Color32 = Color32::from_rgb(203, 211, 219);
+pub(crate) const CONTROL_BG: Color32 = Color32::from_rgb(34, 38, 43);
+pub(crate) const INPUT_BG: Color32 = Color32::from_rgb(19, 22, 25);
+pub(crate) const ON_ACCENT: Color32 = Color32::from_rgb(16, 20, 23);
+const WARNING: Color32 = Color32::from_rgb(255, 190, 103);
+const THUMBNAIL: Color32 = Color32::from_rgb(173, 183, 194);
+/// Restrained palette accent for chrome, not the physical palette itself.
+/// Only the relatively dark hues are lifted towards white to maintain
+/// readable normal-sized text on the graphite selected fill.
+fn theme_accent(palette: Palette) -> Color32 {
+    let c = palette.color();
+    let [r, g, b, _] = c.to_array().map(u16::from);
+    if (r * 54 + g * 183 + b * 19) / 256 < 150 {
+        let lift = |v| ((v * 3 + 255) / 4) as u8;
+        Color32::from_rgb(lift(r), lift(g), lift(b))
+    } else {
+        c
+    }
+}
+fn selected_fill(accent: Color32) -> Color32 {
+    let [r, g, b, _] = accent.to_array().map(u16::from);
+    // Keep the fill near neutral. The border/text carry the palette accent.
+    let mix = |base: u16, c: u16| ((base * 15 + c) / 16) as u8;
+    Color32::from_rgb(mix(34, r), mix(38, g), mix(43, b))
+}
+fn ui_accent(ui: &egui::Ui) -> Color32 {
+    ui.visuals().selection.stroke.color
+}
+
 const SIMPLE_PALETTES: &[Palette] = &[
     Palette::Gold,
     Palette::Teal,
@@ -67,7 +95,7 @@ fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
         .find(|p| Some(p.label()) == name || Some(palette_name(*p)) == name)
 }
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
-pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(163, 173, 183);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Selection {
@@ -224,7 +252,6 @@ struct BottomLayout {
     /// Room for the graphs; otherwise the same readings are short text lines.
     graphs: bool,
     menu_bottom: f32,
-    collection_bottom: f32,
 }
 fn diagnostic_width(screen: Rect, graphs: bool) -> f32 {
     let w = screen.width();
@@ -280,11 +307,6 @@ fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
         diagnostics,
         graphs: graphs_top.is_some(),
         menu_bottom: (controls_top - 8.).max(screen.top() + 48.),
-        collection_bottom: if wanted.is_some() {
-            (diagnostics.top() - 8.).max(screen.top() + 48.)
-        } else {
-            screen.bottom()
-        },
     }
 }
 fn track_control_color(palette: Palette, follow: Follow, highlighted: bool) -> Color32 {
@@ -412,13 +434,15 @@ fn frame_rate_ui(ui: &mut egui::Ui, fps: &mut ExperimentFps, max_active: bool) {
     );
 }
 
-fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
+fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark, paused: bool) {
     ui.add_enabled(
-        benchmark.available,
+        benchmark.available && !paused,
         egui::Checkbox::new(&mut benchmark.requested, "Max FPS"),
     );
     ui.label(
-        RichText::new(if benchmark.available {
+        RichText::new(if paused {
+            "Resume motion before benchmarking."
+        } else if benchmark.available {
             "Attempt uncapped presentation. Uncheck or Esc to stop."
         } else {
             "Available in the standalone desktop renderer."
@@ -427,7 +451,11 @@ fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
         .color(MUTED),
     );
     if !benchmark.result.is_empty() {
-        let color = if benchmark.active() { ACCENT } else { MUTED };
+        let color = if benchmark.active() {
+            ui_accent(ui)
+        } else {
+            MUTED
+        };
         ui.label(RichText::new(&benchmark.result).color(color));
     }
 }
@@ -444,24 +472,27 @@ pub struct App {
     pub curve: Arc<Curve>,
     pub revision: u64,
     pub camera: Camera,
+    auto_interval_error: Option<String>,
     pub palette: Palette,
     pub point_effect: PointEffect,
     pub match_particle_palette: bool,
     pub display: Option<String>,
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
-    pub menu: bool,
+    /// The Collections draft stays live while Settings is selected in the same panel session.
+    draft_session: bool,
+    material_preview: Option<egui::TextureHandle>,
     pub tour: Option<Tour>,
     tour_seen: bool,
     /// The small system preview: too small for the tour, however it is asked for.
     pub preview: bool,
     pub focus: bool,
+    pub paused: bool,
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
     pub editor: bool,
     pub typing: bool,
-    search: String,
     message: String,
     export_json: Option<CollectionProposal>,
     diagnostics: Diagnostics,
@@ -498,6 +529,13 @@ impl App {
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let mut camera = Camera::default();
         camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+        let auto_interval_error = match store.auto_interval() {
+            Ok(seconds) => {
+                camera.set_auto_interval(seconds);
+                None
+            }
+            Err(error) => Some(error),
+        };
         let palette = palette_from_profile(data.palette.as_deref()).unwrap_or(if fresh {
             Palette::Garland
         } else {
@@ -584,23 +622,25 @@ impl App {
             selected,
             revision: 1,
             camera,
+            auto_interval_error,
             palette,
             point_effect,
             match_particle_palette: data.match_particle_palette,
             display: data.display,
             display_choices: Vec::new(),
             settings: false,
-            menu: false,
+            draft_session: configure,
+            material_preview: None,
             tour: None,
             tour_seen: store.tour_seen(),
             preview: false,
             focus: false,
+            paused: false,
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
             editor: configure,
             typing: false,
-            search: String::new(),
             message,
             export_json: None,
             diagnostics: Diagnostics::default(),
@@ -740,7 +780,7 @@ impl App {
     }
     fn tour_ui(&mut self, ctx: &egui::Context, targets: &Targets) {
         let Some(tour) = &mut self.tour else { return };
-        let out = tour.show(ctx, targets, &self.curve, self.palette.color());
+        let out = tour.show(ctx, targets, &self.curve, theme_accent(self.palette));
         if out.close {
             self.tour = None;
         }
@@ -931,7 +971,7 @@ impl App {
         self.diagnostics.enabled
     }
     pub fn record_present(&mut self, elapsed: f64) {
-        let target = if self.benchmark.active() {
+        let target = if self.paused || self.benchmark.active() {
             0.
         } else {
             self.experiment_fps
@@ -970,7 +1010,8 @@ impl App {
             .filter(|&&dt| dt > median * 1.5)
             .count();
         d.latest = format!(
-            "{:.1} FPS / {:.1} ms · p95 {:.1} · max {:.1} ({} gaps) | {:?} | zoom {:.2}x | speed {:.2}x",
+            "{}{:.1} FPS / {:.1} ms · p95 {:.1} · max {:.1} ({} gaps) | {:?} | zoom {:.2}x | speed {:.2}x",
+            if self.paused { "Paused · on-demand redraws · " } else { "" },
             1. / mean,
             mean * 1000.,
             p95,max,gaps,
@@ -1180,15 +1221,82 @@ impl App {
         Ok(())
     }
     fn open_collection(&mut self) {
+        if !self.draft_session {
+            self.choose(self.selected, false);
+        }
+        self.draft_session = true;
         self.editor = true;
         self.settings = false;
-        self.menu = false;
-        self.choose(self.selected, false);
+        self.typing = false;
+    }
+    fn open_settings_tab(&mut self) {
+        self.editor = false;
+        self.settings = true;
+        self.typing = false;
     }
     fn close_collection(&mut self) {
         self.editor = false;
+        self.settings = false;
         self.typing = false;
+        self.draft_session = false;
         self.choose(self.selected, false);
+    }
+    fn close_menu(&mut self) {
+        if self.editor || self.draft_session {
+            self.close_collection();
+        } else {
+            self.settings = false;
+            self.typing = false;
+        }
+    }
+    fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        if self.paused {
+            self.benchmark.stop("motion paused");
+        }
+        self.reset_present_clock();
+    }
+
+    /// The scene is static while paused. Only UI activity, the remaining Fade
+    /// animation, or visible diagnostics need future presents.
+    pub fn paused_redraw_delay(
+        &self,
+        ctx: &egui::Context,
+        ui_delay: std::time::Duration,
+        recent_input: bool,
+    ) -> Option<std::time::Duration> {
+        use std::time::Duration;
+        let always =
+            self.fade_always || self.focus || self.editor || self.settings || self.tour.is_some();
+        let now = ctx.input(|i| i.time);
+        let fade_at = self.last_ui_activity.map(|t| t + AUTO_FADE_DELAY);
+        let visible = always || fade_at.is_none_or(|t| now < t + AUTO_FADE_DURATION);
+        let fade = if always {
+            None
+        } else {
+            fade_at.and_then(|t| {
+                if now < t {
+                    Some(Duration::from_secs_f64(t - now))
+                } else if now < t + AUTO_FADE_DURATION {
+                    Some(Duration::from_millis(16))
+                } else {
+                    None
+                }
+            })
+        };
+        let diagnostics =
+            (self.diagnostics.enabled && visible && !self.focus).then_some(Duration::from_secs(1));
+        // The only continuous UI animations while paused are actual panel
+        // interaction (e.g. text cursor) and a short hover/tooltip window.
+        // An idle egui repaint hint is not permission to redraw a static scene.
+        let panel = self.editor || self.settings || self.tour.is_some();
+        let requested = (visible && (recent_input || panel) && ui_delay != Duration::MAX)
+            .then_some(ui_delay.max(Duration::from_millis(33)));
+        [fade, diagnostics, requested].into_iter().flatten().min()
+    }
+
+    pub fn wake_ui(&mut self) {
+        self.last_ui_activity = None;
     }
     pub fn shortcut(&mut self, key: egui::Key) {
         if self.typing {
@@ -1197,6 +1305,7 @@ impl App {
         match key {
             egui::Key::F => self.focus = !self.focus,
             egui::Key::G => self.cycle_tracking(),
+            egui::Key::Space if !self.editor && !self.preview => self.toggle_pause(),
             _ => {}
         }
     }
@@ -1224,24 +1333,23 @@ impl App {
         visual.override_text_color = Some(TEXT);
         visual.window_fill = PANEL;
         visual.panel_fill = PANEL;
-        visual.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(28, 26, 22, 185);
+        visual.widgets.inactive.bg_fill = CONTROL_BG;
+        visual.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
         visual.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(45, 34, 22, 205);
+        visual.widgets.hovered.bg_fill = Color32::from_rgb(45, 52, 59);
+        visual.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, MUTED);
         visual.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(61, 44, 21, 220);
+        visual.widgets.active.bg_fill = Color32::from_rgb(45, 52, 59);
+        visual.widgets.active.bg_stroke = Stroke::new(1.0_f32, TEXT);
         visual.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
-        visual.extreme_bg_color = Color32::from_rgba_unmultiplied(11, 11, 10, 170);
+        visual.extreme_bg_color = INPUT_BG;
+        visual.selection.bg_fill = selected_fill(NEUTRAL_ACCENT);
+        visual.selection.stroke = Stroke::new(1.0_f32, NEUTRAL_ACCENT);
         visual.window_stroke = Stroke::new(1.0_f32, BORDER);
         ctx.set_visuals(visual);
     }
     fn overlay_opacity(&mut self, ctx: &egui::Context) -> f32 {
-        if self.fade_always
-            || self.focus
-            || self.editor
-            || self.settings
-            || self.menu
-            || self.tour.is_some()
-        {
+        if self.fade_always || self.focus || self.editor || self.settings || self.tour.is_some() {
             self.last_ui_activity = None;
             return 1.;
         }
@@ -1286,6 +1394,15 @@ impl App {
             self.fade_control(ctx, bottom_layout(screen, None).fade, opacity);
             return;
         }
+        let accent = theme_accent(self.palette);
+        // Update style only when the visible palette changes. Hidden/idle
+        // rendering and the GPU material never visit or depend on this style.
+        if ctx.style().visuals.selection.stroke.color != accent {
+            ctx.style_mut(|style| {
+                style.visuals.selection.bg_fill = selected_fill(accent);
+                style.visuals.selection.stroke = Stroke::new(1.0_f32, accent);
+            });
+        }
         let wanted = self.diagnostics.enabled.then(|| {
             self.diagnostics.history.height_for_width(
                 self.diagnostic_notes().len(),
@@ -1293,14 +1410,21 @@ impl App {
             )
         });
         let bottom = bottom_layout(screen, wanted);
-        if self.settings && !self.editor && height < 360. {
-            // The compact overlay uses the full height; do not paint other
-            // controls through its readable, translucent settings controls.
-            self.settings_ui(ctx, screen, bottom.menu_bottom);
+        if (self.settings || self.editor) && height < 360. {
+            // Keep the same tab header and scrolling content at short heights,
+            // without projecting hidden controls through the overlay.
+            if self.editor {
+                self.collection_ui(ctx, screen, bottom.menu_bottom);
+            } else {
+                self.settings_ui(ctx, screen, bottom.menu_bottom);
+            }
             return;
         }
+        // The same single button toggles the current tabbed panel.
+        let overlay = self.palette.color();
+        self.menu_control(ctx, screen, overlay, opacity);
         if self.editor {
-            self.collection_ui(ctx, screen, bottom.collection_bottom);
+            self.collection_ui(ctx, screen, bottom.menu_bottom);
         } else {
             // Formula and menu icons share the curve color; Garland uses the same
             // representative green as the projections.
@@ -1310,7 +1434,7 @@ impl App {
             let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
             let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
             let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
-            if !self.settings && !self.menu && !tour_at_settings {
+            if !self.settings && !tour_at_settings {
                 let area = egui::Area::new(egui::Id::new("formula"))
                     .fixed_pos(formula_at)
                     .show(ctx, |ui| {
@@ -1328,10 +1452,6 @@ impl App {
                         }
                     });
                 formula_rect = area.response.rect;
-            }
-            self.menu_control(ctx, screen, overlay, opacity);
-            if self.menu && !self.settings && !self.editor {
-                self.menu_ui(ctx, screen);
             }
             if self.settings && !self.editor {
                 self.settings_ui(ctx, screen, bottom.menu_bottom);
@@ -1400,7 +1520,7 @@ impl App {
             if self.focus {
                 return;
             }
-            if self.tour.is_some() && !self.editor && !self.settings && !self.menu {
+            if self.tour.is_some() && !self.editor && !self.settings {
                 let targets = Targets {
                     formula: formula_rect,
                     controls: bottom.track.union(bottom.fade),
@@ -1516,12 +1636,12 @@ impl App {
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::Button,
-                        self.menu || self.settings,
+                        self.editor || self.settings,
                         "Menu",
                     )
                 });
                 let color = overlay_tint(
-                    if self.menu || self.settings || response.hovered() || response.has_focus() {
+                    if self.editor || self.settings || response.hovered() || response.has_focus() {
                         TEXT
                     } else {
                         overlay
@@ -1529,70 +1649,23 @@ impl App {
                     opacity,
                 );
                 let c = r.center();
-                let stroke = Stroke::new(1.3, color);
+                let stroke = Stroke::new(1.3_f32, color);
                 for y in [-5., 0., 5.] {
                     ui.painter()
                         .line_segment([c + Vec2::new(-8., y), c + Vec2::new(8., y)], stroke);
                 }
                 if response.has_focus() {
                     ui.painter()
-                        .rect_stroke(r.shrink(1.), 4., Stroke::new(0.9, color));
+                        .rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
                 }
                 if response.on_hover_text("Menu").clicked() {
-                    if self.settings {
-                        self.settings = false;
+                    if self.editor || self.settings {
+                        self.close_menu();
                     } else {
-                        self.menu = !self.menu;
+                        self.open_collection();
                     }
                 }
             });
-    }
-    fn menu_ui(&mut self, ctx: &egui::Context, screen: Rect) {
-        let w = 220.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
-        let y = screen.top() + screen.height() * 0.02 + 36.;
-        let compact = screen.height() < 360.;
-        let row_height = if compact { 30. } else { 36. };
-        let margin = if compact { 6. } else { 12. };
-        let mut collection = false;
-        let mut settings = false;
-        let mut close = false;
-        egui::Area::new(egui::Id::new("main-menu"))
-            .fixed_pos(Pos2::new(screen.width() * 0.02, y))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                egui::Frame::none()
-                    .fill(PANEL)
-                    .stroke(Stroke::new(1., BORDER))
-                    .rounding(12.)
-                    .inner_margin(margin)
-                    .show(ui, |ui| {
-                        ui.set_width(w);
-                        ui.horizontal(|ui| {
-                            ui.heading("Menu");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    close = ui.button("×").on_hover_text("Close menu").clicked();
-                                },
-                            );
-                        });
-                        ui.add_space(4.);
-                        collection = ui
-                            .add_sized([w, row_height], egui::Button::new("Collection"))
-                            .clicked();
-                        settings = ui
-                            .add_sized([w, row_height], egui::Button::new("Settings"))
-                            .clicked();
-                    });
-            });
-        if collection {
-            self.open_collection();
-        } else if settings {
-            self.menu = false;
-            self.settings = true;
-        } else if close {
-            self.menu = false;
-        }
     }
     fn fade_control(&mut self, ctx: &egui::Context, rect: Rect, opacity: f32) {
         let hidden = self.focus;
@@ -1667,28 +1740,25 @@ impl App {
         }
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
-        let w = 320.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
-        // Below the menu button in ordinary windows. In a short preview, use the
-        // full height of the overlay so the three effect choices remain
-        // directly visible and the remainder is reachable by scrolling.
-        let compact = screen.height() < 360.;
-        let menu_bottom = if compact {
-            screen.bottom() - 4.
-        } else {
-            menu_bottom
-        };
-        let y = if compact {
-            screen.top() + 4.
-        } else {
-            (screen.top() + screen.height() * 0.02 + 36.).min(menu_bottom)
-        };
-        let mut close = false;
-        let mut back = false;
+        let (position, w, max_height) = panel_geometry(screen, menu_bottom);
+        let texture = self
+            .material_preview
+            .get_or_insert_with(|| {
+                ctx.load_texture(
+                    "palette-material-preview",
+                    material_atlas_image(),
+                    egui::TextureOptions::LINEAR,
+                )
+            })
+            .id();
+        let mut action = None;
         let mut chosen = None;
         let mut chosen_palette = None;
         let mut match_particle_palette = self.match_particle_palette;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
+        let mut auto_interval = self.camera.auto_interval();
+        let mut auto_interval_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
         let mut experiment_fps = self.experiment_fps;
         let mut display = self.display.clone();
@@ -1700,82 +1770,88 @@ impl App {
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
             .rounding(12.)
-            .inner_margin(12.);
-        egui::Area::new(egui::Id::new("point-settings-panel"))
-            .order(if compact {
-                egui::Order::Foreground
-            } else {
-                egui::Order::Middle
-            })
-            .fixed_pos(Pos2::new(screen.width() * 0.02, y))
+            .inner_margin(16.);
+        egui::Area::new(egui::Id::new("tabbed-menu-panel"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(position)
             .show(ctx, |ui| {
                 frame.show(ui, |ui| {
                     ui.set_width(w);
-                    ui.horizontal(|ui| {
-                        back = ui.button("‹ Menu").on_hover_text("Back to menu").clicked();
-                        ui.heading("Settings");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("×").on_hover_text("Close settings").clicked() {
-                                close = true;
-                            }
-                        });
-                    });
+                    ui.spacing_mut().item_spacing = Vec2::new(8., 8.);
+                    action = panel_tab_header(ui, w, true);
                     egui::ScrollArea::vertical()
                         .id_source("settings-scroll")
-                        .max_height((menu_bottom - y - 56.).max(12.))
+                        .auto_shrink([false, false])
+                        .max_height((max_height - 52.).max(12.))
                         .show(ui, |ui| {
+                            let w = ui.available_width().min(w);
                             ui.set_width(w);
                             if !self.persistence_ok || !self.save_error.is_empty() {
                                 retry = self.save_problem_ui(ui);
                                 ui.add_space(4.);
                             } else if !self.message.is_empty() {
-                                ui.label(RichText::new(&self.message).color(ACCENT));
+                                ui.label(RichText::new(&self.message).color(ui_accent(ui)));
                             }
                             ui.add_space(4.);
-                            ui.horizontal(|ui| {
-                                ui.label("Point effect");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.checkbox(&mut match_particle_palette, "Match particles to palette")
-                                        .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
-                                });
-                            });
+                            ui.label(RichText::new("Point effect").size(15.).strong());
                             for row in PointEffect::ALL.chunks(2) {
                                 ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.;
-                                    let size = Vec2::new((w - 6.) / 2., 36.);
+                                    ui.spacing_mut().item_spacing.x = 8.;
+                                    let size = Vec2::new((w - 8.) / 2., 40.);
                                     for effect in row.iter().copied() {
-                                        let checked = self.point_effect == effect;
-                                        if effect_segment(ui, effect, checked, size) {
+                                        if effect_segment(ui, effect, self.point_effect == effect, size) {
                                             chosen = Some(effect);
                                         }
                                     }
                                 });
                             }
-                            ui.horizontal(|ui| {
-                                ui.label("Palette");
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| ui.label(palette_name(self.palette)),
-                                );
+                            egui::Frame::none().fill(PANEL).stroke(Stroke::new(1.0_f32,BORDER)).rounding(5.).inner_margin(8.).show(ui, |ui| {
+                                ui.set_width((w-16.).max(20.));
+                                ui.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1.0_f32,MUTED);
+                                ui.checkbox(&mut match_particle_palette,"Match particles to palette")
+                                    .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
                             });
-                            for row in [SIMPLE_PALETTES, MATERIAL_PALETTES, ELEMENT_PALETTES] {
-                                ui.horizontal_wrapped(|ui| {
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Palette").size(15.).strong());
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(palette_name(self.palette)).color(ui_accent(ui)));
+                                });
+                            });
+                            ui.label(RichText::new("Base colors").color(MUTED));
+                            let simple_columns = if w >= 390. { 8 } else if w >= 180. { 4 } else { 2 };
+                            let simple_width = (w - 4. * (simple_columns - 1) as f32) / simple_columns as f32;
+                            for row in SIMPLE_PALETTES.chunks(simple_columns) {
+                                ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.;
                                     for &color in row {
-                                        if swatch(
-                                            ui,
-                                            color,
-                                            palette_name(color),
-                                            self.palette == color,
-                                        ) {
+                                        if swatch(ui, color, palette_name(color), self.palette == color, simple_width) {
                                             chosen_palette = Some(color);
                                         }
                                     }
                                 });
                             }
-                            ui.add_space(6.);
+                            let material_columns = if w >= 360. { 3 } else if w >= 200. { 2 } else { 1 };
+                            let material_width = (w - 8. * (material_columns - 1) as f32) / material_columns as f32;
+                            for (label, palettes, offset) in [("Materials", MATERIAL_PALETTES, 0), ("Elements & celebration", ELEMENT_PALETTES, MATERIAL_PALETTES.len())] {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().item_spacing.y=4.;
+                                ui.label(RichText::new(label).color(MUTED));
+                                for (row_index, row) in palettes.chunks(material_columns).enumerate() {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.;
+                                        for (i, &color) in row.iter().enumerate() {
+                                            if material_card(ui, color, offset + row_index * material_columns + i, texture, material_width, self.palette == color) {
+                                                chosen_palette = Some(color);
+                                            }
+                                        }
+                                    });
+                                }
+                                });
+                            }
+                            ui.separator();
                             ui.horizontal(|ui| {
-                                ui.label("Movement speed");
+                                ui.label(RichText::new("Movement speed").size(15.).strong());
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| ui.label(format!("{speed:.2}×")),
@@ -1784,7 +1860,8 @@ impl App {
                             ui.scope(|ui| {
                                 ui.spacing_mut().slider_width = w;
                                 ui.spacing_mut().item_spacing.y = 0.;
-                                ui.visuals_mut().selection.bg_fill = ACCENT;
+                                let accent = ui_accent(ui);
+                                ui.visuals_mut().selection.bg_fill = accent;
                                 let slider = ui.add(
                                     egui::Slider::new(
                                         &mut speed,
@@ -1808,6 +1885,29 @@ impl App {
                                     |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
                                 );
                             });
+                            ui.add_space(6.);
+                            ui.horizontal(|ui| {
+                                ui.label("Auto camera interval");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(format!("{auto_interval} s")));
+                            });
+                            ui.scope(|ui| {
+                                ui.spacing_mut().slider_width=w;
+                                ui.spacing_mut().item_spacing.y=0.;
+                                let accent = ui_accent(ui);
+                                ui.visuals_mut().selection.bg_fill=accent;
+                                let slider=ui.add(egui::Slider::new(&mut auto_interval,crate::camera::MIN_AUTO_INTERVAL..=crate::camera::MAX_AUTO_INTERVAL).step_by(5.).show_value(false).trailing_fill(true));
+                                slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));
+                                auto_interval_commit=slider.drag_stopped() || (slider.changed() && !slider.dragged());
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-auto-interval-rect"),slider.rect));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("5 s").size(11.5).color(MUTED));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|ui.label(RichText::new("60 s").size(11.5).color(MUTED)));
+                            });
+                            if let Some(error)=&self.auto_interval_error {
+                                ui.label(RichText::new(error).size(11.5).color(ui_accent(ui)));
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
@@ -1855,7 +1955,6 @@ impl App {
                                     // An unticked box needs a visible outline on the dark panel.
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
-                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                     ui.separator();
                                     if self.experiment_fps_available {
                                         frame_rate_ui(
@@ -1864,25 +1963,24 @@ impl App {
                                             self.benchmark.active(),
                                         );
                                     }
-                                    max_fps_ui(ui, &mut self.benchmark);
+                                    max_fps_ui(ui, &mut self.benchmark, self.paused);
+                                    ui.separator();
+                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                 });
                             ui.separator();
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 14.;
-                                let link = |text: &str| {
-                                    egui::Button::new(RichText::new(text).color(ACCENT))
-                                        .frame(false)
-                                        .min_size(Vec2::new(0., 26.))
-                                };
-                                tour = !self.preview && ui.add(link("Show tour")).clicked();
-                                project = ui
-                                    .add(link("GitHub"))
-                                    .on_hover_text("Opens your browser")
-                                    .clicked();
-                                donate = ui
-                                    .add(link("Donate via PayPal"))
-                                    .on_hover_text("Opens your browser")
-                                    .clicked();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.;
+                                let group_width = if self.preview { 236. } else { 340. };
+                                if w > group_width {
+                                    ui.add_space((w - group_width) / 2.);
+                                }
+                                let accent = ui_accent(ui);
+                                let link = |text: &str| egui::Button::new(RichText::new(text).color(accent));
+                                if !self.preview {
+                                    tour = ui.add_sized([96., 30.], link("Show tour")).clicked();
+                                }
+                                project = ui.add_sized([82., 30.], link("GitHub")).on_hover_text("Opens your browser").clicked();
+                                donate = ui.add_sized([146., 30.], link("Donate via PayPal")).on_hover_text("Opens your browser").clicked();
                             });
                         });
                 });
@@ -1902,6 +2000,19 @@ impl App {
         }
         if speed_commit {
             self.remember_settings("speed");
+        }
+        if self.camera.auto_interval() != auto_interval {
+            self.camera.set_auto_interval(auto_interval);
+        }
+        if auto_interval_commit {
+            self.auto_interval_error = if self.persistence_ok {
+                self.store
+                    .set_auto_interval(auto_interval)
+                    .err()
+                    .map(|e| format!("Auto camera interval not saved: {e}"))
+            } else {
+                Some("Auto camera interval not saved: profile unavailable; session only.".into())
+            };
         }
         if display != self.display {
             self.choose_display(display);
@@ -1929,9 +2040,14 @@ impl App {
         if tour {
             self.tour = Some(Tour::new(false, self.tour_seen));
         }
-        if close || tour || back {
-            self.settings = false;
-            self.menu = back && !tour && !close;
+        if tour {
+            self.close_menu();
+        } else {
+            match action {
+                Some(PanelAction::Collections) => self.open_collection(),
+                Some(PanelAction::Close) => self.close_menu(),
+                _ => {}
+            }
         }
     }
     /// What failed, what it means and what to do. Returns whether to
@@ -1939,8 +2055,8 @@ impl App {
     fn save_problem_ui(&self, ui: &mut egui::Ui) -> Option<bool> {
         let mut action = None;
         egui::Frame::none()
-            .fill(Color32::from_rgb(42, 26, 15))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(141, 90, 44)))
+            .fill(CONTROL_BG)
+            .stroke(Stroke::new(1.0_f32, BORDER))
             .rounding(8.)
             .inner_margin(10.)
             .show(ui, |ui| {
@@ -1978,13 +2094,13 @@ impl App {
                         "Your changes work now but will be lost when you close the screensaver.",
                     )
                 };
-                ui.label(RichText::new(title).strong().color(ACCENT));
+                ui.label(RichText::new(title).strong().color(WARNING));
                 ui.label(text);
                 if self.persistence_ok && self.pending_profile.is_some() {
                     let button = egui::Button::new(
-                        RichText::new("Try again").color(Color32::from_rgb(33, 22, 6)),
+                        RichText::new("Try again").color(ON_ACCENT),
                     )
-                    .fill(ACCENT);
+                    .fill(ui_accent(ui));
                     if ui.add_sized([84., 28.], button).clicked() {
                         action = Some(self.retry_new_file);
                     }
@@ -2026,12 +2142,8 @@ impl App {
         )
     }
     fn collection_ui(&mut self, ctx: &egui::Context, screen: Rect, collection_bottom: f32) {
-        let width = (screen.width() * 0.24)
-            .clamp(280., 390.)
-            .min((screen.width() - 12.).max(80.));
-        let max_height = (collection_bottom - screen.top() - screen.height() * 0.03 - 24.).max(30.);
-        let mut close = false;
-        let mut back = false;
+        let (position, width, max_height) = panel_geometry(screen, collection_bottom);
+        let mut action = None;
         let mut selected = None;
         let mut changed = false;
         let mut save = false;
@@ -2044,27 +2156,28 @@ impl App {
         let frame = egui::Frame::none()
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
-            .rounding(14.)
-            .inner_margin(12.);
-        egui::Area::new(egui::Id::new("collection-panel")).fixed_pos(Pos2::new(screen.width()*0.02,screen.height()*0.03)).show(ctx,|ui|{
+            .rounding(12.)
+            .inner_margin(16.);
+        egui::Area::new(egui::Id::new("tabbed-menu-panel")).order(egui::Order::Foreground).fixed_pos(position).show(ctx,|ui|{
             frame.show(ui,|ui|{
-                ui.set_width((width-24.).max(60.));ui.set_max_height(max_height);
-                ui.horizontal(|ui|{back=ui.button("‹ Menu").on_hover_text("Back to menu").clicked();ui.heading("Collection");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("×").on_hover_text("Close collection").clicked(){close=true;}});});
-                egui::ScrollArea::vertical().id_source("collection-scroll").max_height((max_height-46.).max(12.)).show(ui,|ui|{
-                    let r=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search curves").desired_width(f32::INFINITY).char_limit(100));
-                    self.typing|=r.has_focus();
-                    let q=self.search.to_lowercase();let card_w=((width-42.)/2.).max(28.);
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing=Vec2::new(8.,8.);
+                action=panel_tab_header(ui,width,false);
+                egui::ScrollArea::vertical().id_source("collection-scroll").auto_shrink([false,false]).max_height((max_height-52.).max(12.)).show(ui,|ui|{
+                    let width=ui.available_width().min(width);
+                    ui.set_width(width);
+                    let card_w=((width-8.)/2.).max(28.);
                     let tree=self.christmas_tree_index;
                     let entries=gallery_entries(&self.builtins,&self.local,tree);
                     let mut visible=0;
-                    egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.25).clamp(100.,230.)).auto_shrink([false,true]).show(ui,|ui|{
-                        egui::Grid::new("gallery-grid").num_columns(2).spacing(Vec2::splat(6.)).show(ui,|ui|{
-                            for (id,e) in entries.filter(|(_,e)|e.formula.name.to_lowercase().contains(&q)){
+                    egui::ScrollArea::vertical().id_source("cards").max_height((screen.height()*0.32).clamp(100.,310.)).auto_shrink([false,true]).show(ui,|ui|{
+                        egui::Grid::new("gallery-grid").num_columns(2).spacing(Vec2::splat(8.)).show(ui,|ui|{
+                            for (id,e) in entries {
                                 if card(ui,e,card_w,id==self.selected){selected=Some(id)}
                                 visible+=1;if visible%2==0{ui.end_row();}
                             }
                         });
-                        if visible==0{ui.label("No matches");}
+                        if visible==0{ui.label("No curves");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
                     if let Some(fractal)=self.draft.fractal.as_mut() {
@@ -2072,8 +2185,8 @@ impl App {
                         ui.small(format!("Recursive depth 1–{}. Higher depth adds exact corners; finite approximation of an infinite mathematical curve.",fractal.kind.max_depth()));
                         egui::Grid::new("fractal-fields").num_columns(2).show(ui,|ui|{
                             for(label,field,limit) in [("Name",&mut self.draft.name,42),("Depth",&mut fractal.depth,2)] {
-                                ui.label(label);
-                                let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-88.).max(28.)));
+                                ui.allocate_ui_with_layout(Vec2::new(68.,28.),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_width(68.);ui.label(label);});
+                                let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-76.).max(28.)));
                                 changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
                             }
                         });
@@ -2101,15 +2214,15 @@ impl App {
                     };
                     egui::Grid::new("formula-fields").num_columns(2).show(ui,|ui|{
                         for(label,field,limit) in fields{
-                            ui.label(label);
-                            let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-88.).max(28.)));
+                            ui.allocate_ui_with_layout(Vec2::new(68.,28.),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.set_width(68.);ui.label(label);});
+                            let r=ui.add(egui::TextEdit::singleline(field).char_limit(limit).desired_width((width-76.).max(28.)));
                             changed|=r.changed();self.typing|=r.has_focus();ui.end_row();
                         }
                     });
                     }
-                    if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(Color32::from_rgb(255,206,133)));}
+                    if !self.message.is_empty(){ui.label(RichText::new(&self.message).color(ui_accent(ui)));}
                     if self.pending_profile.is_some() && self.can_save_new {if ui.button("Save to a new file").clicked(){recover=true;}}
-                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(Color32::from_rgb(33,22,6))).fill(Color32::from_rgba_unmultiplied(244,181,70,215))).clicked(){save=true}
+                    if ui.add_sized([ui.available_width(),30.],egui::Button::new(RichText::new("Save locally").color(ON_ACCENT)).fill(ui_accent(ui))).clicked(){save=true}
                     if ui.add_sized([ui.available_width(),28.],egui::Button::new("Propose to collection")).clicked(){prepare=true}
                     if let Some(proposal)=&self.export_json{
                         ui.separator();
@@ -2153,10 +2266,10 @@ impl App {
         }
         // Selection, draft edits and saves invalidate the review snapshot above.
         // Never open or export a freshly edited, unreviewed formula.
-        if cancel_proposal || close || back {
+        if cancel_proposal || action == Some(PanelAction::Close) {
             self.export_json = None;
         }
-        if !changed && selected.is_none() && !save && !prepare && !close && !back {
+        if !changed && selected.is_none() && !save && !prepare && action.is_none() {
             if open_issue {
                 self.message = match self.open_reviewed_issue_with(CollectionProposal::open_form) {
                     Ok(()) => "Requested browser open. Review and submit on GitHub.".into(),
@@ -2181,10 +2294,172 @@ impl App {
         if recover {
             self.retry_save(true);
         }
-        if close || back {
-            self.close_collection();
-            self.menu = back && !close;
+        match action {
+            Some(PanelAction::Settings) => self.open_settings_tab(),
+            Some(PanelAction::Close) => self.close_menu(),
+            _ => {}
         }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelAction {
+    Collections,
+    Settings,
+    Close,
+}
+
+// The same content rails, position and height belong to both tabs.
+fn panel_geometry(screen: Rect, menu_bottom: f32) -> (Pos2, f32, f32) {
+    let outer_width = 460.0_f32.min((screen.width() - 12.).max(60.));
+    let short = screen.height() < 360.;
+    let bottom = if short {
+        screen.bottom() - 4.
+    } else {
+        menu_bottom
+    };
+    let y = if short {
+        screen.top() + 4.
+    } else {
+        (screen.top() + screen.height() * 0.02 + 36.).min(bottom)
+    };
+    (
+        Pos2::new(screen.left() + screen.width() * 0.02, y),
+        (outer_width - 32.).max(24.),
+        (bottom - y - 32.).max(52.),
+    )
+}
+fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<PanelAction> {
+    let accent = ui_accent(ui);
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.;
+        let close_width = 32.;
+        let tab_width = ((width - close_width - 16.) / 2.).max(24.);
+        for (name, selected, target) in [
+            ("Collections", !settings, PanelAction::Collections),
+            ("Settings", settings, PanelAction::Settings),
+        ] {
+            let response = ui.add_sized(
+                [tab_width, 36.],
+                egui::Button::new(
+                    RichText::new(name)
+                        .color(if selected { accent } else { MUTED })
+                        .strong(),
+                )
+                .fill(if selected {
+                    selected_fill(accent)
+                } else {
+                    PANEL
+                })
+                .stroke(Stroke::new(1.0_f32, if selected { accent } else { BORDER })),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, selected, name)
+            });
+            if response.has_focus() {
+                ui.painter()
+                    .rect_stroke(response.rect.shrink(2.), 4., Stroke::new(1.0_f32, TEXT));
+            }
+            if response.clicked() && !selected {
+                action = Some(target);
+            }
+        }
+        if ui
+            .add_sized([close_width, 36.], egui::Button::new("×"))
+            .on_hover_text("Close menu")
+            .clicked()
+        {
+            action = Some(PanelAction::Close);
+        }
+    });
+    ui.separator();
+    action
+}
+
+// Actual static native strips captured from #119, in group order. No shader,
+// draw pass or thumbnail generation runs while the panel is closed.
+const MATERIAL_ATLAS_W: usize = 288;
+const MATERIAL_ATLAS_H: usize = 168;
+fn material_atlas_image() -> egui::ColorImage {
+    let encoded = include_str!("material_preview.rgb.hex").trim().as_bytes();
+    let digit = |b: u8| match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        _ => unreachable!("checked build-time material preview asset"),
+    };
+    let rgb: Vec<u8> = encoded
+        .chunks_exact(2)
+        .map(|p| digit(p[0]) * 16 + digit(p[1]))
+        .collect();
+    egui::ColorImage::from_rgb([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgb)
+}
+fn material_card(
+    ui: &mut egui::Ui,
+    palette: Palette,
+    index: usize,
+    texture: egui::TextureId,
+    width: f32,
+    selected: bool,
+) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 44.), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            selected,
+            palette_name(palette),
+        )
+    });
+    if ui.is_rect_visible(r) {
+        let accent = theme_accent(palette);
+        let painter = ui.painter();
+        painter.rect_filled(
+            r,
+            6.,
+            if selected {
+                selected_fill(accent)
+            } else {
+                PANEL
+            },
+        );
+        painter.rect_stroke(
+            r,
+            6.,
+            Stroke::new(1.0_f32, if selected { accent } else { BORDER }),
+        );
+        let u = (index % 3) as f32 / 3.;
+        let v = (index / 3) as f32 / 6.;
+        // Half-texel inset keeps interpolation from adjacent cells.
+        let dx = 0.5 / MATERIAL_ATLAS_W as f32;
+        let dy = 0.5 / MATERIAL_ATLAS_H as f32;
+        let sample = Rect::from_min_max(
+            Pos2::new(u + dx, v + dy),
+            Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
+        );
+        let image = Rect::from_min_max(
+            r.min + Vec2::new(4., 4.),
+            Pos2::new(r.right() - 4., r.top() + 28.),
+        );
+        painter.image(texture, image, sample, Color32::WHITE);
+        painter.text(
+            Pos2::new(r.center().x, r.bottom() - 9.),
+            egui::Align2::CENTER_CENTER,
+            palette_name(palette),
+            egui::FontId::proportional(12.),
+            if selected { accent } else { TEXT },
+        );
+        if response.has_focus() || response.hovered() {
+            painter.rect_stroke(r.shrink(2.), 4., Stroke::new(1.0_f32, TEXT));
+        }
+    }
+    if response
+        .clone()
+        .on_hover_text(palette_name(palette))
+        .clicked()
+    {
+        response.request_focus();
+        true
+    } else {
+        false
     }
 }
 const FORMULA_EXAMPLE: &str = "x(t): cos(t)\ny(t): sin(t)\nz(t): t/4\nFrom: 0\nTo: 4*pi";
@@ -2223,15 +2498,12 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         egui::WidgetInfo::selected(egui::WidgetType::RadioButton, checked, effect.label())
     });
     let active = checked || response.hovered() || response.has_focus();
+    let accent = ui_accent(ui);
     let painter = ui.painter();
-    let fill = if active {
-        Color32::from_rgba_unmultiplied(38, 29, 19, 190)
-    } else {
-        PANEL
-    };
+    let fill = if active { selected_fill(accent) } else { PANEL };
     painter.rect_filled(r, 6., fill);
     let border = if checked {
-        ACCENT
+        accent
     } else if response.has_focus() {
         TEXT
     } else {
@@ -2242,43 +2514,69 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         r.left() + if r.width() < 150. { 18. } else { 28. },
         r.center().y,
     );
-    painter.circle_filled(c, 6., Color32::from_rgba_unmultiplied(255, 189, 70, 65));
-    painter.circle_filled(c, 2.8, TEXT);
+    let icon = match effect {
+        PointEffect::Comet => accent,
+        PointEffect::Star | PointEffect::SparkFlint => Color32::from_rgb(255, 172, 78),
+        PointEffect::ChristmasStar => Color32::from_rgb(173, 211, 255),
+    };
+    painter.circle_filled(c, 3., Color32::from_rgb(244, 249, 255));
     match effect {
         PointEffect::Comet => {
-            for i in 1..=3 {
+            for i in 1..=4 {
                 painter.circle_filled(
-                    c - Vec2::new(i as f32 * 4.5, 0.),
-                    (4 - i) as f32 * 0.45,
-                    ACCENT,
+                    c - Vec2::new(i as f32 * 3.2, -(i as f32) * 0.45),
+                    (5 - i) as f32 * 0.45,
+                    icon.gamma_multiply(1.0 - i as f32 * 0.16),
                 );
             }
         }
         PointEffect::Star => {
             for d in [
-                Vec2::new(-10., -4.),
-                Vec2::new(-12., 1.),
-                Vec2::new(-7., 5.),
+                Vec2::new(-11., -4.),
+                Vec2::new(-13., 0.),
+                Vec2::new(-10., 4.),
+                Vec2::new(4., -2.),
             ] {
-                painter.line_segment(
-                    [c + Vec2::new(-1., 0.), c + d],
-                    Stroke::new(1.0_f32, ACCENT),
-                );
+                painter.line_segment([c, c + d], Stroke::new(1.0_f32, icon));
             }
         }
         PointEffect::SparkFlint => {
-            for d in [Vec2::new(-9., -5.), Vec2::new(-7., 4.), Vec2::new(5., -4.)] {
-                painter.circle_filled(c + d, 1.2, ACCENT);
+            for (i, d) in [
+                Vec2::new(-9., -5.),
+                Vec2::new(-7., 4.),
+                Vec2::new(5., -4.),
+                Vec2::new(9., 5.),
+                Vec2::new(0., -9.),
+                Vec2::new(-2., 8.),
+            ]
+            .iter()
+            .enumerate()
+            {
+                painter.line_segment(
+                    [c + *d * 0.66, c + *d],
+                    Stroke::new(
+                        1.0_f32,
+                        if i % 2 == 0 {
+                            icon
+                        } else {
+                            Color32::from_rgb(234, 125, 59)
+                        },
+                    ),
+                );
             }
         }
         PointEffect::ChristmasStar => {
-            for d in [Vec2::new(10., 0.), Vec2::new(0., 10.)] {
-                painter.line_segment([c - d, c + d], Stroke::new(1.0_f32, ACCENT));
+            for d in [Vec2::new(11., 0.), Vec2::new(0., 11.)] {
+                painter.line_segment(
+                    [c - d, c + d],
+                    Stroke::new(1.0_f32, Color32::from_rgb(245, 248, 255)),
+                );
             }
-            if effect == PointEffect::ChristmasStar {
-                for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
-                    painter.line_segment([c - d, c + d], Stroke::new(0.7_f32, ACCENT));
-                }
+            for d in [Vec2::new(5., 5.), Vec2::new(5., -5.)] {
+                painter.line_segment(
+                    [c - d, c + d],
+                    Stroke::new(0.7_f32, Color32::from_rgb(151, 192, 255)),
+                );
             }
         }
     }
@@ -2290,7 +2588,7 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         egui::Align2::LEFT_CENTER,
         effect.label(),
         egui::FontId::proportional(14.),
-        if checked { ACCENT } else { TEXT },
+        if checked { accent } else { TEXT },
     );
     if response.clicked() {
         response.request_focus();
@@ -2299,11 +2597,11 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         false
     }
 }
-fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> bool {
-    let (r, response) = ui.allocate_exact_size(Vec2::splat(26.), Sense::click());
+fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool, width: f32) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 42.), Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, selected, label));
-    let c = r.center();
+    let c = Pos2::new(r.center().x, r.top() + 11.);
     ui.painter().circle_filled(c, 10., palette.color());
     if palette == Palette::Garland {
         for (i, color) in [
@@ -2321,9 +2619,20 @@ fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool) -> b
                 .circle_filled(c + Vec2::new(a.cos(), a.sin()) * 5., 3.4, *color);
         }
     }
+    ui.painter().text(
+        Pos2::new(r.center().x, r.bottom() - 8.),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(11.),
+        if selected {
+            theme_accent(palette)
+        } else {
+            TEXT
+        },
+    );
     if selected {
         ui.painter()
-            .circle_stroke(c, 12., Stroke::new(1.0_f32, Color32::WHITE));
+            .circle_stroke(c, 12., Stroke::new(1.0_f32, theme_accent(palette)));
     }
     if response.hovered() || response.has_focus() {
         ui.painter()
@@ -2461,7 +2770,7 @@ impl FractalThumbnail {
             dpi: painter.ctx().pixels_per_point(),
             options: painter.ctx().tessellation_options(|o| *o),
         };
-        let color = Color32::from_rgb(215, 169, 99);
+        let color = THUMBNAIL;
         if key.options.debug_paint_clip_rects || key.options.debug_ignore_clip_rects {
             painter.add(miniature_curve_shape(r, curve, View::Xy, color, 4, key.dpi));
             return;
@@ -2643,14 +2952,14 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, entry.formula.name.clone())
     });
     let paint = ui.painter().with_clip_rect(r);
-    paint.rect_filled(r, 6., Color32::from_rgba_unmultiplied(15, 16, 16, 150));
+    paint.rect_filled(r, 6., CONTROL_BG);
     paint.rect_stroke(
         r,
         6.,
         Stroke::new(
             1.0_f32,
             if selected || response.hovered() || response.has_focus() {
-                Color32::from_rgb(237, 179, 83)
+                ui_accent(ui)
             } else {
                 BORDER
             },
@@ -2665,21 +2974,13 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
                 plot,
                 entry.curve(),
                 View::Xy,
-                Color32::from_rgb(215, 169, 99),
+                THUMBNAIL,
                 4,
                 ui.ctx().pixels_per_point(),
             ));
         }
     } else {
-        draw_curve(
-            &paint,
-            plot,
-            entry.curve(),
-            View::Iso,
-            Color32::from_rgb(215, 169, 99),
-            false,
-            4,
-        );
+        draw_curve(&paint, plot, entry.curve(), View::Iso, THUMBNAIL, false, 4);
     }
     paint.text(
         r.center_bottom() - Vec2::new(0., 5.),
@@ -2693,6 +2994,87 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn interrupted_auto_orbit() -> App {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        a.camera.set_auto_interval(10);
+        for _ in 0..3 {
+            a.shortcut(egui::Key::G);
+        }
+        assert!(a.camera.auto_tracking());
+        assert_eq!(a.camera.follow, Follow::Chase);
+        assert_eq!(a.camera.zoom, 3.);
+        for _ in 0..600 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        for _ in 0..44 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert!((a.camera.zoom - 3_f32.sqrt()).abs() < 0.001);
+        a
+    }
+
+    #[test]
+    fn auto_orbit_projection_interrupt_restores_committed_zoom_and_rate() {
+        let mut a = interrupted_auto_orbit();
+        let phase = a.camera.phase;
+        a.camera.choose_projection(View::Xy);
+        assert_eq!(a.camera.phase, phase);
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.view, View::Xy);
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+        for _ in 0..600 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+    }
+
+    #[test]
+    fn auto_orbit_curve_interrupt_does_not_save_midpoint_as_orbit_zoom() {
+        let mut a = interrupted_auto_orbit();
+        let phase = a.camera.phase;
+        a.choose_named("Christmas tree").unwrap();
+        assert_eq!(a.camera.phase, phase);
+        assert!(a.camera.auto_tracking());
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+        for _ in 0..600 {
+            a.camera.advance(1. / 60., false);
+            if a.camera.follow == Follow::Center {
+                break;
+            }
+        }
+        assert_eq!(a.camera.follow, Follow::Center);
+        a.shortcut(egui::Key::G);
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+    }
+
+    #[test]
+    fn auto_orbit_user_zoom_survives_g_stop_and_midtransition_wheel() {
+        let mut a = interrupted_auto_orbit();
+        let phase = a.camera.phase;
+        a.camera.change_zoom(2.);
+        assert_eq!(a.camera.phase, phase);
+        assert!((a.camera.zoom - 2. * 3_f32.sqrt()).abs() < 0.001);
+        for _ in 0..46 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert_eq!(a.camera.zoom, 2.);
+        a.camera.change_zoom(1.5);
+        assert_eq!(a.camera.zoom, 3.);
+        a.shortcut(egui::Key::G);
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        assert_eq!(a.camera.zoom, 3.);
+    }
+
     fn app() -> App {
         let path = std::env::temp_dir().join(
             format!(
@@ -3041,12 +3423,11 @@ mod tests {
         }
         assert!(!has_label(&out, "Max FPS"));
         assert!(!has_label(&out, "Frame rate (test)"));
-        click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
-        let out = settle(&mut a, &ctx, &mut time);
-        assert!(has_label(&out, "Frame rate (test)"));
-        assert!(has_label(&out, "30 FPS"));
+        click_label(&mut a, &ctx, &mut time, "Advanced");
+        let _ = reveal_label(&mut a, &ctx, &mut time, "Frame rate (test)");
+        let _ = reveal_label(&mut a, &ctx, &mut time, "30 FPS");
         let label = "Max FPS";
-        let pos = label_position(&out, label);
+        let pos = reveal_label(&mut a, &ctx, &mut time, label);
         let profile_before = serde_json::to_value(a.data()).unwrap();
         click(&mut a, &ctx, &mut time, pos);
         assert!(a.benchmark.requested && !a.benchmark.active());
@@ -3054,7 +3435,7 @@ mod tests {
         a.benchmark.start(Some("Immediate"));
         assert!(a.benchmark.active());
         let out = frame(&mut a, &ctx, &mut time, vec![]);
-        let pos = label_position(&out, label);
+        let pos = reveal_label(&mut a, &ctx, &mut time, label);
         click(&mut a, &ctx, &mut time, pos);
         if !a.benchmark.requested {
             a.benchmark.stop("unchecked");
@@ -3086,7 +3467,7 @@ mod tests {
         };
         for label in ["Advanced", "Frame rate (test)", "Max FPS"] {
             let mut found = false;
-            for step in 0..30 {
+            for step in 0..100 {
                 let events = if step == 0 {
                     vec![]
                 } else {
@@ -3192,6 +3573,43 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("Missing UI label {label}"))
     }
+    fn visible_label(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
+        output.shapes.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                let p = t.pos + t.galley.size() * 0.5;
+                s.clip_rect.contains(p).then_some(p)
+            }
+            _ => None,
+        })
+    }
+    fn reveal_label(a: &mut App, ctx: &egui::Context, t: &mut f64, label: &str) -> Pos2 {
+        let out = settle(a, ctx, t);
+        if let Some(p) = visible_label(&out, label) {
+            return p;
+        }
+        for direction in [-1., 1.] {
+            for _ in 0..40 {
+                frame(
+                    a,
+                    ctx,
+                    t,
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(430., 500.)),
+                        egui::Event::Scroll(Vec2::new(0., direction * 60.)),
+                    ],
+                );
+                let out = settle(a, ctx, t);
+                if let Some(p) = visible_label(&out, label) {
+                    return p;
+                }
+            }
+        }
+        panic!("Cannot reach UI label {label}")
+    }
+    fn click_label(a: &mut App, ctx: &egui::Context, t: &mut f64, label: &str) -> egui::FullOutput {
+        let pos = reveal_label(a, ctx, t, label);
+        click(a, ctx, t, pos)
+    }
     // Collection card labels precede the matching value in the editor's Name field.
     fn first_label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
         output
@@ -3233,6 +3651,247 @@ mod tests {
         }
         assert!(visible > 0, "Fade must always remain available");
     }
+    #[test]
+    fn actual_auto_interval_slider_persists_and_advanced_order_matches_owner() {
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-r107-slider-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.camera.auto_interval(), 10);
+        a.settings = true;
+        a.experiment_fps_available = true;
+        a.benchmark.available = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 1600.));
+        let mut time = 0.;
+        let mut frame = |a: &mut App, events: Vec<egui::Event>| {
+            time += 0.1;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, vec![]);
+        }
+        assert!(
+            label_position(&out, "Movement speed").y
+                < label_position(&out, "Auto camera interval").y
+        );
+        let rect = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new("test-auto-interval-rect")))
+            .unwrap();
+        assert!(screen.contains_rect(rect));
+        let pos = Pos2::new(rect.right() - 3., rect.center().y);
+        frame(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        out = frame(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_eq!(a.camera.auto_interval(), 60);
+        assert_eq!(
+            App::new(Some(path.clone()), false)
+                .unwrap()
+                .camera
+                .auto_interval(),
+            60
+        );
+        let advanced = label_position(&out, "Advanced");
+        frame(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(advanced),
+                egui::Event::PointerButton {
+                    pos: advanced,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos: advanced,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for _ in 0..6 {
+            out = frame(&mut a, vec![]);
+        }
+        assert!(label_position(&out, "Show on").y < label_position(&out, "Frame rate (test)").y);
+        assert!(label_position(&out, "Frame rate (test)").y < label_position(&out, "Max FPS").y);
+        assert!(label_position(&out, "Max FPS").y < label_position(&out, "Show diagnostics").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn auto_interval_slider_is_reachable_and_clickable_after_scroll() {
+        for dimensions in [Vec2::new(1280., 720.), Vec2::new(320., 240.)] {
+            let mut a = app();
+            a.settings = true;
+            let ctx = egui::Context::default();
+            App::apply_style(&ctx);
+            let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
+            let pointer = if dimensions.x < 400. {
+                Pos2::new(130., 180.)
+            } else {
+                Pos2::new(430., 500.)
+            };
+            let mut t = 0.;
+            let mut frame = |a: &mut App, events: Vec<egui::Event>| {
+                t += 0.2;
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(t),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| a.ui(ctx),
+                )
+            };
+            let mut clicked = false;
+            for step in 0..120 {
+                let events = if step == 0 {
+                    vec![]
+                } else {
+                    vec![
+                        egui::Event::PointerMoved(pointer),
+                        egui::Event::Scroll(Vec2::new(0., -18.)),
+                    ]
+                };
+                frame(&mut a, events);
+                let mut out = egui::FullOutput::default();
+                for _ in 0..4 {
+                    out = frame(&mut a, vec![]);
+                }
+                if visible_label(&out, "Auto camera interval").is_none()
+                    || visible_label(&out, "60 s").is_none()
+                {
+                    continue;
+                }
+                let rect = ctx
+                    .data(|d| d.get_temp::<Rect>(egui::Id::new("test-auto-interval-rect")))
+                    .unwrap();
+                assert!(screen.contains_rect(rect));
+                let pos = Pos2::new(rect.right() - 3., rect.center().y);
+                for pressed in [true, false] {
+                    frame(
+                        &mut a,
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ],
+                    );
+                }
+                clicked = true;
+                break;
+            }
+            assert!(
+                clicked,
+                "interval slider is not reachable at {dimensions:?}"
+            );
+            assert_eq!(a.camera.auto_interval(), 60, "{dimensions:?}");
+        }
+    }
+
+    #[test]
+    fn paused_idle_only_schedules_visible_diagnostics_or_real_ui_activity() {
+        use std::time::Duration;
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        a.fade_always = true;
+        a.shortcut(egui::Key::Space);
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert_eq!(a.paused_redraw_delay(&ctx, Duration::ZERO, false), None);
+        a.toggle_diagnostics(true);
+        assert_eq!(
+            a.paused_redraw_delay(&ctx, Duration::ZERO, false),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            a.paused_redraw_delay(&ctx, Duration::ZERO, true),
+            Some(Duration::from_millis(33))
+        );
+        a.fade_always = false;
+        a.last_ui_activity = Some(-100.);
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert_eq!(a.paused_redraw_delay(&ctx, Duration::ZERO, false), None);
+    }
+
+    #[test]
+    fn space_pause_preserves_fade_editor_and_profile_without_new_controls() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let data = a.data();
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let phase = a.camera.phase;
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(a.paused);
+        assert_eq!(a.camera.phase, phase);
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        a.typing = true;
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        a.typing = false;
+        a.editor = true;
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        a.editor = false;
+        a.shortcut(egui::Key::Space);
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
+        assert!(a.paused);
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        assert_eq!(a.data(), data, "session pause must not persist to profile");
+    }
+
     #[test]
     fn fade_control_click_and_f_restore_only_dimmed_control() {
         let mut a = app();
@@ -3674,38 +4333,30 @@ mod tests {
         click(&mut a, &ctx, &mut time, xy + Vec2::new(0., 60.));
         assert_eq!(a.camera.view, View::Xy);
         click(&mut a, &ctx, &mut time, Pos2::new(66., 29.));
+        assert!(a.editor && !a.settings);
         let menu = settle(&mut a, &ctx, &mut time);
-        click(&mut a, &ctx, &mut time, label_position(&menu, "Collection"));
-        assert!(a.editor && !a.menu);
+        assert!(has_label(&menu, "Collections") && !has_label(&menu, "Search curves"));
         for _ in 0..3 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let search = label_position(&out, "Search curves");
-        click(&mut a, &ctx, &mut time, search);
-        frame(
-            &mut a,
-            &ctx,
-            &mut time,
-            vec![egui::Event::Text("Wave".into())],
-        );
-        assert_eq!(a.search, "Wave");
+        let trefoil = first_label_position(&out, "Trefoil");
+        click(&mut a, &ctx, &mut time, trefoil - Vec2::new(0., 25.));
+        assert_eq!(a.current_formula.name, "Trefoil");
+        let name = reveal_label(&mut a, &ctx, &mut time, "Name");
+        click(&mut a, &ctx, &mut time, name + Vec2::new(110., 0.));
+        frame(&mut a, &ctx, &mut time, vec![egui::Event::Text("x".into())]);
         assert!(a.typing);
         a.shortcut(egui::Key::F);
         assert!(!a.focus);
-        out = frame(&mut a, &ctx, &mut time, vec![]);
-        let wave = label_position(&out, "Wave");
-        click(&mut a, &ctx, &mut time, wave - Vec2::new(0., 25.));
-        assert_eq!(a.current_formula.name, "Wave");
-        frame(&mut a, &ctx, &mut time, vec![]);
-        assert!(!a.typing);
+        // Keep the draft and complete the existing save/proposal workflow.
         a.draft.name = "Test native save".into();
         a.preview();
         out = frame(&mut a, &ctx, &mut time, vec![]);
-        let save = label_position(&out, "Save locally");
+        let save = reveal_label(&mut a, &ctx, &mut time, "Save locally");
         click(&mut a, &ctx, &mut time, save);
         assert!(a.local.iter().any(|e| e.formula.name == "Test native save"));
         out = frame(&mut a, &ctx, &mut time, vec![]);
-        let propose = label_position(&out, "Propose to collection");
+        let propose = reveal_label(&mut a, &ctx, &mut time, "Propose to collection");
         click(&mut a, &ctx, &mut time, propose);
         assert!(a
             .export_json
@@ -3732,11 +4383,10 @@ mod tests {
         assert!(a
             .open_reviewed_issue_with(|_| panic!("No reviewed proposal"))
             .is_err());
-        let pos = label_position(&out, "Propose to collection");
+        let pos = reveal_label(&mut a, &ctx, &mut t, "Propose to collection");
         click(&mut a, &ctx, &mut t, pos);
-        out = frame(&mut a, &ctx, &mut t, vec![]);
-        assert!(has_label(&out, "Review the public GitHub issue"));
-        assert!(has_label(&out, "HerrIves/math-screensaver"));
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Review the public GitHub issue");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "HerrIves/math-screensaver");
         // The FHD panel fits the proposal; shorter viewports must scroll to
         // reach all the actions instead of clipping the confirmation.
         for _ in 0..5 {
@@ -3745,14 +4395,14 @@ mod tests {
                 &ctx,
                 &mut t,
                 vec![
-                    egui::Event::PointerMoved(Pos2::new(120., 600.)),
+                    egui::Event::PointerMoved(Pos2::new(430., 500.)),
                     egui::Event::Scroll(Vec2::new(0., -330.)),
                 ],
             );
         }
-        assert!(has_label(&out, "Open filled issue form"));
-        assert!(has_label(&out, "Export JSON"));
-        assert!(has_label(&out, "Copy issue body"));
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Open filled issue form");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Export JSON");
+        let _ = reveal_label(&mut a, &ctx, &mut t, "Copy issue body");
         assert!(a.export_json.is_some());
         let mut launches = 0;
         a.open_reviewed_issue_with(|p| {
@@ -3778,7 +4428,7 @@ mod tests {
         assert!(a.export_json.is_none());
         out = frame(&mut a, &ctx, &mut t, vec![]);
         assert!(!has_label(&out, "Open filled issue form"));
-        let pos = label_position(&out, "Propose to collection");
+        let pos = reveal_label(&mut a, &ctx, &mut t, "Propose to collection");
         click(&mut a, &ctx, &mut t, pos);
         assert!(a
             .export_json
@@ -3822,12 +4472,7 @@ mod tests {
         assert_eq!(b.camera.speed(), old_speed);
         assert_eq!(b.current_formula, old_formula);
         let out = settle(&mut a, &ctx, &mut time);
-        click(
-            &mut a,
-            &ctx,
-            &mut time,
-            label_position(&out, "Match particles to palette"),
-        );
+        click_label(&mut a, &ctx, &mut time, "Match particles to palette");
         assert!(
             !App::new(Some(path.clone()), false)
                 .unwrap()
@@ -3879,7 +4524,7 @@ mod tests {
         assert!(a.settings);
         out = settle(&mut a, &ctx, &mut time);
         assert!(label_position(&out, "Point effect").y < label_position(&out, "Palette").y);
-        assert!(label_position(&out, "Palette").y < label_position(&out, "Movement speed").y);
+        assert!(has_label(&out, "Base colors"));
         click(&mut a, &ctx, &mut time, swatch_pos(&out, Palette::Pink));
         assert_eq!(a.palette, Palette::Pink);
         let key = |key, pressed| egui::Event::Key {
@@ -3897,11 +4542,17 @@ mod tests {
         );
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, true)]);
         let focused = frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
+        assert_eq!(
+            ctx.style().visuals.selection.stroke.color,
+            theme_accent(Palette::Pink)
+        );
         let selected = swatch_pos(&focused, Palette::Pink);
         let next = swatch_pos(&focused, Palette::Neon);
-        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==Color32::WHITE)));
-        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && (r.rect.width()-25.).abs()<1. && r.stroke.color==Color32::WHITE)));
-        assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next && c.stroke.color==Color32::WHITE)));
+        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==theme_accent(Palette::Pink))));
+        assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && r.rect.width()>25. && r.stroke.color==Color32::WHITE)));
+        assert!(!focused.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next)
+        ));
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
         assert_eq!(a.palette, Palette::Neon);
         drop(a);
@@ -3910,6 +4561,41 @@ mod tests {
         assert_eq!(reopened.current_formula, chosen);
         assert_eq!(reopened.local.len(), 1);
         let _ = std::fs::remove_dir_all(path);
+    }
+    #[test]
+    fn graphite_accents_are_readable_for_every_material() {
+        fn luminance(c: Color32) -> f64 {
+            let channel = |v: u8| {
+                let v = f64::from(v) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+        }
+        let contrast = |a, b| {
+            let a = luminance(a);
+            let b = luminance(b);
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        assert!(contrast(TEXT, CONTROL_BG) >= 4.5);
+        assert!(contrast(MUTED, CONTROL_BG) >= 4.5);
+        for palette in Palette::ALL {
+            let accent = theme_accent(palette);
+            assert!(
+                contrast(accent, selected_fill(accent)) >= 4.5,
+                "{palette:?}: unreadable selected accent"
+            );
+            assert!(contrast(ON_ACCENT, accent) >= 4.5, "{palette:?}");
+        }
+        assert_eq!(theme_accent(Palette::Blue), Palette::Blue.color());
+        assert_eq!(theme_accent(Palette::Garland), Palette::Garland.color());
+        assert_eq!(
+            theme_accent(Palette::SilverChrome),
+            Palette::SilverChrome.color()
+        );
     }
     #[test]
     fn palette_display_aliases_preserve_storage_and_cover_both_rows() {
@@ -3939,37 +4625,61 @@ mod tests {
     }
 
     #[test]
-    fn settings_places_simple_and_material_swatches_on_distinct_rows() {
+    fn native_material_atlas_has_eighteen_distinct_nonempty_cells() {
+        let image = material_atlas_image();
+        assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
+        let mut cells = Vec::new();
+        for index in 0..18 {
+            let x = (index % 3) * 96;
+            let y = (index / 3) * 28;
+            let cell: Vec<_> = (y..y + 28)
+                .flat_map(|row| {
+                    image.pixels[row * MATERIAL_ATLAS_W + x..row * MATERIAL_ATLAS_W + x + 96]
+                        .iter()
+                        .copied()
+                })
+                .collect();
+            assert!(cell.iter().any(|c| *c != Color32::BLACK));
+            assert!(!cells.contains(&cell));
+            cells.push(cell);
+        }
+    }
+    #[test]
+    fn settings_places_labeled_palettes_on_aligned_rows() {
         let mut a = app();
         a.settings = true;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
-        let mut time = 0.;
-        let out = settle(&mut a, &ctx, &mut time);
+        let mut out = egui::FullOutput::default();
+        for i in 0..5 {
+            out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1200.))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
         let position = |palette: Palette| {
-            out.shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Circle(c)
-                        if c.radius == 10.
-                            && c.fill == palette.color()
-                            && s.clip_rect.contains(c.center) =>
-                    {
-                        Some(c.center)
-                    }
-                    _ => None,
-                })
-                .expect("visible palette swatch")
+            visible_label(&out, palette_name(palette)).expect("visible palette label")
         };
-        for row in [SIMPLE_PALETTES, MATERIAL_PALETTES, ELEMENT_PALETTES] {
-            for pair in row.windows(2) {
-                let left = position(pair[0]);
-                let right = position(pair[1]);
-                assert!(left.x < right.x && (left.y - right.y).abs() < 1.);
+        for (group, columns) in [
+            (SIMPLE_PALETTES, 8),
+            (MATERIAL_PALETTES, 3),
+            (ELEMENT_PALETTES, 3),
+        ] {
+            for row in group.chunks(columns) {
+                for pair in row.windows(2) {
+                    let left = position(pair[0]);
+                    let right = position(pair[1]);
+                    assert!(left.x < right.x && (left.y - right.y).abs() < 1.);
+                }
             }
         }
         assert!(position(SIMPLE_PALETTES[0]).y < position(MATERIAL_PALETTES[0]).y);
         assert!(position(MATERIAL_PALETTES[0]).y < position(ELEMENT_PALETTES[0]).y);
+        assert!(a.material_preview.is_some());
     }
 
     #[test]
@@ -3987,21 +4697,7 @@ mod tests {
         assert_eq!(Palette::ALL.len(), 26);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
-            let out = settle(&mut a, &ctx, &mut time);
-            let center = out
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Circle(c)
-                        if c.radius == 10.
-                            && c.fill == palette.color()
-                            && s.clip_rect.contains(c.center) =>
-                    {
-                        Some(c.center)
-                    }
-                    _ => None,
-                })
-                .expect("visible new palette swatch");
+            let center = reveal_label(&mut a, &ctx, &mut time, palette_name(palette));
             click(&mut a, &ctx, &mut time, center);
             assert_eq!(a.palette, palette);
             let reopened = App::new(Some(path.clone()), false).unwrap();
@@ -4025,21 +4721,7 @@ mod tests {
         App::apply_style(&ctx);
         let mut time = 0.;
         for palette in [Palette::GoldSatin, Palette::GoldMirror, Palette::Gold] {
-            let out = settle(&mut a, &ctx, &mut time);
-            let center = out
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Circle(c)
-                        if c.radius == 10.
-                            && c.fill == palette.color()
-                            && s.clip_rect.contains(c.center) =>
-                    {
-                        Some(c.center)
-                    }
-                    _ => None,
-                })
-                .expect("visible Gold material swatch");
+            let center = reveal_label(&mut a, &ctx, &mut time, palette_name(palette));
             click(&mut a, &ctx, &mut time, center);
             assert_eq!(a.palette, palette);
             let reopened = App::new(Some(path.clone()), false).unwrap();
@@ -4055,6 +4737,7 @@ mod tests {
         let mut a = app();
         a.benchmark.available = true;
         a.settings = true;
+        a.palette = Palette::Gold;
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
@@ -4074,56 +4757,66 @@ mod tests {
         let mut found = [false; Palette::ALL.len()];
         let last = *ELEMENT_PALETTES.last().unwrap();
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
+            visible_label(out, palette_name(palette)).filter(|p| screen.contains(*p))
+        };
+        let tile = |out: &egui::FullOutput, palette: Palette| {
+            let at = swatch_pos(out, palette)?;
             out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Circle(c)
-                    if c.radius == 10.
-                        && c.fill == palette.color()
-                        && screen.contains(c.center)
-                        && s.clip_rect.contains(c.center) =>
+                egui::Shape::Rect(r)
+                    if r.stroke.width > 0.
+                        && (r.rect.height() - 44.).abs() < 1.
+                        && r.rect.contains(at)
+                        && s.clip_rect.contains_rect(r.rect) =>
                 {
-                    Some(c.center)
+                    Some((r.rect, r.stroke.color))
                 }
                 _ => None,
             })
         };
         let mut clicked = false;
-        for i in 0..24 {
+        let mut selected_border = false;
+        for i in 0..100 {
             let events = if i < 4 {
                 vec![]
             } else {
                 vec![
                     egui::Event::PointerMoved(Pos2::new(130., 180.)),
-                    egui::Event::Scroll(Vec2::new(0., -40.)),
+                    egui::Event::Scroll(Vec2::new(0., -24.)),
                 ]
             };
-            let output = frame(events);
+            frame(events);
+            let mut output = egui::FullOutput::default();
+            for _ in 0..4 {
+                output = frame(vec![]);
+            }
             for (j, palette) in Palette::ALL.iter().enumerate() {
                 found[j] |= swatch_pos(&output, *palette).is_some();
             }
-            if !clicked && swatch_pos(&output, last).is_some() {
-                let settled = frame(vec![]);
-                if let Some(pos) = swatch_pos(&settled, last) {
-                    frame(vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed: true,
-                            modifiers: Default::default(),
-                        },
-                    ]);
-                    let selected = frame(vec![egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers: Default::default(),
-                    }]);
-                    clicked = selected.shapes.iter().any(|s| matches!(&s.shape,
-                        egui::Shape::Circle(c) if c.radius == 12. && c.stroke.color == Color32::WHITE
-                            && c.center.distance(pos) < 1.));
+            if !clicked {
+                if let Some((rect, _)) = tile(&output, last) {
+                    let pos = rect.center();
+                    for pressed in [true, false] {
+                        frame(vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ]);
+                    }
+                    for _ in 0..4 {
+                        output = frame(vec![]);
+                    }
+                    clicked = true;
                 }
             }
-            if clicked && found.iter().all(|visible| *visible) {
+            if clicked {
+                selected_border |=
+                    tile(&output, last).is_some_and(|(_, color)| color == theme_accent(last));
+            }
+            if clicked && selected_border && found.iter().all(|visible| *visible) {
                 break;
             }
         }
@@ -4134,9 +4827,13 @@ mod tests {
         drop(frame);
         assert!(
             clicked,
-            "last swatch must be selectable and show its selected ring"
+            "last material must be reachable for a pointer click"
         );
         assert_eq!(a.palette, last);
+        assert!(
+            selected_border,
+            "last material must show its selected tile border"
+        );
     }
     #[test]
     fn old_or_unknown_palette_defaults_to_gold_without_losing_formulas() {
@@ -4199,10 +4896,9 @@ mod tests {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
         // The owner wants Donate last; both links share the bottom row.
-        let (donate, project) = (
-            label_position(&out, "Donate via PayPal"),
-            label_position(&out, "GitHub"),
-        );
+        let donate = reveal_label(&mut a, &ctx, &mut time, "Donate via PayPal");
+        let out = settle(&mut a, &ctx, &mut time);
+        let project = label_position(&out, "GitHub");
         assert!(donate.x > project.x && (donate.y - project.y).abs() < 1.);
         assert!(project.y > label_position(&out, "Advanced").y);
         let _ = std::fs::remove_dir_all(path);
@@ -4274,23 +4970,9 @@ mod tests {
         assert_eq!(a.current_formula, saved_formula);
         assert_eq!(a.palette, Palette::Blue);
 
-        // A filtered Christmas search must not duplicate the promoted card.
-        a.search = "Christmas".into();
-        let out = settle(&mut a, &ctx, &mut time);
-        assert_eq!(
-            out.shapes
-                .iter()
-                .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Christmas tree"))
-                .count(),
-            1
-        );
-        // Trefoil remains in the editor's Name field, but not among the filtered cards.
-        let tree = first_label_position(&out, "Christmas tree");
-        let trefoil = first_label_position(&out, "Trefoil");
-        assert!(
-            trefoil.y > tree.y + 5.,
-            "Filtered gallery card {tree:?}, saved editor name {trefoil:?}"
-        );
+        // The promoted card occurs once in the unfiltered gallery.
+        assert_eq!(out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="Christmas tree")).count(),1);
+        assert!(!has_label(&out, "Search curves"));
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
@@ -4426,32 +5108,56 @@ mod tests {
     }
     #[test]
     fn settings_palette_and_diagnostics_do_not_overlap_on_small_viewport() {
-        let mut a = app();
-        a.toggle_diagnostics(true);
-        a.settings = true;
-        let ctx = egui::Context::default();
-        App::apply_style(&ctx);
         for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
+            let mut a = app();
+            a.toggle_diagnostics(true);
+            a.settings = true;
+            let ctx = egui::Context::default();
+            App::apply_style(&ctx);
             let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
             let b = bottom_layout(screen, WANTED);
-            let mut out = egui::FullOutput::default();
-            for i in 0..4 {
-                out = ctx.run(
+            let mut t = 0.;
+            let mut draw = |events: Vec<egui::Event>| {
+                t += 0.2;
+                ctx.run(
                     egui::RawInput {
                         screen_rect: Some(screen),
-                        time: Some(i as f64 * 0.2),
+                        time: Some(t),
+                        events,
                         ..Default::default()
                     },
                     |ctx| a.ui(ctx),
-                );
+                )
+            };
+            let mut out = egui::FullOutput::default();
+            for _ in 0..4 {
+                out = draw(vec![]);
+            }
+            let visible = |o: &egui::FullOutput| {
+                o.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==10. && s.clip_rect.contains(c.center)))
+            };
+            for direction in [-1., 1.] {
+                for _ in 0..50 {
+                    if visible(&out) {
+                        break;
+                    }
+                    draw(vec![
+                        egui::Event::PointerMoved(Pos2::new(130., 180.)),
+                        egui::Event::Scroll(Vec2::new(0., direction * 40.)),
+                    ]);
+                    for _ in 0..4 {
+                        out = draw(vec![]);
+                    }
+                }
+                if visible(&out) {
+                    break;
+                }
             }
             let circles: Vec<_> = out
                 .shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
                     egui::Shape::Circle(c) if c.radius == 10. => {
-                        // ScrollArea lays out every swatch, including offscreen ones.
-                        // Only the clipped painted region can overlap another panel.
                         let painted = Rect::from_center_size(c.center, Vec2::splat(22.))
                             .intersect(s.clip_rect);
                         painted.is_positive().then_some(painted)
@@ -4459,7 +5165,10 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert!(!circles.is_empty(), "at least one palette is visible");
+            assert!(
+                !circles.is_empty(),
+                "at least one palette is reachable at {dimensions:?}"
+            );
             assert!(circles.iter().all(|r| screen.contains_rect(*r)));
             if dimensions.y >= 360. {
                 assert!(
@@ -4913,31 +5622,22 @@ mod tests {
             out = frame(&mut a, &ctx, &mut t, vec![]);
         }
         let title = label_position(&out, "Settings");
-        assert!((44. ..90.).contains(&title.y), "menu at {title:?}");
+        assert!((44. ..110.).contains(&title.y), "menu at {title:?}");
         assert!(!has_label(&out, "Show diagnostics"));
-        let last = label_position(&out, "GitHub");
-        assert!(last.y < 620., "links visible without scrolling: {last:?}");
-        click(&mut a, &ctx, &mut t, label_position(&out, "Advanced"));
+        let last = reveal_label(&mut a, &ctx, &mut t, "GitHub");
+        assert!(last.y < 720., "links reachable by scroll: {last:?}");
+        click_label(&mut a, &ctx, &mut t, "Advanced");
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut t, vec![]);
         }
-        click(
-            &mut a,
-            &ctx,
-            &mut t,
-            label_position(&out, "Show diagnostics"),
-        );
+        click_label(&mut a, &ctx, &mut t, "Show diagnostics");
         assert!(a.diagnostics.enabled);
         let out = settle(&mut a, &ctx, &mut t);
         let graph = label_position(&out, "GPU");
         let text = label_position(&out, "Measuring frame intervals…");
-        assert!(text.x > graph.x + 150. && (text.y - graph.y).abs() < 60.);
-        click(
-            &mut a,
-            &ctx,
-            &mut t,
-            label_position(&out, "Show diagnostics"),
-        );
+        let fps = label_position(&out, "FPS");
+        assert!(text.x > graph.x + 150. && text.y >= graph.y && text.y <= fps.y);
+        click_label(&mut a, &ctx, &mut t, "Show diagnostics");
         let out = settle(&mut a, &ctx, &mut t);
         assert!(!a.diagnostics.enabled);
         assert!(a.diagnostics.sampler.is_none());
@@ -5260,7 +5960,7 @@ mod tests {
         assert!(a.tour.is_none());
         a.settings = true;
         let out = settle(&mut a, &ctx, &mut t);
-        click(&mut a, &ctx, &mut t, label_position(&out, "Show tour"));
+        click_label(&mut a, &ctx, &mut t, "Show tour");
         assert!(!a.settings);
         let out = settle(&mut a, &ctx, &mut t);
         label_position(&out, crate::tour::STEPS[0].0);
@@ -5338,11 +6038,11 @@ mod tests {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
         assert!(!has_label(&out, "Show on"));
-        click(&mut a, &ctx, &mut time, label_position(&out, "Advanced"));
+        click_label(&mut a, &ctx, &mut time, "Advanced");
         for _ in 0..4 {
             out = frame(&mut a, &ctx, &mut time, vec![]);
         }
-        let auto = label_position(&out, "Largest screen (automatic)");
+        let auto = reveal_label(&mut a, &ctx, &mut time, "Largest screen (automatic)");
         click(&mut a, &ctx, &mut time, auto);
         out = frame(&mut a, &ctx, &mut time, vec![]);
         let second = label_position(&out, "Screen 2");
@@ -5358,49 +6058,73 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
-    fn unified_menu_pointer_back_close_and_visibility_modes() {
+    fn unified_menu_tabs_preserve_draft_and_visibility_modes() {
         let mut a = app();
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut t = 0.;
         let menu_pos = Pos2::new(66., 29.);
         let _ = settle(&mut a, &ctx, &mut t);
+        assert!(a.material_preview.is_none());
         click(&mut a, &ctx, &mut t, menu_pos);
-        let menu = settle(&mut a, &ctx, &mut t);
-        assert!(a.menu && !a.settings && !a.editor);
-        assert!(has_label(&menu, "Collection") && has_label(&menu, "Settings"));
-        t += 60.;
-        let menu = frame(&mut a, &ctx, &mut t, vec![]);
-        assert!(
-            has_label(&menu, "Collection"),
-            "open menu must not fade away"
-        );
-        click(&mut a, &ctx, &mut t, label_position(&menu, "Collection"));
         let gallery = settle(&mut a, &ctx, &mut t);
-        assert!(a.editor && !a.menu && !a.settings);
-        assert!(has_label(&gallery, "Search curves"));
-        click(&mut a, &ctx, &mut t, label_position(&gallery, "‹ Menu"));
-        assert!(a.menu && !a.editor);
-        let menu = settle(&mut a, &ctx, &mut t);
-        click(&mut a, &ctx, &mut t, label_position(&menu, "Settings"));
+        assert!(a.editor && !a.settings);
+        assert!(has_label(&gallery, "Collections") && has_label(&gallery, "Settings"));
+        assert!(!has_label(&gallery, "Search curves") && !has_label(&gallery, "‹ Menu"));
+        assert!(a.material_preview.is_none());
+        a.draft.name = "Unsaved draft".into();
+        a.preview();
+        let draft = a.draft.clone();
+        let reviewed = CollectionProposal::from_formula(&draft).unwrap();
+        a.export_json = Some(reviewed);
+        t += 60.;
+        let gallery = frame(&mut a, &ctx, &mut t, vec![]);
+        assert!(has_label(&gallery, "Collections"));
+        click(&mut a, &ctx, &mut t, label_position(&gallery, "Settings"));
         let settings = settle(&mut a, &ctx, &mut t);
-        assert!(a.settings && !a.menu && !a.editor);
-        assert!(has_label(&settings, "Advanced"));
-        click(&mut a, &ctx, &mut t, label_position(&settings, "‹ Menu"));
-        assert!(a.menu && !a.settings);
+        assert!(a.settings && !a.editor);
+        let texture_id = a.material_preview.as_ref().unwrap().id();
+        assert_eq!(a.draft, draft);
+        assert!(a.export_json.is_some());
+        assert!(has_label(&settings, "Match particles to palette"));
+        // Clicking an overlapping in-panel tile must not change the graph.
+        let view = a.camera.view;
+        click(&mut a, &ctx, &mut t, label_position(&settings, "Comet"));
+        assert_eq!(a.camera.view, view);
+        let settings = settle(&mut a, &ctx, &mut t);
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&settings, "Collections"),
+        );
+        let gallery = settle(&mut a, &ctx, &mut t);
+        assert!(a.editor && !a.settings);
+        assert_eq!(a.draft, draft);
+        assert!(a.export_json.is_some());
         a.native_shortcut(&ctx, egui::Key::F);
         let hidden = settle(&mut a, &ctx, &mut t);
         assert_only_fade(&hidden);
         a.native_shortcut(&ctx, egui::Key::F);
-        let menu = settle(&mut a, &ctx, &mut t);
-        assert!(a.menu && has_label(&menu, "Collection"));
-        click(&mut a, &ctx, &mut t, label_position(&menu, "×"));
-        assert!(!a.menu && !a.editor && !a.settings);
+        let gallery = settle(&mut a, &ctx, &mut t);
+        assert!(a.editor && has_label(&gallery, "Collections"));
+        click(&mut a, &ctx, &mut t, label_position(&gallery, "Settings"));
+        let settings = settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, label_position(&settings, "×"));
+        assert!(!a.editor && !a.settings && !a.draft_session);
+        assert!(a.export_json.is_none());
+        let closed = settle(&mut a, &ctx, &mut t);
+        assert!(closed
+            .textures_delta
+            .set
+            .iter()
+            .all(|(id, _)| *id != texture_id));
+        assert_eq!(a.material_preview.as_ref().unwrap().id(), texture_id);
         a.fade_always = true;
         click(&mut a, &ctx, &mut t, menu_pos);
-        assert!(a.menu);
+        assert!(a.editor && !a.settings);
         click(&mut a, &ctx, &mut t, menu_pos);
-        assert!(!a.menu);
+        assert!(!a.editor && !a.settings);
         a.fade_always = false;
         frame(&mut a, &ctx, &mut t, vec![]);
         t += 60.;
@@ -5411,7 +6135,7 @@ mod tests {
             .all(|s| matches!(s.shape, egui::Shape::Noop)));
     }
     #[test]
-    fn unified_menu_compact_pointer_targets_are_visible() {
+    fn unified_menu_small_viewport_tabs_remain_reachable() {
         let mut a = app();
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
@@ -5448,32 +6172,10 @@ mod tests {
         for _ in 0..4 {
             out = draw(&mut a, vec![]);
         }
-        assert!(a.menu);
-        let track = bottom_layout(screen, None).track;
-        let panel = out
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.fill == PANEL && r.rect.top() < track.top() => {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .expect("menu panel");
-        assert!(
-            panel.bottom() <= track.top(),
-            "{panel:?} overlaps {track:?}"
-        );
-        for label in ["Collection", "Settings"] {
-            let at = label_position(&out, label);
-            assert!(
-                screen.contains(at)
-                    && out.shapes.iter().any(
-                        |s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == label)
-                            && s.clip_rect.contains(at)
-                    ),
-                "{label}"
-            );
+        assert!(a.editor && !a.settings);
+        for label in ["Collections", "Settings", "×"] {
+            let at = visible_label(&out, label).expect("reachable tab");
+            assert!(screen.contains(at), "{label}");
         }
         let at = label_position(&out, "Settings");
         draw(
@@ -5484,15 +6186,17 @@ mod tests {
         for _ in 0..4 {
             out = draw(&mut a, vec![]);
         }
-        assert!(a.settings);
-        let back = label_position(&out, "‹ Menu");
-        assert!(screen.contains(back));
+        assert!(a.settings && !a.editor);
+        let collection = visible_label(&out, "Collections").unwrap();
         draw(
             &mut a,
-            vec![egui::Event::PointerMoved(back), pointer(back, true)],
+            vec![
+                egui::Event::PointerMoved(collection),
+                pointer(collection, true),
+            ],
         );
-        draw(&mut a, vec![pointer(back, false)]);
-        assert!(a.menu && !a.settings);
+        draw(&mut a, vec![pointer(collection, false)]);
+        assert!(a.editor && !a.settings);
     }
     #[test]
     fn settings_effect_choice_is_immediate_persistent_and_hidden_in_focus() {

@@ -125,13 +125,15 @@ fn vertex(i:u32)->VertexOut{
         // to the curve or subjected to camera culling.
         if spark>=47u {
             let k=spark-47u;let star=p.ambient_field[k];
-            out.pos=vec4<f32>(star.xy+uv*star.w*pixel(),0.5,1.0);
-            // A negative light slot is reserved exclusively for a Garland
-            // burst during its otherwise-dark interval. Same quad footprint.
+            // Only a rare Garland burst uses the existing maximum star
+            // radius (5.2 px), so even the smallest anchor has room for
+            // distinct miniature rays. Ordinary stars keep exact size.
             let burst=star.z<0.0;
+            let size=select(star.w,5.2,burst);
+            out.pos=vec4<f32>(star.xy+uv*size*pixel(),0.5,1.0);
             if star.z==0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
             out.uv=uv;out.freshness=abs(star.z);out.depth=f32(k%3u)/2.0;
-            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=star.w;out.camera_z=1.0;return out;
+            out.spot=f32(k%6u)+select(0.0,6.0,burst);out.kind=7u;out.radius=size;out.camera_z=1.0;return out;
         }
         let head=camera(p.head.xyz);
         if spark == 0u {
@@ -170,7 +172,7 @@ fn vertex(i:u32)->VertexOut{
             let center=0.5*(tail+tip_screen);
             out.pos=clip(head,(center+axis*uv.x*half_len+normal*uv.y*width)*pixel());
             if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || tail_view.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=v.z;return out;
+            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=spark_palette_seed(k,v.z);return out;
         }
         if p.vertical.w>0.5 {
             let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
@@ -737,29 +739,38 @@ fn festive_glint_color(k:u32)->vec3<f32>{
         default: {return vec3<f32>(1.0,0.48,0.77);}
     }
 }
-// Eight soft expanding spark points; computed inside one existing ambient
-// quad only during a rare burst. No extra instances or amplified footprint.
+// Soft expanding miniature fireworks, evaluated only in the same rare
+// signed ambient quad. Fold eight rays into two coordinate pairs. Compact
+// quadratic kernels replace three exponentials without extra geometry,
+// anchors, textures, draw passes or uniform data.
 fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let age=v.freshness;
-    let rise=smoothstep(0.0,0.16,age);
-    let fade=1.0-smoothstep(0.55,1.0,age);
-    let radius=0.12+0.62*age;
+    let rise=smoothstep(0.0,0.32,age);
+    let fade=1.0-smoothstep(0.48,1.0,age);
+    let radius=0.14+0.70*age;
+    let inner=max(0.0,radius-(0.22+0.24*(1.0-age)));
     let xy=abs(v.uv);
-    let axial=min(dot(vec2<f32>(xy.x-radius,xy.y),vec2<f32>(xy.x-radius,xy.y)),
-                  dot(vec2<f32>(xy.x,xy.y-radius),vec2<f32>(xy.x,xy.y-radius)));
-    let diag=xy-vec2<f32>(radius*0.70710678);
-    let diagonal=dot(diag,diag);
-    let aa=max(0.16,0.72/max(v.radius,1.0));
+    let axial=max(xy.x,xy.y);
+    let diagonal=(xy.x+xy.y)*0.70710678;
+    let axial_end=max(max(inner-axial,axial-radius),0.0);
+    let diagonal_end=max(max(inner-diagonal,diagonal-radius),0.0);
+    let cross_axis=min(xy.x,xy.y);
+    let cross_diag=abs(xy.x-xy.y)*0.70710678;
+    let aa=max(0.17,1.30/max(v.radius,1.0));
     let inv=1.0/(aa*aa);
-    let a=exp(-axial*inv*1.6);
-    let b=exp(-diagonal*inv*1.6);
-    let core=exp(-dot(v.uv,v.uv)*7.0)*(1.0-smoothstep(0.1,0.48,age));
+    let a=clamp(1.0-(axial_end*axial_end+cross_axis*cross_axis)*inv,0.0,1.0);
+    let b=clamp(1.0-(diagonal_end*diagonal_end+cross_diag*cross_diag)*inv,0.0,1.0);
+    let center=clamp(1.0-dot(v.uv,v.uv)*7.0,0.0,1.0);
+    let core=center*center*(1.0-smoothstep(0.1,0.48,age));
     let color=festive_glint_color(u32(v.spot)-6u);
     let alternate=festive_glint_color(u32(v.spot)-4u);
-    // Keep brightness and spatial support comparable to existing distant
-    // glints; near the quad edge the spark trails disappear smoothly.
     let edge=1.0-smoothstep(0.74,0.98,length(v.uv));
-    return (color*a*0.23+alternate*b*0.18+vec3<f32>(1.0,0.96,0.83)*core*0.24)*rise*fade*edge;
+    // Per-channel maximum prevents overlapping bright rays from blooming
+    // into a saturated white dot. The smooth compact profile maintains
+    // subpixel continuity as sparks travel outward.
+    let light=max(color*a*a*(3.0-2.0*a)*0.82,alternate*b*b*(3.0-2.0*b)*0.73);
+    let nucleus=vec3<f32>(1.0,0.96,0.83)*core*0.34;
+    return max(light,nucleus)*rise*fade*edge;
 }
 // The option changes hue only: hold the strongest original channel constant.
 // Off is the exact original RGB; no particle or ribbon work is added.
@@ -769,6 +780,74 @@ fn particle_color(rgb:vec3<f32>)->vec3<f32>{
     if p.tint.w>0.5 {theme=lights(p.scene.x);}
     let peak=max(max(rgb.r,rgb.g),rgb.b);
     return theme*(peak/max(max(max(theme.r,theme.g),theme.b),0.001));
+}
+// Stable per-emission tint seed in unused Comet spark slots. camera_z
+// is not consumed by fragments of kinds 8..10; all other kinds and
+// disabled variants retain their original value.
+fn spark_palette_seed(k:u32,camera_z:f32)->f32{
+    if fract(p.vertical.w)>0.0625 && (p.tint.w>0.5 || p.geometry.w>0.5) {
+        return p.sparks[k/4u][k%4u];
+    }
+    return camera_z;
+}
+// Match rendered material nearness, not the flat settings swatch.
+// Existing normalized age and longitudinal progress preserve the peak
+// intensity, silhouette and lifetime; no new geometry or sampling.
+fn spark_material_color(rgb:vec3<f32>,seed:f32,heat:f32)->vec3<f32>{
+    var cool=p.tint.xyz;
+    var hot=p.tint.xyz;
+    if p.tint.w>0.5 {
+        // Individual Garland sparks retain an independent bulb hue from
+        // emission until death; neighbors may be different bulbs.
+        switch min(5u,u32(clamp(seed,0.0,1.0)*6.0)) {
+            case 0u:{cool=vec3<f32>(1.0,0.08,0.08);}
+            case 1u:{cool=vec3<f32>(1.0,0.80,0.06);}
+            case 2u:{cool=vec3<f32>(0.10,1.0,0.22);}
+            case 3u:{cool=vec3<f32>(0.03,0.72,1.0);}
+            case 4u:{cool=vec3<f32>(0.24,0.20,1.0);}
+            default:{cool=vec3<f32>(0.98,0.13,0.80);}
+        }
+        hot=mix(cool,vec3<f32>(1.0),0.38);
+    } else {
+        switch u32(p.geometry.w) {
+            // Neon Tube sheath/filament; Neon Arc violet-blue-cyan plasma.
+            case 1u:{cool=vec3<f32>(1.0,0.18,0.028);hot=vec3<f32>(1.0,0.82,0.54);}
+            case 2u:{
+                cool=mix(vec3<f32>(0.50,0.025,1.0),vec3<f32>(0.10,0.55,1.0),seed);
+                hot=mix(vec3<f32>(0.79,0.83,1.0),vec3<f32>(0.61,1.0,1.0),seed);
+            }
+            // Satin / mirror retain bronze-to-champagne conductor shading.
+            case 3u:{cool=vec3<f32>(0.98,0.42,0.09);hot=vec3<f32>(1.0,0.76,0.38);}
+            case 4u:{cool=vec3<f32>(0.82,0.44,0.11);hot=vec3<f32>(1.0,0.96,0.85);}
+            case 5u:{cool=vec3<f32>(0.70,0.80,0.91);hot=vec3<f32>(0.96,0.98,1.0);}
+            case 6u:{cool=vec3<f32>(0.53,0.59,0.66);hot=vec3<f32>(0.96,0.98,1.0);}
+            // Stardust mist blue/violet/rose, occasional warm pearl.
+            case 7u:{
+                cool=mix(vec3<f32>(0.23,0.57,1.0),mix(vec3<f32>(0.53,0.40,0.95),vec3<f32>(1.0,0.54,0.77),seed),seed);
+                hot=mix(cool,vec3<f32>(0.85,0.87,1.0),0.60);
+            }
+            case 8u:{
+                cool=mix(vec3<f32>(0.23,0.57,1.0),vec3<f32>(0.53,0.40,0.95),seed);
+                hot=mix(vec3<f32>(0.85,0.87,1.0),vec3<f32>(1.0,0.72,0.43),max(0.0,seed*2.0-0.8));
+            }
+            case 9u:{cool=vec3<f32>(1.0,0.46,0.012);hot=vec3<f32>(1.0,0.99,0.73);}
+            // Fire, clear water, and current: heat vs cold reflection.
+            case 10u:{cool=vec3<f32>(1.0,0.20,0.009);hot=vec3<f32>(1.0,0.65,0.13);}
+            case 11u:{cool=vec3<f32>(1.0,0.085,0.005);hot=vec3<f32>(1.0,0.83,0.31);}
+            case 12u:{cool=vec3<f32>(0.65,0.81,1.0);hot=vec3<f32>(0.96,0.98,1.0);}
+            case 13u:{cool=vec3<f32>(0.14,0.37,1.0);hot=vec3<f32>(0.72,0.86,1.0);}
+            // Zephyr near-neutral cold scatter; Sirocco pale sand haze.
+            case 14u:{cool=vec3<f32>(0.82,0.88,0.96);hot=vec3<f32>(0.96,0.98,1.0);}
+            case 15u:{cool=vec3<f32>(0.72,0.59,0.40);hot=vec3<f32>(0.94,0.85,0.67);}
+            // Existing electrical visual material colors, not geometry.
+            case 16u:{cool=vec3<f32>(0.12,0.36,1.0);hot=vec3<f32>(0.77,0.92,1.0);}
+            case 17u:{cool=vec3<f32>(0.48,0.24,1.0);hot=vec3<f32>(0.82,0.70,1.0);}
+            default:{}
+        }
+    }
+    let ink=mix(cool,hot,clamp(heat,0.0,1.0));
+    let peak=max(max(rgb.r,rgb.g),rgb.b);
+    return ink*(peak/max(max(max(ink.r,ink.g),ink.b),0.001));
 }
 // Electric field studies: sharp forked leaders and soft ionized corona
 // brushes. The visible branch network is analytical inside the existing
@@ -952,7 +1031,12 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             let bright=mix(vec3<f32>(0.92,0.22,0.015),vec3<f32>(1.0,0.94,0.61),1.0-v.depth);
             light+=bright*cap*v.freshness*2.15;
         }
-        return vec4<f32>(particle_color(light),1.0);
+        if fract(p.vertical.w)<0.0625 {return vec4<f32>(light,1.0);}
+        if p.geometry.w<0.5 && p.tint.w<0.5 {return vec4<f32>(particle_color(light),1.0);}
+        // Flint halves share one seed and a continuous longitudinal heat gradient.
+        let progress=select(t,0.5*t+select(0.0,0.5,v.kind==10u),flint);
+        let heat=(0.20+0.80*progress)*(1.0-v.depth);
+        return vec4<f32>(spark_material_color(light,v.camera_z,heat),1.0);
     }
     if v.kind==6u {
         if p.vertical.w>1.5 {
