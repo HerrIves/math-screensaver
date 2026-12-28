@@ -2766,6 +2766,34 @@ mod tests {
         assert!(!a.focus);
         assert_eq!(a.camera.follow, Follow::Center);
     }
+    #[test]
+    fn benchmark_checkbox_is_explicit_and_never_saved() {
+        let mut a = app();
+        assert!(!a.benchmark.requested && !a.benchmark.active());
+        a.benchmark.available = true;
+        a.settings = true;
+        a.editor = false;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let label = "GPU throughput benchmark (20 s)";
+        let pos = label_position(&out, label);
+        let profile_before = serde_json::to_value(a.data()).unwrap();
+        click(&mut a, &ctx, &mut time, pos);
+        assert!(a.benchmark.requested && !a.benchmark.active());
+        assert_eq!(profile_before, serde_json::to_value(a.data()).unwrap());
+        a.benchmark.start(0., Some("Immediate"));
+        assert!(a.benchmark.active());
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        let pos = label_position(&out, label);
+        click(&mut a, &ctx, &mut time, pos);
+        a.benchmark.tick(1.);
+        assert!(!a.benchmark.active() && !a.benchmark.requested);
+    }
     fn frame(
         a: &mut App,
         ctx: &egui::Context,
