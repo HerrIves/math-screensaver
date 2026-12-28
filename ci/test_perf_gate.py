@@ -1,10 +1,12 @@
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch, call
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude
 
 
 def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
@@ -186,11 +188,38 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare_calibrated(balanced(rows),cal)["x/gpu_p95_ms"]["verdict"],
                          "inconclusive_regression")
 
-    def test_large_noise_blocks_instead_of_granting_large_growth(self):
+    def test_large_noise_is_marked_and_never_an_allowed_growth(self):
         aa = balanced([block([100,100],[120,120])] * 3)
         cal = calibrate_blocks(aa)
         r = compare_calibrated(balanced([block([100,100],[90,90])] * 5),cal)
         self.assertEqual(r["x/gpu_p95_ms"]["verdict"], "measurement_unreliable")
+        # Growth far beyond even this noise is still confirmed, not excused by it.
+        r = compare_calibrated(balanced([block([100,100],[200,200])] * 5),cal)
+        self.assertEqual(r["x/gpu_p95_ms"]["verdict"], "confirmed_regression")
+
+    def test_noisy_rise_is_measured_through_five_blocks_before_a_verdict(self):
+        cal = calibrate_blocks(balanced([block([100,100],[120,120])] * 3))
+        for count, verdict in ((2, "repeat_required"), (5, "confirmed_regression")):
+            r = compare_calibrated(balanced([block([100,100],[200,200])] * count),cal)
+            self.assertEqual(r["x/gpu_p95_ms"]["verdict"], verdict)
+
+    def test_only_confirmed_growth_fails_and_the_rest_stays_visible(self):
+        def result(*args):
+            page, code = io.StringIO(), None
+            with contextlib.redirect_stdout(page):
+                try:
+                    conclude(*args)
+                except SystemExit as stop:
+                    code = str(stop)
+            return page.getvalue(), code
+        self.assertEqual(result([], []), ("", None))
+        shown, code = result([], ["base:x/gpu_p95_ms"])
+        self.assertIsNone(code)
+        self.assertTrue(shown.startswith("::warning "))
+        self.assertIn("base:x/gpu_p95_ms", shown)
+        shown, code = result(["base:x/rss_kib"], ["base:x/gpu_p95_ms"])
+        self.assertEqual(code, "Confirmed resource increase: base:x/rss_kib")
+        self.assertIn("base:x/gpu_p95_ms", shown)
 
     def test_rss_accuracy_limit_and_prepare_diagnostic_only(self):
         def rename(blocks, key):
@@ -202,7 +231,7 @@ class CompareTests(unittest.TestCase):
         for key, verdict in (("x/rss_kib", "measurement_unreliable"),
                              ("x/prepare_p50_ms", "diagnostic_only")):
             aa = rename(balanced([block([100,100],[103,103]) for _ in range(3)]), key)
-            ab = rename(balanced([block([100,100],[110,110]) for _ in range(5)]), key)
+            ab = rename(balanced([block([100,100],[102,102]) for _ in range(5)]), key)
             r = compare_calibrated(ab, calibrate_blocks(aa))
             self.assertEqual(r[key]["verdict"], verdict)
 
