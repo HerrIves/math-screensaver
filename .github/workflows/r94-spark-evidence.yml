@@ -1,0 +1,175 @@
+name: R94 Spark Needle and Flint native evidence
+on:
+  push:
+    branches: [lab/r94-spark-visual-timing]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b7a6dd54e4f6ecc5b27ec07940cf7f3e624f625c
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+      - name: Build exact baseline and candidate
+        run: |
+          set -eux
+          mkdir -p "$RUNNER_TEMP/r94/evidence"
+          git worktree add --detach "$RUNNER_TEMP/r94-base" 1e914aafe9b1742d4a459fab4ff6b45889cbc439
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/r94-target"
+          cargo +1.101.0 build --release --locked --manifest-path "$RUNNER_TEMP/r94-base/native/rust-prototype/Cargo.toml"
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r94/base"
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r94/head"
+          sha256sum "$RUNNER_TEMP/r94/"{base,head}
+      - name: Capture actual matched old Spark and new presets
+        run: |
+          set -eux
+          cd "$RUNNER_TEMP/r94"
+          for variant in Old Needle Flint Comet Christmas; do
+            case "$variant" in
+              Old) bin=base; effect=Star ;;
+              Needle) bin=head; effect=Star ;;
+              Flint) bin=head; effect='Spark Flint' ;;
+              Comet) bin=head; effect=Comet ;;
+              Christmas) bin=head; effect='Christmas Star' ;;
+            esac
+            mkdir -p "profile-$variant"
+            printf '{"palette":"Silver","point_effect":"%s","speed":0.6,"curves":[]}' "$effect" > "profile-$variant/curves.json"
+            for zoom in 1 16 64; do
+              args=()
+              [[ $zoom == 1 ]] || args+=(--follow)
+              [[ $zoom != 64 ]] || args=(--chase)
+              "./$bin" --profile "$PWD/profile-$variant" --curve 'Christmas tree' --focus --capture "evidence/$variant-z$zoom.ppm" --capture-size 1920x1080 --capture-phase 320 --capture-zoom "$zoom" "${args[@]}"
+            done
+            if [[ "$variant" == Comet || "$variant" == Christmas ]]; then
+              for zoom in 1 16 64; do
+                args=()
+                [[ $zoom == 1 ]] || args+=(--follow)
+                [[ $zoom != 64 ]] || args=(--chase)
+                ./base --profile "$PWD/profile-$variant" --curve 'Christmas tree' --focus --capture "evidence/$variant-base-z$zoom.ppm" --capture-size 1920x1080 --capture-phase 320 --capture-zoom "$zoom" "${args[@]}"
+                cmp "evidence/$variant-z$zoom.ppm" "evidence/$variant-base-z$zoom.ppm"
+              done
+            else
+              "./$bin" --profile "$PWD/profile-$variant" --curve 'Christmas tree' --focus --chase --capture "evidence/$variant-motion.ppm" --capture-size 1920x1080 --capture-phase 320 --capture-zoom 64 --capture-frames 8
+              "./$bin" --profile "$PWD/profile-$variant" --curve 'Christmas tree' --focus --follow --capture "evidence/$variant-4k.ppm" --capture-size 3840x2160 --capture-phase 320 --capture-zoom 16
+              "./$bin" --profile "$PWD/profile-$variant" --curve 'Christmas tree' --capture "evidence/$variant-settings.ppm" --capture-size 1280x720 --capture-settings --capture-phase 320
+            fi
+          done
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          p=Path('evidence')
+          variants=('Old','Needle','Flint')
+          for f in p.glob('*.ppm'):
+              Image.open(f).save(f.with_suffix('.png'))
+          sheet=Image.new('RGB',(1440,3*300),(20,20,20))
+          d=ImageDraw.Draw(sheet)
+          for row,zoom in enumerate((1,16,64)):
+              for i,v in enumerate(variants):
+                  im=Image.open(p/f'{v}-z{zoom}.png');im.thumbnail((480,270))
+                  d.text((i*480+8,row*300+5),f'{v} / {zoom}x',fill='white')
+                  sheet.paste(im,(i*480,row*300+25))
+          sheet.save(p/'spark-full-comparison.png')
+          sheet=Image.new('RGB',(1260,420),(20,20,20))
+          d=ImageDraw.Draw(sheet)
+          for i,v in enumerate(variants):
+              im=Image.open(p/f'{v}-z64.png')
+              x,y=im.width//2,im.height//2
+              im=im.crop((x-155,y-155,x+155,y+155)).resize((380,380))
+              d.text((i*420+15,8),f'{v} / 64x / crop enlarged 1.23x',fill='white')
+              sheet.paste(im,(i*420+20,32))
+          sheet.save(p/'spark-native-closeup.png')
+          motion=Image.new('RGB',(1600,690),(20,20,20));d=ImageDraw.Draw(motion)
+          for row,v in enumerate(variants):
+              for i in range(8):
+                  im=Image.open(p/f'{v}-motion-{i:03d}.png')
+                  x,y=im.width//2,im.height//2
+                  im=im.crop((x-145,y-145,x+145,y+145)).resize((200,200))
+                  d.text((i*200+5,row*230+5),f'{v} {i}',fill='white');motion.paste(im,(i*200,row*230+25))
+          motion.save(p/'spark-native-motion.png')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r94-native-visual
+          path: ${{ runner.temp }}/r94/evidence
+          retention-days: 3
+  targeted-timing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b7a6dd54e4f6ecc5b27ec07940cf7f3e624f625c
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Paired targeted software GPU timestamps
+        run: |
+          python3 - <<'PY'
+          import sys,os,subprocess,tempfile,json,statistics,hashlib
+          from pathlib import Path
+          sys.path.insert(0,'ci')
+          import perf_gate as g
+          repo=Path.cwd()
+          output=Path(os.environ['RUNNER_TEMP'])/'r94-timing';output.mkdir()
+          base='1e914aafe9b1742d4a459fab4ff6b45889cbc439'
+          head='b7a6dd54e4f6ecc5b27ec07940cf7f3e624f625c'
+          # Supplemental measurement only: identical harness and scene,
+          # vary chosen profile effect by explicit environment argument.
+          fixed=(repo/'ci/perf_gate_harness.rs').read_text().replace('PointEffect::Star,','PointEffect::from_label(Some(&std::env::var("SPARK_LABEL").unwrap())),')
+          affinity=sorted(os.sched_getaffinity(0))[:2];os.sched_setaffinity(0,set(affinity))
+          icd=g.discover_lavapipe_icd()
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp);runtime=root/'xdg';runtime.mkdir()
+              env={**os.environ,'CARGO_TARGET_DIR':str(root/'target'),'CARGO_BUILD_JOBS':'2','WGPU_BACKEND':'vulkan','VK_DRIVER_FILES':str(icd),'VK_ICD_FILENAMES':str(icd),'LP_NUM_THREADS':str(len(affinity)),'XDG_RUNTIME_DIR':str(runtime),'LC_ALL':'C'}
+              builds={'base':g.build(repo,base,root,fixed,env),'head':g.build(repo,head,root,fixed,env)}
+              cases=['tree-chase64']
+              measurements=[]
+              def run(binary,effect,label):
+                  record=g.measure(builds,binary,cases,root,{**env,'SPARK_LABEL':effect},output,label,False)
+                  measurements.append({'binary':binary,'effect':effect,'label':label,'record':record})
+                  return record['metrics']
+              aa=[];needle=[];flint=[]
+              for i in range(3):
+                  a=run('base','Star',f'aa-{i}-a');b=run('base','Star',f'aa-{i}-b');aa.append((a,b))
+              for effect,table in [('Star',needle),('Spark Flint',flint)]:
+                  for i in range(5):
+                      if i%2==0:
+                          a=run('base','Star',f'{effect}-{i}-a'); b=run('head',effect,f'{effect}-{i}-b')
+                      else:
+                          b=run('head',effect,f'{effect}-{i}-b');a=run('base','Star',f'{effect}-{i}-a')
+                      table.append((a,b))
+              keys=['tree-chase64/gpu_p50_ms','tree-chase64/gpu_p95_ms','tree-chase64/prepare_p50_ms','tree-chase64/wall_p50_ms','scene_process/cpu_seconds','scene_process/rss_kib']
+              summary={}
+              for k in keys:
+                  envelope=max(abs((b[k]/a[k]-1)*100) for a,b in aa)
+                  summary[k]={'aa_max_percent':envelope}
+                  for label,table in [('needle',needle),('flint',flint)]:
+                      deltas=[(b[k]/a[k]-1)*100 for a,b in table]
+                      summary[k][label]={'deltas':deltas,'median':statistics.median(deltas),'up':sum(d>envelope for d in deltas),'down':sum(d<-envelope for d in deltas)}
+              for table in (aa,needle,flint):
+                  for a,b in table:
+                      for k in ('tree-chase64/submitted_segments','tree-chase64/submitted_vertices'):
+                          assert a[k]==b[k],(k,a[k],b[k])
+              receipt={'harness_sha256':hashlib.sha256(fixed.encode()).hexdigest(),'base':base,'head':head,'aa':3,'ab_each':5,'affinity':affinity,'summary':summary,'raw':measurements}
+              (output/'receipt.json').write_text(json.dumps(receipt,indent=2))
+              print(json.dumps(summary,indent=2))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r94-targeted-timing
+          path: ${{ runner.temp }}/r94-timing
+          retention-days: 3
