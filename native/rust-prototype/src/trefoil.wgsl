@@ -139,6 +139,35 @@ fn vertex(i:u32)->VertexOut{
             out.uv=uv;out.freshness=0.0;out.depth=0.0;out.spot=0.0;out.kind=3u;out.radius=0.0;out.camera_z=head.z;
             return out;
         }
+        if p.vertical.w>1.5 {
+            // Actual emission-time world-space trail endpoints. Both points
+            // keep their own trajectory during turns. Optical compression
+            // bounds total screen footprint, without rotating to today's tangent.
+            let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
+            let v=camera(parcel.xyz);let tail_view=camera(birth.xyz);
+            let flint=p.vertical.w>2.5;
+            let tip=flint && birth.w>=2.0;
+            let age=birth.w-select(0.0,2.0,tip);
+            let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.65,1.4);
+            let extent=select(126.0,92.0,flint)*screen_scale;
+            let tail_delta=screen_delta(tail_view,head);
+            let tip_delta=screen_delta(v,head);
+            let tail=tail_delta*inverseSqrt(1.0+dot(tail_delta,tail_delta)/(extent*extent));
+            let tip_screen=tip_delta*inverseSqrt(1.0+dot(tip_delta,tip_delta)/(extent*extent));
+            let projected=tip_screen-tail;
+            let len=length(projected);
+            let axis=select(vec2<f32>(1.0,0.0),projected/max(len,0.0001),len>0.0001);
+            let normal=vec2<f32>(-axis.y,axis.x);
+            let width=select(1.45,1.85,flint)*screen_scale;
+            // Small cap extension makes the hot Flint endpoint round, not a
+            // square. Its two segments form one short curved flight ribbon.
+            let pad=select(0.7,2.0,tip)*screen_scale;
+            let half_len=0.5*len+pad;
+            let center=0.5*(tail+tip_screen);
+            out.pos=clip(head,(center+axis*uv.x*half_len+normal*uv.y*width)*pixel());
+            if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || tail_view.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
+            out.uv=uv;out.freshness=parcel.w;out.depth=age;out.spot=width;out.kind=select(8u,select(9u,10u,tip),flint);out.radius=half_len;out.camera_z=v.z;return out;
+        }
         if p.vertical.w>0.5 {
             let k=spark-1u;let parcel=p.star_positions[k];let birth=p.star_origins[k];
             let v=camera(parcel.xyz);let origin=camera(birth.xyz);
@@ -621,14 +650,17 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let warm=vec3<f32>(1.0,0.97,0.90);
         let tint=mix(p.tint.xyz,warm,0.13);
         if p.vertical.w>1.5 {
-            // A compact welding arc: saturated white-hot center, amber edge,
-            // and no decorative diffraction cross. The hot fragments carry
-            // the directional motion independently.
-            let px=v.uv*31.0;
+            // Small irregular molten contact, not a star-shaped diffraction
+            // icon or a broad spherical comet coma. Two joined asymmetric
+            // hot lobes and restrained amber heat around them.
+            let px=v.uv*33.0;
             let r2=dot(px,px);
-            let amber=mix(vec3<f32>(1.0,0.42,0.08),p.tint.xyz,0.22);
-            let halo=amber*(0.15*exp(-r2/110.0)+0.48*exp(-r2/32.0));
-            let core=vec3<f32>(1.0,0.99,0.92)*1.8*exp(-r2/7.2);
+            let flint=p.vertical.w>2.5;
+            let amber=mix(vec3<f32>(1.0,0.38,0.075),p.tint.xyz,0.12);
+            let q=(px-vec2<f32>(-1.0,0.35))*vec2<f32>(0.75,1.3);
+            let k=(px-vec2<f32>(1.8,-0.5))*vec2<f32>(1.05,0.85);
+            let halo=amber*(0.10*exp(-r2/105.0)+0.40*exp(-r2/29.0));
+            let core=vec3<f32>(1.0,0.98,0.90)*(1.55*exp(-dot(q,q)/5.8)+select(0.28,0.82,flint)*exp(-dot(k,k)/3.7));
             return vec4<f32>(halo+core,1.0);
         }
         if p.vertical.w>0.5 {
@@ -670,6 +702,29 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let color=mix(vec3<f32>(0.66,0.80,1.0),vec3<f32>(1.0,0.87,0.64),v.depth);
         let light=(0.18*exp(-d*2.8)+0.82*exp(-d*7.0))*v.freshness;
         return vec4<f32>(color*light,1.0);
+    }
+    if v.kind>=8u && v.kind<=10u {
+        // Needle is a sharply tapered, hot-to-cold metallic streak. Flint
+        // uses the same bounded line budget and a brighter individual tip.
+        let t=clamp((v.uv.x+1.0)*0.5,0.0,1.0);
+        let width=mix(0.22,0.72,sqrt(t));
+        let y=abs(v.uv.y)/width;
+        let edge=1.0-smoothstep(0.37,1.0,y);
+        let flank=1.0-smoothstep(0.6,1.0,abs(v.uv.y));
+        let longitudinal=smoothstep(0.0,0.14,t)*(1.0-smoothstep(0.80,1.0,t));
+        let flint=v.kind!=8u;
+        let hot=mix(vec3<f32>(1.0,0.25,0.018),vec3<f32>(1.0,0.91,0.57),t*(1.0-v.depth));
+        let cooling=mix(vec3<f32>(0.26,0.035,0.003),hot,1.0-v.depth);
+        var light=cooling*(edge+0.12*flank)*longitudinal*v.freshness*select(1.82,0.92,flint);
+        if v.kind==10u {
+            // Molten head at the forward end of the actual ballistic fragment.
+            let cap_dist=(v.uv.x-0.8)*v.radius;
+            let transverse=v.uv.y*v.spot;
+            let cap=exp(-(cap_dist*cap_dist+transverse*transverse)/2.4);
+            let bright=mix(vec3<f32>(0.92,0.22,0.015),vec3<f32>(1.0,0.94,0.61),1.0-v.depth);
+            light+=bright*cap*v.freshness*2.15;
+        }
+        return vec4<f32>(light,1.0);
     }
     if v.kind==6u {
         if p.vertical.w>1.5 {
