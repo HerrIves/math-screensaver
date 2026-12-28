@@ -281,7 +281,11 @@ impl PathCache {
         while pos < grid {
             let block = pos.div_euclid(MINI);
             let end = ((block + 1) * MINI).min(grid);
-            if !self.fine.get(&block).is_some_and(|&b| frustum.outside_width(b, MINI)) {
+            if !self
+                .fine
+                .get(&block)
+                .is_some_and(|&b| frustum.outside_width(b, MINI))
+            {
                 let r = (pos - start) as u32..(end - start) as u32;
                 // Coalesce short rejected gaps to avoid excessive draw calls.
                 if let Some(last) = ranges
