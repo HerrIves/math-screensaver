@@ -1926,17 +1926,13 @@ mod tests {
                 (Follow::Center, 16.),
                 (Follow::Chase, 64.),
             ] {
-                for (scene, palette) in
-                    scenes
-                        .iter_mut()
-                        .zip([
-                            Palette::Neon,
-                            Palette::NeonTube,
-                            Palette::NeonArc,
-                            Palette::WindZephyr,
-                            Palette::WindSirocco,
-                        ])
-                {
+                for (scene, palette) in scenes.iter_mut().zip([
+                    Palette::Neon,
+                    Palette::NeonTube,
+                    Palette::NeonArc,
+                    Palette::WindZephyr,
+                    Palette::WindSirocco,
+                ]) {
                     let mut camera = Camera::default();
                     camera.set_follow(follow);
                     camera.capture_zoom(zoom);
