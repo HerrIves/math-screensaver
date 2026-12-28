@@ -1,0 +1,50 @@
+name: R72 ARM CPU scratch lab (experimental only)
+on:
+  push:
+    branches: [experiment/r72-arm-cpu-lab]
+permissions:
+  contents: read
+concurrency:
+  group: r72-arm-cpu-lab-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  cpu:
+    if: github.repository == 'HerrIves/math-screensaver' && github.event.repository.private == false && github.ref == 'refs/heads/experiment/r72-arm-cpu-lab'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        experiment: [c1, inline]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install official pinned Rust and signed build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev pkg-config libx11-dev
+          rustup toolchain install 1.101.0 --profile minimal
+          rustc +1.101.0 -Vv
+      - name: Exact ARM CPU PathCache diagnostic (no GPU)
+        shell: bash
+        env:
+          EXPERIMENT: ${{ matrix.experiment }}
+        run: |
+          set -euo pipefail
+          # Exact reviewed Git objects, not moving branch heads. CPU-only no Vulkan initialization.
+          python3 ci/r72-arm-cpu-lab/run.py --experiment "$EXPERIMENT" --out "$RUNNER_TEMP/r72-arm-receipt"
+      - name: Preserve raw CPU evidence and source hashes even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r72-arm-${{ matrix.experiment }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/r72-arm-receipt/receipt.json
+            ${{ runner.temp }}/r72-arm-receipt/logs
+          retention-days: 7
+          if-no-files-found: warn
