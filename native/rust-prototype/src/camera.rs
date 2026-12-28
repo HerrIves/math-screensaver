@@ -1,5 +1,5 @@
 use crate::curve::Curve;
-use glam::{Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -59,6 +59,35 @@ pub struct Basis {
     pub forward: Vec3,
     pub eye: Vec3,
 }
+#[derive(Clone, Copy, Debug)]
+struct AutoTransition {
+    from: Follow,
+    from_view: View,
+    from_yaw: f32,
+    from_pitch: f32,
+    from_zoom: f32,
+    from_basis: Option<Basis>,
+    to_zoom: f32,
+    elapsed: f32,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct TransitionPose {
+    pub right: Vec3,
+    pub up: Vec3,
+    pub back: Vec3,
+    pub focus: Vec3,
+    pub perspective: f32,
+    pub tracking: f32,
+}
+impl TransitionPose {
+    pub fn camera(self, world: Vec3) -> Vec3 {
+        let d = world - self.focus;
+        Vec3::new(d.dot(self.right), d.dot(self.up), d.dot(self.back))
+    }
+    pub fn projection_w(self, z: f32) -> f32 {
+        1. + self.perspective * (0.3 - z)
+    }
+}
 #[derive(Debug)]
 pub struct Camera {
     pub view: View,
@@ -72,8 +101,8 @@ pub struct Camera {
     speed: f32,
     chase: Option<(f64, Basis)>,
     auto_elapsed: Option<f64>,
-    auto_zoom_target: Option<f32>,
-    auto_center_weight: f32,
+    auto_pipeline_ready: bool,
+    transition: Option<AutoTransition>,
     tracking_zoom: Option<f32>,
 }
 pub const MAX_ZOOM: f32 = 64.;
@@ -81,6 +110,11 @@ pub const MIN_SPEED: f32 = 0.1;
 pub const MAX_SPEED: f32 = 2.;
 pub const DEFAULT_SPEED: f32 = 0.6;
 const AUTO_TRACK_SECONDS: f64 = 5.;
+const TRANSITION_SECONDS: f32 = 1.5;
+fn smooth_transition(elapsed: f32) -> f32 {
+    let t = (elapsed / TRANSITION_SECONDS).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if v.length_squared() > 1e-12 {
         v.normalize()
@@ -102,8 +136,8 @@ impl Default for Camera {
             speed: DEFAULT_SPEED,
             chase: None,
             auto_elapsed: None,
-            auto_zoom_target: None,
-            auto_center_weight: 0.,
+            auto_pipeline_ready: true,
+            transition: None,
             tracking_zoom: None,
         }
     }
@@ -111,7 +145,7 @@ impl Default for Camera {
 impl Camera {
     pub fn set_follow(&mut self, mode: Follow) {
         self.auto_elapsed = None;
-        self.auto_zoom_target = None;
+        self.transition = None;
         self.set_mode(mode);
     }
     fn set_mode(&mut self, mode: Follow) {
@@ -142,11 +176,12 @@ impl Camera {
     }
     pub fn set_tracking_zoom(&mut self, zoom: Option<f32>) {
         if self.tracking_zoom != zoom && self.auto_tracking() && self.follow != Follow::Orbit {
-            self.auto_zoom_target = Some(zoom.unwrap_or(if self.follow == Follow::Center {
+            self.transition = None;
+            self.zoom = zoom.unwrap_or(if self.follow == Follow::Center {
                 MAX_ZOOM
             } else {
                 3.
-            }));
+            });
         }
         self.tracking_zoom = zoom;
     }
@@ -154,12 +189,20 @@ impl Camera {
         self.auto_elapsed.is_some()
     }
     pub fn enable_auto_tracking_from_current(&mut self) {
-        self.auto_center_weight = if self.follow == Follow::Orbit { 0. } else { 1. };
+        self.transition = None;
         self.auto_elapsed = Some(0.);
+        self.auto_pipeline_ready = true;
+    }
+    pub fn set_auto_pipeline_ready(&mut self, ready: bool) {
+        self.auto_pipeline_ready = ready;
+    }
+    pub fn cancel_auto_pipeline(&mut self) {
+        self.auto_elapsed = None;
+        self.transition = None;
+        self.auto_pipeline_ready = true;
     }
     pub fn enable_auto_tracking(&mut self) {
         self.enable_auto_tracking_from_current();
-        self.auto_switch(Follow::Orbit);
     }
     // Preserve the manual three modes, then add a fourth control state that
     // rotates between them. The real mode remains available to the renderer.
@@ -173,30 +216,129 @@ impl Camera {
         }
     }
     fn auto_switch(&mut self, mode: Follow) {
-        let zoom = self.zoom;
+        let from = AutoTransition {
+            from: self.follow,
+            from_view: self.view,
+            from_yaw: self.yaw,
+            from_pitch: self.pitch,
+            from_zoom: self.zoom,
+            from_basis: self.chase.map(|(_, basis)| basis),
+            to_zoom: 1.,
+            elapsed: 0.,
+        };
         let rate = self.phase_rate;
         self.set_mode(mode);
-        self.auto_zoom_target = Some(self.zoom);
-        self.zoom = zoom;
+        self.transition = Some(AutoTransition {
+            to_zoom: self.zoom,
+            ..from
+        });
+        self.zoom = from.from_zoom;
         self.phase_rate = rate;
     }
     pub fn center_target(&self, head: Vec3) -> Vec3 {
-        if self.auto_tracking() {
-            if self.auto_center_weight == 1. {
-                head
-            } else {
-                head * self.auto_center_weight
-            }
-        } else if self.follow == Follow::Center {
+        if self.follow == Follow::Center {
             head
         } else {
             Vec3::ZERO
         }
     }
+    pub fn transition_pose(
+        &self,
+        curve: &Curve,
+        head: Vec3,
+        chase: Option<Basis>,
+    ) -> Option<TransitionPose> {
+        let t = self.transition?;
+        let u = smooth_transition(t.elapsed);
+        let ortho = |view: View, yaw: f32, pitch: f32| {
+            let (sa, ca) = yaw.sin_cos();
+            let (sb, cb) = pitch.sin_cos();
+            let row = |r: Vec3| match view.shader_index(curve) {
+                0 | 4 => Vec3::new(r.x, -r.y, -r.z),
+                2 => Vec3::new(r.x, -r.z, r.y),
+                3 => Vec3::new(r.z, r.x, r.y),
+                _ => r,
+            };
+            Quat::from_mat3(&Mat3::from_cols(
+                row(Vec3::new(ca, 0., sa)),
+                row(Vec3::new(sb * sa, cb, -sb * ca)),
+                row(Vec3::new(-cb * sa, sb, cb * ca)),
+            ))
+        };
+        let chase_orientation = |basis: Option<Basis>| {
+            // Chase's existing forward looks into the screen. Negating it
+            // yields the same right-handed (right, up, back) axes as ortho.
+            let basis = basis.unwrap_or_else(|| {
+                let forward = unit(
+                    curve.track(self.phase + 5.) - curve.track(self.phase - 5.),
+                    Vec3::Z,
+                );
+                let reference = if forward.y.abs() > 0.94 {
+                    Vec3::Z
+                } else {
+                    Vec3::Y
+                };
+                let right = unit(forward.cross(reference), Vec3::X);
+                Basis {
+                    right,
+                    vertical: unit(right.cross(forward), Vec3::Y),
+                    forward,
+                    eye: Vec3::ZERO,
+                }
+            });
+            Quat::from_mat3(&Mat3::from_cols(
+                basis.right,
+                basis.vertical,
+                -basis.forward,
+            ))
+        };
+        let from = if t.from == Follow::Chase {
+            chase_orientation(t.from_basis)
+        } else {
+            ortho(t.from_view, t.from_yaw, t.from_pitch)
+        };
+        let to = if self.follow == Follow::Chase {
+            chase_orientation(chase)
+        } else {
+            ortho(self.view, self.yaw, self.pitch)
+        };
+        let orientation = from.slerp(to, u).normalize();
+        let right = orientation * Vec3::X;
+        let up = orientation * Vec3::Y;
+        let back = orientation * Vec3::Z;
+        let from_p = (t.from == Follow::Chase) as u8 as f32;
+        let to_p = (self.follow == Follow::Chase) as u8 as f32;
+        let perspective = from_p + (to_p - from_p) * u;
+        let from_track = (t.from != Follow::Orbit) as u8 as f32;
+        let to_track = (self.follow != Follow::Orbit) as u8 as f32;
+        let tracking = from_track + (to_track - from_track) * u;
+        // Interpolate the head's displayed displacement rather than its raw
+        // world offset; a fast magnification cannot throw it out of frame.
+        let mut offset = match (t.from, self.follow) {
+            (Follow::Orbit, _) => (1. - u) * t.from_zoom / self.zoom,
+            (_, Follow::Orbit) => u * t.to_zoom / self.zoom,
+            _ => 0.,
+        }
+        .clamp(0., 1.);
+        // The generalized perspective denominator of the head must remain
+        // safely positive. Reduce release offset only when needed.
+        let towards = perspective * head.dot(back);
+        if towards > 0. {
+            offset = offset.min((0.3 + 0.3 * perspective) / towards);
+        }
+        Some(TransitionPose {
+            right,
+            up,
+            back,
+            focus: head * (1. - offset),
+            perspective,
+            tracking,
+        })
+    }
     pub fn choose_projection(&mut self, side: View) {
         // An explicitly selected projection suspends automatic tracking.
         self.auto_elapsed = None;
-        self.auto_zoom_target = None;
+        self.transition = None;
         if self.follow == Follow::Chase {
             self.set_follow(Follow::Orbit)
         }
@@ -218,13 +360,13 @@ impl Camera {
         self.pitch = 0.
     }
     pub fn change_zoom(&mut self, factor: f32) {
-        self.auto_zoom_target = None;
+        self.transition = None;
         self.zoom = (self.zoom * factor).clamp(0.25, MAX_ZOOM);
     }
     // Explicit offscreen Center16 retains the previous initial phase rate for
     // exact baseline comparison; actual runtime wheel still eases naturally.
     pub fn capture_zoom(&mut self, zoom: f32) {
-        self.auto_zoom_target = None;
+        self.transition = None;
         self.zoom = zoom.clamp(0.25, MAX_ZOOM);
         if self.follow == Follow::Center {
             self.phase_rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
@@ -236,6 +378,7 @@ impl Camera {
     }
     pub fn curve_changed(&mut self) {
         self.chase = None;
+        self.transition = None;
     }
     pub fn speed(&self) -> f32 {
         self.speed
@@ -272,7 +415,7 @@ impl Camera {
         let dt = dt.clamp(0., limit);
         if let Some(elapsed) = self.auto_elapsed {
             let elapsed = elapsed + wall_dt;
-            if elapsed >= AUTO_TRACK_SECONDS - 1e-6 {
+            if elapsed >= AUTO_TRACK_SECONDS - 1e-6 && self.auto_pipeline_ready {
                 self.auto_elapsed = Some((elapsed - AUTO_TRACK_SECONDS).max(0.));
                 self.auto_switch(match self.follow {
                     Follow::Orbit => Follow::Center,
@@ -280,40 +423,16 @@ impl Camera {
                     Follow::Chase => Follow::Orbit,
                 });
             } else {
-                self.auto_elapsed = Some(elapsed);
-                // Approach the next magnification while the current mode is
-                // still active, so the perspective switch does not start at
-                // the extreme Center zoom.
-                if elapsed >= AUTO_TRACK_SECONDS - 0.8 {
-                    if self.follow == Follow::Center {
-                        self.auto_zoom_target = Some(self.tracking_zoom.unwrap_or(3.));
-                    } else if self.follow == Follow::Chase {
-                        self.auto_zoom_target = Some(self.orbit_zoom);
-                    }
-                }
-            }
-            let target = if self.follow == Follow::Orbit { 0. } else { 1. };
-            let k = 1. - (-dt / 0.10).exp();
-            self.auto_center_weight += (target - self.auto_center_weight) * k;
-            if (self.auto_center_weight - target).abs() < 0.001 {
-                self.auto_center_weight = target;
+                self.auto_elapsed = Some(elapsed.min(AUTO_TRACK_SECONDS));
             }
         }
-        if let Some(target) = self.auto_zoom_target {
-            // Ease in logarithmic zoom space: every interval changes
-            // magnification proportionally, without a sudden 1x→64x jump.
-            let k = 1. - (-dt / 0.24).exp();
-            // Center first, then magnify; otherwise the head can leave the
-            // screen during the transition as its residual offset magnifies.
-            let k = if self.follow == Follow::Center && self.auto_center_weight < 0.95 {
-                0.
-            } else {
-                k
-            };
-            self.zoom = (self.zoom.ln() + (target.ln() - self.zoom.ln()) * k).exp();
-            if (self.zoom / target - 1.).abs() < 0.001 {
-                self.zoom = target;
-                self.auto_zoom_target = None;
+        if let Some(t) = &mut self.transition {
+            t.elapsed += wall_dt as f32;
+            let u = smooth_transition(t.elapsed);
+            self.zoom = (t.from_zoom.ln() + (t.to_zoom.ln() - t.from_zoom.ln()) * u).exp();
+            if t.elapsed >= TRANSITION_SECONDS {
+                self.zoom = t.to_zoom;
+                self.transition = None;
             }
         }
         // At high magnification use a slower screen-space follow speed;
@@ -577,8 +696,8 @@ mod tests {
         assert_eq!(c.follow, Follow::Chase);
         c.cycle_control();
         assert!(c.auto_tracking());
-        assert_eq!(c.follow, Follow::Orbit);
-        for expected in [Follow::Center, Follow::Chase, Follow::Orbit] {
+        assert_eq!(c.follow, Follow::Chase, "enter Auto without reframing");
+        for expected in [Follow::Orbit, Follow::Center, Follow::Chase] {
             let previous = c.follow;
             for _ in 0..299 {
                 c.advance(1. / 60., false);
@@ -586,20 +705,187 @@ mod tests {
             }
             let zoom = c.zoom;
             let phase = c.phase;
-            let head = Vec3::new(1., 2., 3.);
-            let target = c.center_target(head);
             c.advance(1. / 60., false);
             assert_eq!(c.follow, expected);
-            assert!(c.zoom / zoom < 1.4 && zoom / c.zoom < 1.4);
+            assert!(c.transition.is_some());
+            assert!(c.zoom / zoom < 1.05 && zoom / c.zoom < 1.05);
             assert!(c.phase >= phase && c.phase - phase < 1.);
-            assert!(c.center_target(head).distance(target) < head.length() * 0.2);
         }
         c.cycle_control();
-        assert!(!c.auto_tracking());
+        assert!(!c.auto_tracking() && c.transition.is_none());
         assert_eq!(c.follow, Follow::Orbit);
         c.enable_auto_tracking();
         c.choose_projection(View::Xy);
-        assert!(!c.auto_tracking());
+        assert!(!c.auto_tracking() && c.transition.is_none());
+    }
+    fn projected_head(c: &mut Camera, curve: &Curve) -> (glam::Vec2, f32) {
+        let head = curve.track(c.phase);
+        let basis = if c.follow == Follow::Chase {
+            Some(c.basis(curve))
+        } else {
+            None
+        };
+        if let Some(pose) = c.transition_pose(curve, head, basis) {
+            let v = pose.camera(head);
+            let w = pose.projection_w(v.z);
+            (v.truncate() * c.zoom / (3.65 * w), w)
+        } else if let Some(b) = basis {
+            let d = head - b.eye;
+            let z = d.dot(b.forward);
+            (
+                glam::Vec2::new(d.dot(b.right), d.dot(b.vertical)) * c.zoom / (3.65 * z),
+                z,
+            )
+        } else {
+            let d = head - c.center_target(head);
+            let d = match c.view.shader_index(curve) {
+                0 | 4 => Vec3::new(d.x, -d.y, -d.z),
+                2 => Vec3::new(d.x, d.z, -d.y),
+                3 => Vec3::new(d.y, d.z, d.x),
+                _ => d,
+            };
+            let (sa, ca) = c.yaw.sin_cos();
+            let (sb, cb) = c.pitch.sin_cos();
+            let x = ca * d.x + sa * d.z;
+            let z = -sa * d.x + ca * d.z;
+            (glam::Vec2::new(x, cb * d.y - sb * z) * c.zoom / 3.65, 1.)
+        }
+    }
+    #[test]
+    fn auto_waits_for_optional_pipeline_without_reset_or_stopping_phase() {
+        let mut c = Camera::default();
+        c.set_follow(Follow::Chase);
+        c.enable_auto_tracking();
+        let phase = c.phase;
+        let zoom = c.zoom;
+        c.set_auto_pipeline_ready(false);
+        for _ in 0..360 {
+            c.advance(1. / 60., false);
+        }
+        assert_eq!(c.follow, Follow::Chase);
+        assert!(c.phase > phase);
+        assert_eq!(c.zoom, zoom);
+        assert!(c.transition.is_none());
+        c.set_auto_pipeline_ready(true);
+        c.advance(1. / 60., false);
+        assert_eq!(c.follow, Follow::Orbit);
+        assert!(c.transition.is_some());
+        assert!((c.zoom / zoom - 1.).abs() < 0.01);
+    }
+    #[test]
+    fn direct_transitions_keep_the_head_safe_through_wraps_and_frame_rates() {
+        let formulas = builtin_formulas().unwrap();
+        for name in ["Trefoil", "Koch snowflake", "Heighway dragon"] {
+            let curve = compile(formulas.iter().find(|f| f.name == name).unwrap()).unwrap();
+            for hz in [30, 60, 100] {
+                for view in [View::Iso, View::Xy, View::Xz, View::Yz] {
+                    let mut c = Camera::default();
+                    c.view = view;
+                    c.phase = 719.5;
+                    if name == "Koch snowflake" {
+                        c.set_tracking_zoom(Some(1.));
+                    } else if name == "Heighway dragon" {
+                        c.set_tracking_zoom(Some(3.7));
+                    }
+                    c.enable_auto_tracking_from_current();
+                    let dt = 1. / hz as f32;
+                    let (mut previous, _) = projected_head(&mut c, &curve);
+                    let mut max_boundary_jump = 0_f32;
+                    let mut min_w = 100_f32;
+                    let mut max_transition_head = 0_f32;
+                    let mut previous_transition = false;
+                    for _ in 0..(17 * hz) {
+                        let previous_phase = c.phase;
+                        c.advance(dt, true);
+                        assert!(c.phase >= previous_phase);
+                        let active = c.transition.is_some();
+                        let (point, w) = projected_head(&mut c, &curve);
+                        assert!(point.is_finite() && w.is_finite());
+                        if active {
+                            min_w = min_w.min(w);
+                            max_transition_head =
+                                max_transition_head.max(point.abs().max_element());
+                            assert!(w >= 0.69, "{name} {hz} {view:?}, w={w}");
+                            assert!(
+                                point.abs().max_element() < 1.05,
+                                "{name} {hz} {view:?}, point={point:?}"
+                            );
+                        }
+                        if active != previous_transition {
+                            max_boundary_jump = max_boundary_jump.max(point.distance(previous));
+                        }
+                        if c.follow != Follow::Orbit && !active {
+                            assert!(point.length() < 0.001);
+                        }
+                        previous = point;
+                        previous_transition = active;
+                    }
+                    eprintln!(
+                        "DIRECT_AUTO {name} {hz}Hz {view:?} max_boundary_ndc={max_boundary_jump:.6} min_w={min_w:.6} max_head_ndc={max_transition_head:.6}"
+                    );
+                    assert!(max_boundary_jump < 0.12, "{name} {hz} {view:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn interpolated_pose_matches_endpoint_coordinates_and_manual_interrupt() {
+        let curve = compile(&builtin_formulas().unwrap()[0]).unwrap();
+        for from in [Follow::Orbit, Follow::Center, Follow::Chase] {
+            for zoom in [1., 16., 64.] {
+                let mut c = Camera::default();
+                c.set_follow(from);
+                c.capture_zoom(zoom);
+                c.yaw = 0.7;
+                c.pitch = -0.3;
+                c.phase = 1439.8;
+                let head = curve.track(c.phase);
+                let from_basis = (from == Follow::Chase).then(|| c.basis(&curve));
+                c.enable_auto_tracking_from_current();
+                let next = match from {
+                    Follow::Orbit => Follow::Center,
+                    Follow::Center => Follow::Chase,
+                    Follow::Chase => Follow::Orbit,
+                };
+                c.auto_switch(next);
+                let to_basis = (next == Follow::Chase).then(|| c.basis(&curve));
+                let pose0 = c.transition_pose(&curve, head, to_basis).unwrap();
+                for world in [head, curve.track(c.phase - 8.), Vec3::ZERO] {
+                    let expected = if let Some(b) = from_basis {
+                        let d = world - b.eye;
+                        Vec3::new(d.dot(b.right), d.dot(b.vertical), d.dot(b.forward))
+                    } else {
+                        let offset = if from == Follow::Center {
+                            head
+                        } else {
+                            Vec3::ZERO
+                        };
+                        let d = world - offset;
+                        let d = Vec3::new(d.x, -d.y, -d.z);
+                        let (sa, ca) = c.yaw.sin_cos();
+                        let (sb, cb) = c.pitch.sin_cos();
+                        let z = -sa * d.x + ca * d.z;
+                        Vec3::new(ca * d.x + sa * d.z, cb * d.y - sb * z, 1.)
+                    };
+                    let actual = pose0.camera(world);
+                    assert!(actual.truncate().distance(expected.truncate()) < 2e-5);
+                    assert!((pose0.projection_w(actual.z) - expected.z).abs() < 2e-5);
+                }
+                let t = c.transition.as_mut().unwrap();
+                t.elapsed = TRANSITION_SECONDS;
+                c.zoom = t.to_zoom;
+                let pose1 = c.transition_pose(&curve, head, to_basis).unwrap();
+                let (p, w) = projected_head(&mut c, &curve);
+                c.transition = None;
+                let (manual, manual_w) = projected_head(&mut c, &curve);
+                assert!(p.distance(manual) < 0.001);
+                assert!((w - manual_w).abs() < 2e-5);
+                assert!(pose1.projection_w(pose1.camera(head).z) > 0.2 || next == Follow::Orbit);
+                c.auto_switch(from);
+                c.choose_projection(View::Yz);
+                assert!(!c.auto_tracking() && c.transition.is_none());
+            }
+        }
     }
     #[test]
     fn camera_cycle_and_projection() {

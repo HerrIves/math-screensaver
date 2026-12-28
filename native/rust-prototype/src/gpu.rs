@@ -3,9 +3,16 @@ use crate::{
     curve::Curve,
 };
 use glam::{Vec2, Vec3};
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    sync::{mpsc, Arc},
+};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
+
+#[path = "transition_program.rs"]
+mod transition_program;
 
 const BASE_SEGMENTS: u32 = 4096;
 const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 64;
@@ -67,6 +74,7 @@ struct Frustum {
     scale: [f32; 2],
     margin: [f32; 2],
     perspective: bool,
+    w_offset: f32,
 }
 impl Frustum {
     fn outside(self, b: BlockBounds) -> bool {
@@ -86,17 +94,31 @@ impl Frustum {
         let mx = self.margin[0];
         let my = self.margin[1];
         if self.perspective {
-            if min_dot(-self.forward) > -0.199 {
+            if self.w_offset == 0. {
+                // Keep the original manual perspective cull arithmetic.
+                if min_dot(-self.forward) > -0.199 {
+                    return true;
+                }
+                return [
+                    self.right * x - self.forward * mx,
+                    -self.right * x - self.forward * mx,
+                    self.up * y - self.forward * my,
+                    -self.up * y - self.forward * my,
+                ]
+                .iter()
+                .any(|&axis| min_dot(axis) > 0.001);
+            }
+            if min_dot(-self.forward) > self.w_offset - 0.199 {
                 return true;
             }
             [
-                self.right * x - self.forward * mx,
-                -self.right * x - self.forward * mx,
-                self.up * y - self.forward * my,
-                -self.up * y - self.forward * my,
+                (self.right * x - self.forward * mx, mx),
+                (-self.right * x - self.forward * mx, mx),
+                (self.up * y - self.forward * my, my),
+                (-self.up * y - self.forward * my, my),
             ]
             .iter()
-            .any(|&axis| min_dot(axis) > 0.001)
+            .any(|&(axis, margin)| min_dot(axis) > margin * self.w_offset + 0.001)
         } else {
             min_dot(self.right * x) > mx + 0.001
                 || min_dot(-self.right * x) > mx + 0.001
@@ -1019,10 +1041,88 @@ struct Params {
     star_positions: [[f32; 4]; STAR_SPARKS],
     star_origins: [[f32; 4]; STAR_SPARKS],
     ambient_field: [[f32; 4]; AMBIENT_MAX],
+    transition: [f32; 4],
+}
+type RibbonPipelines = (wgpu::RenderPipeline, wgpu::RenderPipeline);
+
+fn ribbon_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    label: &str,
+    vertex: &str,
+) -> wgpu::RenderPipeline {
+    let additive = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent::REPLACE,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: vertex,
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: "fs",
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(additive),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::Always,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+    })
+}
+
+fn build_auto_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+) -> RibbonPipelines {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Optional direct auto camera transition"),
+        source: wgpu::ShaderSource::Wgsl(transition_program::source().into()),
+    });
+    (
+        ribbon_pipeline(device, layout, &shader, format, "Auto camera ribbon", "vs"),
+        ribbon_pipeline(
+            device,
+            layout,
+            &shader,
+            format,
+            "Auto camera compact ribbon",
+            "compact_vs",
+        ),
+    )
 }
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
+    pipeline_layout: Arc<wgpu::PipelineLayout>,
+    format: wgpu::TextureFormat,
+    transition_core: Option<RibbonPipelines>,
+    transition_loading: Option<mpsc::Receiver<RibbonPipelines>>,
+    transition_active: bool,
     quad_indices: wgpu::Buffer,
     indexed_enabled: bool,
     mini_buffer: wgpu::Buffer,
@@ -1064,6 +1164,7 @@ impl SceneGpu {
                 star_positions: [[0.; 4]; STAR_SPARKS],
                 star_origins: [[0.; 4]; STAR_SPARKS],
                 ambient_field: [[0.; 4]; AMBIENT_MAX],
+                transition: [0.; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -1132,65 +1233,24 @@ impl SceneGpu {
                 },
             ],
         });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
-        });
+        let pl = Arc::new(
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[&layout],
+                push_constant_ranges: &[],
+            }),
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native ribbon shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
         });
-        let add = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let additive = wgpu::BlendState {
-            color: add,
-            alpha: wgpu::BlendComponent::REPLACE,
-        };
-        let make = |label, vertex, fragment, topology, depth_write, compare, blend| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pl),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: vertex,
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: fragment,
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: depth_write,
-                    depth_compare: compare,
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-            })
-        };
-        let core = make(
+        let core = ribbon_pipeline(
+            device,
+            &pl,
+            &shader,
+            format,
             "Continuously composited luminous core",
             "vs",
-            "fs",
-            wgpu::PrimitiveTopology::TriangleList,
-            false,
-            wgpu::CompareFunction::Always,
-            Some(additive),
         );
         // A 192 KiB local index template; base_vertex selects an absolute
         // group. Preserve the exact triangle order (including near clipping).
@@ -1205,18 +1265,22 @@ impl SceneGpu {
             contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let compact_core = make(
+        let compact_core = ribbon_pipeline(
+            device,
+            &pl,
+            &shader,
+            format,
             "Exact compacted ribbon triangle lists",
             "compact_vs",
-            "fs",
-            wgpu::PrimitiveTopology::TriangleList,
-            false,
-            wgpu::CompareFunction::Always,
-            Some(additive),
         );
         Self {
             core,
             compact_core,
+            pipeline_layout: pl,
+            format,
+            transition_core: None,
+            transition_loading: None,
+            transition_active: false,
             quad_indices,
             indexed_enabled: false,
             mini_buffer,
@@ -1236,6 +1300,63 @@ impl SceneGpu {
             cache_event: None,
         }
     }
+    // Deterministic offscreen capture advances virtual time faster than wall
+    // time. Prepare here before the capture starts, not between its frames.
+    pub fn prepare_auto_capture(&mut self, device: &wgpu::Device) {
+        self.transition_core = Some(build_auto_pipelines(
+            device,
+            &self.pipeline_layout,
+            self.format,
+        ));
+    }
+    // Live rendering continues through the original pipeline while an
+    // explicitly requested Auto camera compiles on a worker. If compilation
+    // outlasts the dwell, Camera postpones only its next mode switch.
+    pub fn poll_auto_pipeline(
+        &mut self,
+        device: &Arc<wgpu::Device>,
+        requested: bool,
+    ) -> Result<bool, ()> {
+        if let Some(rx) = &self.transition_loading {
+            match rx.try_recv() {
+                Ok(pair) => {
+                    self.transition_loading = None;
+                    if requested {
+                        self.transition_core = Some(pair);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => (),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.transition_loading = None;
+                    if requested {
+                        return Err(());
+                    }
+                }
+            }
+        }
+        if !requested {
+            self.transition_core = None;
+            self.transition_active = false;
+            return Ok(true);
+        }
+        if self.transition_core.is_some() {
+            return Ok(true);
+        }
+        if self.transition_loading.is_none() {
+            let device = Arc::clone(device);
+            let layout = Arc::clone(&self.pipeline_layout);
+            let format = self.format;
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("mathsaver-auto-camera".into())
+                .spawn(move || {
+                    let _ = tx.send(build_auto_pipelines(&device, &layout, format));
+                })
+                .map_err(|_| ())?;
+            self.transition_loading = Some(rx);
+        }
+        Ok(false)
+    }
     pub fn prepare(
         &mut self,
         queue: &wgpu::Queue,
@@ -1248,16 +1369,34 @@ impl SceneGpu {
         elapsed: f32,
     ) {
         let head = curve.track(camera.phase);
-        // Screen-space chord size also grows with physical resolution and perspective.
-        let screen_scale = if camera.zoom >= 1.5 || camera.follow == Follow::Chase {
-            (viewport.w.min(viewport.h) / 720.).max(1.)
+        let basis = if camera.follow == Follow::Chase {
+            Some(camera.basis(curve))
         } else {
-            1.
+            None
         };
-        let perspective_scale = if camera.follow == Follow::Chase {
-            2.0
+        let transition = camera.transition_pose(curve, head, basis);
+        self.transition_active = transition.is_some();
+        // Screen-space chord size also grows with physical resolution and perspective.
+        let (screen_scale, perspective_scale) = if let Some(pose) = transition {
+            let physical_scale = (viewport.w.min(viewport.h) / 720.).max(1.);
+            let screen = if camera.zoom >= 1.5 {
+                physical_scale
+            } else {
+                1. + (physical_scale - 1.) * pose.perspective
+            };
+            (screen, 1. + pose.perspective)
         } else {
-            1.0
+            let screen_scale = if camera.zoom >= 1.5 || camera.follow == Follow::Chase {
+                (viewport.w.min(viewport.h) / 720.).max(1.)
+            } else {
+                1.
+            };
+            let perspective_scale = if camera.follow == Follow::Chase {
+                2.0
+            } else {
+                1.0
+            };
+            (screen_scale, perspective_scale)
         };
         let detail = camera.zoom * screen_scale * perspective_scale;
         let baseline = segments_for_zoom(detail);
@@ -1296,20 +1435,19 @@ impl SceneGpu {
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
         let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
-        let target = camera.center_target(head);
-        let basis = if camera.follow == Follow::Chase {
-            Some(camera.basis(curve))
+        let target = transition.map_or_else(|| camera.center_target(head), |p| p.focus);
+        let (right, vertical, forward, eye) = if let Some(pose) = transition {
+            (pose.right, pose.up, pose.back, pose.focus)
         } else {
-            None
+            basis
+                .map(|b| (b.right, b.vertical, b.forward, b.eye))
+                .unwrap_or((
+                    glam::Vec3::X,
+                    glam::Vec3::Y,
+                    glam::Vec3::Z,
+                    glam::Vec3::ZERO,
+                ))
         };
-        let (right, vertical, forward, eye) = basis
-            .map(|b| (b.right, b.vertical, b.forward, b.eye))
-            .unwrap_or((
-                glam::Vec3::X,
-                glam::Vec3::Y,
-                glam::Vec3::Z,
-                glam::Vec3::ZERO,
-            ));
         if segments >= 16_384 {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
@@ -1320,7 +1458,16 @@ impl SceneGpu {
                 3 => Vec3::new(r.z, r.x, r.y),
                 _ => r,
             };
-            let (right, up, forward, origin) = if camera.follow == Follow::Chase {
+            let (right, up, forward, origin) = if let Some(pose) = transition {
+                // w = offset + dot(forward, world - focus). This gives
+                // conservative affine culling for every intermediate plane.
+                (
+                    pose.right,
+                    pose.up,
+                    -pose.back * pose.perspective,
+                    pose.focus,
+                )
+            } else if camera.follow == Follow::Chase {
                 (right, vertical, forward, eye)
             } else {
                 (
@@ -1342,7 +1489,8 @@ impl SceneGpu {
                 forward,
                 scale,
                 margin: [1. + 32. / viewport.w, 1. + 32. / viewport.h],
-                perspective: camera.follow == Follow::Chase,
+                perspective: transition.is_some() || camera.follow == Follow::Chase,
+                w_offset: transition.map_or(0., |p| 1. + 0.3 * p.perspective),
             };
             self.ranges = self.cache.visible_ranges(grid, frustum);
             self.packed_enabled = false;
@@ -1414,7 +1562,9 @@ impl SceneGpu {
             for (i, p) in projected.iter_mut().enumerate() {
                 let q = camera.phase - i as f64 * 2.2 * f64::from(camera.effective_speed() / 0.6);
                 let world = curve.track(q);
-                let v = if camera.follow == Follow::Chase {
+                let v = if let Some(pose) = transition {
+                    pose.camera(world)
+                } else if camera.follow == Follow::Chase {
                     let d = world - eye;
                     glam::Vec3::new(d.dot(right), d.dot(vertical), d.dot(forward))
                 } else {
@@ -1430,7 +1580,9 @@ impl SceneGpu {
                     glam::Vec3::new(x, cb * d.y - sb * z, sb * d.y + cb * z)
                 };
                 *p = glam::Vec2::new(v.x, v.y) * scale
-                    / if camera.follow == Follow::Chase {
+                    / if let Some(pose) = transition {
+                        pose.projection_w(v.z).max(0.20)
+                    } else if camera.follow == Follow::Chase {
                         v.z.max(0.20)
                     } else {
                         1.
@@ -1455,7 +1607,17 @@ impl SceneGpu {
         let drift = if viewport.ambient {
             self.distant_drift.update(
                 elapsed,
-                distant_shift(camera, curve, head, eye, right, vertical, forward),
+                if let Some(pose) = transition {
+                    let ortho_origin = camera.view.project_for_curve(pose.focus, curve).truncate();
+                    let chase_origin =
+                        Vec2::new(pose.focus.dot(pose.right), pose.focus.dot(pose.up));
+                    let origin = ortho_origin.lerp(chase_origin, pose.perspective);
+                    let turn = Vec2::new(camera.yaw.sin(), camera.pitch.sin())
+                        .lerp(Vec2::new(-pose.back.x, -pose.back.y), pose.perspective);
+                    -14. * turn - 7. * (origin / (Vec2::splat(2.) + origin.abs()))
+                } else {
+                    distant_shift(camera, curve, head, eye, right, vertical, forward)
+                },
             )
         } else {
             Vec2::ZERO
@@ -1520,6 +1682,7 @@ impl SceneGpu {
             star_positions,
             star_origins,
             ambient_field,
+            transition: transition.map_or([0.; 4], |p| [1., p.perspective, p.tracking, 0.]),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
     }
@@ -1527,25 +1690,34 @@ impl SceneGpu {
         self.cache_event.take()
     }
     pub fn paint<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, vp: Viewport) {
+        let (core, compact_core) = if self.transition_active {
+            let pair = self
+                .transition_core
+                .as_ref()
+                .expect("prepared transition pipeline");
+            (&pair.0, &pair.1)
+        } else {
+            (&self.core, &self.compact_core)
+        };
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
         if self.ambient_count > 0 {
-            pass.set_pipeline(&self.core);
+            pass.set_pipeline(core);
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
         if self.packed_enabled {
             if self.packed_count > 0 {
-                pass.set_pipeline(&self.compact_core);
+                pass.set_pipeline(compact_core);
                 pass.draw(0..self.packed_count * 6, 0..1);
             }
-            pass.set_pipeline(&self.core);
+            pass.set_pipeline(core);
             pass.draw(
                 (self.cache.segments) * 6..(self.cache.segments + 1) * 6,
                 0..1,
             );
         } else if self.indexed_enabled {
-            pass.set_pipeline(&self.compact_core);
+            pass.set_pipeline(compact_core);
             pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
             for range in &self.ranges {
                 let mut start = range.start;
@@ -1562,12 +1734,12 @@ impl SceneGpu {
                 }
             }
         } else {
-            pass.set_pipeline(&self.core);
+            pass.set_pipeline(core);
             for range in &self.ranges {
                 pass.draw(range.start * 6..range.end * 6, 0..1);
             }
         }
-        pass.set_pipeline(&self.core);
+        pass.set_pipeline(core);
         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
     }
 }
@@ -1915,7 +2087,7 @@ pub struct Renderer {
     pub(crate) instance: wgpu::Instance,
     pub(crate) adapter: wgpu::Adapter,
     surface: wgpu::Surface<'static>,
-    pub device: wgpu::Device,
+    pub device: Arc<wgpu::Device>,
     pub queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     depth: wgpu::TextureView,
@@ -1945,6 +2117,7 @@ impl Renderer {
             Err(_) if !timing_feature.is_empty() => request_device(&adapter).await?,
             Err(error) => return Err(error.into()),
         };
+        let device = Arc::new(device);
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
@@ -2656,6 +2829,7 @@ mod tests {
             scale: [2., 2.],
             margin: [1.03, 1.03],
             perspective: false,
+            w_offset: 0.,
         };
         let bounds = |min, max| BlockBounds {
             min,
@@ -2697,6 +2871,29 @@ mod tests {
         assert!(ranges.iter().any(|r| r.contains(&1024)));
     }
     #[test]
+    fn intermediate_affine_frustum_culls_only_complete_outside_blocks() {
+        use super::*;
+        let f = Frustum {
+            origin: Vec3::ZERO,
+            right: Vec3::X,
+            up: Vec3::Y,
+            forward: Vec3::Z * 0.5,
+            scale: [2., 2.],
+            margin: [1.03, 1.03],
+            perspective: true,
+            w_offset: 1.15,
+        };
+        let bounds = |min, max| BlockBounds {
+            min,
+            max,
+            count: (BLOCK + 1) as u16,
+        };
+        assert!(f.outside(bounds(Vec3::new(0.9, -0.1, 0.), Vec3::new(1.0, 0.1, 0.1))));
+        assert!(!f.outside(bounds(Vec3::new(0.6, -0.1, 1.), Vec3::new(0.7, 0.1, 1.1))));
+        assert!(f.outside(bounds(Vec3::new(-0.1, -0.1, -3.), Vec3::new(0.1, 0.1, -2.))));
+        assert!(!f.outside(bounds(Vec3::new(-0.1, -0.1, -3.), Vec3::new(0.1, 0.1, 1.))));
+    }
+    #[test]
     fn invisible_tail_bound_and_mini_alignment() {
         use super::*;
         let f = 0.07_f32;
@@ -2718,6 +2915,7 @@ mod tests {
             scale: [1.; 2],
             margin: [1.; 2],
             perspective: false,
+            w_offset: 0.,
         };
         let offsets = cache.visible_minis(11, frustum);
         let visible: Vec<_> = offsets
@@ -3757,14 +3955,116 @@ mod tests {
         assert_eq!(super::comet_appearance(16., &straight), [1.; 4]);
     }
     #[test]
+    fn auto_pipeline_compiles_while_steady_frames_continue() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: None,
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+        }))
+        .expect("native test GPU");
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let device = Arc::new(device);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut scene = SceneGpu::new(&device, format);
+        let ctx = egui::Context::default();
+        let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
+        let size = [640, 360];
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Auto camera activation test"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth = depth_texture(&device, size[0], size[1]);
+        let vp = Viewport::for_scene(size[0], size[1], false, true, 1.);
+        let formula = crate::curve::builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Trefoil")
+            .unwrap();
+        let curve = crate::curve::compile(&formula).unwrap();
+        let mut camera = Camera::default();
+        let mut frame = |scene: &mut SceneGpu, camera: &mut Camera| {
+            let time = Instant::now();
+            let output = ctx.run(egui::RawInput::default(), |_| {});
+            scene.prepare(
+                &queue,
+                &curve,
+                0,
+                camera,
+                Palette::Gold,
+                PointEffect::Comet,
+                vp,
+                0.,
+            );
+            encode_frame(
+                &device, &queue, scene, &mut ui, &view, &depth, vp, &ctx, output, size,
+            );
+            device.poll(wgpu::Maintain::Wait);
+            time.elapsed().as_secs_f64() * 1000.
+        };
+        assert!(scene.poll_auto_pipeline(&device, false).unwrap());
+        assert!(scene.transition_core.is_none() && scene.transition_loading.is_none());
+        let _ = frame(&mut scene, &mut camera);
+        let steady: Vec<_> = (0..20).map(|_| frame(&mut scene, &mut camera)).collect();
+        let activation = Instant::now();
+        camera.enable_auto_tracking();
+        let ready = scene.poll_auto_pipeline(&device, true).unwrap();
+        assert!(!ready);
+        let spawn_ms = activation.elapsed().as_secs_f64() * 1000.;
+        camera.set_auto_pipeline_ready(false);
+        let mut pending = Vec::new();
+        loop {
+            pending.push(frame(&mut scene, &mut camera));
+            let ready = scene.poll_auto_pipeline(&device, true).unwrap();
+            camera.set_auto_pipeline_ready(ready);
+            if ready {
+                break;
+            }
+            assert!(activation.elapsed() < Duration::from_secs(10));
+        }
+        let ready_ms = activation.elapsed().as_secs_f64() * 1000.;
+        assert!(scene.transition_core.is_some());
+        // One actual post-dwell transitional draw, then the original shader
+        // is used again at manual interruption and the optional pair drops.
+        for _ in 0..300 {
+            camera.advance(1. / 60., false);
+        }
+        let transition_ms = frame(&mut scene, &mut camera);
+        assert!(scene.transition_active);
+        camera.set_follow(Follow::Orbit);
+        assert!(scene.poll_auto_pipeline(&device, false).unwrap());
+        let _ = frame(&mut scene, &mut camera);
+        assert!(scene.transition_core.is_none() && !scene.transition_active);
+        eprintln!(
+            "R92_ACTIVATION spawn_ms={spawn_ms:.3} ready_ms={ready_ms:.3} steady_frames={steady:?} pending_frames={pending:?} first_transition_ms={transition_ms:.3}"
+        );
+    }
+
+    #[test]
     fn shader_is_valid_wgsl() {
-        let module = naga::front::wgsl::parse_str(include_str!("trefoil.wgsl")).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap();
+        let transition = super::transition_program::source();
+        for src in [include_str!("trefoil.wgsl"), transition.as_str()] {
+            let module = naga::front::wgsl::parse_str(src).unwrap();
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+        }
     }
     #[test]
     fn menus_and_focus_leave_full_scene_viewport_unchanged() {
