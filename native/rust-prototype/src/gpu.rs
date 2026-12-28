@@ -307,7 +307,8 @@ fn recurrence_segments(target: u32, iterations: usize) -> u32 {
     let n = iterations as u32;
     (target.div_ceil(n).min(MAX_SEGMENTS / n)) * n
 }
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+// Scene pipelines never write or compare depth (Always, writes off), so 16 bits lose nothing.
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Palette {
     Gold,
