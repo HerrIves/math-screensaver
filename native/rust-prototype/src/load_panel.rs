@@ -138,8 +138,10 @@ impl History {
                 g.saver_engine.label()
             ));
             lines.push(format!(
-                "Total-engine shares: saver {own:.0}% · DWM {dwm:.0}% · other {other:.0}%"
+                "Busiest {}: saver {own:.0}%",
+                g.total_engine.label()
             ));
+            lines.push(format!("DWM {dwm:.0}% · other {other:.0}%"));
         } else {
             lines.push("MathSaver own max: n/a".into());
             lines.push("Total-engine shares: n/a".into());
@@ -853,7 +855,8 @@ mod tests {
         assert!(h
             .summary_lines()
             .iter()
-            .any(|s| s.contains("Total-engine shares: saver 30% · DWM 30% · other 0%")));
+            .any(|s| s.contains("Busiest engine: saver 30%")));
+        assert!(h.summary_lines().iter().any(|s| s == "DWM 30% · other 0%"));
         assert_clean(panel, &shapes, "NVIDIA power");
         r.load.gpu_watts = None;
         r.load.gpu = None;
@@ -861,6 +864,26 @@ mod tests {
         let (_, missing) = paint(&ctx, &h, &[], Some(CORNER));
         assert!(has(&missing, "n/a") && has(&missing, "NVIDIA board power: n/a"));
         assert!(!has(&missing, "126.5 W"));
+    }
+    #[test]
+    fn gpu_shares_fit_the_narrowest_graph_without_elision() {
+        let mut r = reading(100., Some(126.5), 4., 60., 60.);
+        let g = r.load.gpu.as_mut().unwrap();
+        g.total_engine = crate::load::EngineKind::VideoDecode;
+        g.saver_engine = crate::load::EngineKind::VideoEncode;
+        g.saver_peak = 100.;
+        g.saver = 100.;
+        g.windows = 0.;
+        let h = full(r);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            for s in h.summary_lines() {
+                let galley = ctx.fonts(|f| {
+                    f.layout_no_wrap(s, FontId::proportional(12.), MUTED)
+                });
+                assert!(galley.size().x <= narrow(400.) - 25.);
+            }
+        });
     }
     #[test]
     fn graph_height_is_the_true_share_of_its_scale() {
