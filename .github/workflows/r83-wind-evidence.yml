@@ -1,0 +1,54 @@
+name: R83 Wind materials native visual and timing evidence
+on:
+  push:
+    branches:
+      - experiment/r83-wind-evidence
+permissions:
+  contents: read
+jobs:
+  visual-and-material-cost:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r83-wind-evidence'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0c9b293c474611d0c93606775efe5d491bcaeb92
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5e93da9153cf1b50d7ceb28e1ec219027c2b1509
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: lab
+          persist-credentials: false
+      - name: Install signed graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Render both wind materials and 54 exact legacy pairs
+        run: /usr/bin/python3 lab/ci/experiments/R83-wind-visual.py
+      - name: Preserve actual visual evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r83-wind-native-visual
+          path: wind-evidence
+          retention-days: 3
+          if-no-files-found: warn
+      - name: Calibrated material cost 3AA and 5AB per variant
+        run: /usr/bin/python3 lab/ci/experiments/R83-wind-timing.py
+      - name: Preserve calibrated workload evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r83-wind-material-timing
+          path: wind-timing
+          retention-days: 3
+          if-no-files-found: warn
