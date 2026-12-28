@@ -1,0 +1,94 @@
+name: R105 actual tabbed menu and material atlas
+on:
+  push:
+    branches: [lab/r105-menu-native]
+    paths: [.github/workflows/r105-menu-native.yml]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 087413883a4a3ab0f13009dd1208081a2f45606e
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f5bb1a89fe523d0e437cbb972afd19788f819328
+          path: candidate
+          persist-credentials: false
+      - name: Install official dependencies and pinned Rust
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Capture actual menu states and pixel parity
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import hashlib,json,os,shutil,subprocess
+          from pathlib import Path
+          from PIL import Image,ImageDraw,ImageChops
+          ROOT=Path.cwd()
+          OUT=ROOT/"menu-evidence";OUT.mkdir()
+          ENV=os.environ.copy()
+          icds=list(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"));assert len(icds)==1
+          ENV.update(WGPU_BACKEND="vulkan",VK_DRIVER_FILES=str(icds[0]),VK_ICD_FILENAMES=str(icds[0]),CARGO_TARGET_DIR=str(ROOT/"target"))
+          os.sched_setaffinity(0,set(sorted(os.sched_getaffinity(0))[:2]))
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          base="087413883a4a3ab0f13009dd1208081a2f45606e"
+          head="f5bb1a89fe523d0e437cbb972afd19788f819328"
+          receipt={"base":base,"head":head,"images":{},"exact":{}}
+          def save(): (OUT/"receipt.json").write_text(json.dumps(receipt,indent=2))
+          for key,rev in [("base",base),("candidate",head)]:
+              tree=ROOT/key
+              assert subprocess.check_output(["git","rev-parse","HEAD"],cwd=tree,text=True).strip()==rev
+              app=tree/"native/rust-prototype"
+              subprocess.run(["cargo","+1.101.0","build","--release","--locked","--bin","math-saver-native"],cwd=app,env=ENV,check=True)
+              exe=ROOT/(key+"-native");shutil.copyfile(ROOT/"target/release/math-saver-native",exe);exe.chmod(0o755)
+          def take(key,name,size,flags):
+              folder=OUT/key/name;folder.mkdir(parents=True)
+              profile=folder/"profile";profile.mkdir()
+              cfg=profile/"curves.json";cfg.write_text(json.dumps({"curves":[],"palette":"Garland","point_effect":"Comet","speed":0.6}))
+              before=cfg.read_bytes();(profile/"tour-seen").write_bytes(b"")
+              args=[str(ROOT/(key+"-native")),"--profile",str(profile),"--capture",str(folder/"frame.ppm"),"--curve","Christmas tree","--capture-size",size,"--capture-phase","348"]+flags
+              result=subprocess.run(args,cwd=ROOT/key/"native/rust-prototype",env=ENV,text=True,capture_output=True,timeout=300)
+              log=result.stdout+result.stderr;(folder/"capture.log").write_text(log)
+              assert result.returncode==0,(key,name,log[-2000:]);assert "llvmpipe" in log.lower() and "Vulkan" in log
+              assert cfg.read_bytes()==before
+              im=Image.open(folder/"frame.ppm").convert("RGB");assert im.size==tuple(map(int,size.split("x")))
+              receipt["images"][key+"/"+name]={"flags":flags,"size":size,"sha256":sha(im.tobytes())}
+              im.save(folder/"frame.png");(folder/"frame.ppm").unlink();save()
+              return im
+          def sheet(name,pairs):
+              w=max(im.width for _,im in pairs);h=max(im.height for _,im in pairs)
+              out=Image.new("RGB",(w*len(pairs),h+26),(12,17,23));d=ImageDraw.Draw(out)
+              for i,(cap,im) in enumerate(pairs):out.paste(im,(i*w,26));d.text((i*w+8,7),cap,fill="white")
+              out.save(OUT/(name+".png"))
+          for size in ["1280x720","1920x1080","320x240"]:
+              for mode,flags in [("closed",[]),("settings",["--capture-settings"]),("collection",["/c"]),("figure-only",["--focus"]),("auto-idle",["--capture-idle-seconds","5"])]:
+                  name=size+"-"+mode
+                  a=take("base",name,size,flags);b=take("candidate",name,size,flags)
+                  diff=ImageChops.difference(a,b)
+                  if mode in ["figure-only","auto-idle"]:
+                      assert diff.getbbox() is None,(name,diff.getbbox())
+                      receipt["exact"][name]="pixel exact"
+                  if mode=="closed":
+                      assert diff.getbbox() is None,(name,diff.getbbox())
+                      receipt["exact"][name]="pixel exact"
+                  if mode in ["closed","settings","collection"]:sheet(name,[("Before #119",a),("R105",b)])
+              base_menu=take("base",size+"-menu",size,["--capture-menu"])
+              root=take("candidate",size+"-menu",size,["--capture-menu"])
+              sheet(size+"-menu",[("Before #119 intermediate menu",base_menu),("R105 direct Collections",root)])
+          save()
+          print(receipt["exact"],flush=True)
+          
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: r105-menu-native
+          path: menu-evidence
+          retention-days: 3
