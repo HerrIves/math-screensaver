@@ -28,7 +28,7 @@ PowerShell example (separate terminals with these paths already prepared):
 .\MathSaver.exe --window --backend vulkan --adapter-vendor nvidia --seconds 180 --profile "$PWD\vulkan-test"
 ```
 
-The package also contains `Compare-Backend.cmd dx12 <test-profile-directory>` and `Compare-Backend.cmd vulkan <test-profile-directory>`. The wrapper requires a prepared `curves.json` and refuses unsupported backend names; it does not copy or modify a profile itself.
+The launchers also include `Compare-Backend.cmd dx12 <test-profile-directory>` and `Compare-Backend.cmd vulkan <test-profile-directory>`. For double-click launch, use `Run-DX12-Comparison.cmd` and `Run-Vulkan-Comparison.cmd` after creating sibling directories `dx12-test` and `vulkan-test` with identical copied `curves.json` files. The wrapper requires a prepared `curves.json` and refuses unsupported backend names; it does not copy or modify a profile itself.
 
 Run sequentially, not together. For a strict 30 FPS comparison on #93, start
 with ordinary Orbit, zoom below 1.5×: that is the existing 30 FPS path.
