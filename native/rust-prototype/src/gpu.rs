@@ -580,11 +580,9 @@ fn distant_shift(
             Vec2::new(eye.dot(right), eye.dot(up)),
         )
     } else {
-        let origin = if camera.follow == Follow::Center {
-            camera.view.project_for_curve(head, curve)
-        } else {
-            Vec3::ZERO
-        };
+        let origin = camera
+            .view
+            .project_for_curve(camera.center_target(head), curve);
         (
             Vec2::new(camera.yaw.sin(), camera.pitch.sin()),
             origin.truncate(),
@@ -1267,11 +1265,7 @@ impl SceneGpu {
         self.mesh = (segments + 1) * 6;
         let local_phase = camera.phase.rem_euclid(1440.) as f32;
         let fraction = (camera.phase - curve.mesh_phase(grid as f64 * step)).max(0.) as f32;
-        let target = if camera.follow == Follow::Center {
-            head
-        } else {
-            glam::Vec3::ZERO
-        };
+        let target = camera.center_target(head);
         let basis = if camera.follow == Follow::Chase {
             Some(camera.basis(curve))
         } else {
