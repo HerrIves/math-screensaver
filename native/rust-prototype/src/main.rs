@@ -414,9 +414,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             app.camera.capture_zoom(zoom);
         }
         if options.capture_menu {
-            app.editor = false;
+            app.editor = true;
             app.settings = false;
-            app.menu = true;
             app.focus = false;
         }
         if options.capture_settings {
