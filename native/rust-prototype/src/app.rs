@@ -347,6 +347,7 @@ pub struct App {
     pub camera: Camera,
     pub palette: Palette,
     pub point_effect: PointEffect,
+    pub match_particle_palette: bool,
     pub display: Option<String>,
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
@@ -467,6 +468,7 @@ impl App {
             camera,
             palette,
             point_effect,
+            match_particle_palette: data.match_particle_palette,
             display: data.display,
             display_choices: Vec::new(),
             settings: false,
@@ -573,6 +575,7 @@ impl App {
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
             point_effect: Some(self.point_effect.profile_label().into()),
+            match_particle_palette: self.match_particle_palette,
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
             old_tour_seen: Default::default(),
@@ -628,6 +631,7 @@ impl App {
                     // new-file recovery mode while other settings change.
                     pending.palette = data.palette.clone();
                     pending.point_effect = data.point_effect.clone();
+                    pending.match_particle_palette = data.match_particle_palette;
                     pending.speed = data.speed;
                     pending.display = data.display.clone();
                     if label == "choice" {
@@ -736,6 +740,7 @@ impl App {
                     self.palette = color;
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
+                self.match_particle_palette = data.match_particle_palette;
                 self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
                 self.display = data.display;
                 self.save_succeeded(new_file);
@@ -1506,6 +1511,7 @@ impl App {
         let mut close = false;
         let mut chosen = None;
         let mut chosen_palette = None;
+        let mut match_particle_palette = self.match_particle_palette;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
@@ -1563,6 +1569,8 @@ impl App {
                                     }
                                 });
                             }
+                            ui.checkbox(&mut match_particle_palette, "Match particles to palette")
+                                .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Palette");
@@ -1702,6 +1710,10 @@ impl App {
             });
         if let Some(effect) = chosen {
             self.choose_point_effect(effect);
+        }
+        if match_particle_palette != self.match_particle_palette {
+            self.match_particle_palette = match_particle_palette;
+            self.remember_settings("particle color");
         }
         if let Some(color) = chosen_palette {
             self.choose_palette(color);
@@ -3420,6 +3432,54 @@ mod tests {
             .is_some_and(|p| p.json().contains("Changed formula")));
         a.close_collection();
         assert!(a.export_json.is_none());
+    }
+    #[test]
+    fn particle_palette_checkbox_preserves_effect_and_profile_when_clicked() {
+        let path = std::env::temp_dir().join(format!(
+            "mathsaver-particle-palette-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(
+            path.join("curves.json"),
+            r#"{"curves":[],"point_effect":"Spark Flint","palette":"NeonArc","speed":0.55}"#,
+        )
+        .unwrap();
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert!(!a.match_particle_palette);
+        let old_formula = a.current_formula.clone();
+        let old_speed = a.camera.speed();
+        let old_palette = a.palette;
+        let old_effect = a.point_effect;
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let out = settle(&mut a, &ctx, &mut time);
+        let pos = label_position(&out, "Match particles to palette");
+        assert!(pos.y < label_position(&out, "Palette").y);
+        click(&mut a, &ctx, &mut time, pos);
+        assert!(a.match_particle_palette);
+        let b = App::new(Some(path.clone()), false).unwrap();
+        assert!(b.match_particle_palette);
+        assert_eq!(b.point_effect, old_effect);
+        assert_eq!(b.palette, old_palette);
+        assert_eq!(b.camera.speed(), old_speed);
+        assert_eq!(b.current_formula, old_formula);
+        let out = settle(&mut a, &ctx, &mut time);
+        click(
+            &mut a,
+            &ctx,
+            &mut time,
+            label_position(&out, "Match particles to palette"),
+        );
+        assert!(!App::new(Some(path.clone()), false)
+            .unwrap()
+            .match_particle_palette);
+        let data = std::fs::read_to_string(path.join("curves.json")).unwrap();
+        assert!(!data.contains("match_particle_palette"));
+        std::fs::remove_dir_all(path).unwrap();
     }
     #[test]
     fn palette_click_survives_restart_and_preserves_selection() {
