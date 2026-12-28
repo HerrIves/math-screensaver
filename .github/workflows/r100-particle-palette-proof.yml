@@ -1,0 +1,171 @@
+name: R100 point particle palette native proof
+on:
+  push:
+    branches: [lab/r100-particle-palette-proof]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 04f41940fefb0011a89a1b43881dc11f4214031e
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - name: Build exact baseline and candidate
+        run: |
+          set -eux
+          mkdir -p "$RUNNER_TEMP/r100/evidence"
+          git worktree add --detach "$RUNNER_TEMP/r100-base" 987dbb600deeab0678742b7a4384c248094b0c1e
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/r100-target"
+          cargo +1.101.0 build --release --locked --manifest-path "$RUNNER_TEMP/r100-base/native/rust-prototype/Cargo.toml"
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r100/base"
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r100/head"
+          sha256sum "$RUNNER_TEMP/r100/"{base,head}
+      - name: Test all 96 native effect and palette pairs
+        run: |
+          cd "$RUNNER_TEMP/r100"
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw,ImageChops
+          from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
+          import json,subprocess,hashlib
+          palettes=['Gold','Teal','Blue','Violet','Pink','Garland','Neon','Silver','Stardust','Neon Tube','Neon Arc','Gold Satin','Gold Mirror','Silver Mercury','Silver Chrome','Stardust Nebula','Stardust Trail','Yellow Arrow','Fire Ember','Fire Molten','Water Caustic','Water Current','Wind Zephyr','Wind Sirocco']
+          effects=['Comet','Star','Spark Flint','Christmas Star']
+          def capture(palette,effect,which,res='960x540',settings=False,keep=False):
+              tag=(palette+'-'+effect+'-'+which+('-settings' if settings else '')).replace(' ','_')
+              profile=Path('profile')/tag; profile.mkdir(parents=True,exist_ok=True)
+              data={'palette':palette,'point_effect':effect,'speed':0.6,'curves':[]}
+              if which=='on':data['match_particle_palette']=True
+              (profile/'curves.json').write_text(json.dumps(data))
+              path=Path('evidence')/(tag+'.ppm')
+              bin='base' if which=='base' else 'head'
+              args=['./'+bin,'--profile',str(profile.resolve()),'--curve','Christmas tree','--capture',str(path.resolve()),'--capture-size',res,'--capture-phase','320']
+              args+=['--capture-settings'] if settings else ['--focus','--chase','--capture-zoom','64']
+              result=subprocess.run(args,capture_output=True,text=True)
+              if result.returncode:raise RuntimeError(result.stderr)
+              assert json.loads((profile/'curves.json').read_text())==data
+              return path
+          def case(combo):
+              palette,effect=combo
+              a=capture(palette,effect,'base')
+              b=capture(palette,effect,'off')
+              c=capture(palette,effect,'on')
+              ab=a.read_bytes();bb=b.read_bytes();cb=c.read_bytes()
+              if ab!=bb: raise AssertionError(f'OFF mismatch {palette}/{effect}')
+              if bb==cb: raise AssertionError(f'ON no visual effect {palette}/{effect}')
+              im1=Image.open(b);im2=Image.open(c)
+              diff=ImageChops.difference(im1,im2)
+              bbox=diff.getbbox()
+              assert bbox is not None
+              changed=sum(x!=(0,0,0) for x in diff.getdata())
+              # All changes remain in the point-particle neighborhood.
+              assert bbox[2]-bbox[0]<700 and bbox[3]-bbox[1]<500,(palette,effect,bbox)
+              evidence={'palette':palette,'effect':effect,'off_sha256':hashlib.sha256(bb).hexdigest(),'on_sha256':hashlib.sha256(cb).hexdigest(),'changed_pixels':changed,'bbox':bbox}
+              # Store native before/after images for representative themes.
+              if palette in ['Blue','Neon Tube','Water Caustic','Garland']:
+                  im1.save(b.with_suffix('.png'));im2.save(c.with_suffix('.png'))
+              for path in [a,b,c]:path.unlink()
+              return evidence
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              result=list(pool.map(case,[(p,e) for p in palettes for e in effects]))
+          Path('evidence/receipt.json').write_text(json.dumps({'base':'987dbb600deeab0678742b7a4384c248094b0c1e','head':'04f41940fefb0011a89a1b43881dc11f4214031e','pairs':result},indent=2))
+          print('All 96 OFF byte-identical; ON visible difference:',len(result))
+          print('Changed pixel range:', min(x['changed_pixels'] for x in result),max(x['changed_pixels'] for x in result))
+          # Close-up contact sheets: actual native renders, same zoom and phase.
+          for palette in ['Blue','Neon Tube','Water Caustic','Garland']:
+              canvas=Image.new('RGB',(960,760),(20,20,20));d=ImageDraw.Draw(canvas)
+              for i,effect in enumerate(effects):
+                  for j,which in enumerate(['off','on']):
+                      name=(palette+'-'+effect+'-'+which).replace(' ','_')+'.png'
+                      im=Image.open(Path('evidence')/name)
+                      # Crop around center of the actual 960x540 chase scene only.
+                      crop=im.crop((240,100,720,440)).resize((330,180))
+                      x=j*480+75;y=i*190
+                      canvas.paste(crop,(x,y+12))
+                      d.text((x+4,y),effect+' / '+which+' / '+palette,fill='white')
+              canvas.save(Path('evidence')/('compare-'+palette.replace(' ','_')+'.png'))
+          for which in ['base','off','on']:
+              p=capture('Blue','Star',which,'1280x720',True)
+              Image.open(p).save(Path('evidence')/('settings-'+which+'.png'));p.unlink()
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r100-native-visual
+          path: ${{ runner.temp }}/r100/evidence
+          retention-days: 3
+  targeted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 04f41940fefb0011a89a1b43881dc11f4214031e
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Supplemental paired OFF and ON software GPU timing
+        run: |
+          python3 - <<'PY'
+          import sys,os,subprocess,tempfile,json,statistics,hashlib
+          from pathlib import Path
+          sys.path.insert(0,'ci')
+          import perf_gate as g
+          repo=Path.cwd()
+          output=Path(os.environ['RUNNER_TEMP'])/'r100-timing';output.mkdir()
+          head='04f41940fefb0011a89a1b43881dc11f4214031e'
+          fixed=(repo/'ci/perf_gate_harness.rs').read_text().replace('let mut scene = SceneGpu::new(&device,format);','let mut scene = SceneGpu::new(&device,format); scene.set_particle_palette(std::env::var("MATCH_PARTICLES").as_deref()==Ok("1"));')
+          assert 'set_particle_palette' in fixed
+          affinity=sorted(os.sched_getaffinity(0))[:2];os.sched_setaffinity(0,set(affinity))
+          icd=g.discover_lavapipe_icd()
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp);runtime=root/'xdg';runtime.mkdir()
+              env={**os.environ,'CARGO_TARGET_DIR':str(root/'target'),'CARGO_BUILD_JOBS':'2','WGPU_BACKEND':'vulkan','VK_DRIVER_FILES':str(icd),'VK_ICD_FILENAMES':str(icd),'LP_NUM_THREADS':str(len(affinity)),'XDG_RUNTIME_DIR':str(runtime),'LC_ALL':'C'}
+              builds={'head':g.build(repo,head,root,fixed,env)}
+              cases=['tree-chase64']
+              measurements=[]
+              def run(enabled,label):
+                  record=g.measure(builds,'head',cases,root,{**env,'MATCH_PARTICLES':str(int(enabled))},output,label,False)
+                  measurements.append({'enabled':enabled,'label':label,'record':record})
+                  return record['metrics']
+              aa=[];ab=[]
+              for i in range(3):
+                  a=run(False,f'aa-{i}-a');b=run(False,f'aa-{i}-b');aa.append((a,b))
+              for i in range(5):
+                  if i%2==0:
+                      a=run(False,f'ab-{i}-a');b=run(True,f'ab-{i}-b')
+                  else:
+                      b=run(True,f'ab-{i}-b');a=run(False,f'ab-{i}-a')
+                  ab.append((a,b))
+              keys=['tree-chase64/gpu_p50_ms','tree-chase64/gpu_p95_ms','tree-chase64/prepare_p50_ms','tree-chase64/wall_p50_ms','scene_process/cpu_seconds','scene_process/rss_kib']
+              summary={}
+              for k in keys:
+                  envelope=max(abs((b[k]/a[k]-1)*100) for a,b in aa)
+                  deltas=[(b[k]/a[k]-1)*100 for a,b in ab]
+                  summary[k]={'aa_max_percent':envelope,'deltas':deltas,'median':statistics.median(deltas),'up':sum(d>envelope for d in deltas),'down':sum(d<-envelope for d in deltas)}
+              for table in (aa,ab):
+                  for a,b in table:
+                      for k in ('tree-chase64/submitted_segments','tree-chase64/submitted_vertices'):
+                          assert a[k]==b[k],(k,a[k],b[k])
+              receipt={'harness_sha256':hashlib.sha256(fixed.encode()).hexdigest(),'head':head,'aa':3,'ab':5,'affinity':affinity,'summary':summary,'raw':measurements}
+              (output/'receipt.json').write_text(json.dumps(receipt,indent=2))
+              print(json.dumps(summary,indent=2))
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r100-targeted
+          path: ${{ runner.temp }}/r100-timing
+          retention-days: 3
