@@ -1,5 +1,5 @@
 use crate::curve::Curve;
-use glam::{Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -59,6 +59,35 @@ pub struct Basis {
     pub forward: Vec3,
     pub eye: Vec3,
 }
+#[derive(Clone, Copy, Debug)]
+struct AutoTransition {
+    from: Follow,
+    from_view: View,
+    from_yaw: f32,
+    from_pitch: f32,
+    from_zoom: f32,
+    from_basis: Option<Basis>,
+    to_zoom: f32,
+    elapsed: f32,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct TransitionPose {
+    pub right: Vec3,
+    pub up: Vec3,
+    pub back: Vec3,
+    pub focus: Vec3,
+    pub perspective: f32,
+    pub tracking: f32,
+}
+impl TransitionPose {
+    pub fn camera(self, world: Vec3) -> Vec3 {
+        let d = world - self.focus;
+        Vec3::new(d.dot(self.right), d.dot(self.up), d.dot(self.back))
+    }
+    pub fn projection_w(self, z: f32) -> f32 {
+        1. + self.perspective * (0.3 - z)
+    }
+}
 #[derive(Debug)]
 pub struct Camera {
     pub view: View,
@@ -72,8 +101,7 @@ pub struct Camera {
     speed: f32,
     chase: Option<(f64, Basis)>,
     auto_elapsed: Option<f64>,
-    auto_zoom_target: Option<f32>,
-    auto_center_weight: f32,
+    transition: Option<AutoTransition>,
     tracking_zoom: Option<f32>,
 }
 pub const MAX_ZOOM: f32 = 64.;
@@ -81,6 +109,11 @@ pub const MIN_SPEED: f32 = 0.1;
 pub const MAX_SPEED: f32 = 2.;
 pub const DEFAULT_SPEED: f32 = 0.6;
 const AUTO_TRACK_SECONDS: f64 = 5.;
+const TRANSITION_SECONDS: f32 = 1.5;
+fn smooth_transition(elapsed: f32) -> f32 {
+    let t = (elapsed / TRANSITION_SECONDS).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if v.length_squared() > 1e-12 {
         v.normalize()
@@ -102,8 +135,7 @@ impl Default for Camera {
             speed: DEFAULT_SPEED,
             chase: None,
             auto_elapsed: None,
-            auto_zoom_target: None,
-            auto_center_weight: 0.,
+            transition: None,
             tracking_zoom: None,
         }
     }
@@ -111,7 +143,7 @@ impl Default for Camera {
 impl Camera {
     pub fn set_follow(&mut self, mode: Follow) {
         self.auto_elapsed = None;
-        self.auto_zoom_target = None;
+        self.transition = None;
         self.set_mode(mode);
     }
     fn set_mode(&mut self, mode: Follow) {
@@ -142,11 +174,12 @@ impl Camera {
     }
     pub fn set_tracking_zoom(&mut self, zoom: Option<f32>) {
         if self.tracking_zoom != zoom && self.auto_tracking() && self.follow != Follow::Orbit {
-            self.auto_zoom_target = Some(zoom.unwrap_or(if self.follow == Follow::Center {
+            self.transition = None;
+            self.zoom = zoom.unwrap_or(if self.follow == Follow::Center {
                 MAX_ZOOM
             } else {
                 3.
-            }));
+            });
         }
         self.tracking_zoom = zoom;
     }
@@ -154,12 +187,11 @@ impl Camera {
         self.auto_elapsed.is_some()
     }
     pub fn enable_auto_tracking_from_current(&mut self) {
-        self.auto_center_weight = if self.follow == Follow::Orbit { 0. } else { 1. };
+        self.transition = None;
         self.auto_elapsed = Some(0.);
     }
     pub fn enable_auto_tracking(&mut self) {
         self.enable_auto_tracking_from_current();
-        self.auto_switch(Follow::Orbit);
     }
     // Preserve the manual three modes, then add a fourth control state that
     // rotates between them. The real mode remains available to the renderer.
@@ -173,30 +205,129 @@ impl Camera {
         }
     }
     fn auto_switch(&mut self, mode: Follow) {
-        let zoom = self.zoom;
+        let from = AutoTransition {
+            from: self.follow,
+            from_view: self.view,
+            from_yaw: self.yaw,
+            from_pitch: self.pitch,
+            from_zoom: self.zoom,
+            from_basis: self.chase.map(|(_, basis)| basis),
+            to_zoom: 1.,
+            elapsed: 0.,
+        };
         let rate = self.phase_rate;
         self.set_mode(mode);
-        self.auto_zoom_target = Some(self.zoom);
-        self.zoom = zoom;
+        self.transition = Some(AutoTransition {
+            to_zoom: self.zoom,
+            ..from
+        });
+        self.zoom = from.from_zoom;
         self.phase_rate = rate;
     }
     pub fn center_target(&self, head: Vec3) -> Vec3 {
-        if self.auto_tracking() {
-            if self.auto_center_weight == 1. {
-                head
-            } else {
-                head * self.auto_center_weight
-            }
-        } else if self.follow == Follow::Center {
+        if self.follow == Follow::Center {
             head
         } else {
             Vec3::ZERO
         }
     }
+    pub fn transition_pose(
+        &self,
+        curve: &Curve,
+        head: Vec3,
+        chase: Option<Basis>,
+    ) -> Option<TransitionPose> {
+        let t = self.transition?;
+        let u = smooth_transition(t.elapsed);
+        let ortho = |view: View, yaw: f32, pitch: f32| {
+            let (sa, ca) = yaw.sin_cos();
+            let (sb, cb) = pitch.sin_cos();
+            let row = |r: Vec3| match view.shader_index(curve) {
+                0 | 4 => Vec3::new(r.x, -r.y, -r.z),
+                2 => Vec3::new(r.x, -r.z, r.y),
+                3 => Vec3::new(r.z, r.x, r.y),
+                _ => r,
+            };
+            Quat::from_mat3(&Mat3::from_cols(
+                row(Vec3::new(ca, 0., sa)),
+                row(Vec3::new(sb * sa, cb, -sb * ca)),
+                row(Vec3::new(-cb * sa, sb, cb * ca)),
+            ))
+        };
+        let chase_orientation = |basis: Option<Basis>| {
+            // Chase's existing forward looks into the screen. Negating it
+            // yields the same right-handed (right, up, back) axes as ortho.
+            let basis = basis.unwrap_or_else(|| {
+                let forward = unit(
+                    curve.track(self.phase + 5.) - curve.track(self.phase - 5.),
+                    Vec3::Z,
+                );
+                let reference = if forward.y.abs() > 0.94 {
+                    Vec3::Z
+                } else {
+                    Vec3::Y
+                };
+                let right = unit(forward.cross(reference), Vec3::X);
+                Basis {
+                    right,
+                    vertical: unit(right.cross(forward), Vec3::Y),
+                    forward,
+                    eye: Vec3::ZERO,
+                }
+            });
+            Quat::from_mat3(&Mat3::from_cols(
+                basis.right,
+                basis.vertical,
+                -basis.forward,
+            ))
+        };
+        let from = if t.from == Follow::Chase {
+            chase_orientation(t.from_basis)
+        } else {
+            ortho(t.from_view, t.from_yaw, t.from_pitch)
+        };
+        let to = if self.follow == Follow::Chase {
+            chase_orientation(chase)
+        } else {
+            ortho(self.view, self.yaw, self.pitch)
+        };
+        let orientation = from.slerp(to, u).normalize();
+        let right = orientation * Vec3::X;
+        let up = orientation * Vec3::Y;
+        let back = orientation * Vec3::Z;
+        let from_p = (t.from == Follow::Chase) as u8 as f32;
+        let to_p = (self.follow == Follow::Chase) as u8 as f32;
+        let perspective = from_p + (to_p - from_p) * u;
+        let from_track = (t.from != Follow::Orbit) as u8 as f32;
+        let to_track = (self.follow != Follow::Orbit) as u8 as f32;
+        let tracking = from_track + (to_track - from_track) * u;
+        // Interpolate the head's displayed displacement rather than its raw
+        // world offset; a fast magnification cannot throw it out of frame.
+        let mut offset = match (t.from, self.follow) {
+            (Follow::Orbit, _) => (1. - u) * t.from_zoom / self.zoom,
+            (_, Follow::Orbit) => u * t.to_zoom / self.zoom,
+            _ => 0.,
+        }
+        .clamp(0., 1.);
+        // The generalized perspective denominator of the head must remain
+        // safely positive. Reduce release offset only when needed.
+        let towards = perspective * head.dot(back);
+        if towards > 0. {
+            offset = offset.min((0.3 + 0.3 * perspective) / towards);
+        }
+        Some(TransitionPose {
+            right,
+            up,
+            back,
+            focus: head * (1. - offset),
+            perspective,
+            tracking,
+        })
+    }
     pub fn choose_projection(&mut self, side: View) {
         // An explicitly selected projection suspends automatic tracking.
         self.auto_elapsed = None;
-        self.auto_zoom_target = None;
+        self.transition = None;
         if self.follow == Follow::Chase {
             self.set_follow(Follow::Orbit)
         }
@@ -218,13 +349,13 @@ impl Camera {
         self.pitch = 0.
     }
     pub fn change_zoom(&mut self, factor: f32) {
-        self.auto_zoom_target = None;
+        self.transition = None;
         self.zoom = (self.zoom * factor).clamp(0.25, MAX_ZOOM);
     }
     // Explicit offscreen Center16 retains the previous initial phase rate for
     // exact baseline comparison; actual runtime wheel still eases naturally.
     pub fn capture_zoom(&mut self, zoom: f32) {
-        self.auto_zoom_target = None;
+        self.transition = None;
         self.zoom = zoom.clamp(0.25, MAX_ZOOM);
         if self.follow == Follow::Center {
             self.phase_rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
@@ -236,6 +367,7 @@ impl Camera {
     }
     pub fn curve_changed(&mut self) {
         self.chase = None;
+        self.transition = None;
     }
     pub fn speed(&self) -> f32 {
         self.speed
@@ -281,39 +413,15 @@ impl Camera {
                 });
             } else {
                 self.auto_elapsed = Some(elapsed);
-                // Approach the next magnification while the current mode is
-                // still active, so the perspective switch does not start at
-                // the extreme Center zoom.
-                if elapsed >= AUTO_TRACK_SECONDS - 0.8 {
-                    if self.follow == Follow::Center {
-                        self.auto_zoom_target = Some(self.tracking_zoom.unwrap_or(3.));
-                    } else if self.follow == Follow::Chase {
-                        self.auto_zoom_target = Some(self.orbit_zoom);
-                    }
-                }
-            }
-            let target = if self.follow == Follow::Orbit { 0. } else { 1. };
-            let k = 1. - (-dt / 0.10).exp();
-            self.auto_center_weight += (target - self.auto_center_weight) * k;
-            if (self.auto_center_weight - target).abs() < 0.001 {
-                self.auto_center_weight = target;
             }
         }
-        if let Some(target) = self.auto_zoom_target {
-            // Ease in logarithmic zoom space: every interval changes
-            // magnification proportionally, without a sudden 1x→64x jump.
-            let k = 1. - (-dt / 0.24).exp();
-            // Center first, then magnify; otherwise the head can leave the
-            // screen during the transition as its residual offset magnifies.
-            let k = if self.follow == Follow::Center && self.auto_center_weight < 0.95 {
-                0.
-            } else {
-                k
-            };
-            self.zoom = (self.zoom.ln() + (target.ln() - self.zoom.ln()) * k).exp();
-            if (self.zoom / target - 1.).abs() < 0.001 {
-                self.zoom = target;
-                self.auto_zoom_target = None;
+        if let Some(t) = &mut self.transition {
+            t.elapsed += wall_dt as f32;
+            let u = smooth_transition(t.elapsed);
+            self.zoom = (t.from_zoom.ln() + (t.to_zoom.ln() - t.from_zoom.ln()) * u).exp();
+            if t.elapsed >= TRANSITION_SECONDS {
+                self.zoom = t.to_zoom;
+                self.transition = None;
             }
         }
         // At high magnification use a slower screen-space follow speed;
