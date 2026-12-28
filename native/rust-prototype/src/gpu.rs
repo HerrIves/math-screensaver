@@ -786,6 +786,20 @@ struct Sparkler {
     effect: Option<PointEffect>,
 }
 impl Sparkler {
+    fn write_palette_seeds(&self, effect: PointEffect, output: &mut [[f32; 4]; SPARKS]) {
+        let slots = if effect == PointEffect::SparkFlint {
+            2
+        } else {
+            1
+        };
+        for (i, spark) in self.sparks.iter().take(STAR_SPARKS / slots).enumerate() {
+            let seed = ((spark.energy - 0.66) / 0.33).clamp(0., 1.);
+            for j in 0..slots {
+                let slot = i * slots + j;
+                output[slot / 4][slot % 4] = seed;
+            }
+        }
+    }
     fn emit(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32, effect: PointEffect) {
         let seed = self.serial.wrapping_mul(0x9e3779b9);
         self.serial = self.serial.wrapping_add(1);
@@ -1704,7 +1718,7 @@ impl SceneGpu {
         // path when there are few visible segments (same exact triangles).
         self.indexed_enabled =
             !self.packed_enabled && self.ranges.iter().map(|r| r.len()).sum::<usize>() >= 16_000;
-        let sparks = self.comet.update(
+        let mut sparks = self.comet.update(
             curve,
             revision,
             camera.phase,
@@ -1765,6 +1779,12 @@ impl SceneGpu {
             point_effect,
             camera.effective_speed(),
         );
+        if self.match_particle_palette
+            && matches!(point_effect, PointEffect::Star | PointEffect::SparkFlint)
+            && (palette == Palette::Garland || palette.material_id() > 0.)
+        {
+            self.sparkler.write_palette_seeds(point_effect, &mut sparks);
+        }
         let drift = if viewport.ambient {
             self.distant_drift.update(
                 elapsed,
@@ -3985,6 +4005,32 @@ mod tests {
             for threshold in [0.5, 1.5, 2.5] {
                 assert_eq!(off > threshold, on > threshold);
             }
+        }
+    }
+    #[test]
+    fn material_spark_seeds_are_stable_across_retirement_and_flint_halves() {
+        use super::{PointEffect, Sparkler, SPARKS};
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let mut sparkler = Sparkler::default();
+        for i in 0..12 {
+            sparkler.emit(&curve, 300., f64::from(i), 1., PointEffect::Star);
+        }
+        let mut before = [[0.; 4]; SPARKS];
+        sparkler.write_palette_seeds(PointEffect::Star, &mut before);
+        let seed = |values: &[[f32; 4]; SPARKS], i: usize| values[i / 4][i % 4];
+        assert!((0..12).all(|i| (0.0..=1.0).contains(&seed(&before, i))));
+        assert!((1..12).any(|i| seed(&before, i) != seed(&before, 0)));
+        sparkler.sparks.remove(0);
+        let mut after = [[0.; 4]; SPARKS];
+        sparkler.write_palette_seeds(PointEffect::Star, &mut after);
+        for i in 0..11 {
+            assert_eq!(seed(&before, i + 1), seed(&after, i));
+        }
+        let mut flint = [[0.; 4]; SPARKS];
+        sparkler.write_palette_seeds(PointEffect::SparkFlint, &mut flint);
+        for i in 0..11 {
+            assert_eq!(seed(&after, i), seed(&flint, i * 2));
+            assert_eq!(seed(&flint, i * 2), seed(&flint, i * 2 + 1));
         }
     }
     #[test]
