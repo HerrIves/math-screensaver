@@ -1,0 +1,35 @@
+--- a/native/rust-prototype/src/gpu.rs
++++ b/native/rust-prototype/src/gpu.rs
+@@ -1530,8 +1530,10 @@
+                     let end = range.end.min(origin + INDEX_SEGMENTS);
+                     pass.draw_indexed(
+                         (start - origin) * 6..(end - origin) * 6,
+-                        (origin * 4) as i32,
+-                        0..1,
++                        // Use the segment origin as the sole instance ID;
++                        // the Metal VM probe found base_vertex ignored.
++                        0,
++                        origin..origin + 1,
+                     );
+                     start = end;
+                 }
+--- a/native/rust-prototype/src/trefoil.wgsl
++++ b/native/rust-prototype/src/trefoil.wgsl
+@@ -93,7 +93,7 @@
+     return vertex(i);
+ }
+ @vertex
+-fn compact_vs(@builtin(vertex_index) i:u32)->VertexOut{
++fn compact_vs(@builtin(vertex_index) i:u32,@builtin(instance_index) segment_origin:u32)->VertexOut{
+     // One alternate triangle-list pipeline, mode constant for the draw.
+     // The ordinary direct path remains a separate unchanged entry.
+     if p.geometry.y>0.5 {
+@@ -109,7 +109,7 @@
+     // Same exact oriented triangle list and shared corner order.
+     let corner=i%4u;
+     let edge=select(corner,5u,corner==3u);
+-    return vertex((i/4u)*6u+edge);
++    return vertex((segment_origin+i/4u)*6u+edge);
+ }
+ fn vertex(i:u32)->VertexOut{
+     let segments=u32(p.eye.w);
