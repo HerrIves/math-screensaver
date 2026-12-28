@@ -497,10 +497,73 @@ fn shade_yellow_arrow(age:f32, aa:f32, outer:f32, middle:f32, core:f32, value:f3
     let head=vec3<f32>(1.0,0.99,0.88)*(core*1.5+middle*0.85)*lamp;
     return (rail+(enamel+cabin)*train+head)*value;
 }
+// Elemental material studies. Wave phases are head-relative and bounded:
+// slowly advected, no extra geometry/particles, no texture samples or passes.
+// Distant small waves are attenuated by the screen-space derivative instead
+// of turning into random strobing stripes. The old visibility mask stays.
+fn element_wave(age:f32, aa:f32, time:f32, rate:f32)->f32{
+    let phase=age*110.0*p.scene.w;
+    let resolved=1.0-smoothstep(0.10,0.42,aa);
+    return sin(phase*6.2831853-time*rate)*resolved;
+}
+fn shade_fire(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
+    let wave=element_wave(age,aa,p.right.w,1.1);
+    let warm=0.5+0.5*wave;
+    if id==10.0 {
+        // Ember: asymmetric soft flames move alongside a thin hot filament.
+        // Shift the broad emissive tongue while keeping the core unchanged.
+        let shift=wave*4.5*fade;
+        let width=max(1.0,4.0*fade);
+        let d=(distance-shift)/width;
+        let tongue=exp(-d*d*2.0)*outer*(2.15+1.25*warm);
+        let ash=vec3<f32>(0.62,0.018,0.008)*(outer*3.1+tongue);
+        let flame=vec3<f32>(1.0,0.21,0.012)*(middle*(1.9+1.8*warm)+tongue*0.9);
+        let glow=vec3<f32>(1.0,0.78,0.31)*core*(0.62+0.62*warm);
+        return (ash+flame+glow)*value;
+    }
+    // Molten fire: continuous, hotter lava ribbon with crimson skin and
+    // white-yellow channels where the molten body swells. No hard cuts.
+    let width=max(0.95,2.1*fade);
+    let d=(distance-wave*1.6*fade)/width;
+    let molten=exp(-d*d*2.4)*middle;
+    let crust=vec3<f32>(0.69,0.026,0.004)*(outer*4.8+middle*0.7);
+    let liquid=vec3<f32>(1.0,0.27,0.015)*(middle*2.0+molten*(1.8+1.5*warm));
+    let thread=vec3<f32>(1.0,0.94,0.62)*core*(0.95+0.28*warm);
+    return (crust+liquid+thread)*value;
+}
+fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
+    let wave=element_wave(age,aa,p.right.w,0.58);
+    let glint=0.5+0.5*wave;
+    let w=max(0.75,1.45*fade);
+    if id==12.0 {
+        // Caustic: refracted sun streaks braid through clear aquamarine;
+        // the two light lobes wander with opposing transverse phases.
+        let shift=(2.7+wave*1.4)*fade;
+        let a=(distance-shift)/w;
+        let b=(distance+shift)/w;
+        let caustic=(exp(-a*a*1.8)+exp(-b*b*1.8))*middle;
+        let glass=vec3<f32>(0.018,0.46,0.61)*(outer*3.2+middle*1.55);
+        let reflection=vec3<f32>(0.65,1.0,0.96)*caustic*(2.6+0.8*glint);
+        let thread=vec3<f32>(0.35,0.94,0.85)*core*0.55;
+        return (glass+reflection+thread)*value;
+    }
+    // Current: deep indigo water with a generous cyan body, smooth
+    // traveling foam at the edge, narrower bright turbulent center.
+    let d=(distance-wave*3.8*fade)/max(1.2,2.9*fade);
+    let swell=exp(-d*d*2.1)*middle;
+    let depth=vec3<f32>(0.035,0.12,0.85)*(outer*4.0+middle*0.8);
+    let stream=vec3<f32>(0.018,0.67,1.0)*(middle*2.9+swell*(1.4+0.7*glint));
+    let foam=vec3<f32>(0.71,0.95,1.0)*core*(0.77+0.32*glint);
+    return (depth+stream+foam)*value;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
     // varying primitive-kind branches, and only for the new materials.
+    var element_footprint=0.0;
+    if p.geometry.w>=10.0 && p.geometry.w<=13.0 {
+        element_footprint=clamp(fwidth(v.freshness)*110.0*p.scene.w,0.001,0.5);
+    }
     var arrow_footprint=0.0;
     if p.geometry.w==9.0 {arrow_footprint=clamp(fwidth(v.freshness)*120.0*p.scene.w,0.001,0.5);}
     var stardust_footprint=0.0;
@@ -662,6 +725,13 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     if p.geometry.w==9.0 {
         return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
+    }
+    if p.geometry.w>=10.0 && p.geometry.w<=13.0 {
+        let edge=smoothstep(0.002,0.012,strength*value);
+        if p.geometry.w<=11.0 {
+            return vec4<f32>(shade_fire(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
+        }
+        return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
