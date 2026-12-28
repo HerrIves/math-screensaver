@@ -25,13 +25,16 @@ REFS = {"c1": "726d80677590b888f710de17927dc8050b181017",
         "stardust-glint": "bf5c92f5e0ca31c485485b7751c97e3ada0e6f13",
         "silver-b": "c64e0086f25feb4611af32329d121e8adc9fc0f5",
         "projection": "5b238215369f3add67a35257f3c46fa21243c129",
-        "camera-trig": "4cade51a91f00299fc7be65cdb34cdf8d4b08baa"}
+        "camera-trig": "4cade51a91f00299fc7be65cdb34cdf8d4b08baa",
+        "combined": "85527e188e31135b98dc838ea5e0ae346ff94c76",
+        "vertex": "23c91ea2438aedaac13dd1674b655fdfeec7ac01",
+        "hidden-ui": "16790a90edf1b8c5637d8b8f21f9025fdebac384"}
 MODE = os.environ["R72_MODE"]
 STAGE = os.environ.get("R72_STAGE","paired")
 NAME = os.environ["R72_CANDIDATE"]
 assert os.environ["R72_EXPECTED"] == REFS[NAME]
 assert MODE in ("mac", "linux")
-assert STAGE in ("paired", "wide-receipt", "index-diagnostic")
+assert STAGE in ("paired", "wide-receipt", "index-diagnostic", "app-probe")
 assert STAGE!="wide-receipt" or MODE=="linux"
 if MODE == "mac":
     assert NAME == "c1" and platform.system() == "Darwin" and platform.machine() == "arm64"
@@ -84,6 +87,11 @@ if MODE == "linux":
     os.sched_setaffinity(0, set(affinity))
     icd = str(gate.discover_lavapipe_icd())
     env.update(WGPU_BACKEND="vulkan", VK_DRIVER_FILES=icd, VK_ICD_FILENAMES=icd)
+    if NAME=="vertex":
+        anchor='            "tree-center16" =>'
+        assert fixed.count(anchor)==1
+        fixed=fixed.replace(anchor,'            "tree-center8" => ("Christmas tree", Follow::Center, 8., 1920,1080, Palette::Garland, PointEffect::Comet, 348.),\n'+anchor)
+        RECEIPT["extra_center8_harness_sha256"]=hashlib.sha256(fixed.encode()).hexdigest()
     RECEIPT.update(affinity=affinity, icd=icd)
 else:
     env.update(WGPU_BACKEND="metal")
@@ -123,6 +131,7 @@ def fixture(profile, palette, case):
 
 def capture_args(exe, profile, out, case, focus=True):
     args = {"trefoil-orbit-fhd":["--curve","Trefoil","--capture-phase","165","--capture-zoom","1","--capture-size","1920x1080"],
+            "tree-center8":["--curve","Christmas tree","--follow","--capture-phase","348","--capture-zoom","8","--capture-size","1920x1080"],
             "tree-center16":["--curve","Christmas tree","--follow","--capture-phase","348","--capture-zoom","16","--capture-size","1920x1080"],
             "tree-chase16":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","16","--capture-size","1920x1080"],
             "tree-chase64-wide":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","64","--capture-size","3456x1440"]}[case]
@@ -211,7 +220,7 @@ def scene_measure(key, palette, case, label):
     res["process"]=stats
     # Projection changes the actual uniform size. Separately time full-app
     # first-image startup in every fixed A/A and A/B sample for that candidate.
-    if MODE=="linux" and NAME=="projection":
+    if MODE=="linux" and NAME in ("projection","combined"):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             p=Path(folder)
             profile=p/"profile"
@@ -228,8 +237,10 @@ def scene_measure(key, palette, case, label):
             first["profile_sha256"]=before
             first["palette"]=palette
             first["point_effect"]=effect
+            first["app_capture_size"]="3456x1440" if case=="tree-chase64-wide" else "1920x1080"
             print(label,"first_image",json.dumps(first),flush=True)
-            res["metrics"].update({f"first/{case}/{k}":first[k] for k in ("cpu_seconds","rss_kib","wall_seconds")})
+            first_case=case+("-app3456" if case=="tree-chase64-wide" else "-app1920")
+            res["metrics"].update({f"first/{first_case}/{k}":first[k] for k in ("cpu_seconds","rss_kib","wall_seconds")})
             res["first_image"]=first
     return res
 
@@ -300,7 +311,7 @@ def paired(name, measure):
             if i>=1 and not any(x["verdict"]=="repeat_required" for x in summary.values()): break
         sigs=[r["result"].get("signature") for blk in rec["aa"]+rec["ab"] for r in blk]
         if sigs[0] is not None and any(x!=sigs[0] for x in sigs):
-            raise ValueError("CPU cache fingerprint/point counts differ")
+            raise ValueError("deterministic workload counters/fingerprint differ")
         rec["status"]="measured"
         print("R72_SUMMARY",name,json.dumps({k:v["verdict"] for k,v in summary.items()}),flush=True)
     except Exception as e:
@@ -388,7 +399,159 @@ def targeted_index_test(key, diagnostic=False):
             p.write_text(original)
             assert not git(tree,"status","--porcelain"),"diagnostic checkout not restored"
 
+def install_app_probe(tree):
+    src=tree/RUST/"src"
+    p=src/"gpu.rs"
+    original=p.read_text()
+    start=original.index("pub fn encode_frame(")
+    end=original.index("pub struct Renderer",start)
+    body=original[start:end]
+    assert body.count("timestamp_writes: None,")==2
+    assert body.count("    let jobs = ")==1
+    assert body.count("    for (id, delta) in &output.textures_delta.set {")==1
+    body=body.replace("    let jobs = ", "    let r72_shape_count = output.shapes.len();\n    let jobs = ",1)
+    body=body.replace("    for (id, delta) in &output.textures_delta.set {",
+        """    if let Some(lab) = R72_LAB_TIMING.get() {
+        use std::sync::atomic::Ordering::Relaxed;
+        lab.shapes.store(r72_shape_count,Relaxed);
+        lab.jobs.store(jobs.len(),Relaxed);
+        lab.set.store(output.textures_delta.set.len(),Relaxed);
+        lab.free.store(output.textures_delta.free.len(),Relaxed);
+    }
+    for (id, delta) in &output.textures_delta.set {""",1)
+    body=body.replace("timestamp_writes: None,",
+        "timestamp_writes: R72_LAB_TIMING.get().map(|lab|wgpu::RenderPassTimestampWrites{query_set:&lab.query,beginning_of_pass_write_index:Some(0),end_of_pass_write_index:Some(1)}),",1)
+    body=body.replace("timestamp_writes: None,",
+        "timestamp_writes: R72_LAB_TIMING.get().map(|lab|wgpu::RenderPassTimestampWrites{query_set:&lab.query,beginning_of_pass_write_index:Some(2),end_of_pass_write_index:Some(3)}),",1)
+    anchor="    queue.submit(commands.into_iter().chain(Some(enc.finish())));"
+    assert body.count(anchor)==1
+    body=body.replace(anchor,
+        """    if let Some(lab)=R72_LAB_TIMING.get() {
+        let count=if jobs.is_empty(){2}else{4};
+        enc.resolve_query_set(&lab.query,0..count,&lab.resolved,0);
+        enc.copy_buffer_to_buffer(&lab.resolved,0,&lab.read,0,u64::from(count)*8);
+    }
+"""+anchor,1)
+    timing=(LAB/"app_timing.rs").read_text()
+    p.write_text(original[:start]+body+original[end:]+"\n"+timing)
+    dest=src/"bin"
+    dest.mkdir(exist_ok=True)
+    shutil.copy2(LAB/"app_probe.rs",dest/"r72-app-probe.rs")
+    RECEIPT["builds"][next(k for k,t in TREES.items() if t==tree)]["instrumented_gpu_sha256"]=sha(p)
+    save()
+
+def parse_app(text, stats):
+    raw=[x for x in text.splitlines() if x.startswith("R72_APP_RAW ")]
+    adapter=[x.removeprefix("R72_APP_ADAPTER ") for x in text.splitlines() if x.startswith("R72_APP_ADAPTER ")]
+    if len(raw)!=1 or len(adapter)!=1 or "llvmpipe" not in adapter[0].lower() or "Vulkan" not in adapter[0]:
+        raise ValueError("actual App probe adapter or rows missing")
+    phases=json.loads(raw[0].removeprefix("R72_APP_RAW "))
+    if [p["state"] for p in phases]!=["awake","hidden","wake-resize"]:
+        raise ValueError("actual App phase sequence differs")
+    metrics={f"app_process/{k}":stats[k] for k in ("cpu_seconds","rss_kib","wall_seconds")}
+    signature=[]
+    diagnostics={}
+    for phase in phases:
+        state=phase["state"]
+        expected=(2560,1440,1.25) if state=="wake-resize" else (1920,1080,1.0)
+        if (phase["width"],phase["height"],phase["pixels_per_point"])!=expected:
+            raise ValueError("actual App fixed physical size/DPI differs")
+        rows=phase["frames"]
+        if len(rows)!=48: raise ValueError("actual App needs 48 measured frames")
+        if state=="hidden" and (any(x["jobs"]!=0 for x in rows) or phase["hidden_set"]==0 or phase["hidden_free"]==0):
+            raise ValueError("actual Auto idle or hidden texture lifecycle not reproduced")
+        if state!="hidden" and any(x["jobs"]<=0 for x in rows):
+            raise ValueError("awake/wake did not actually paint UI")
+        signature.append([state,expected,phase["hidden_set"],phase["hidden_free"],
+                          [[x[k] for k in ("shapes","jobs","set","free")] for x in rows]])
+        # Full render wall and total pass GPU timestamps are eligible, plus
+        # whole-process CPU/RSS/wall. Encode submit is a diagnostic only
+        # (old gate's prepare suffix); UI/build times remain raw diagnostic.
+        for key,vals in (("wall",[x["wall_ms"] for x in rows]),
+                         ("gpu",[x["gpu_scene_ms"]+x["gpu_interface_ms"] for x in rows]),
+                         ("prepare",[x["submit_ms"] for x in rows])):
+            vals=[gate.finite_positive(v,state+"/"+key) for v in vals]
+            for suffix,p in (("p50",.5),("p95",.95)):
+                metrics[f"{state}/{key}_{suffix}_ms"]=gate.percentile(vals,p)
+        diagnostics[state]={k:{"p50_ms":gate.percentile([x[k] for x in rows],.5),
+                                "p95_ms":gate.percentile([x[k] for x in rows],.95)}
+                            for k in ("ui_ms","prepare_ms","submit_ms","gpu_scene_ms","gpu_interface_ms")}
+    return {"adapter":adapter[0],"metrics":metrics,"process":stats,"signature":signature,
+            "diagnostic_stages":diagnostics,"raw":phases}
+
+def actual_app_measure(key,label,capture_dir=None):
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        profile=Path(folder)/"profile"
+        cfg,before,effect=fixture(profile,"Gold","trefoil-orbit-fhd")
+        run_env=dict(env,R72_APP_PROFILE=str(profile))
+        if capture_dir is not None:
+            capture_dir.mkdir()
+            run_env["R72_APP_CAPTURE_DIR"]=str(capture_dir)
+        raw,stats=gate.timed([str(bins[key]["app-probe"])],TREES[key]/RUST,run_env,OUT/(label+".log"),timeout=300)
+        if sha(cfg)!=before:
+            raise ValueError("actual App probe profile changed")
+        result=parse_app(raw,stats)
+        result["profile_sha256"]=before
+        if capture_dir is not None:
+            result["capture_hashes"]={p.name:sha(p) for p in sorted(capture_dir.glob("*.rgba"))}
+            if len(result["capture_hashes"])!=7:
+                raise ValueError("actual App checkpoint raster count missing")
+        print(label,"actual-app",json.dumps({"metrics":result["metrics"],"diagnostic_stages":result["diagnostic_stages"]}),flush=True)
+        return result
+
+def vertex_motion():
+    image_hashes={}
+    for key in TREES:
+        folder=OUT/f"motion-{key}"
+        folder.mkdir()
+        profile=folder/"profile"
+        cfg,before,effect=fixture(profile,"Neon Arc","tree-chase16")
+        out=folder/"chase64.ppm"
+        args=[str(bins[key]["app"]),"--profile",str(profile),"--focus",
+              "--curve","Christmas tree","--chase","--capture-phase","320",
+              "--capture-zoom","64","--capture-size","1920x1080",
+              "--capture-frames","8","--capture",str(out)]
+        r=run(args,TREES[key]/RUST,f"{key}-vertex-chase64-motion",env,timeout=300)
+        if "llvmpipe" not in r.stdout.lower() or "Vulkan" not in r.stdout:
+            raise ValueError("motion adapter missing")
+        frames=sorted(folder.glob("chase64-*.ppm"))
+        if len(frames)!=8 or sha(cfg)!=before:raise ValueError("motion missing or profile changed")
+        for p in frames:validate_ppm(p,"tree-chase16")
+        image_hashes[key]=[sha(p) for p in frames]
+    RECEIPT["vertex_motion"]={"frames":8,"phase":320,"zoom":64,"camera":"Chase",
+        "size":"1920x1080","palette":"Neon Arc","effect":"Comet",
+        "hashes":image_hashes,"equal":image_hashes["base"]==image_hashes["candidate"]}
+    save()
+    return RECEIPT["vertex_motion"]["equal"]
+
 try:
+    if STAGE=="app-probe":
+        RECEIPT["scope"]="Real App+egui+encode_frame fixed 60Hz awake/Auto idle/wake-resize, no scene-only substitute"
+        RECEIPT["metric_definitions"]={"prepare_p50/p95":"actual encode_frame CPU submit stage, diagnostic only",
+            "wall_p50/p95":"ctx.run + scene.prepare + actual encode_frame + synchronous device completion",
+            "gpu_p50/p95":"actual Scene+interface pass timestamps, no interface pass in hidden state",
+            "app_process":"GNU time process CPU/RSS/wall includes initialization and timestamp readback",
+            "validation":"separate actual raster checkpoint readbacks, not timed samples"}
+        for key,tree in TREES.items():
+            install_app_probe(tree)
+            bins[key]={"app-probe":build(key,"r72-app-probe")}
+        validation={k:actual_app_measure(k,k+"-app-validation",OUT/(k+"-app-rasters")) for k in TREES}
+        RECEIPT["app_validation"]=validation
+        a,b=validation["base"],validation["candidate"]
+        equal=(a["signature"]==b["signature"] and a["capture_hashes"]==b["capture_hashes"]
+               and a["adapter"]==b["adapter"])
+        RECEIPT["app_validation_exact"]=equal
+        save()
+        if not equal:
+            RECEIPT["status"]="actual_app_visual_or_state_mismatch"
+            save()
+            sys.exit(1)
+        ok=paired("actual-app-awake-hidden-wake",lambda key,label:actual_app_measure(key,label))
+        rec=RECEIPT["measurements"]["actual-app-awake-hidden-wake"]
+        confirmed=[k for k,v in rec.get("summary",{}).items() if v["verdict"]=="confirmed_regression"]
+        RECEIPT.update(status="completed_with_evidence",confirmed=confirmed)
+        save()
+        sys.exit(0 if ok and not confirmed else 1)
     if STAGE=="index-diagnostic":
         RECEIPT["scope"]="Exact targeted indexed-vs-direct baseline/C1 Metal parity diagnosis; separate Vulkan control, temporary test instrumentation only"
         keys=list(TREES) if MODE=="mac" else ["base"]
@@ -492,6 +655,11 @@ try:
                       ("Silver Mercury","tree-chase16"),("Stardust Trail","tree-chase64-wide")],
         "camera-trig":[("Gold","trefoil-orbit-fhd"),("Garland","tree-center16"),
                        ("Gold","tree-chase16"),("Neon Arc","trefoil-orbit-fhd")],
+        "combined":[("Gold","trefoil-orbit-fhd"),("Gold","tree-center16"),("Garland","tree-chase64-wide"),
+                    ("Silver Mercury","trefoil-orbit-fhd"),("Silver Chrome","trefoil-orbit-fhd"),
+                    ("Silver Mercury","tree-center16"),("Silver Chrome","tree-chase64-wide")],
+        "vertex":[("Gold","trefoil-orbit-fhd"),("Gold","tree-center8"),("Garland","tree-center16"),
+                  ("Neon Arc","tree-chase16"),("Silver Chrome","tree-chase64-wide")],
     }[NAME]
     RECEIPT["fixed_workloads"]=workloads
     capture_ok=True
@@ -513,12 +681,21 @@ try:
             parity_failed |= available and not equal
             capture_ok &= equal
             save()
+    if NAME=="vertex":
+        parity_failed |= not vertex_motion()
     if MODE=="linux" or capture_ok:
         for key,tree in TREES.items():
             gate.install_harness(tree,fixed)
             bins[key]["scene"]=build(key,"math-saver-resource-gate")
         for palette,case in workloads:
             paired(case+"-"+palette.replace(" ","-"),lambda key,label:scene_measure(key,palette,case,label))
+        if NAME=="combined":
+            for rec in RECEIPT["measurements"].values():
+                rows=[r["result"].get("first_image",{}).get("image_sha256") for block in rec["aa"]+rec["ab"] for r in block]
+                if not rows or None in rows or len(set(rows))!=1:
+                    parity_failed=True
+                    rec["first_image_parity_failed"]=True
+            save()
     else:
         RECEIPT["metal_measurement"]="skipped: actual Metal capture unavailable or parity failed; no GPU timing claim"
     if MODE=="mac":
