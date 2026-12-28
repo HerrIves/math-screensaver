@@ -87,6 +87,20 @@ impl Frustum {
         let mx = self.margin[0];
         let my = self.margin[1];
         if self.perspective {
+            if self.w_offset == 0. {
+                // Keep the original manual perspective cull arithmetic.
+                if min_dot(-self.forward) > -0.199 {
+                    return true;
+                }
+                return [
+                    self.right * x - self.forward * mx,
+                    -self.right * x - self.forward * mx,
+                    self.up * y - self.forward * my,
+                    -self.up * y - self.forward * my,
+                ]
+                .iter()
+                .any(|&axis| min_dot(axis) > 0.001);
+            }
             if min_dot(-self.forward) > self.w_offset - 0.199 {
                 return true;
             }
@@ -1258,22 +1272,26 @@ impl SceneGpu {
         };
         let transition = camera.transition_pose(curve, head, basis);
         // Screen-space chord size also grows with physical resolution and perspective.
-        let physical_scale = (viewport.w.min(viewport.h) / 720.).max(1.);
-        let perspective_scale = if let Some(pose) = transition {
-            1. + pose.perspective
-        } else if camera.follow == Follow::Chase {
-            2.0
+        let (screen_scale, perspective_scale) = if let Some(pose) = transition {
+            let physical_scale = (viewport.w.min(viewport.h) / 720.).max(1.);
+            let screen = if camera.zoom >= 1.5 {
+                physical_scale
+            } else {
+                1. + (physical_scale - 1.) * pose.perspective
+            };
+            (screen, 1. + pose.perspective)
         } else {
-            1.0
-        };
-        let screen_scale = if camera.zoom >= 1.5 {
-            physical_scale
-        } else if let Some(pose) = transition {
-            1. + (physical_scale - 1.) * pose.perspective
-        } else if camera.follow == Follow::Chase {
-            physical_scale
-        } else {
-            1.
+            let screen_scale = if camera.zoom >= 1.5 || camera.follow == Follow::Chase {
+                (viewport.w.min(viewport.h) / 720.).max(1.)
+            } else {
+                1.
+            };
+            let perspective_scale = if camera.follow == Follow::Chase {
+                2.0
+            } else {
+                1.0
+            };
+            (screen_scale, perspective_scale)
         };
         let detail = camera.zoom * screen_scale * perspective_scale;
         let baseline = segments_for_zoom(detail);
@@ -2730,6 +2748,41 @@ mod tests {
         let ranges = cache.visible_ranges(0, ortho);
         assert!(ranges.iter().any(|r| r.contains(&512)));
         assert!(ranges.iter().any(|r| r.contains(&1024)));
+    }
+    #[test]
+    fn intermediate_affine_frustum_culls_only_complete_outside_blocks() {
+        use super::*;
+        let f = Frustum {
+            origin: Vec3::ZERO,
+            right: Vec3::X,
+            up: Vec3::Y,
+            forward: Vec3::Z * 0.5,
+            scale: [2., 2.],
+            margin: [1.03, 1.03],
+            perspective: true,
+            w_offset: 1.15,
+        };
+        let bounds = |min, max| BlockBounds {
+            min,
+            max,
+            count: (BLOCK + 1) as u16,
+        };
+        assert!(f.outside(bounds(
+            Vec3::new(0.9, -0.1, 0.),
+            Vec3::new(1.0, 0.1, 0.1)
+        )));
+        assert!(!f.outside(bounds(
+            Vec3::new(0.6, -0.1, 1.),
+            Vec3::new(0.7, 0.1, 1.1)
+        )));
+        assert!(f.outside(bounds(
+            Vec3::new(-0.1, -0.1, -3.),
+            Vec3::new(0.1, 0.1, -2.)
+        )));
+        assert!(!f.outside(bounds(
+            Vec3::new(-0.1, -0.1, -3.),
+            Vec3::new(0.1, 0.1, 1.)
+        )));
     }
     #[test]
     fn invisible_tail_bound_and_mini_alignment() {
