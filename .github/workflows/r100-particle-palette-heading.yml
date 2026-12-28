@@ -1,0 +1,49 @@
+name: R100 exact heading layout proof
+on:
+  push:
+    branches: [lab/r100-particle-palette-heading]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2758130e9c03aa7ac6d1ed1252ebee0e68cfc243
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+      - name: Capture the exact setting on and off at normal and compact sizes
+        run: |
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          EXE="$PWD/native/rust-prototype/target/release/math-saver-native"
+          mkdir -p "$RUNNER_TEMP/r100-heading"
+          cd "$RUNNER_TEMP/r100-heading"
+          for mode in off on; do
+            mkdir -p "$mode"
+            if [[ "$mode" == on ]]; then
+              printf '{"palette":"Blue","point_effect":"Star","speed":0.6,"curves":[],"match_particle_palette":true}' > "$mode/curves.json"
+            else
+              printf '{"palette":"Blue","point_effect":"Star","speed":0.6,"curves":[]}' > "$mode/curves.json"
+            fi
+            for size in 1280x720 320x240; do
+              "$EXE" --profile "$PWD/$mode" --curve 'Christmas tree' --capture-settings --capture "$mode-$size.ppm" --capture-size "$size" --capture-phase 320
+            done
+          done
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          for p in Path('.').glob('*.ppm'):
+              Image.open(p).save(p.with_suffix('.png'));p.unlink()
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r100-heading
+          path: ${{ runner.temp }}/r100-heading/*.png
+          retention-days: 3
