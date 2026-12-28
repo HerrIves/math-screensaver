@@ -1,0 +1,44 @@
+name: R94 physical fire paired timing (experimental)
+on:
+  push:
+    branches:
+      - experiment/r94-fire-physical-timing
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r94-fire-physical-timing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1e914aafe9b1742d4a459fab4ff6b45889cbc439
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Fixed 3AA and 5AB per old versus physical fire material
+        run: |
+          set -euo pipefail
+          git -C candidate merge-base --is-ancestor 026b04f42d816ed3004ed4e8f5d57e3cfb9ed0cd HEAD
+          /usr/bin/python3 candidate/ci/experiments/R94-fire-physical-timing.py
+      - name: Retain evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r94-fire-physical-paired-raw
+          path: physical-fire-timing
+          retention-days: 3
+          if-no-files-found: warn
