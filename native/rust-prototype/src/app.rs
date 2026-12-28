@@ -17,6 +17,44 @@ pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
 pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
 pub(crate) const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
+const SIMPLE_PALETTES: &[Palette] = &[
+    Palette::Gold,
+    Palette::Teal,
+    Palette::Blue,
+    Palette::Violet,
+    Palette::Pink,
+    Palette::Neon,
+    Palette::Silver,
+    Palette::Stardust,
+];
+const MATERIAL_PALETTES: &[Palette] = &[
+    Palette::NeonTube,
+    Palette::NeonArc,
+    Palette::GoldSatin,
+    Palette::GoldMirror,
+    Palette::SilverMercury,
+    Palette::SilverChrome,
+    Palette::StardustNebula,
+    Palette::StardustTrail,
+    Palette::Garland,
+];
+
+// Display names are separate from persisted identifiers and the renderer ABI.
+fn palette_name(palette: Palette) -> &'static str {
+    match palette {
+        Palette::Gold => "Amber",
+        Palette::Neon => "Lime",
+        Palette::Silver => "Ice",
+        Palette::Stardust => "Lavender",
+        _ => palette.label(),
+    }
+}
+
+fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
+    Palette::ALL
+        .into_iter()
+        .find(|p| Some(p.label()) == name || Some(palette_name(*p)) == name)
+}
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
 const MENU_ICON: f32 = 0.85;
 pub(crate) const MUTED: Color32 = Color32::from_rgb(170, 154, 127);
@@ -252,14 +290,11 @@ impl App {
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let mut camera = Camera::default();
         camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
-        let palette = Palette::ALL
-            .into_iter()
-            .find(|color| Some(color.label()) == data.palette.as_deref())
-            .unwrap_or(if fresh {
-                Palette::Garland
-            } else {
-                Palette::Gold
-            });
+        let palette = palette_from_profile(data.palette.as_deref()).unwrap_or(if fresh {
+            Palette::Garland
+        } else {
+            Palette::Gold
+        });
         let builtins = builtin_formulas()?
             .into_iter()
             .filter_map(|f| Entry::builtin(f).ok())
@@ -561,10 +596,7 @@ impl App {
                     self.update_curve(formula, curve);
                 }
                 self.export_json = None;
-                if let Some(color) = Palette::ALL
-                    .into_iter()
-                    .find(|p| Some(p.label()) == data.palette.as_deref())
-                {
+                if let Some(color) = palette_from_profile(data.palette.as_deref()) {
                     self.palette = color;
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
@@ -1308,7 +1340,7 @@ impl App {
         }
     }
     fn settings_ui(&mut self, ctx: &egui::Context, screen: Rect, menu_bottom: f32) {
-        let w = 248.0_f32.min((screen.width() - 24.).max(60.));
+        let w = 320.0_f32.min((screen.width() * 0.98 - 28.).max(60.));
         // Below the gear in ordinary windows. In a short preview, use the
         // full height of the overlay so the three effect choices remain
         // directly visible and the remainder is reachable by scrolling.
@@ -1394,16 +1426,24 @@ impl App {
                                 ui.label("Palette");
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| ui.label(self.palette.label()),
+                                    |ui| ui.label(palette_name(self.palette)),
                                 );
                             });
-                            ui.horizontal_wrapped(|ui| {
-                                for color in Palette::ALL {
-                                    if swatch(ui, color, color.label(), self.palette == color) {
-                                        chosen_palette = Some(color);
+                            for row in [SIMPLE_PALETTES, MATERIAL_PALETTES] {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.;
+                                    for &color in row {
+                                        if swatch(
+                                            ui,
+                                            color,
+                                            palette_name(color),
+                                            self.palette == color,
+                                        ) {
+                                            chosen_palette = Some(color);
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Movement speed");
@@ -3139,19 +3179,78 @@ mod tests {
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, true)]);
         let focused = frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Tab, false)]);
         let selected = swatch_pos(&focused, Palette::Pink);
-        let next = swatch_pos(&focused, Palette::Garland);
+        let next = swatch_pos(&focused, Palette::Neon);
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==Color32::WHITE)));
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && (r.rect.width()-25.).abs()<1. && r.stroke.color==Color32::WHITE)));
         assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next && c.stroke.color==Color32::WHITE)));
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
-        assert_eq!(a.palette, Palette::Garland);
+        assert_eq!(a.palette, Palette::Neon);
         drop(a);
         let reopened = App::new(Some(path.clone()), false).unwrap();
-        assert_eq!(reopened.palette, Palette::Garland);
+        assert_eq!(reopened.palette, Palette::Neon);
         assert_eq!(reopened.current_formula, chosen);
         assert_eq!(reopened.local.len(), 1);
         let _ = std::fs::remove_dir_all(path);
     }
+    #[test]
+    fn palette_display_aliases_preserve_storage_and_cover_both_rows() {
+        let expected = [
+            (Palette::Gold, "Gold", "Amber"),
+            (Palette::Neon, "Neon", "Lime"),
+            (Palette::Silver, "Silver", "Ice"),
+            (Palette::Stardust, "Stardust", "Lavender"),
+        ];
+        for (palette, stored, shown) in expected {
+            assert_eq!(palette_name(palette), shown);
+            assert_eq!(palette.label(), stored);
+            assert_eq!(palette_from_profile(Some(stored)), Some(palette));
+            assert_eq!(palette_from_profile(Some(shown)), Some(palette));
+        }
+        let rows: Vec<_> = SIMPLE_PALETTES
+            .iter()
+            .chain(MATERIAL_PALETTES)
+            .copied()
+            .collect();
+        assert_eq!(rows.len(), Palette::ALL.len());
+        for palette in Palette::ALL {
+            assert_eq!(rows.iter().filter(|p| **p == palette).count(), 1);
+        }
+        assert_eq!(MATERIAL_PALETTES.last(), Some(&Palette::Garland));
+    }
+
+    #[test]
+    fn settings_places_simple_and_material_swatches_on_distinct_rows() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let out = settle(&mut a, &ctx, &mut time);
+        let position = |palette: Palette| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 10.
+                            && c.fill == palette.color()
+                            && s.clip_rect.contains(c.center) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("visible palette swatch")
+        };
+        for row in [SIMPLE_PALETTES, MATERIAL_PALETTES] {
+            for pair in row.windows(2) {
+                let left = position(pair[0]);
+                let right = position(pair[1]);
+                assert!(left.x < right.x && (left.y - right.y).abs() < 1.);
+            }
+        }
+        assert!(position(SIMPLE_PALETTES[0]).y < position(MATERIAL_PALETTES[0]).y);
+    }
+
     #[test]
     fn new_palettes_select_in_settings_and_survive_restart() {
         let path =
@@ -3251,7 +3350,7 @@ mod tests {
             )
         };
         let mut found = [false; Palette::ALL.len()];
-        let last = *Palette::ALL.last().unwrap();
+        let last = *MATERIAL_PALETTES.last().unwrap();
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
             out.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Circle(c)
