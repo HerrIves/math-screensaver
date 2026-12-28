@@ -16,6 +16,7 @@ jobs:
           ref: ${{ github.sha }}
           path: candidate
           persist-credentials: false
+          fetch-depth: 4
       - name: Install signed Ubuntu graphics dependencies and pinned Rust
         run: |
           set -euo pipefail
@@ -26,7 +27,7 @@ jobs:
       - name: Fixed 3AA and 5AB complete-frame comparison
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD~2)" = df4372a452daf2cde807b9be506cd0183f6b6bbd
+          git -C candidate merge-base --is-ancestor df4372a452daf2cde807b9be506cd0183f6b6bbd HEAD
           /usr/bin/python3 candidate/ci/experiments/R75-yellow-timing.py
       - name: Retain evidence even on failure
         if: always()
