@@ -66,12 +66,13 @@ jobs:
             for($y=15;$y -lt $height;$y+=8){for($x=15;$x -lt $w;$x+=8){$p=$bmp.GetPixel($x,$y);if([Math]::Max($p.R,[Math]::Max($p.G,$p.B)) -gt 40){$lit++}}}
             $bmp.Dispose()
             Write-Host "CAPTURE $name client=$w x $height origin=$($origin.X),$($origin.Y) lit=$lit"
-            if($lit -lt 5){throw 'No visible rendered app pixels'}
+            if($lit -lt 5 -or $lit -gt ($w*$height/64*.48)){throw 'No visible rendered app pixels or startup white screen'}
             return @{w=$w;h=$height;x=$origin.X;y=$origin.Y}
           }
           function Probe-App($exe,$name) {
             $profile=Get-ChildItem $exe.Directory.FullName -Recurse -Directory | Where-Object {$_.Name -match 'fresh.*tree|tree.*fresh'} | Select-Object -First 1
             if (!$profile){$profile=New-Item -ItemType Directory -Force "$name-synthetic"}
+            New-Item -ItemType File -Force (Join-Path $profile.FullName 'tour-seen') | Out-Null
             Write-Host "Interactive=$([Environment]::UserInteractive) session=$((Get-Process -Id $PID).SessionId) profile=$($profile.Name)"
             $p=Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.Directory.FullName -ArgumentList @('--profile',('"' + $profile.FullName + '"')) -PassThru
             try {
@@ -79,7 +80,7 @@ jobs:
               for($i=0;$i -lt 30;$i++){Start-Sleep -Milliseconds 500;$p.Refresh();if($p.HasExited){throw "app exited $($p.ExitCode)"};$h=$p.MainWindowHandle;if($h -ne [IntPtr]::Zero -and [Probe]::IsWindowVisible($h)){break}}
               if($h -eq [IntPtr]::Zero){throw 'No actual visible top-level window'}
               [Probe]::SetForegroundWindow($h) | Out-Null
-              Start-Sleep -Seconds 2
+              Start-Sleep -Seconds 6
               $r=Capture $h "$name-initial"
               $scale=[Probe]::GetDpiForWindow($h)/96.0
               if($scale -le 0){throw 'No window DPI'}
@@ -92,7 +93,9 @@ jobs:
                 [Probe]::SetCursorPos($x+4,$y) | Out-Null; Start-Sleep -Milliseconds 120
                 [Probe]::SetCursorPos($x,$y) | Out-Null; Start-Sleep -Milliseconds 250
                 [Probe]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[Probe]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-                Start-Sleep -Milliseconds 1800
+                Start-Sleep -Milliseconds 1200
+                [Probe]::SetCursorPos($x+4,$y) | Out-Null; Start-Sleep -Milliseconds 200
+                [Probe]::SetCursorPos($x,$y) | Out-Null; Start-Sleep -Milliseconds 150
                 $null=Capture $h "$name-click$i"
               }
               [Probe]::keybd_event(71,0,0,[UIntPtr]::Zero);[Probe]::keybd_event(71,0,2,[UIntPtr]::Zero)
