@@ -265,6 +265,75 @@ fn track_control_color(palette: Palette, follow: Follow, highlighted: bool) -> C
     };
     palette.color().gamma_multiply(strength)
 }
+// Egui 0.27's Response records whether a click happened, not how many.
+// A slow render can queue multiple complete clicks before one UI frame.
+// Count the additional valid primary pairs only when egui owns the click;
+// never synthesize activation for a hidden, dragged or overlapping control.
+fn track_activations(
+    response: &egui::Response,
+    previous_press: Option<Pos2>,
+) -> (usize, Option<Pos2>) {
+    const CLICK_DISTANCE: f32 = 6.; // Egui 0.27 MAX_CLICK_DIST
+    let clicked = response.clicked();
+    // Ordinary steady frames do not scan input or allocate anything.
+    if !clicked && previous_press.is_none() && !response.is_pointer_button_down_on() {
+        return (0, None);
+    }
+    let rect = response.interact_rect;
+    let (completed, pending, button_down) = response.ctx.input(|input| {
+        let mut pending = previous_press;
+        let mut completed = 0;
+        for event in &input.events {
+            match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => pending = rect.contains(*pos).then_some(*pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } => {
+                    if pending.take().is_some_and(|origin| {
+                        rect.contains(*pos) && origin.distance(*pos) <= CLICK_DISTANCE
+                    }) {
+                        completed += 1;
+                    }
+                }
+                egui::Event::PointerMoved(pos) => {
+                    if pending.is_some_and(|origin| {
+                        !rect.contains(*pos) || origin.distance(*pos) > CLICK_DISTANCE
+                    }) {
+                        pending = None;
+                    }
+                }
+                egui::Event::PointerGone
+                | egui::Event::WindowFocused(false)
+                | egui::Event::PointerButton { pressed: true, .. } => pending = None,
+                _ => {}
+            }
+        }
+        (completed, pending, input.pointer.primary_down())
+    });
+    let keep_press = if button_down && response.is_pointer_button_down_on() {
+        pending
+    } else {
+        None
+    };
+    let count = if response.clicked_by(egui::PointerButton::Primary) {
+        completed.max(1)
+    } else if clicked {
+        // Keyboard/accessibility activation remains exactly one action.
+        1
+    } else {
+        0
+    };
+    (count, keep_press)
+}
+
 fn overlay_tint(color: Color32, opacity: f32) -> Color32 {
     if opacity == 1. {
         color
@@ -357,6 +426,7 @@ pub struct App {
     pub focus: bool,
     fade_always: bool,
     last_ui_activity: Option<f64>,
+    track_press: Option<Pos2>,
     pub editor: bool,
     pub typing: bool,
     search: String,
@@ -476,6 +546,7 @@ impl App {
             focus: false,
             fade_always: false,
             last_ui_activity: None,
+            track_press: None,
             editor: configure,
             typing: false,
             search: String::new(),
@@ -1121,6 +1192,8 @@ impl App {
     }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.typing = false;
+        // If this frame does not draw the Track control, forget its old press.
+        let previous_track_press = self.track_press.take();
         let opacity = self.overlay_opacity(ctx);
         // Auto at rest has no overlays, widgets or hit targets. Keep the
         // scene mode unchanged; real input wakes the UI before it is built.
@@ -1299,8 +1372,11 @@ impl App {
                             color,
                         );
                     }
-                    if response.on_hover_text(title).clicked() {
-                        self.cycle_tracking()
+                    let response = response.on_hover_text(title);
+                    let (count, pending) = track_activations(&response, previous_track_press);
+                    self.track_press = pending;
+                    for _ in 0..count {
+                        self.cycle_tracking();
                     }
                 });
             self.fade_control(ctx, bottom.fade, opacity);
@@ -3294,6 +3370,169 @@ mod tests {
         }
         let settings = sample(&mut a, 50.3, vec![]);
         assert!(has_label(&settings, "Settings"));
+    }
+    #[test]
+    fn actual_track_button_cycles_coalesced_native_clicks_and_rendered_control() {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let track = bottom_layout(screen, None).track;
+        let pos = track.center();
+        a.fade_always = true;
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let native_click = |a: &mut App, t: &mut f64| {
+            frame(
+                a,
+                &ctx,
+                t,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    },
+                ],
+            )
+        };
+        for (follow, auto, zoom) in [
+            (Follow::Center, false, crate::camera::MAX_ZOOM),
+            (Follow::Chase, false, 3.),
+            (Follow::Chase, true, 3.),
+            (Follow::Orbit, false, 1.),
+        ] {
+            native_click(&mut a, &mut time);
+            eprintln!(
+                "R95_CLICK follow={:?} auto={} zoom={}",
+                a.camera.follow,
+                a.camera.auto_tracking(),
+                a.camera.zoom
+            );
+            assert_eq!(a.camera.follow, follow);
+            assert_eq!(a.camera.auto_tracking(), auto);
+            assert_eq!(a.camera.zoom, zoom);
+            let output = frame(&mut a, &ctx, &mut time, vec![]);
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && track.contains(c.center) && c.stroke.width==if follow==Follow::Orbit {1.3} else {2.})));
+            assert_eq!(has_label(&output, "A"), auto);
+        }
+        a.fade_always = false;
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(pos)],
+        );
+        time += AUTO_FADE_DELAY + AUTO_FADE_DURATION + 1.;
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(hidden
+            .shapes
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop)));
+        // No invisible target: pointer movement wakes the UI before clicking.
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(pos + Vec2::new(1., 0.))],
+        );
+        native_click(&mut a, &mut time);
+        assert_eq!(a.camera.follow, Follow::Center);
+    }
+    #[test]
+    fn track_button_preserves_two_clicks_in_one_delayed_input_frame() {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        a.fade_always = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let pos = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            None,
+        )
+        .track
+        .center();
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![
+                egui::Event::PointerMoved(pos),
+                press(true),
+                press(false),
+                press(true),
+                press(false),
+            ],
+        );
+        eprintln!(
+            "R95_DOUBLE follow={:?} auto={} zoom={}",
+            a.camera.follow,
+            a.camera.auto_tracking(),
+            a.camera.zoom
+        );
+        assert_eq!(a.camera.follow,Follow::Chase,"two completed intentional clicks must not collapse even if the previous expensive render delayed the event loop");
+        assert_eq!(a.camera.zoom, 3.);
+        let out = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && c.center.distance(pos)<1. && c.stroke.width==2.)));
+        // A release from a press owned in the previous frame and one full
+        // new click must also be retained. Here Chase -> Auto -> Orbit.
+        frame(&mut a, &ctx, &mut time, vec![press(true)]);
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![press(false), press(true), press(false)],
+        );
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        assert!(!a.camera.auto_tracking());
+        // Unrelated outside pairs and a dragged press must not add activations.
+        let outside = Pos2::new(700., 350.);
+        let outside_event = |pressed| egui::Event::PointerButton {
+            pos: outside,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![
+                egui::Event::PointerMoved(outside),
+                outside_event(true),
+                outside_event(false),
+                egui::Event::PointerMoved(pos),
+                press(true),
+                egui::Event::PointerMoved(outside),
+                outside_event(false),
+                egui::Event::PointerMoved(pos),
+                press(true),
+                press(false),
+            ],
+        );
+        assert_eq!(a.camera.follow, Follow::Center);
+        assert!(!a.camera.auto_tracking());
     }
     #[test]
     fn actual_egui_pointer_and_text_workflow() {

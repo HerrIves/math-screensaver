@@ -4209,6 +4209,194 @@ mod tests {
         assert_eq!(super::comet_appearance(16., &straight), [1.; 4]);
     }
     #[test]
+    fn actual_track_button_after_center_changes_rendered_view() {
+        use super::*;
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: None,
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+        }))
+        .expect("native test GPU");
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let size = [640, 360];
+        let vp = Viewport::for_scene(size[0], size[1], false, true, 1.);
+        let mut scene = SceneGpu::new(&device, format);
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-track-render-{}", std::process::id()));
+        let mut app = crate::app::App::new(Some(path.clone()), false).unwrap();
+        app.choose_named("Trefoil").unwrap();
+        app.palette = Palette::Gold;
+        app.camera.phase = 320.;
+        let ctx = egui::Context::default();
+        crate::app::App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut ui_frame = |app: &mut crate::app::App, events: Vec<egui::Event>| {
+            time += 0.1;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::Vec2::new(size[0] as f32, size[1] as f32),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.ui(ctx),
+            )
+        };
+        let mut output = ui_frame(&mut app, vec![]);
+        for _ in 0..3 {
+            output = ui_frame(&mut app, vec![]);
+        }
+        let pos = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c)
+                    if c.radius == 9. && c.center.x < 80. && c.center.y > 200. =>
+                {
+                    Some(c.center)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .expect("actual upper Track control");
+        let event = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut render = |app: &mut crate::app::App| -> Vec<u8> {
+            scene.prepare(
+                &queue,
+                &app.curve,
+                app.revision,
+                &mut app.camera,
+                app.palette,
+                app.point_effect,
+                vp,
+                0.,
+            );
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Tracking click rendered scene"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let depth = depth_texture(&device, size[0], size[1]);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(size[0] * size[1] * 4),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                scene.paint(&mut pass, vp);
+            }
+            enc.copy_texture_to_buffer(
+                wgpu::ImageCopyTexture {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyBuffer {
+                    buffer: &buffer,
+                    layout: wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: Some(size[1]),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                tx.send(r).unwrap();
+            });
+            device.poll(wgpu::Maintain::Wait);
+            rx.recv().unwrap().unwrap();
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            bytes
+        };
+        let orbit = render(&mut app);
+        ui_frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(pos), event(true), event(false)],
+        );
+        assert_eq!(app.camera.follow, Follow::Center);
+        let center = render(&mut app);
+        assert_ne!(orbit, center, "click must reframe actual scene");
+        // Both queued clicks start inside visible Center tracking. Following
+        // a slow frame, the complete sequence is Center -> Chase -> Auto.
+        ui_frame(
+            &mut app,
+            vec![event(true), event(false), event(true), event(false)],
+        );
+        assert_eq!(app.camera.follow, Follow::Chase);
+        assert!(app.camera.auto_tracking(), "both clicks must be applied");
+        let chase = render(&mut app);
+        assert_ne!(
+            center, chase,
+            "second tracking action must change actual scene"
+        );
+        for pixels in [&orbit, &center, &chase] {
+            assert!(pixels.chunks_exact(4).any(|p| p[0] > 8));
+        }
+        ui_frame(&mut app, vec![event(true), event(false)]);
+        assert_eq!(app.camera.follow, Follow::Orbit);
+        assert!(!app.camera.auto_tracking());
+        assert_ne!(
+            chase,
+            render(&mut app),
+            "Auto stop must change rendered view"
+        );
+        drop(app);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
     fn auto_pipeline_compiles_while_steady_frames_continue() {
         use super::*;
         use std::time::{Duration, Instant};
