@@ -16,15 +16,14 @@ repl('mod app;', '''fn r106_trace(msg: std::fmt::Arguments<'_>) {
 }
 mod app;''')
 repl('let mut frames = 0u64;','let mut frames = 0u64; let mut r106_last=Instant::now(); let mut r106_state=None;')
-arg='playback_clock.elapsed(start, Instant::now()).as_secs_f32()' if candidate else 'start.elapsed().as_secs_f32()'
+arg='scene_elapsed.as_secs_f32()' if candidate else 'start.elapsed().as_secs_f32()'
 # rustfmt can wrap candidate expression: identify by exact snippet nearest prepare
 if candidate:
  a=s.index('renderer.scene.prepare(\n')
  b=s.index('app.record_cache_update',a)
  part=s[a:b]
- assert part.count('playback_clock')==1,part
- import re
- part=re.sub(r'playback_clock\s*\.elapsed\(start, Instant::now\(\)\)\s*\.as_secs_f32\(\)','r106_scene_time',part)
+ assert part.count('scene_elapsed.as_secs_f32()')==1,part
+ part=part.replace('scene_elapsed.as_secs_f32()','r106_scene_time')
  assert 'r106_scene_time' in part
  s=s[:a]+'let r106_scene_time='+arg+';\n                        '+part+s[b:]
 else:
@@ -38,4 +37,5 @@ repl('frames += 1;\n                                let elapsed',f'''frames += 1
                                     r106_state=Some(signature);r106_last=Instant::now();
                                 }}
                                 let elapsed''')
+repl('app.measure_load = true;','app.measure_load = true; if std::env::var_os("R106_DIAGNOSTICS").is_some() { app.toggle_diagnostics(true); }')
 p.write_text(s)
