@@ -1,0 +1,88 @@
+name: R107 actual interval Settings and Windows timing
+on:
+  push:
+    branches: [lab/r107-interval-native-evidence]
+permissions:
+  contents: read
+jobs:
+  native-settings-pixels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 67b2359f788af5ff3ff65b0872a24c85f586c42d
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 66cc8d3f6e6c6011d922ba5054be68a8461e4d86
+          path: head
+          persist-credentials: false
+      - name: Actual native Settings screenshots and steady scene parity
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config imagemagick
+          rustup toolchain install 1.101.0 --profile minimal
+          export VK_DRIVER_FILES=$(PYTHONPATH=base/ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+          export WGPU_BACKEND=vulkan
+          export CARGO_TARGET_DIR="$PWD/shared-target"
+          mkdir -p evidence
+          for tree in base head; do
+            git -C "$tree" rev-parse HEAD | tee "evidence/$tree-revision.txt"
+            (cd "$tree/native/rust-prototype" && cargo +1.101.0 build --release --locked)
+            cp "$CARGO_TARGET_DIR/release/math-saver-native" "$tree-bin"
+            mkdir -p "$tree-profile"
+            printf '{"palette":"Gold","speed":0.6}\n' > "$tree-profile/curves.json"
+            touch "$tree-profile/tour-seen"
+            ./"$tree-bin" --profile "$PWD/$tree-profile" --curve Trefoil --capture-settings --capture-size 1280x960 --capture-phase 171 --capture "$PWD/evidence/$tree-settings.ppm"
+            ./"$tree-bin" --profile "$PWD/$tree-profile" --curve Trefoil --capture-settings --capture-diagnostics --capture-size 1920x1440 --capture-phase 171 --capture "$PWD/evidence/$tree-advanced.ppm"
+            ./"$tree-bin" --profile "$PWD/$tree-profile" --curve Trefoil --capture-size 960x540 --capture-phase 171 --capture "$PWD/evidence/$tree-scene.ppm"
+            convert "evidence/$tree-settings.ppm" "evidence/$tree-settings.png"
+            convert "evidence/$tree-advanced.ppm" "evidence/$tree-advanced.png"
+          done
+          cmp evidence/base-scene.ppm evidence/head-scene.ppm
+          sha256sum evidence/*-scene.ppm
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R107-native-settings-before-after
+          path: evidence
+          retention-days: 7
+  native-windows-timing:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: lab
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 66cc8d3f6e6c6011d922ba5054be68a8461e4d86
+          path: head
+          persist-credentials: false
+      - name: Actual Windows Auto interval and pause/resume on fresh and persisted profile
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          python lab/ci/lab_r106_trace.py head
+          if($LASTEXITCODE -ne 0){throw 'Trace patch failure'}
+          git -C head rev-parse HEAD | Out-File evidence/head-revision.txt
+          git -C head diff | Out-File evidence/head-logging-only.patch
+          rustup toolchain install 1.101.0 --profile minimal
+          Push-Location head/native/rust-prototype
+          cargo +1.101.0 build --release --locked --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE -ne 0){throw 'Native Windows build failure'}
+          Copy-Item target/x86_64-pc-windows-msvc/release/math-saver-native.exe ../../../head.exe
+          Pop-Location
+          & ./lab/ci/lab_r107_windows.ps1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R107-actual-Windows-default-and-saved-interval
+          path: evidence
+          retention-days: 7
