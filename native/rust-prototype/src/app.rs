@@ -1578,10 +1578,7 @@ impl App {
                             ui.separator();
                             ui.add_enabled(
                                 self.benchmark.available,
-                                egui::Checkbox::new(
-                                    &mut self.benchmark.requested,
-                                    "Max FPS",
-                                ),
+                                egui::Checkbox::new(&mut self.benchmark.requested, "Max FPS"),
                             );
                             ui.label(
                                 RichText::new(if self.benchmark.available {
@@ -1593,7 +1590,11 @@ impl App {
                                 .color(MUTED),
                             );
                             if !self.benchmark.result.is_empty() {
-                                let color = if self.benchmark.active() { ACCENT } else { MUTED };
+                                let color = if self.benchmark.active() {
+                                    ACCENT
+                                } else {
+                                    MUTED
+                                };
                                 ui.label(RichText::new(&self.benchmark.result).color(color));
                             }
                             ui.separator();
