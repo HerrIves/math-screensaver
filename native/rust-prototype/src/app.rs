@@ -1147,9 +1147,10 @@ impl App {
             return;
         }
         let wanted = self.diagnostics.enabled.then(|| {
-            self.diagnostics
-                .history
-                .height_for_width(self.diagnostic_notes().len(), diagnostic_width(screen, true))
+            self.diagnostics.history.height_for_width(
+                self.diagnostic_notes().len(),
+                diagnostic_width(screen, true),
+            )
         });
         let bottom = bottom_layout(screen, wanted);
         if self.settings && !self.editor && height < 360. {
@@ -4137,7 +4138,10 @@ mod tests {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
         let b = bottom_layout(bounds, WANTED);
         assert!((load_panel::graph_width(b.diagnostics.width()) - 547.5).abs() < 0.01);
-        assert!(b.diagnostics.width() > 547.5, "reserve a separate text column");
+        assert!(
+            b.diagnostics.width() > 547.5,
+            "reserve a separate text column"
+        );
         let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
         let b = bottom_layout(small, WANTED);
         assert!(small.contains_rect(b.diagnostics));
@@ -4521,7 +4525,12 @@ mod tests {
         let graph = label_position(&out, "GPU");
         let text = label_position(&out, "Measuring frame intervals…");
         assert!(text.x > graph.x + 150. && (text.y - graph.y).abs() < 60.);
-        click(&mut a, &ctx, &mut t, label_position(&out, "Show diagnostics"));
+        click(
+            &mut a,
+            &ctx,
+            &mut t,
+            label_position(&out, "Show diagnostics"),
+        );
         let out = settle(&mut a, &ctx, &mut t);
         assert!(!a.diagnostics.enabled);
         assert!(a.diagnostics.sampler.is_none());
