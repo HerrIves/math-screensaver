@@ -1,0 +1,88 @@
+name: R75 native palette settings evidence
+on:
+  push:
+    branches:
+      - experiment/r75-palette-rows-evidence
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r75-palette-rows-evidence'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 4c17a5648603eaf53ca463a906f7fd4ab3cfe6d3
+          path: candidate
+          persist-credentials: false
+      - name: Install graphics packages and exact Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Native render both exact revisions
+        run: |
+          set -euo pipefail
+          export WGPU_BACKEND=vulkan
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          test -f "$VK_ICD_FILENAMES"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/r75-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR" evidence
+          chmod 700 "$XDG_RUNTIME_DIR"
+          cmp base/native/rust-prototype/src/gpu.rs candidate/native/rust-prototype/src/gpu.rs
+          for rev in base candidate; do
+            (
+              cd "$rev/native/rust-prototype"
+              cargo +1.101.0 build --release --locked
+            )
+            exe="$PWD/$rev/native/rust-prototype/target/release/math-saver-native"
+            sha256sum "$exe" >> evidence/binary-sha.txt
+            for dim in 1280x720 640x360 320x240 3840x2160; do
+              profile="$RUNNER_TEMP/r75-$rev-$dim"
+              mkdir -p "$profile"
+              printf '%s\n' '{"palette":"Gold","curves":[]}' > "$profile/curves.json"
+              "$exe" --profile "$profile" --capture "$PWD/evidence/$rev-$dim.ppm" --capture-settings --capture-phase 320 --capture-size "$dim" --curve 'Christmas tree'
+            done
+            for palette in Neon Silver Stardust Garland; do
+              profile="$RUNNER_TEMP/r75-$rev-$palette"
+              mkdir -p "$profile"
+              printf '{"palette":"%s","curves":[]}\n' "$palette" > "$profile/curves.json"
+              "$exe" --profile "$profile" --capture "$PWD/evidence/$rev-$palette.ppm" --capture-settings --capture-phase 320 --capture-size 1280x720 --curve 'Christmas tree'
+            done
+          done
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          p=Path("evidence")
+          for f in p.glob("*.ppm"):
+              im=Image.open(f)
+              im.save(f.with_suffix(".png"))
+              f.unlink()
+          for dim in ["1280x720","640x360","320x240","3840x2160","Neon","Silver","Stardust","Garland"]:
+              pair=[Image.open(p/f"{rev}-{dim}.png").convert("RGB") for rev in ["base","candidate"]]
+              # Native 1:1 menu crop preserves actual swatches; full images also retained.
+              w,h=pair[0].size
+              crops=[im.crop((0,0,min(w,480),min(h,760))) for im in pair]
+              cw,ch=crops[0].size
+              out=Image.new("RGB",(2*cw,ch+28),(22,22,22))
+              d=ImageDraw.Draw(out)
+              for i,crop in enumerate(crops):
+                  out.paste(crop,(i*cw,28))
+                  d.text((i*cw+10,8),["BEFORE #61","AFTER #82"][i],fill="white")
+              out.save(p/f"compare-{dim}.png")
+          PY
+      - name: Preserve real captures
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r75-palette-rows-native
+          path: evidence
+          retention-days: 3
+          if-no-files-found: warn
