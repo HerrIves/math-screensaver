@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 2758130e9c03aa7ac6d1ed1252ebee0e68cfc243
+          ref: 18249eaa322a6e4fbd9aad72d19cf86d32a5c1fd
       - run: |
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil
