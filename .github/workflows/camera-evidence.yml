@@ -1,0 +1,75 @@
+name: Camera controls visual evidence
+on:
+  push:
+    branches: [lab/r75-r76-camera-evidence]
+    paths: [.github/workflows/camera-evidence.yml]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          set -euxo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          mkdir -p "$RUNNER_TEMP/camera-lab" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/camera-lab"
+          for pair in base:e9e7aa2a6dd2b52e2a0400e9f177862e37166455 speed:5e90aa75d43aca8071d1289b43881b590149226e auto:8799850fc5473e4ccf732fdb94a98f01d199d01a; do
+            name=${pair%:*}; sha=${pair#*:}
+            git -C "$GITHUB_WORKSPACE" worktree add --detach "$PWD/$name" "$sha"
+            test "$(git -C "$name" rev-parse HEAD)" = "$sha"
+            CARGO_TARGET_DIR="$PWD/target" cargo +1.101.0 build --release --locked --manifest-path "$name/native/rust-prototype/Cargo.toml"
+            cp target/release/math-saver-native "$name-bin"
+            sha256sum "$name-bin" | tee -a "$RUNNER_TEMP/evidence/binaries.sha256"
+          done
+          export WGPU_BACKEND=vulkan
+          export VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n 1)
+          export XDG_RUNTIME_DIR="$PWD/runtime"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          mkdir p-min p-default
+          printf '%s\n' '{"speed":0.1,"palette":"Gold","point_effect":"Comet"}' > p-min/curves.json
+          printf '%s\n' '{"speed":0.6,"palette":"Gold","point_effect":"Comet"}' > p-default/curves.json
+          for variant in base speed; do
+            "./$variant-bin" --profile "$PWD/p-min" --curve Trefoil --capture-phase 220 --capture-size 640x360 --capture-frames 60 --capture "$PWD/$variant-min.ppm" 2>&1 | tee "$RUNNER_TEMP/evidence/$variant-min.log"
+            "./$variant-bin" --profile "$PWD/p-default" --curve Trefoil --capture-phase 220 --capture-size 640x360 --capture "$PWD/$variant-default.ppm" 2>&1 | tee "$RUNNER_TEMP/evidence/$variant-default.log"
+          done
+          ./auto-bin --auto-track --profile "$PWD/p-default" --curve Trefoil --capture-phase 220 --capture-size 640x360 --capture-frames 306 --capture "$PWD/auto.ppm" 2>&1 | tee "$RUNNER_TEMP/evidence/auto.log"
+          ./base-bin --follow --profile "$PWD/p-default" --curve Trefoil --capture-phase 328 --capture-size 640x360 --capture "$PWD/base-center.ppm" 2>&1 | tee "$RUNNER_TEMP/evidence/base-center.log"
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw,ImageChops
+          from pathlib import Path
+          import os,hashlib
+          out=Path(os.environ['RUNNER_TEMP'])/'evidence'
+          def sheet(name,rows):
+              img=Image.new('RGB',(1280,len(rows)*390),(24,25,30))
+              draw=ImageDraw.Draw(img)
+              for i,row in enumerate(rows):
+                  for j,(label,p) in enumerate(row):
+                      frame=Image.open(p).convert('RGB')
+                      frame.save(out/(Path(p).stem+'.png'))
+                      x=j*640;y=i*390
+                      draw.text((x+12,y+7),label,fill='white')
+                      img.paste(frame,(x,y+30))
+              img.save(out/name)
+          sheet('speed-minimum.png', [[(f'Before 0.10x, frame {i}',f'base-min-{i:03}.ppm'),(f'After 0.10x, frame {i}',f'speed-min-{i:03}.ppm')] for i in [0,15,30,59]])
+          sheet('speed-default.png', [[('Before 0.60x','base-default.ppm'),('After 0.60x','speed-default.ppm')]])
+          sheet('auto-tracking.png',[[('Before manual Orbit','base-min-000.ppm'),('After Auto, frame 0','auto-000.ppm')],[('Auto, 4.95s','auto-297.ppm'),('Auto, 5.00s','auto-300.ppm')],[('Before manual Center (64x)','base-center.ppm'),('Auto, 5.08s','auto-305.ppm')]])
+          default_equal=ImageChops.difference(Image.open('base-default.ppm'),Image.open('speed-default.ppm')).getbbox() is None
+          (out/'comparison.txt').write_text(f'default exact: {default_equal}\n')
+          for file in sorted(out.glob('*.png')):
+              print(file.name,hashlib.sha256(file.read_bytes()).hexdigest())
+          assert default_equal
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: camera-controls-native-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 3
