@@ -37,6 +37,7 @@ def visual():
   for mode,flags,zoom in MODES:
    native_motion(curve,z,phase,mode,flags,z if zoom is None else zoom)
   native_motion(curve,z,5750.,"chase",["--chase"],z,True)
+  if curve=="Recursive Nebula":native_motion(curve,z,phase,"orbit-framed",[],1.65)
   with tempfile.TemporaryDirectory() as td:
    f=Path(td);cases=[("orbit-early",[],1.,720.),("orbit-mid",[],1.,2880.),("orbit-late",[],1.,5600.),("XY",["--capture-xy"],1.,phase),("XZ",["--capture-xz"],1.,phase),("YZ",["--capture-yz"],1.,phase),("center32",["--follow"],32.,phase),("chase64",["--chase"],64.,phase)]
    sheet=Image.new("RGB",(1280,4*384),(16,16,16));d=ImageDraw.Draw(sheet)
@@ -44,6 +45,14 @@ def visual():
     sub=f/str(i);sub.mkdir();run(args(ROOT/"native-after",sub,curve,flags,zoom,q,size="640x360"));col=i%2;row=i//2
     sheet.paste(Image.open(sub/"frame.ppm"),(col*640,row*384+24));d.text((col*640+4,row*384+4),f"{curve} {label} phase={q}",fill="white")
    sheet.save(EVIDENCE/(slug(curve)+"-journey-projections.png"))
+def comparison():
+ cases=[("before","Koch snowflake",1.,343.2),("before","Heighway dragon",1.,343.2),*(("after",c,1.,q) for c,z,q in NEW),("after","Recursive Nebula",1.65,4320.)]
+ sheet=Image.new("RGB",(1920,2*384),(16,16,16));d=ImageDraw.Draw(sheet)
+ for i,(v,curve,z,q) in enumerate(cases):
+  with tempfile.TemporaryDirectory() as td:
+   f=Path(td);run(args(ROOT/f"native-{v}",f,curve,[],z,q,size="640x360",palette="Gold Satin"));col=i%3;row=i//3
+   sheet.paste(Image.open(f/"frame.ppm"),(col*640,row*384+24));d.text((col*640+4,row*384+4),f"{curve} {z}x",fill="white")
+ sheet.save(EVIDENCE/"old-vs-new-gold-satin.png")
 def parity():
  rows=[]
  for curve in OLD:
@@ -220,6 +229,7 @@ if __name__=="__main__":
  for v in V:
   RUST=source(v);build();shutil.copy2(BIN,ROOT/f"native-{v}")
  visual()
+ comparison()
  parity()
  for v in V:
   RUST=source(v);OUT=EVIDENCE/v;OUT.mkdir(exist_ok=True);timing_patch();build();shutil.copy2(BIN,ROOT/f"timed-{v}")

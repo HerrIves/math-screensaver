@@ -1,4 +1,4 @@
-name: R102 spatial trajectories native visual and workload
+name: R102 final recursive helix native visual and workload
 on:
   push:
     branches:
@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 29060cebddc993c04588741acc0db334653247b5
+          ref: fc54a053335fec52f44578d1bfa9b0573ae5abeb
           path: after
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -41,7 +41,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: R102-spatial-trajectories
+          name: R102-spatial-trajectories-final
           path: trajectory-evidence
           retention-days: 3
           if-no-files-found: warn
