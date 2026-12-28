@@ -1,6 +1,6 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
-mod app;
 mod adaptive_capture;
+mod app;
 mod blackout;
 mod camera;
 mod curve;
@@ -50,18 +50,25 @@ fn capture(
         load::on_intel_chip(&info),
     );
     let experiment_config = adaptive_capture::Config::from_env()?;
-    let (device, queue) = if experiment_config.timing && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("Capture-only experimental timestamp device"),
-            required_features: wgpu::Features::TIMESTAMP_QUERY,
-            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        }, None))?
+    let (device, queue) = if experiment_config.timing
+        && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY)
+    {
+        pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("Capture-only experimental timestamp device"),
+                required_features: wgpu::Features::TIMESTAMP_QUERY,
+                required_limits:
+                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            },
+            None,
+        ))?
     } else {
         pollster::block_on(gpu::request_device(&adapter))?
     };
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
-    let experiment = adaptive_capture::CaptureExperiment::new(&device, format, [w, h], experiment_config);
+    let experiment =
+        adaptive_capture::CaptureExperiment::new(&device, format, [w, h], experiment_config);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Offscreen capture"),
         size: wgpu::Extent3d {

@@ -1,4 +1,4 @@
-name: R74 capture scene scale (experimental only)
+name: R74 capture scene scale timing-only (experimental continuation)
 on:
   push:
     branches:
@@ -28,7 +28,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time python3-numpy
           rustup toolchain install 1.101.0 --profile minimal
-      - name: Capture actual native images, verify 100 and UI, then fixed diagnostic measurements
+      - name: Fixed paired diagnostic measurements against existing visual hashes
         env:
           CANDIDATE_SHA: ${{ github.sha }}
         run: |
@@ -39,7 +39,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r74-capture-scene-scale-raw
+          name: r74-capture-scene-scale-timing-raw
           path: r74-evidence
           retention-days: 3
           if-no-files-found: warn
