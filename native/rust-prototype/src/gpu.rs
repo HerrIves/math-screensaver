@@ -448,13 +448,13 @@ impl PointEffect {
     pub fn label(self) -> &'static str {
         match self {
             Self::Comet => "Comet",
-            Self::Star => "Star",
+            Self::Star => "Spark",
             Self::ChristmasStar => "Christmas Star",
         }
     }
     pub fn from_label(value: Option<&str>) -> Self {
         match value {
-            Some("Star") => Self::Star,
+            Some("Spark" | "Star") => Self::Star,
             Some("Christmas Star") => Self::ChristmasStar,
             _ => Self::Comet,
         }
@@ -650,9 +650,10 @@ struct Sparkler {
     previous: Option<(f64, f64, u64)>,
     next: f64,
     serial: u32,
+    effect: Option<PointEffect>,
 }
 impl Sparkler {
-    fn emit(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32) {
+    fn emit(&mut self, curve: &Curve, phase: f64, time: f64, zoom: f32, effect: PointEffect) {
         let seed = self.serial.wrapping_mul(0x9e3779b9);
         self.serial = self.serial.wrapping_add(1);
         let angle = self.serial as f32 * 2.399963;
@@ -660,12 +661,25 @@ impl Sparkler {
         let radius = (1. - z * z).max(0.).sqrt();
         let radial = Vec3::new(radius * angle.cos(), radius * angle.sin(), z);
         let speed = 0.88 + 0.90 * rand01(seed ^ 0x513a);
-        let velocity = radial * speed / zoom.max(1.);
+        let (velocity, lifetime) = if effect == PointEffect::Star {
+            // Hot fragments leave the moving source in a forward fan, not
+            // on a screen-aligned ray. Keep the emission direction in world space.
+            let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1))
+                .normalize_or_zero();
+            let velocity = (radial * 0.78 + tangent * 0.72) * speed / zoom.max(1.);
+            let lifetime = 0.23 + 0.28 * f64::from(rand01(seed ^ 0x9b1d));
+            (velocity, lifetime)
+        } else {
+            (
+                radial * speed / zoom.max(1.),
+                0.50 + 0.32 * f64::from(rand01(seed ^ 0x9b1d)),
+            )
+        };
         self.sparks.push(StarSpark {
             born: time,
             origin: curve.track(phase),
             velocity,
-            lifetime: 0.50 + 0.32 * f64::from(rand01(seed ^ 0x9b1d)),
+            lifetime,
             energy: 0.66 + 0.33 * rand01(seed ^ 0x8bc3),
         });
         if self.sparks.len() > STAR_SPARKS {
@@ -690,6 +704,10 @@ impl Sparkler {
             return (positions, origins);
         }
         let time = f64::from(elapsed);
+        if self.effect != Some(effect) {
+            self.previous = None;
+            self.effect = Some(effect);
+        }
         let previous = self
             .previous
             .filter(|(t, p, rev)| *rev == revision && time >= *t && time - *t < 1. && phase >= *p);
@@ -701,6 +719,7 @@ impl Sparkler {
                     last_phase + (phase - last_phase) * t,
                     self.next,
                     zoom,
+                    effect,
                 );
                 self.next += STAR_INTERVAL;
             }
@@ -715,6 +734,7 @@ impl Sparkler {
                     phase - d * f64::from(36. * speed / zoom.max(1.).sqrt()),
                     self.next,
                     zoom,
+                    effect,
                 );
                 self.next += STAR_INTERVAL;
             }
@@ -2742,19 +2762,18 @@ mod tests {
         let glow = render(&fresh);
         let sample = |x: usize, y: usize| &glow[(y * size[0] as usize + x) * 4..][..3];
         let core = sample(160, 120);
-        // The ordinary Star now uses a compact optical footprint; its
-        // blue halo and diffraction rays are still visible near the nucleus.
+        // The welding spark has a warm optical footprint, without diffraction rays.
         let halo = sample(170, 124);
         let ray = sample(160, 132);
         assert!(core.iter().all(|c| *c >= 245), "{core:?}");
-        assert!(halo[2] >= 8 && halo[2] > halo[0], "{halo:?}");
-        assert!(ray[2] > halo[2], "{ray:?} vs {halo:?}");
+        assert!(halo[0] >= halo[2], "{halo:?}");
+        assert!(ray[0] >= ray[2], "{ray:?}");
         assert_eq!(
-            sample(186, 120),
+            sample(215, 120),
             [0, 0, 0],
-            "compact ordinary-star halo boundary"
+            "compact welding-spark halo boundary"
         );
-        eprintln!("Actual isolated Star readback: core {core:?}, blue halo {halo:?}, diffraction ray {ray:?}");
+        eprintln!("Actual isolated Spark readback: core {core:?}, warm halo {halo:?}, edge {ray:?}");
         let mut lengths = Vec::new();
         let mut previous_ray = None;
         for i in 0..=240 {
@@ -3158,11 +3177,11 @@ mod tests {
         let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
         assert!(STAR_MAX_LIFETIME / STAR_INTERVAL < STAR_SPARKS as f64);
         let mut s = Sparkler::default();
-        let (p, o) = s.update(&curve, 1, 719.9, 0., 64., PointEffect::Star, 0.6);
+        let (p, o) = s.update(&curve, 1, 719.9, 0., 64., PointEffect::ChristmasStar, 0.6);
         assert!(p.iter().any(|a| a[3] > 0.));
         let spark = *s.sparks.iter().find(|p| p.born < -0.10).unwrap();
         let before = spark.sample(0.).0;
-        let _ = s.update(&curve, 1, 720.1, 0.01, 64., PointEffect::Star, 0.6);
+        let _ = s.update(&curve, 1, 720.1, 0.01, 64., PointEffect::ChristmasStar, 0.6);
         let stored = s.sparks.iter().find(|p| p.born == spark.born).unwrap();
         assert_eq!(stored.velocity, spark.velocity);
         assert_ne!(stored.sample(0.01).0, before);
@@ -3179,6 +3198,27 @@ mod tests {
         let (empty, _) = s.update(&curve, 1, 720.2, 0.02, 64., PointEffect::Comet, 0.6);
         assert!(empty.iter().all(|p| *p == [0.; 4]));
         assert!(o.iter().all(|p| p[3] >= 0. && p[3] <= 1.));
+    }
+    #[test]
+    fn welding_sparks_are_forward_biased_short_lived_and_legacy_label_compatible() {
+        use super::{PointEffect, Sparkler};
+        assert_eq!(PointEffect::from_label(Some("Star")), PointEffect::Star);
+        assert_eq!(PointEffect::from_label(Some("Spark")), PointEffect::Star);
+        assert_eq!(PointEffect::Star.label(), "Spark");
+        let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()[0]).unwrap();
+        let tangent = (curve.track(300.1) - curve.track(299.9)).normalize_or_zero();
+        let mut sparkler = Sparkler::default();
+        for i in 0..32 {
+            sparkler.emit(&curve, 300., f64::from(i), 1., PointEffect::Star);
+        }
+        let mean = sparkler
+            .sparks
+            .iter()
+            .map(|p| p.velocity.dot(tangent))
+            .sum::<f32>()
+            / 32.;
+        assert!(mean > 0.3);
+        assert!(sparkler.sparks.iter().all(|p| p.lifetime <= 0.511));
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {

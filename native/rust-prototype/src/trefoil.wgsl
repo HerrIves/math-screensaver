@@ -154,8 +154,8 @@ fn vertex(i:u32)->VertexOut{
             let carry=translation*inverseSqrt(1.0+dot(translation,translation)/(carry_extent*carry_extent));
             let axis=select(vec2<f32>(1.0,0.0),radial/max(length(radial),0.0001),length(radial)>0.0001);
             let normal=vec2<f32>(-axis.y,axis.x);
-            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale*select(1.0,0.84,p.vertical.w>1.5);
-            let stretch=1.8+1.1*sqrt(parcel.w);
+            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale*select(1.0,0.48,p.vertical.w>1.5);
+            let stretch=select(1.8+1.1*sqrt(parcel.w),3.7+2.5*sqrt(parcel.w),p.vertical.w>1.5);
             out.pos=clip(head,(carry+drift+axis*uv.x*width*stretch+normal*uv.y*width)*pixel());
             if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || origin.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
             out.uv=uv;out.freshness=parcel.w*select(1.0,0.55,p.vertical.w>1.5);out.depth=a;out.spot=f32(k%3u)/2.0;out.kind=6u;out.radius=width;out.camera_z=v.z;return out;
@@ -486,6 +486,17 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     if v.kind==3u{
         let warm=vec3<f32>(1.0,0.97,0.90);
         let tint=mix(p.tint.xyz,warm,0.13);
+        if p.vertical.w>1.5 {
+            // A compact welding arc: saturated white-hot center, amber edge,
+            // and no decorative diffraction cross. The hot fragments carry
+            // the directional motion independently.
+            let px=v.uv*22.0;
+            let r2=dot(px,px);
+            let amber=mix(vec3<f32>(1.0,0.42,0.08),p.tint.xyz,0.22);
+            let halo=amber*(0.24*exp(-r2/90.0)+0.66*exp(-r2/24.0));
+            let core=vec3<f32>(1.0,0.98,0.88)*1.6*exp(-r2/7.2);
+            return vec4<f32>(halo+core,1.0);
+        }
         if p.vertical.w>0.5 {
             // White-hot photospheric core, deep blue graduated scattering
             // halo and four long delicate diffraction spikes. A weaker
@@ -527,6 +538,13 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(color*light,1.0);
     }
     if v.kind==6u {
+        if p.vertical.w>1.5 {
+            // Thin streak fades from white-yellow to hot copper as it cools.
+            let xy=v.uv*v.uv;
+            let copper=mix(vec3<f32>(1.0,0.23,0.025),vec3<f32>(1.0,0.91,0.60),1.0-v.depth);
+            let light=(0.24*exp(-xy.x*2.1-xy.y*3.1)+1.08*exp(-xy.x*3.6-xy.y*8.0))*v.freshness;
+            return vec4<f32>(copper*light,1.0);
+        }
         let d=dot(v.uv,v.uv);
         let warm=mix(vec3<f32>(1.0,0.90,0.70),vec3<f32>(0.70,0.87,1.0),v.spot*0.65);
         let ink=mix(p.tint.xyz,warm,0.70);
