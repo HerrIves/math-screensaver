@@ -446,6 +446,7 @@ pub struct App {
     pub curve: Arc<Curve>,
     pub revision: u64,
     pub camera: Camera,
+    auto_interval_error: Option<String>,
     pub palette: Palette,
     pub point_effect: PointEffect,
     pub match_particle_palette: bool,
@@ -501,6 +502,13 @@ impl App {
         let point_effect = PointEffect::from_label(data.point_effect.as_deref());
         let mut camera = Camera::default();
         camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
+        let auto_interval_error = match store.auto_interval() {
+            Ok(seconds) => {
+                camera.set_auto_interval(seconds);
+                None
+            }
+            Err(error) => Some(error),
+        };
         let palette = palette_from_profile(data.palette.as_deref()).unwrap_or(if fresh {
             Palette::Garland
         } else {
@@ -587,6 +595,7 @@ impl App {
             selected,
             revision: 1,
             camera,
+            auto_interval_error,
             palette,
             point_effect,
             match_particle_palette: data.match_particle_palette,
@@ -1737,6 +1746,8 @@ impl App {
         let mut match_particle_palette = self.match_particle_palette;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
+        let mut auto_interval = self.camera.auto_interval();
+        let mut auto_interval_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
         let mut experiment_fps = self.experiment_fps;
         let mut display = self.display.clone();
@@ -1856,6 +1867,28 @@ impl App {
                                     |ui| ui.label(RichText::new("Faster").size(11.5).color(MUTED)),
                                 );
                             });
+                            ui.add_space(6.);
+                            ui.horizontal(|ui| {
+                                ui.label("Auto camera interval");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(format!("{auto_interval} s")));
+                            });
+                            ui.scope(|ui| {
+                                ui.spacing_mut().slider_width=w;
+                                ui.spacing_mut().item_spacing.y=0.;
+                                ui.visuals_mut().selection.bg_fill=ACCENT;
+                                let slider=ui.add(egui::Slider::new(&mut auto_interval,crate::camera::MIN_AUTO_INTERVAL..=crate::camera::MAX_AUTO_INTERVAL).step_by(5.).show_value(false).trailing_fill(true));
+                                slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));
+                                auto_interval_commit=slider.drag_stopped() || (slider.changed() && !slider.dragged());
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-auto-interval-rect"),slider.rect));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("5 s").size(11.5).color(MUTED));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|ui.label(RichText::new("60 s").size(11.5).color(MUTED)));
+                            });
+                            if let Some(error)=&self.auto_interval_error {
+                                ui.label(RichText::new(error).size(11.5).color(ACCENT));
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
@@ -1903,7 +1936,6 @@ impl App {
                                     // An unticked box needs a visible outline on the dark panel.
                                     ui.visuals_mut().widgets.inactive.bg_stroke =
                                         Stroke::new(1.0_f32, MUTED);
-                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                     ui.separator();
                                     if self.experiment_fps_available {
                                         frame_rate_ui(
@@ -1913,6 +1945,8 @@ impl App {
                                         );
                                     }
                                     max_fps_ui(ui, &mut self.benchmark, self.paused);
+                                    ui.separator();
+                                    ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                 });
                             ui.separator();
                             ui.horizontal(|ui| {
@@ -1950,6 +1984,19 @@ impl App {
         }
         if speed_commit {
             self.remember_settings("speed");
+        }
+        if self.camera.auto_interval() != auto_interval {
+            self.camera.set_auto_interval(auto_interval);
+        }
+        if auto_interval_commit {
+            self.auto_interval_error = if self.persistence_ok {
+                self.store
+                    .set_auto_interval(auto_interval)
+                    .err()
+                    .map(|e| format!("Auto camera interval not saved: {e}"))
+            } else {
+                Some("Auto camera interval not saved: profile unavailable; session only.".into())
+            };
         }
         if display != self.display {
             self.choose_display(display);
@@ -3281,6 +3328,111 @@ mod tests {
         }
         assert!(visible > 0, "Fade must always remain available");
     }
+    #[test]
+    fn actual_auto_interval_slider_persists_and_advanced_order_matches_owner() {
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-r107-slider-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(a.camera.auto_interval(), 10);
+        a.settings = true;
+        a.experiment_fps_available = true;
+        a.benchmark.available = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 1050.));
+        let mut time = 0.;
+        let mut frame = |a: &mut App, events: Vec<egui::Event>| {
+            time += 0.1;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, vec![]);
+        }
+        assert!(
+            label_position(&out, "Movement speed").y
+                < label_position(&out, "Auto camera interval").y
+        );
+        let rect = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new("test-auto-interval-rect")))
+            .unwrap();
+        assert!(screen.contains_rect(rect));
+        let pos = Pos2::new(rect.right() - 3., rect.center().y);
+        frame(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        out = frame(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_eq!(a.camera.auto_interval(), 60);
+        assert_eq!(
+            App::new(Some(path.clone()), false)
+                .unwrap()
+                .camera
+                .auto_interval(),
+            60
+        );
+        let advanced = label_position(&out, "Advanced");
+        frame(
+            &mut a,
+            vec![
+                egui::Event::PointerMoved(advanced),
+                egui::Event::PointerButton {
+                    pos: advanced,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame(
+            &mut a,
+            vec![egui::Event::PointerButton {
+                pos: advanced,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for _ in 0..6 {
+            out = frame(&mut a, vec![]);
+        }
+        assert!(label_position(&out, "Show on").y < label_position(&out, "Frame rate (test)").y);
+        assert!(label_position(&out, "Frame rate (test)").y < label_position(&out, "Max FPS").y);
+        assert!(label_position(&out, "Max FPS").y < label_position(&out, "Show diagnostics").y);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
     #[test]
     fn space_pause_preserves_fade_editor_and_profile_without_new_controls() {
         let mut a = app();
