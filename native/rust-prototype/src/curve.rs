@@ -190,16 +190,17 @@ fn spatial_vertices(kind: FractalKind, depth: usize) -> Vec<Vec3> {
                 let end = *points.last().unwrap();
                 // Fold a congruent reversed copy about the endpoint in a
                 // different coordinate plane at each scale.
-                let axes = [Vec3::Z, Vec3::Y, Vec3::X];
-                let axis = axes[(0..3)
-                    .map(|k| (level + k) % 3)
-                    .find(|&k| end.cross(axes[k]).length_squared() > end.length_squared() * 0.01)
-                    .unwrap_or(level % 3)];
+                let guides = [Vec3::Z, Vec3::Y, Vec3::X];
+                let axis = (0..3)
+                    .map(|k| end.cross(guides[(level + k) % 3]))
+                    .find(|v| v.length_squared() > end.length_squared() * 0.01)
+                    .expect("nonzero chord has a perpendicular guide")
+                    .normalize();
                 let n = points.len();
                 points.reserve(n - 1);
                 for i in (0..n - 1).rev() {
                     let v = points[i] - end;
-                    // Exact right-angle rotation (no trigonometric drift).
+                    // A right-angle rotation around the perpendicular fold axis.
                     points.push(end + axis.cross(v) + axis * axis.dot(v));
                 }
             }
@@ -1016,6 +1017,11 @@ mod tests {
             for depth in 3..=kind.max_depth() {
                 let p = spatial_vertices(kind, depth);
                 assert_eq!(p.len(), kind.edges(depth) + 1);
+                if kind == FractalKind::SpatialDragon {
+                    let chord = p[0].distance(*p.last().unwrap());
+                    let expected = 2f32.sqrt().powi(depth as i32);
+                    assert!((chord / expected - 1.).abs() < 0.0001);
+                }
                 let length = p[0].distance(p[1]);
                 for edge in p.windows(2) {
                     assert!((edge[0].distance(edge[1]) / length - 1.).abs() < 0.001);
