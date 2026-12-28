@@ -442,19 +442,28 @@ fn shade_stardust_material(v:VertexOut, q_pixel:f32, fade:f32, value:f32,
     let cell=floor(seeded);
     let seed=fract((cell+1.0)*0.61803398875);
     let seed2=fract((cell+13.0)*0.41421356237);
-    let pulse=0.69+0.31*sin(time*1.9+seed*6.2831853+cell*0.63);
-    let along=fract(seeded)-0.5-(seed-0.5)*0.47-0.085*sin(time+cell*1.7);
-    let side=(seed2-0.5)*2.0;
-    let drift=sin(time*1.37+cell*2.39);
-    let center=(side*6.4+drift*1.7)*fade;
     let pxwidth=clamp(q_pixel/period*1.55,0.0005,0.24);
-    let transverse=max(0.83,1.35*fade);
-    let d=distance-center;
-    let pearl=exp(-2.2*(along*along/(pxwidth*pxwidth)+d*d/(transverse*transverse)))
-        *(1.0-smoothstep(0.33,0.50,abs(fract(seeded)-0.5)))
-        *smoothstep(0.09,0.72,fade)*pulse
-        *mix(0.38+0.62*smoothstep(0.35,0.72,seed),1.0,smoothstep(2.0,10.0,p.scene.w));
-    let glint=mix(silver,mix(blue,gold,smoothstep(0.35,0.65,seed2)),0.72);
+    // Along can only move by +/- .085 from this pre-offset. At high
+    // zoom a distance beyond 8.5 widths (plus a rounding margin) puts
+    // the Gaussian exponent below -158.95, far below f32 subnormals.
+    // Skip only that optical microglint; never skip the visible thread.
+    let pre_offset=fract(seeded)-0.5-(seed-0.5)*0.47;
+    var pearl=0.0;
+    var glint=vec3<f32>(0.0);
+    if !(p.scene.w>=8.0 && abs(pre_offset)>0.085+8.5*pxwidth+0.00001) {
+        let pulse=0.69+0.31*sin(time*1.9+seed*6.2831853+cell*0.63);
+        let along=pre_offset-0.085*sin(time+cell*1.7);
+        let side=(seed2-0.5)*2.0;
+        let drift=sin(time*1.37+cell*2.39);
+        let center=(side*6.4+drift*1.7)*fade;
+        let transverse=max(0.83,1.35*fade);
+        let d=distance-center;
+        pearl=exp(-2.2*(along*along/(pxwidth*pxwidth)+d*d/(transverse*transverse)))
+            *(1.0-smoothstep(0.33,0.50,abs(fract(seeded)-0.5)))
+            *smoothstep(0.09,0.72,fade)*pulse
+            *mix(0.38+0.62*smoothstep(0.35,0.72,seed),1.0,smoothstep(2.0,10.0,p.scene.w));
+        glint=mix(silver,mix(blue,gold,smoothstep(0.35,0.65,seed2)),0.72);
+    }
     if nebula {
         // A single asymmetric Gaussian wisp breathes along the line,
         // with no texture, extra geometry, particle allocation or pass.
