@@ -1,4 +1,5 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
+mod adaptive_capture;
 mod app;
 mod blackout;
 mod camera;
@@ -48,10 +49,26 @@ fn capture(
         &format!("{} ({:?})", info.name, info.backend),
         load::on_intel_chip(&info),
     );
-    let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
+    let experiment_config = adaptive_capture::Config::from_env()?;
+    let (device, queue) = if experiment_config.timing
+        && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY)
+    {
+        pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("Capture-only experimental timestamp device"),
+                required_features: wgpu::Features::TIMESTAMP_QUERY,
+                required_limits:
+                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            },
+            None,
+        ))?
+    } else {
+        pollster::block_on(gpu::request_device(&adapter))?
+    };
     let mut scene = gpu::SceneGpu::new(&device, format);
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
-    let depth = gpu::depth_texture(&device, w, h);
+    let experiment =
+        adaptive_capture::CaptureExperiment::new(&device, format, [w, h], experiment_config);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Offscreen capture"),
         size: wgpu::Extent3d {
@@ -93,18 +110,7 @@ fn capture(
             vp,
             0.,
         );
-        gpu::encode_frame(
-            &device,
-            &queue,
-            &scene,
-            &mut ui,
-            &view,
-            &depth,
-            vp,
-            &ctx,
-            output,
-            [w, h],
-        );
+        experiment.encode(&device, &queue, &scene, &mut ui, &view, vp, &ctx, output);
     }
     for frame_index in 0..frames {
         if frame_index > 0 {
@@ -131,18 +137,7 @@ fn capture(
                 vp,
                 frame_index as f32 / 60.,
             );
-            gpu::encode_frame(
-                &device,
-                &queue,
-                &scene,
-                &mut ui,
-                &view,
-                &depth,
-                vp,
-                &ctx,
-                output,
-                [w, h],
-            );
+            experiment.encode(&device, &queue, &scene, &mut ui, &view, vp, &ctx, output);
         }
         let bytes_per_row = w * 4;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
