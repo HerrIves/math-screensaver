@@ -1,0 +1,198 @@
+name: R95 Windows instrumented event-to-present probe
+on:
+  push:
+    branches: [lab/r95-windows-instrumented]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  native-windows-input:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 987dbb600deeab0678742b7a4384c248094b0c1e
+          path: base
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bf095185f4f3e6f2cfead579db6c0634f70ba148
+          path: head
+      - name: Build exact old and fixed sources with logging only
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          @'
+          import pathlib,sys
+          root=pathlib.Path(sys.argv[1])/'native/rust-prototype/src'
+          def replace(s,b,a):
+              assert s.count(b)==1, b
+              return s.replace(b,a)
+          p=root/'main.rs';s=p.read_text()
+          s=replace(s,'mod app;', '''pub(crate) fn r95_probe(msg: std::fmt::Arguments<'_>) {
+              use std::io::Write;
+              if let Ok(path)=std::env::var("R95_PROBE_LOG") {
+                  if let Ok(mut f)=std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                      let ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+                      let _=writeln!(f,"{} {}",ms,msg);
+                  }
+              }
+          }
+          mod app;''')
+          s=replace(s,'let mut modifiers = ModifiersState::default();','let mut r95_last_present=Instant::now(); let mut r95_last_mode=None; let mut modifiers = ModifiersState::default();')
+          s=replace(s,'let response = state.on_window_event(window.as_ref(), &event);','''let response = state.on_window_event(window.as_ref(), &event);
+                  match &event {
+                      WindowEvent::MouseInput {state,button:MouseButton::Left,..}=>r95_probe(format_args!("INPUT mouse {:?} cursor={:?} consumed={} over={}",state,cursor,response.consumed,context.is_pointer_over_area())),
+                      WindowEvent::KeyboardInput {event,..}=>r95_probe(format_args!("INPUT key {:?} {:?} consumed={}",event.physical_key,event.state,response.consumed)),
+                      WindowEvent::Focused(v)=>r95_probe(format_args!("FOCUS {}",v)),
+                      WindowEvent::Occluded(v)=>r95_probe(format_args!("OCCLUDED {}",v)),
+                      _=>{}
+                  }''')
+          s=replace(s,'let mut output = context.run(input, |ctx| app.ui(ctx));','''let r95_input=input.events.iter().any(|e|matches!(e,egui::Event::PointerButton{..}|egui::Event::Key{..}));
+                  if r95_input {r95_probe(format_args!("FRAME INPUT {:?}",input.events));}
+                  let mut output = context.run(input, |ctx| app.ui(ctx));''')
+          s=replace(s,'state.handle_platform_output(','if r95_input {r95_probe(format_args!("UI COMMIT {:?} auto={} zoom={:.3}", app.camera.follow,app.camera.auto_tracking(),app.camera.zoom));}\n                        state.handle_platform_output(')
+          s=replace(s,'renderer.scene.prepare(\n                            &renderer.queue,','''let r95_work=Instant::now();
+                        let r95_mode=(app.camera.follow,app.camera.auto_tracking());
+                        if r95_input || r95_last_mode != Some(r95_mode) {r95_probe(format_args!("PREPARE BEGIN {:?} auto={} zoom={:.3}",r95_mode.0,r95_mode.1,app.camera.zoom));}
+                        renderer.scene.prepare(
+                            &renderer.queue,''')
+          s=replace(s,'match renderer.render(vp, &context, output) {','''let r95_prepared=r95_work.elapsed();
+                        match renderer.render(vp, &context, output) {''')
+          s=replace(s,'frames += 1;\n                                let elapsed','''frames += 1;
+                                let r95_time=r95_work.elapsed();
+                                if r95_input || r95_last_mode != Some(r95_mode) || r95_time.as_millis()>200 || r95_last_present.elapsed().as_millis()>500 {
+                                    r95_probe(format_args!("PRESENT {:?} auto={} zoom={:.3} prep_ms={} render_ms={} frame={}",r95_mode.0,r95_mode.1,app.camera.zoom,r95_prepared.as_millis(),r95_time.saturating_sub(r95_prepared).as_millis(),frames));
+                                    r95_last_mode=Some(r95_mode);r95_last_present=Instant::now();
+                                }
+                                let elapsed''')
+          p.write_text(s)
+          p=root/'app.rs';s=p.read_text()
+          s=replace(s,'fn cycle_tracking(&mut self) {','fn cycle_tracking(&mut self) { crate::r95_probe(format_args!("CYCLE BEFORE {:?} auto={}",self.camera.follow,self.camera.auto_tracking()));')
+          s=replace(s,'self.camera.cycle_control();\n        self.apply_fractal_tracking_zoom();','self.camera.cycle_control();\n        self.apply_fractal_tracking_zoom();\n        crate::r95_probe(format_args!("CYCLE AFTER {:?} auto={} zoom={:.3}",self.camera.follow,self.camera.auto_tracking(),self.camera.zoom));')
+          info='''if ctx.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::PointerButton{..}|egui::Event::Key{..}))) {
+                              crate::r95_probe(format_args!("TRACK RESPONSE clicked={} hovered={} rect={:?} mode={:?} auto={}",response.clicked(),response.hovered(),response.interact_rect,self.camera.follow,self.camera.auto_tracking()));
+                          }'''
+          if 'let (count, pending) = track_activations(&response, previous_track_press);' in s:
+              s=replace(s,'let (count, pending) = track_activations(&response, previous_track_press);',info+'\n                    let (count, pending) = track_activations(&response, previous_track_press);\n                    if count>0 {crate::r95_probe(format_args!("ACTIVATIONS {}",count));}')
+          else:
+              s=replace(s,'if response.on_hover_text(title).clicked() {','let response=response.on_hover_text(title);\n                    '+info+'\n                    if response.clicked() {')
+          p.write_text(s)
+          '@ | Set-Content -Encoding utf8 probe_patch.py
+          $env:CARGO_TARGET_DIR=Join-Path $PWD 'shared-target'
+          foreach($tree in @('base','head')){
+            python probe_patch.py $tree
+            if($LASTEXITCODE -ne 0){throw 'Logging-only patch failed'}
+            git -C $tree rev-parse HEAD | Out-File "evidence/$tree-revision.txt"
+            git -C $tree diff | Out-File "evidence/$tree-logging-only.patch"
+            Push-Location "$tree/native/rust-prototype"
+            cargo build --release --locked --target x86_64-pc-windows-msvc
+            if($LASTEXITCODE -ne 0){throw "$tree build failed"}
+            Pop-Location
+            Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" "$tree.exe"
+          }
+      - name: Real fullscreen Windows event-to-present trace with observed state waits
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class Probe {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+            [StructLayout(LayoutKind.Sequential)] public struct POINT {public int X,Y;}
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+            [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags,uint dx,uint dy,uint dwData,UIntPtr dwExtraInfo);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte bVk,byte bScan,uint dwFlags,UIntPtr dwExtraInfo);
+            [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+          }
+          '@
+          [Probe]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+          function Capture($h,$name) {
+            if ([Probe]::GetForegroundWindow() -ne $h) {throw 'App is not actual foreground'}
+            $rect=New-Object 'Probe+RECT'; [Probe]::GetClientRect($h,[ref]$rect) | Out-Null
+            $origin=New-Object 'Probe+POINT'; [Probe]::ClientToScreen($h,[ref]$origin) | Out-Null
+            $w=$rect.Right; $height=$rect.Bottom
+            if ($w -lt 320 -or $height -lt 240) {throw 'Client too small'}
+            $bmp=New-Object System.Drawing.Bitmap($w,$height)
+            $g=[System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($origin.X,$origin.Y,0,0,$bmp.Size)
+            $g.Dispose()
+            $bmp.Save((Join-Path $PWD "evidence/$name.png"))
+            $lit=0
+            for($y=15;$y -lt $height;$y+=8){for($x=15;$x -lt $w;$x+=8){$p=$bmp.GetPixel($x,$y);if([Math]::Max($p.R,[Math]::Max($p.G,$p.B)) -gt 40){$lit++}}}
+            $bmp.Dispose()
+            Write-Host "CAPTURE $name client=$w x $height origin=$($origin.X),$($origin.Y) lit=$lit"
+            if($lit -lt 5 -or $lit -gt ($w*$height/64*.48)){throw 'No visible rendered app pixels or startup white screen'}
+            return @{w=$w;h=$height;x=$origin.X;y=$origin.Y}
+          }
+          function Wait-State($path,$mode,$auto,$timeout,$after=0) {
+            $deadline=(Get-Date).AddSeconds($timeout)
+            do {
+              if(Test-Path $path) {
+                $lines=Get-Content $path -ErrorAction SilentlyContinue
+                $hits=@($lines | Select-Object -Skip $after | Where-Object {$_ -match "PRESENT $mode auto=$auto "})
+                if($hits.Count -gt 0){Write-Host "OBSERVED $($hits[-1])";return $true}
+              }
+              Start-Sleep -Milliseconds 150
+            } while((Get-Date) -lt $deadline)
+            Write-Host "TIMEOUT waiting $mode auto=$auto"
+            if(Test-Path $path){Get-Content $path | Select-Object -Last 12 | ForEach-Object {Write-Host $_}}
+            return $false
+          }
+          function Probe-App($name) {
+            $profile=New-Item -ItemType Directory -Force "$name-synthetic"
+            New-Item -ItemType File -Force (Join-Path $profile.FullName 'tour-seen') | Out-Null
+            $path=Join-Path $PWD "evidence/$name-trace.log"
+            $env:R95_PROBE_LOG=$path
+            $p=Start-Process -FilePath (Join-Path $PWD "$name.exe") -ArgumentList @('--profile',('"' + $profile.FullName + '"')) -PassThru
+            try {
+              $h=[IntPtr]::Zero
+              for($i=0;$i -lt 30;$i++){Start-Sleep -Milliseconds 500;$p.Refresh();if($p.HasExited){throw "app exited $($p.ExitCode)"};$h=$p.MainWindowHandle;if($h -ne [IntPtr]::Zero -and [Probe]::IsWindowVisible($h)){break}}
+              if($h -eq [IntPtr]::Zero){throw 'No visible window'}
+              [Probe]::SetForegroundWindow($h) | Out-Null
+              if(!(Wait-State $path Orbit false 30)){throw 'Initial Orbit never presented'}
+              Start-Sleep -Milliseconds 600
+              $r=Capture $h "$name-initial"
+              $scale=[Probe]::GetDpiForWindow($h)/96.0
+              $w=$r.w/$scale;$v=$r.h/$scale
+              $lower=[Math]::Min(.95*$v+13,$v-15)
+              $ty=[Math]::Max(15,[Math]::Min(.87*$v+15,$lower-60))
+              $x=[int]($r.x+(.04*$w+27)*$scale);$y=[int]($r.y+$ty*$scale)
+              $states=@(@('Center','false'),@('Chase','false'),@('Chase','true'),@('Orbit','false'))
+              for($i=0;$i -lt 4;$i++){
+                [Probe]::SetCursorPos($x+4,$y) | Out-Null
+                Start-Sleep -Milliseconds 150
+                [Probe]::SetCursorPos($x,$y) | Out-Null
+                Start-Sleep -Milliseconds 300
+                $before=@(Get-Content $path -ErrorAction SilentlyContinue).Count
+                $mark=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); "$mark USER CLICK $i expecting $($states[$i] -join ',') loglines=$before" | Out-File "evidence/$name-actions.txt" -Append
+                [Probe]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[Probe]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                if(!(Wait-State $path $states[$i][0] $states[$i][1] 22 $before)){
+                  $null=Capture $h "$name-timeout$i"
+                  $mark=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); "$mark USER G after timeout" | Out-File "evidence/$name-actions.txt" -Append
+                  [Probe]::keybd_event(71,0,0,[UIntPtr]::Zero);[Probe]::keybd_event(71,0,2,[UIntPtr]::Zero)
+                  Start-Sleep -Seconds 8
+                  $null=Capture $h "$name-keyG-after-timeout"
+                  break
+                }
+                Start-Sleep -Milliseconds 350
+                $null=Capture $h "$name-click$i"
+              }
+            } catch {Write-Host "INCONCLUSIVE $name : $_"; $_ | Out-File "evidence/$name-inconclusive.txt"}
+            finally {if(!$p.HasExited){Stop-Process -Id $p.Id -Force};if(Test-Path $path){Get-Content $path | Select-Object -Last 80 | ForEach-Object{Write-Host $_}}}
+          }
+          Probe-App 'base'
+          Probe-App 'head'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R95-Windows-instrumented-event-present
+          path: evidence
+          retention-days: 7
