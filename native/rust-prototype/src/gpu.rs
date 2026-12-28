@@ -87,7 +87,7 @@ impl Frustum {
         let center = (b.min + b.max) * 0.5 - self.origin;
         let extent = (b.max - b.min) * 0.5;
         let min_dot = |axis: Vec3| axis.dot(center) - axis.abs().dot(extent);
-        // Keep a margin beyond the shader's 12px ribbon width (14px for fire) and
+        // Keep a margin beyond the shader's 12px ribbon width (14px for fire/electric) and
         // float error; reject only blocks strictly outside a common plane.
         let x = self.scale[0];
         let y = self.scale[1];
@@ -356,9 +356,11 @@ pub enum Palette {
     WaterCurrent,
     WindZephyr,
     WindSirocco,
+    ElectricLightning,
+    ElectricCorona,
 }
 impl Palette {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -383,6 +385,8 @@ impl Palette {
         Self::WaterCurrent,
         Self::WindZephyr,
         Self::WindSirocco,
+        Self::ElectricLightning,
+        Self::ElectricCorona,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -410,6 +414,8 @@ impl Palette {
             Self::WaterCurrent => "Water Current",
             Self::WindZephyr => "Wind Zephyr",
             Self::WindSirocco => "Wind Sirocco",
+            Self::ElectricLightning => "Electric Lightning",
+            Self::ElectricCorona => "Electric Corona",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -441,6 +447,8 @@ impl Palette {
             Self::WaterCurrent => [32, 149, 255],
             Self::WindZephyr => [156, 229, 200],
             Self::WindSirocco => [223, 177, 115],
+            Self::ElectricLightning => [180, 219, 255],
+            Self::ElectricCorona => [170, 125, 255],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -462,6 +470,8 @@ impl Palette {
             Self::WaterCurrent => 13.,
             Self::WindZephyr => 14.,
             Self::WindSirocco => 15.,
+            Self::ElectricLightning => 16.,
+            Self::ElectricCorona => 17.,
             _ => 0.,
         }
     }
@@ -2494,6 +2504,12 @@ mod tests {
             (Palette::WaterCurrent, "Water Current", [32, 149, 255]),
             (Palette::WindZephyr, "Wind Zephyr", [156, 229, 200]),
             (Palette::WindSirocco, "Wind Sirocco", [223, 177, 115]),
+            (
+                Palette::ElectricLightning,
+                "Electric Lightning",
+                [180, 219, 255],
+            ),
+            (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
@@ -3460,7 +3476,12 @@ mod tests {
         // padded ribbon. Validate native readback before/after removing
         // oldest-tail culling for both new materials.
         let mut fire_images = Vec::new();
-        for palette in [Palette::FireEmber, Palette::FireMolten] {
+        for palette in [
+            Palette::FireEmber,
+            Palette::FireMolten,
+            Palette::ElectricLightning,
+            Palette::ElectricCorona,
+        ] {
             let mut scene = SceneGpu::new(&device, format);
             let mut camera = Camera::default();
             camera.phase = 355.;
@@ -3484,12 +3505,13 @@ mod tests {
             assert_eq!(
                 image,
                 render(&scene),
-                "{palette:?} fire cull changed pixels"
+                "{palette:?} material cull changed pixels"
             );
             assert!(image.chunks_exact(4).any(|p| p[0] > 8));
             fire_images.push(image);
         }
         assert_ne!(fire_images[0], fire_images[1]);
+        assert_ne!(fire_images[2], fire_images[3]);
         // R42: inspect the real diffraction head on its own, without
         // overlaying ribbons, particles or ambient glints.
         fresh.ranges.clear();
@@ -4250,7 +4272,7 @@ mod tests {
             .unwrap();
         let curve = crate::curve::compile(&formula).unwrap();
         let mut camera = Camera::default();
-        let mut frame = |scene: &mut SceneGpu, camera: &mut Camera| {
+        let mut frame = |scene: &mut SceneGpu, camera: &mut Camera, palette: Palette| {
             let time = Instant::now();
             let output = ctx.run(egui::RawInput::default(), |_| {});
             scene.prepare(
@@ -4258,7 +4280,7 @@ mod tests {
                 &curve,
                 0,
                 camera,
-                Palette::Gold,
+                palette,
                 PointEffect::Comet,
                 vp,
                 0.,
@@ -4271,8 +4293,10 @@ mod tests {
         };
         assert!(scene.poll_auto_pipeline(&device, false).unwrap());
         assert!(scene.transition_core.is_none() && scene.transition_loading.is_none());
-        let _ = frame(&mut scene, &mut camera);
-        let steady: Vec<_> = (0..20).map(|_| frame(&mut scene, &mut camera)).collect();
+        let _ = frame(&mut scene, &mut camera, Palette::Gold);
+        let steady: Vec<_> = (0..20)
+            .map(|_| frame(&mut scene, &mut camera, Palette::Gold))
+            .collect();
         let activation = Instant::now();
         camera.enable_auto_tracking();
         let ready = scene.poll_auto_pipeline(&device, true).unwrap();
@@ -4281,7 +4305,7 @@ mod tests {
         camera.set_auto_pipeline_ready(false);
         let mut pending = Vec::new();
         loop {
-            pending.push(frame(&mut scene, &mut camera));
+            pending.push(frame(&mut scene, &mut camera, Palette::Gold));
             let ready = scene.poll_auto_pipeline(&device, true).unwrap();
             camera.set_auto_pipeline_ready(ready);
             if ready {
@@ -4296,11 +4320,15 @@ mod tests {
         for _ in 0..300 {
             camera.advance(1. / 60., false);
         }
-        let transition_ms = frame(&mut scene, &mut camera);
+        let transition_ms = frame(&mut scene, &mut camera, Palette::Gold);
         assert!(scene.transition_active);
+        for palette in [Palette::ElectricLightning, Palette::ElectricCorona] {
+            let _ = frame(&mut scene, &mut camera, palette);
+            assert!(scene.transition_active);
+        }
         camera.set_follow(Follow::Orbit);
         assert!(scene.poll_auto_pipeline(&device, false).unwrap());
-        let _ = frame(&mut scene, &mut camera);
+        let _ = frame(&mut scene, &mut camera, Palette::Gold);
         assert!(scene.transition_core.is_none() && !scene.transition_active);
         eprintln!(
             "R92_ACTIVATION spawn_ms={spawn_ms:.3} ready_ms={ready_ms:.3} steady_frames={steady:?} pending_frames={pending:?} first_transition_ms={transition_ms:.3}"

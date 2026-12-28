@@ -350,13 +350,11 @@ fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
-    if p.geometry.w==10.0 || p.geometry.w==11.0 {
 "#,
         r#"    // Hide the cut behind a continuous attenuation band, not by deleting
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),perspective_projection());
     if near_visibility<0.002{discard;}
-    if p.geometry.w==10.0 || p.geometry.w==11.0 {
 "#,
     );
     shader

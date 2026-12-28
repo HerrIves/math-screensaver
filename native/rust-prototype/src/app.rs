@@ -45,6 +45,8 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WaterCurrent,
     Palette::WindZephyr,
     Palette::WindSirocco,
+    Palette::ElectricLightning,
+    Palette::ElectricCorona,
     Palette::Garland,
 ];
 
@@ -3566,7 +3568,7 @@ mod tests {
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 24);
+        assert_eq!(Palette::ALL.len(), 26);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let out = settle(&mut a, &ctx, &mut time);
