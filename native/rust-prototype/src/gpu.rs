@@ -970,8 +970,12 @@ fn ordinary_star_head_gain(zoom: f32) -> f32 {
     0.40 + 0.28 * smooth01((zoom - 1.) / 7.)
 }
 // Two values in 0..1 at 16 bits each: brightness and age, never coordinates or phase.
+// The shader treats zero light as "no particle", so a positive value never becomes zero.
 fn pair16(a: f32, b: f32) -> u32 {
-    let quantize = |v: f32| (v.clamp(0., 1.) * 65535.).round() as u32;
+    let quantize = |v: f32| {
+        let q = (v.clamp(0., 1.) * 65535.).round() as u32;
+        q.max(u32::from(v > 0.))
+    };
     quantize(a) | (quantize(b) << 16)
 }
 // Uniform arrays pad every element to 16 bytes, so store xyz triples back to back.
@@ -3406,6 +3410,9 @@ mod tests {
             let back = (super::pair16(v, 0.) & 0xffff) as f32 / 65_535.;
             assert!((back - v).abs() < 7.7e-6);
         }
+        // A dust puff born just before this frame must still count as alive.
+        assert_eq!(super::pair16(0., 1e-9), 1 << 16);
+        assert_eq!(super::pair16(1e-9, 0.), 1);
         let source: [[f32; 4]; 30] =
             std::array::from_fn(|i| [i as f32 + 0.1, i as f32 + 0.2, i as f32 + 0.3, 9.]);
         let tight: [[f32; 4]; 23] = super::tight_xyz(&source);
