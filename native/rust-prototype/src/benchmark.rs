@@ -53,6 +53,7 @@ impl Benchmark {
         if mode.is_none() {
             self.requested = false;
             self.result = "Capped/unavailable: surface supports no non-FIFO mode.".into();
+            eprintln!("{}", self.result);
             return;
         }
         self.normal_latest = self.normal.fps().or(self.normal_latest);
@@ -60,10 +61,12 @@ impl Benchmark {
         self.mode = mode;
         self.active = true;
         self.result = "Max FPS active. Collecting a 3 s presentation sample…".into();
+        eprintln!("{} ({})", self.result, mode.unwrap());
     }
     pub fn stop(&mut self, reason: &str) {
         if self.active || self.requested {
             self.result = format!("{} · Stopped: {reason}.", self.result);
+            eprintln!("Max FPS stopped: {reason}");
         }
         self.requested = false;
         self.active = false;
@@ -121,6 +124,7 @@ impl Benchmark {
                 self.mode.unwrap_or("FIFO"),
                 1000. / fps,
             );
+            eprintln!("{}", self.result);
         }
         self.capacity = Sample::default();
     }
