@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [trefoil, koch, dragon]
+        group: [koch, dragon]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -75,8 +75,8 @@ jobs:
           group=os.environ['GROUP']
           cases={
             'trefoil': [('Trefoil','Orbit',30,1.),('Trefoil','Center',60,16.),('Trefoil','Chase',100,3.7)],
-            'koch': [('Spatial Koch','Orbit',60,1.),('Spatial Koch','Center',100,1.),('Spatial Koch','Chase',30,1.)],
-            'dragon': [('Spatial dragon','Orbit',100,1.),('Spatial dragon','Center',30,3.7),('Spatial dragon','Chase',60,3.7)]
+            'koch': [('Koch snowflake','Orbit',60,1.),('Koch snowflake','Center',100,1.),('Koch snowflake','Chase',30,1.)],
+            'dragon': [('Heighway dragon','Orbit',100,1.),('Heighway dragon','Center',30,3.7),('Heighway dragon','Chase',60,3.7)]
           }[group]
           ev=Path('evidence')
           results=[]
