@@ -59,6 +59,15 @@ pub struct Basis {
     pub forward: Vec3,
     pub eye: Vec3,
 }
+// Filter camera pose, never the tracked geometry or phase.
+#[derive(Clone, Copy, Debug)]
+struct FractalPose {
+    phase: f64,
+    position: Vec3,
+    velocity: Vec3,
+    angular_velocity: Vec3,
+}
+
 #[derive(Debug)]
 pub struct Camera {
     pub view: View,
@@ -75,6 +84,7 @@ pub struct Camera {
     auto_zoom_target: Option<f32>,
     auto_center_weight: f32,
     tracking_zoom: Option<f32>,
+    fractal_pose: Option<FractalPose>,
 }
 pub const MAX_ZOOM: f32 = 64.;
 pub const MIN_SPEED: f32 = 0.1;
@@ -105,6 +115,7 @@ impl Default for Camera {
             auto_zoom_target: None,
             auto_center_weight: 0.,
             tracking_zoom: None,
+            fractal_pose: None,
         }
     }
 }
@@ -129,6 +140,12 @@ impl Camera {
         // flying at the old orbit speed.
         self.phase_rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
         self.chase = None;
+        if let Some(pose) = self.fractal_pose.as_mut() {
+            pose.angular_velocity = Vec3::ZERO;
+        }
+        if mode == Follow::Orbit && !self.auto_tracking() {
+            self.fractal_pose = None;
+        }
         if mode == Follow::Chase {
             self.view = View::Iso;
         }
@@ -236,6 +253,7 @@ impl Camera {
     }
     pub fn curve_changed(&mut self) {
         self.chase = None;
+        self.fractal_pose = None;
     }
     pub fn speed(&self) -> f32 {
         self.speed
@@ -327,7 +345,132 @@ impl Camera {
             self.yaw += dt * 0.12;
         }
     }
+    // A compact symmetric kernel smooths the camera target in phase space
+    // without changing the piecewise-linear fractal or the animated head.
+    // The critically damped second-order response preserves camera velocity
+    // across discrete corners. No geometry copies, allocations or GPU work.
+    fn fractal_sample(&mut self, curve: &Curve, head: Vec3) -> (Vec3, Vec3, f32, f32) {
+        let half = f64::from((self.phase_rate * 0.24).clamp(0.35, 18.));
+        let a = curve.track(self.phase - half);
+        let b = curve.track(self.phase - half * 0.5);
+        let d = curve.track(self.phase + half * 0.5);
+        let e = curve.track(self.phase + half);
+        let target = (a + 4. * b + 6. * head + 4. * d + e) / 16.;
+        let tangent = (e - a + 2. * (d - b)) / 3.;
+        let span = a.distance(b) + b.distance(head) + head.distance(d) + d.distance(e);
+        let confidence = (tangent.length() / span.max(1e-6)).clamp(0., 1.);
+        let (mut pose, dt) = if let Some(prev) = self.fractal_pose {
+            let elapsed = (self.phase - prev.phase) as f32 / self.phase_rate.max(0.01);
+            if elapsed >= 0. && elapsed <= 0.25 {
+                (prev, elapsed)
+            } else {
+                (
+                    FractalPose {
+                        phase: self.phase,
+                        position: target,
+                        velocity: Vec3::ZERO,
+                        angular_velocity: Vec3::ZERO,
+                    },
+                    0.,
+                )
+            }
+        } else {
+            (
+                FractalPose {
+                    phase: self.phase,
+                    position: target,
+                    velocity: Vec3::ZERO,
+                    angular_velocity: Vec3::ZERO,
+                },
+                0.,
+            )
+        };
+        // Closed-form critical damping step for a constant target over dt.
+        // This is stable at arbitrary display refresh and occasional stalls.
+        if dt > 0. {
+            let omega = 10.;
+            let displacement = pose.position - target;
+            let impulse = (pose.velocity + omega * displacement) * dt;
+            let decay = (-omega * dt).exp();
+            pose.position = target + (displacement + impulse) * decay;
+            pose.velocity = (pose.velocity - omega * impulse) * decay;
+        }
+        pose.phase = self.phase;
+        // A smooth radial soft limit keeps the real head visible even at
+        // high zoom. In Chase its forward separation remains > 0.98.
+        let radius = if self.follow == Follow::Chase {
+            (0.90 / self.zoom).min(0.32)
+        } else {
+            0.90 / self.zoom
+        };
+        let offset = pose.position - head;
+        let bounded = head + offset / (1. + offset.length_squared() / (radius * radius)).sqrt();
+        self.fractal_pose = Some(pose);
+        (bounded, tangent, confidence, dt)
+    }
+
+    pub fn scene_center_target(&mut self, curve: &Curve, head: Vec3) -> Vec3 {
+        if curve.fractal && self.follow != Follow::Chase {
+            if self.follow == Follow::Center
+                || (self.auto_tracking() && self.auto_center_weight > 0.)
+            {
+                let (position, _, _, _) = self.fractal_sample(curve, head);
+                return self.center_target(position);
+            }
+            self.fractal_pose = None;
+        }
+        self.center_target(head)
+    }
+
+    fn fractal_basis(&mut self, curve: &Curve) -> Basis {
+        let head = curve.track(self.phase);
+        let (position, tangent, confidence, dt) = self.fractal_sample(curve, head);
+        let fallback = self.chase.map(|(_, b)| b.forward).unwrap_or(Vec3::Z);
+        let target = unit(tangent, fallback);
+        let mut b = if let Some((_, prev)) = self.chase {
+            let angle = prev.forward.dot(target).clamp(-1., 1.).acos();
+            let axis = unit(prev.forward.cross(target), prev.vertical);
+            // At a reversal or an almost closed local path, the tangent can
+            // be ambiguous. Coast/decelerate instead of snapping to it.
+            let desired = axis * (angle / 0.40).min(0.90) * confidence;
+            let pose = self.fractal_pose.as_mut().expect("fractal camera pose");
+            let blend = 1. - (-dt / 0.18).exp();
+            pose.angular_velocity = pose.angular_velocity.lerp(desired, blend);
+            let magnitude = pose.angular_velocity.length();
+            let axis = unit(pose.angular_velocity, prev.vertical);
+            let rotation = Quat::from_axis_angle(axis, magnitude * dt);
+            let forward = unit(rotation * prev.forward, prev.forward);
+            let vertical0 = rotation * prev.vertical;
+            let right = unit(forward.cross(vertical0), prev.right);
+            Basis {
+                right,
+                vertical: unit(right.cross(forward), prev.vertical),
+                forward,
+                eye: Vec3::ZERO,
+            }
+        } else {
+            let reference = if target.y.abs() > 0.94 {
+                Vec3::Z
+            } else {
+                Vec3::Y
+            };
+            let right = unit(target.cross(reference), Vec3::X);
+            Basis {
+                right,
+                vertical: unit(right.cross(target), Vec3::Y),
+                forward: target,
+                eye: Vec3::ZERO,
+            }
+        };
+        b.eye = position - b.forward * 1.3;
+        self.chase = Some((self.phase, b));
+        b
+    }
+
     pub fn basis(&mut self, curve: &Curve) -> Basis {
+        if curve.fractal {
+            return self.fractal_basis(curve);
+        }
         let target = unit(
             curve.track(self.phase + 5.) - curve.track(self.phase - 5.),
             self.chase.map(|(_, b)| b.forward).unwrap_or(Vec3::Z),
@@ -377,6 +520,137 @@ impl Camera {
 mod tests {
     use super::*;
     use crate::curve::{builtin_formulas, compile};
+    #[test]
+    fn fractal_camera_pose_is_bounded_and_does_not_change_phase() {
+        for formula in builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.fractal.is_some())
+        {
+            let curve = compile(&formula).unwrap();
+            let mut reference = curve.clone();
+            reference.fractal = false; // same geometry, original camera only
+            for hz in [30., 60., 100.] {
+                for (follow, zoom) in [
+                    (Follow::Center, 1.),
+                    (Follow::Center, 3.7),
+                    (Follow::Chase, 1.),
+                    (Follow::Chase, 3.7),
+                    (Follow::Chase, MAX_ZOOM),
+                ] {
+                    let mut old = Camera::default();
+                    let mut new = Camera::default();
+                    for c in [&mut old, &mut new] {
+                        c.set_follow(follow);
+                        c.capture_zoom(zoom);
+                        c.phase = 719.;
+                    }
+                    for _ in 0..(hz * 3.) as usize {
+                        old.advance(1. / hz, true);
+                        new.advance(1. / hz, true);
+                        assert_eq!(old.phase, new.phase);
+                        let head = curve.track(new.phase);
+                        assert_eq!(head, reference.track(old.phase));
+                        if follow == Follow::Center {
+                            let position = new.scene_center_target(&curve, head);
+                            assert!(position.is_finite());
+                            assert!(position.distance(head) * zoom <= 0.90001);
+                        } else {
+                            let b = new.basis(&curve);
+                            let delta = head - b.eye;
+                            assert!(b.eye.is_finite() && b.forward.is_finite());
+                            assert!(b.right.dot(b.forward).abs() < 1e-5);
+                            assert!(delta.dot(b.forward) >= 0.98);
+                            let screen = Vec3::new(delta.dot(b.right), delta.dot(b.vertical), 0.);
+                            assert!(screen.length() / delta.dot(b.forward) * zoom / 7.3 <= 0.13);
+                            let angular = new.fractal_pose.unwrap().angular_velocity.length();
+                            assert!(angular <= 0.90001);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn emit_fractal_camera_probe_when_requested() {
+        let Some(path) = std::env::var_os("MATHSAVER_FRACTAL_CAMERA_PROBE") else {
+            return;
+        };
+        use std::{
+            fs::File,
+            io::{BufWriter, Write},
+        };
+        let mut out = BufWriter::new(File::create(path).unwrap());
+        writeln!(out, "variant,formula,mode,hz,start,speed,frame,follow,phase,zoom,hx,hy,hz0,cx,cy,cz,fx,fy,fz,offset,depth").unwrap();
+        for formula in builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.fractal.is_some())
+        {
+            let original = compile(&formula).unwrap();
+            let default_zoom = if formula.name.to_lowercase().contains("koch") {
+                1.
+            } else {
+                3.7
+            };
+            for variant in ["before", "after"] {
+                let mut curve = original.clone();
+                curve.fractal = variant == "after";
+                for hz in [30., 60., 100.] {
+                    for start in [340., 719.] {
+                        for speed in [0.1, 0.6, 2.] {
+                            for (label, mode, auto) in [
+                                ("orbit", Follow::Orbit, false),
+                                ("center", Follow::Center, false),
+                                ("chase", Follow::Chase, false),
+                                ("auto", Follow::Orbit, true),
+                            ] {
+                                let mut c = Camera::default();
+                                c.set_tracking_zoom(Some(default_zoom));
+                                c.set_follow(mode);
+                                c.initialize_speed(speed);
+                                c.phase = start;
+                                if auto {
+                                    c.enable_auto_tracking_from_current();
+                                }
+                                for frame in 0..=((if auto { 16. } else { 3. }) * hz) as usize {
+                                    if frame > 0 {
+                                        c.advance(1. / hz, true);
+                                    }
+                                    let head = curve.track(c.phase);
+                                    let (position, forward, offset, depth) =
+                                        if c.follow == Follow::Chase {
+                                            let b = c.basis(&curve);
+                                            let delta = head - b.eye;
+                                            let depth = delta.dot(b.forward);
+                                            let offset = Vec3::new(
+                                                delta.dot(b.right),
+                                                delta.dot(b.vertical),
+                                                0.,
+                                            )
+                                            .length()
+                                                / depth
+                                                * c.zoom
+                                                / 7.3;
+                                            (b.eye, b.forward, offset, depth)
+                                        } else {
+                                            let center = c.scene_center_target(&curve, head);
+                                            let offset = (center - head).length() * c.zoom / 7.3;
+                                            (center, Vec3::Z, offset, 1.)
+                                        };
+                                    writeln!(out, "{variant},{},{label},{hz},{start},{speed},{frame},{:?},{:.9},{:.6},{:.7},{:.7},{:.7},{:.7},{:.7},{:.7},{:.7},{:.7},{:.7},{:.7},{:.7}",
+                                        formula.name, c.follow, c.phase, c.zoom, head.x, head.y, head.z,
+                                        position.x,position.y,position.z, forward.x,forward.y,forward.z,offset,depth).unwrap();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn emit_geometry_probe_receipts_when_requested() {
         let Some(path) = std::env::var_os("MATHSAVER_PROBE_OUT") else {
@@ -704,9 +978,15 @@ mod tests {
                     assert!(c.phase - before < 0.75);
                     let b = c.basis(&curve);
                     let v = curve.track(c.phase) - b.eye;
-                    assert!(v.dot(b.right).abs() < 2e-5);
-                    assert!(v.dot(b.vertical).abs() < 2e-5);
-                    assert!((v.dot(b.forward) - 1.3).abs() < 2e-5);
+                    if curve.fractal {
+                        assert!(v.dot(b.right).abs() <= 0.32);
+                        assert!(v.dot(b.vertical).abs() <= 0.32);
+                        assert!((0.98..=1.62).contains(&v.dot(b.forward)));
+                    } else {
+                        assert!(v.dot(b.right).abs() < 2e-5);
+                        assert!(v.dot(b.vertical).abs() < 2e-5);
+                        assert!((v.dot(b.forward) - 1.3).abs() < 2e-5);
+                    }
                 }
             }
         }
@@ -738,15 +1018,17 @@ mod tests {
                             )
                         } else {
                             let view = View::SIDES[i % 3];
-                            let delta = view.project_for_curve(head - head, &curve);
+                            let target = c.scene_center_target(&curve, head);
+                            let delta = view.project_for_curve(head - target, &curve);
                             (delta.x, delta.y, 1.)
                         };
                         for (w, h) in [(1280., 720.), (3440., 1440.), (720., 1280.)] {
                             let span = f32::min(w, h);
                             let px = w * 0.5 + x / z * span * c.zoom / 7.3;
                             let py = h * 0.5 - y / z * span * c.zoom / 7.3;
+                            let margin = if curve.fractal { span * 0.13 } else { 0.05 };
                             assert!(
-                                (px - w / 2.).abs() < 0.05 && (py - h / 2.).abs() < 0.05,
+                                (px - w / 2.).abs() < margin && (py - h / 2.).abs() < margin,
                                 "{} {:?} x{} at phase {}",
                                 formula.name,
                                 mode,
