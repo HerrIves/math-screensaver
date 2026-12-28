@@ -1,0 +1,91 @@
+name: R111 graphite native visual proof
+on:
+  push:
+    branches: [lab/r111-graphite-proof]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0e1a94e2f9ea7de1d494076e31e700cd67413ab5
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - name: Build exact baseline and candidate
+        run: |
+          set -eux
+          mkdir -p "$RUNNER_TEMP/r111/evidence"
+          git worktree add --detach "$RUNNER_TEMP/r111-base" 087413883a4a3ab0f13009dd1208081a2f45606e
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/r111-target"
+          cargo +1.101.0 build --release --locked --manifest-path "$RUNNER_TEMP/r111-base/native/rust-prototype/Cargo.toml"
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r111/base"
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/r111/head"
+          sha256sum "$RUNNER_TEMP/r111/"{base,head}
+      - name: Actual desktop native captures and exact hidden frames
+        run: |
+          cd "$RUNNER_TEMP/r111"
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw,ImageChops
+          from pathlib import Path
+          import json,subprocess,hashlib
+          palettes=['Blue','Garland','Silver Chrome','Fire Molten']
+          variants={'settings':['--capture-settings'],'collection':['/c'],'diagnostics':['--capture-diagnostics'],'menu':['--capture-menu'],'tour':['--capture-tour','3'],'hidden':['--focus'],'auto-idle':['--capture-idle-seconds','20']}
+          p=Path('evidence')
+          receipts=[]
+          for palette in palettes:
+              tag=palette.replace(' ','_')
+              for bin in ['base','head']:
+                  prof=Path('profile')/(tag+'-'+bin)
+                  prof.mkdir(parents=True)
+                  data={'palette':palette,'point_effect':'Comet','speed':0.6,'curves':[]}
+                  (prof/'curves.json').write_text(json.dumps(data))
+                  for kind,flags in variants.items():
+                      file=p/f'{tag}-{bin}-{kind}.ppm'
+                      args=['./'+bin,'--profile',str(prof.resolve()),'--curve','Christmas tree','--capture',str(file.resolve()),'--capture-size','1280x720','--capture-phase','320']+flags
+                      subprocess.run(args,check=True)
+                  if palette=='Blue':
+                      file=p/f'{tag}-{bin}-compact.ppm'
+                      subprocess.run(['./'+bin,'--profile',str(prof.resolve()),'--curve','Christmas tree','--capture',str(file.resolve()),'--capture-size','320x240','--capture-phase','320','--capture-settings'],check=True)
+                  assert json.loads((prof/'curves.json').read_text())==data
+              for kind in list(variants)+(['compact'] if palette=='Blue' else []):
+                  a=p/f'{tag}-base-{kind}.ppm';b=p/f'{tag}-head-{kind}.ppm'
+                  aa=a.read_bytes();bb=b.read_bytes();same=aa==bb
+                  if kind in ['hidden','auto-idle']:assert same,(palette,kind)
+                  else:assert not same,(palette,kind)
+                  receipts.append({'palette':palette,'kind':kind,'same':same,'a':hashlib.sha256(aa).hexdigest(),'b':hashlib.sha256(bb).hexdigest()})
+                  for f in [a,b]:
+                      Image.open(f).save(f.with_suffix('.png'));f.unlink()
+          (p/'receipt.json').write_text(json.dumps({'base':'087413883a4a3ab0f13009dd1208081a2f45606e','head':'0e1a94e2f9ea7de1d494076e31e700cd67413ab5','captures':receipts},indent=2))
+          print('Hidden and auto-idle 8/8 byte exact; matched before/after for each visible context')
+          for palette in palettes:
+              tag=palette.replace(' ','_')
+              # cropped settings panels; same page and phase. Original screenshots retained.
+              canvas=Image.new('RGB',(800,530),'#111417');d=ImageDraw.Draw(canvas)
+              for i,bin in enumerate(['base','head']):
+                  im=Image.open(p/f'{tag}-{bin}-settings.png').crop((0,35,400,565))
+                  canvas.paste(im,(i*400,24));d.text((i*400+18,5),('BEFORE' if i==0 else 'GRAPHITE B')+' / '+palette,fill='white')
+              canvas.save(p/f'{tag}-settings-compare.png')
+          for kind in ['collection','diagnostics','menu','tour','compact']:
+              canvas=Image.new('RGB',(1280,380 if kind!='compact' else 260),'#111417');d=ImageDraw.Draw(canvas)
+              for i,bin in enumerate(['base','head']):
+                  im=Image.open(p/f'Blue-{bin}-{kind}.png')
+                  if kind=='compact':canvas.paste(im,(i*320,20));d.text((i*320+10,5),bin,fill='white')
+                  else:canvas.paste(im.resize((640,360)),(i*640,20));d.text((i*640+10,5),bin,fill='white')
+              canvas.crop((0,0,640,260)).save(p/f'Blue-{kind}-compare.png') if kind=='compact' else canvas.save(p/f'Blue-{kind}-compare.png')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r111-native-visual
+          path: ${{ runner.temp }}/r111/evidence
+          retention-days: 3
