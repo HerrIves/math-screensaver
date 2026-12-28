@@ -606,7 +606,12 @@ fn distant_shift(
     let bounded = origin / (Vec2::splat(2.) + origin.abs());
     -14. * turn - 7. * bounded
 }
-fn ambient_field(elapsed: f32, viewport: Viewport, drift: Vec2) -> ([[f32; 4]; AMBIENT_MAX], u32) {
+fn ambient_field(
+    elapsed: f32,
+    viewport: Viewport,
+    drift: Vec2,
+    festive: bool,
+) -> ([[f32; 4]; AMBIENT_MAX], u32) {
     let mut field = [[0.; 4]; AMBIENT_MAX];
     if !viewport.ambient {
         return (field, 0);
@@ -618,13 +623,31 @@ fn ambient_field(elapsed: f32, viewport: Viewport, drift: Vec2) -> ([[f32; 4]; A
     // stars remain within the sky, even at the edge of a tiny preview.
     let drift = (drift * Vec2::new(2. / viewport.w, 2. / viewport.h))
         .clamp(Vec2::splat(-0.055), Vec2::splat(0.055));
-    for (p, star) in field.iter_mut().zip(DISTANT_STARS.iter()).take(n) {
-        let age = ((t * star.inverse_period + star.phase).fract() / 0.75) as f32;
+    for (index, (p, star)) in field
+        .iter_mut()
+        .zip(DISTANT_STARS.iter())
+        .take(n)
+        .enumerate()
+    {
+        let cycle = t * star.inverse_period + star.phase;
+        let fraction = cycle.fract();
+        let age = (fraction / 0.75) as f32;
         // Same active duty cycle and footprint as the prior ambient pass;
         // retain most starlight with a brief, gently eased, independent flare.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
         let flare = smooth01(1. - (age - star.flare_center).abs() / 0.12);
-        let light = star.peak * envelope * (0.72 + 0.28 * flare);
+        let mut light = star.peak * envelope * (0.72 + 0.28 * flare);
+        // A rare Garland burst occupies the end of the existing dark interval.
+        // Encode signed progress in the otherwise-zero light slot: same
+        // four-float ABI, anchors, count and quad size, no new particle state.
+        if festive && age >= 1. {
+            let start = 0.79 + 0.10 * f64::from(star.flare_center);
+            let progress = (fraction - start) / 0.10;
+            let turn = (cycle.floor() as u64) % 11;
+            if progress > 0. && progress < 1. && (turn + index as u64 * 7) % 11 == 0 {
+                light = -(progress as f32);
+            }
+        }
         *p = [
             star.xy[0] + drift.x * star.parallax,
             star.xy[1] + drift.y * star.parallax,
@@ -1460,7 +1483,8 @@ impl SceneGpu {
         } else {
             Vec2::ZERO
         };
-        let (ambient_field, ambient_count) = ambient_field(elapsed, viewport, drift);
+        let (ambient_field, ambient_count) =
+            ambient_field(elapsed, viewport, drift, palette == Palette::Garland);
         self.ambient_count = ambient_count;
         self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
@@ -3575,19 +3599,19 @@ mod tests {
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
         use super::{ambient_field, smooth01, Vec2, Viewport, AMBIENT_MAX, DISTANT_STARS};
         let vp = Viewport::for_scene(1280, 720, false, false, 1.);
-        let (a, n) = ambient_field(3., vp, Vec2::ZERO);
-        assert_eq!((a, n), ambient_field(3., vp, Vec2::ZERO));
+        let (a, n) = ambient_field(3., vp, Vec2::ZERO, false);
+        assert_eq!((a, n), ambient_field(3., vp, Vec2::ZERO, false));
         assert_eq!(n, 42);
         assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
             .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.44));
-        let mut previous = ambient_field(0., vp, Vec2::ZERO).0;
+        let mut previous = ambient_field(0., vp, Vec2::ZERO, false).0;
         let mut flare_counts = [0; AMBIENT_MAX];
         let mut light_sum = 0_f64;
         let mut prior_envelope_sum = 0_f64;
         for i in 1..=2400 {
-            let next = ambient_field(i as f32 / 60., vp, Vec2::ZERO).0;
+            let next = ambient_field(i as f32 / 60., vp, Vec2::ZERO, false).0;
             let mut active_flares = 0;
             for (j, (a, b)) in previous
                 .iter()
@@ -3625,7 +3649,53 @@ mod tests {
         // the rare additional pulse never exceeds that original peak.
         assert!((0.72..=0.85).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
-        assert_eq!(ambient_field(3., clean, Vec2::ZERO).1, 0);
+        assert_eq!(ambient_field(3., clean, Vec2::ZERO, false).1, 0);
+    }
+    #[test]
+    fn festive_distant_fireworks_only_reuse_dark_glints_and_stay_rare() {
+        use super::{ambient_field, smooth01, Vec2, Viewport, AMBIENT_MAX};
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let clean = Viewport::for_scene(1280, 720, false, true, 1.);
+        assert_eq!(ambient_field(17., clean, Vec2::ZERO, true).1, 0);
+        let mut starts = 0;
+        let initial = ambient_field(0., vp, Vec2::ZERO, true).0;
+        let mut last = initial.map(|p| p[2]);
+        let mut max_active = 0;
+        for i in 1..=120 * 60 {
+            let t = i as f32 / 60.;
+            let (regular, n) = ambient_field(t, vp, Vec2::ZERO, false);
+            let (festive, m) = ambient_field(t, vp, Vec2::ZERO, true);
+            assert_eq!(n, m);
+            let mut active = 0;
+            for k in 0..n as usize {
+                let (a, b) = (regular[k], festive[k]);
+                assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
+                if b[2] < 0. {
+                    assert_eq!(a[2], 0.);
+                    let age = -b[2];
+                    assert!((0. ..=1.).contains(&age));
+                    if last[k] >= 0. {
+                        starts += 1;
+                        assert!(smooth01(age / 0.16) < 0.06);
+                    } else {
+                        assert!((b[2] - last[k]).abs() < 0.025);
+                    }
+                    active += 1;
+                } else {
+                    assert_eq!(a[2], b[2]);
+                    if last[k] < 0. {
+                        assert!(smooth01((1. + last[k]) / 0.35) < 0.04);
+                    }
+                }
+                last[k] = b[2];
+            }
+            max_active = max_active.max(active);
+        }
+        assert!(
+            (10..=80).contains(&starts),
+            "bursts over 120 seconds: {starts}"
+        );
+        assert!(max_active <= 4, "simultaneous bursts: {max_active}");
     }
     #[test]
     fn distant_glints_drift_continuously_with_small_depth_difference() {
@@ -3659,8 +3729,8 @@ mod tests {
             assert!((drift - previous).abs().max_element() < 1.1);
             previous = drift;
         }
-        let base = ambient_field(3., vp, Vec2::ZERO).0;
-        let moved = ambient_field(3., vp, Vec2::new(20., -20.)).0;
+        let base = ambient_field(3., vp, Vec2::ZERO, false).0;
+        let moved = ambient_field(3., vp, Vec2::new(20., -20.), false).0;
         let delta0 = moved[0][0] - base[0][0];
         let delta1 = moved[1][0] - base[1][0];
         assert!((delta0 - delta1).abs() > 0.0001);
@@ -3680,8 +3750,8 @@ mod tests {
             (3840, 2160),
         ] {
             let vp = Viewport::for_scene(w, h, false, false, 1.);
-            let fixed = ambient_field(3., vp, Vec2::ZERO).0;
-            let shifted = ambient_field(3., vp, Vec2::new(19., -19.)).0;
+            let fixed = ambient_field(3., vp, Vec2::ZERO, false).0;
+            let shifted = ambient_field(3., vp, Vec2::new(19., -19.), false).0;
             let displacement = Vec2::new(
                 (shifted[0][0] - fixed[0][0]) * w as f32 * 0.5,
                 (shifted[0][1] - fixed[0][1]) * h as f32 * 0.5,
