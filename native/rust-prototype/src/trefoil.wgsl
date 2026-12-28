@@ -474,10 +474,34 @@ fn shade_stardust_material(v:VertexOut, q_pixel:f32, fade:f32, value:f32,
     let sparks=glint*pearl*(1.38+0.90*seed);
     return (streak+ink*outer*0.90+sparks)*value;
 }
+// Yellow Arrow: a continuous yellow railway line underneath linked cars.
+// Cells move with the head, not with the camera or elapsed-clock blinking.
+// The screen-space derivative washes distant windows into their mean;
+// neither extra geometry nor any new particle allocation is needed.
+fn shade_yellow_arrow(age:f32, aa:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
+    let cell=fract(age*120.0);
+    let seam=abs(cell-0.5);
+    let car=1.0-smoothstep(0.39-aa,0.46+aa,seam);
+    let pane=abs(fract(cell*2.0)-0.5);
+    let window=1.0-smoothstep(0.19-aa,0.30+aa,pane);
+    let resolved=1.0-smoothstep(0.08,0.38,aa);
+    let carriage=mix(0.80,car,resolved);
+    let windows=mix(0.50,window*car,resolved);
+    // Warm cabin windows give way to a dark amber, unbroken history.
+    let train=1.0-smoothstep(0.045,0.16,age);
+    let lamp=1.0-smoothstep(0.0,0.007,age);
+    let rail=vec3<f32>(0.95,0.47,0.025)*(0.60*core+1.10*middle+1.65*outer);
+    let enamel=vec3<f32>(1.0,0.79,0.028)*(core*carriage*0.94+middle*carriage*1.95);
+    let cabin=vec3<f32>(1.0,0.97,0.64)*core*windows*0.95;
+    let head=vec3<f32>(1.0,0.99,0.88)*(core*1.5+middle*0.85)*lamp;
+    return (rail+(enamel+cabin)*train+head)*value;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
     // varying primitive-kind branches, and only for the new materials.
+    var arrow_footprint=0.0;
+    if p.geometry.w==9.0 {arrow_footprint=clamp(fwidth(v.freshness)*120.0,0.001,0.5);}
     var stardust_footprint=0.0;
     if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
         stardust_footprint=fwidth(v.spot);
@@ -616,6 +640,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         let material=shade_stardust_material(v,stardust_footprint,fade,value,distance,outer,middle,core);
         if max(max(material.r,material.g),material.b)<0.002{discard;}
         return vec4<f32>(material,1.0);
+    }
+    if p.geometry.w==9.0 {
+        return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);
