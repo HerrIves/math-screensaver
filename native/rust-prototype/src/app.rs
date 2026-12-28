@@ -888,7 +888,7 @@ impl App {
         }
         match key {
             egui::Key::F => self.focus = !self.focus,
-            egui::Key::G => self.camera.cycle(),
+            egui::Key::G => self.camera.cycle_control(),
             _ => {}
         }
     }
@@ -1083,13 +1083,18 @@ impl App {
             egui::Area::new(egui::Id::new("follow"))
                 .fixed_pos(bottom.track.min)
                 .show(ctx, |ui| {
-                    let title = match self.camera.follow {
-                        Follow::Orbit => "Track point (G)",
-                        Follow::Center => "Chase point (G)",
-                        Follow::Chase => "Return to orbit (G)",
+                    let auto = self.camera.auto_tracking();
+                    let title = if auto {
+                        "Auto track · return to orbit (G)"
+                    } else {
+                        match self.camera.follow {
+                            Follow::Orbit => "Track point (G)",
+                            Follow::Center => "Chase point (G)",
+                            Follow::Chase => "Auto track (G)",
+                        }
                     };
                     let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    let active = self.camera.follow != Follow::Orbit;
+                    let active = auto || self.camera.follow != Follow::Orbit;
                     let highlighted = response.hovered() || response.has_focus();
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
@@ -1119,8 +1124,17 @@ impl App {
                         painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
                     }
                     ui.painter().circle_filled(r.center(), 3., color);
+                    if auto {
+                        painter.text(
+                            c + Vec2::new(9., -9.),
+                            egui::Align2::CENTER_CENTER,
+                            "A",
+                            egui::FontId::proportional(10.),
+                            color,
+                        );
+                    }
                     if response.on_hover_text(title).clicked() {
-                        self.camera.cycle()
+                        self.camera.cycle_control()
                     }
                 });
             self.fade_control(ctx, bottom.fade, opacity);
