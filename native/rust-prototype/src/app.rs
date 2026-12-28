@@ -299,11 +299,7 @@ fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
         .color(MUTED),
     );
     if !benchmark.result.is_empty() {
-        let color = if benchmark.active() {
-            ACCENT
-        } else {
-            MUTED
-        };
+        let color = if benchmark.active() { ACCENT } else { MUTED };
         ui.label(RichText::new(&benchmark.result).color(color));
     }
 }
