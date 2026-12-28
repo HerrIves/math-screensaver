@@ -1899,7 +1899,10 @@ impl App {
                                 slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));
                                 auto_interval_commit=slider.drag_stopped() || (slider.changed() && !slider.dragged());
                                 #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-auto-interval-rect"),slider.rect));
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(egui::Id::new("test-auto-interval-rect"),slider.rect);
+                                    d.insert_temp(egui::Id::new("test-auto-interval-clip"),ui.clip_rect());
+                                });
                             });
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("5 s").size(11.5).color(MUTED));
@@ -3759,7 +3762,9 @@ mod tests {
     #[test]
     fn auto_interval_slider_is_reachable_and_clickable_after_scroll() {
         for dimensions in [Vec2::new(1280., 720.), Vec2::new(320., 240.)] {
-            let mut a = app();
+            let path = blocked_test_path(&format!("r114-interval-scroll-{}", dimensions.x));
+            let mut a = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(a.camera.auto_interval(), 10);
             a.settings = true;
             let ctx = egui::Context::default();
             App::apply_style(&ctx);
@@ -3805,7 +3810,13 @@ mod tests {
                 let rect = ctx
                     .data(|d| d.get_temp::<Rect>(egui::Id::new("test-auto-interval-rect")))
                     .unwrap();
-                assert!(screen.contains_rect(rect));
+                let clip = ctx
+                    .data(|d| d.get_temp::<Rect>(egui::Id::new("test-auto-interval-clip")))
+                    .unwrap();
+                assert!(
+                    screen.contains_rect(rect) && clip.contains_rect(rect),
+                    "slider {rect:?}, screen {screen:?}, clip {clip:?}"
+                );
                 let pos = Pos2::new(rect.right() - 3., rect.center().y);
                 for pressed in [true, false] {
                     frame(
@@ -3829,6 +3840,14 @@ mod tests {
                 "interval slider is not reachable at {dimensions:?}"
             );
             assert_eq!(a.camera.auto_interval(), 60, "{dimensions:?}");
+            assert_eq!(
+                App::new(Some(path.clone()), false)
+                    .unwrap()
+                    .camera
+                    .auto_interval(),
+                60
+            );
+            std::fs::remove_dir_all(path).unwrap();
         }
     }
 
