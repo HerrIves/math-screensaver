@@ -841,7 +841,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let mut input = state.take_egui_input(window.as_ref());
                         // A global Space must not also activate egui's focused
                         // button. Keep it as text in the editor or a text field.
-                        if shortcuts.contains(&egui::Key::Space)
+                        if input.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Key {
+                                    key: egui::Key::Space,
+                                    ..
+                                }
+                            ) || matches!(e, egui::Event::Text(text) if text == " ")
+                        }) && !modifiers.control_key()
+                            && !modifiers.alt_key()
+                            && !modifiers.super_key()
                             && !app.editor
                             && !app.typing
                             && !input.events.iter().any(|e| {
@@ -858,14 +868,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 ) && !matches!(e, egui::Event::Text(text) if text == " ")
                             });
                         }
-                        let paused_before_ui = app.paused;
                         let mut output = context.run(input, |ctx| app.ui(ctx));
                         // UI first: a text field clicked in this same frame must protect typed F/G.
-                        let space_consumed_by_ui = app.paused != paused_before_ui;
                         for key in shortcuts.drain(..) {
-                            if key != egui::Key::Space || !space_consumed_by_ui {
-                                app.native_shortcut(&context, key);
-                            }
+                            app.native_shortcut(&context, key);
                         }
                         if playback_clock.sync(now, app.paused) {
                             last = now;
