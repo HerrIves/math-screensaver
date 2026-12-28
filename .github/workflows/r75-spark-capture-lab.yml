@@ -1,0 +1,86 @@
+name: R75 Spark V2 native capture comparison
+on:
+  push:
+    branches: [lab/r75-welding-spark-v2]
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Install exact compiler and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+      - name: Build exact baseline and candidate
+        run: |
+          set -eux
+          mkdir -p "$RUNNER_TEMP/spark-output"
+          git worktree add --detach "$RUNNER_TEMP/spark-base" e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          git worktree add --detach "$RUNNER_TEMP/spark-head" 87c39d2f760b2bbe17d1cb0cdc2b79e8d06f3d3c
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/spark-target"
+          for tag in base head; do
+            cargo +1.101.0 build --release --locked --manifest-path "$RUNNER_TEMP/spark-$tag/native/rust-prototype/Cargo.toml"
+            cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/spark-output/$tag"
+          done
+          sha256sum "$RUNNER_TEMP/spark-output/"{base,head}
+      - name: Capture actual matched frames
+        run: |
+          set -eux
+          cd "$RUNNER_TEMP/spark-output"
+          mkdir -p evidence
+          for effect in Star Comet 'Christmas Star'; do
+            slug="${effect// /-}"
+            mkdir -p "profile-$slug"
+            printf '{"palette":"Gold","point_effect":"%s","speed":0.6,"curves":[]}' "$effect" > "profile-$slug/curves.json"
+            for tag in base head; do
+              for zoom in 1 16 64; do
+                args=()
+                [[ $zoom == 1 ]] || args+=(--follow)
+                [[ $zoom != 64 ]] || args=(--chase)
+                "./$tag" --profile "$PWD/profile-$slug" --curve 'Christmas tree' --focus --capture "evidence/$slug-$tag-z$zoom.ppm" --capture-size 1920x1080 --capture-phase 320 --capture-zoom "$zoom" "${args[@]}"
+              done
+            done
+          done
+          for tag in base head; do
+            "./$tag" --profile "$PWD/profile-Star" --curve 'Christmas tree' --focus --capture "evidence/Star-$tag-4k.ppm" --capture-size 3840x2160 --capture-phase 320 --capture-zoom 16 --follow
+            "./$tag" --profile "$PWD/profile-Star" --curve 'Christmas tree' --focus --capture "evidence/Star-$tag-motion.ppm" --capture-size 1920x1080 --capture-phase 320 --capture-zoom 64 --chase --capture-frames 8
+          done
+          python3 - <<'PY'
+          from PIL import Image, ImageChops, ImageDraw
+          from pathlib import Path
+          import hashlib
+          p=Path('evidence')
+          report=[]
+          for b in sorted(p.glob('*-base-*.ppm')):
+              h=Path(str(b).replace('-base-', '-head-'))
+              a,c=Image.open(b),Image.open(h)
+              equal=b.read_bytes()==h.read_bytes()
+              report.append(f'{b.name} equal={equal} base_sha256={hashlib.sha256(b.read_bytes()).hexdigest()} head_sha256={hashlib.sha256(h.read_bytes()).hexdigest()}')
+              if b.name.startswith(('Comet-', 'Christmas-Star-')):
+                  assert equal, b.name
+              for f,img in [(b,a),(h,c)]:
+                  img.save(f.with_suffix('.png'))
+          (p/'comparison.txt').write_text('\n'.join(report)+'\n')
+          for case in ('z1','z16','z64','4k'):
+              a=Image.open(p/f'Star-base-{case}.ppm')
+              b=Image.open(p/f'Star-head-{case}.ppm')
+              a.thumbnail((960,540)); b.thumbnail((960,540))
+              sheet=Image.new('RGB',(a.width+b.width,a.height+35),(24,24,24))
+              d=ImageDraw.Draw(sheet);d.text((12,10),'Before: ordinary Star',fill='white');d.text((a.width+12,10),'After: welding Spark',fill='white')
+              sheet.paste(a,(0,35));sheet.paste(b,(a.width,35));sheet.save(p/f'compare-{case}.png')
+          PY
+      - name: Preserve native captures
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r75-native-spark-v2-evidence
+          path: ${{ runner.temp }}/spark-output/evidence
+          retention-days: 3
