@@ -133,6 +133,10 @@ fn smooth_transition(elapsed: f32) -> f32 {
     let t = (elapsed / TRANSITION_SECONDS).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
+fn interpolated_zoom(t: AutoTransition) -> f32 {
+    let u = smooth_transition(t.elapsed);
+    (t.from_zoom.ln() + (t.to_zoom.ln() - t.from_zoom.ln()) * u).exp()
+}
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if v.length_squared() > 1e-12 {
         v.normalize()
@@ -165,8 +169,13 @@ impl Default for Camera {
 impl Camera {
     pub fn set_follow(&mut self, mode: Follow) {
         self.auto_elapsed = None;
-        self.transition = None;
+        self.finish_transition();
         self.set_mode(mode);
+    }
+    fn finish_transition(&mut self) {
+        if let Some(t) = self.transition.take() {
+            self.zoom = t.to_zoom;
+        }
     }
     fn set_mode(&mut self, mode: Follow) {
         if self.follow == Follow::Orbit && mode != Follow::Orbit {
@@ -229,7 +238,7 @@ impl Camera {
         self.auto_elapsed.is_some()
     }
     pub fn enable_auto_tracking_from_current(&mut self) {
-        self.transition = None;
+        self.finish_transition();
         self.auto_elapsed = Some(0.);
         self.auto_pipeline_ready = true;
     }
@@ -238,7 +247,7 @@ impl Camera {
     }
     pub fn cancel_auto_pipeline(&mut self) {
         self.auto_elapsed = None;
-        self.transition = None;
+        self.finish_transition();
         self.auto_pipeline_ready = true;
     }
     pub fn enable_auto_tracking(&mut self) {
@@ -404,7 +413,7 @@ impl Camera {
     pub fn choose_projection(&mut self, side: View) {
         // An explicitly selected projection suspends automatic tracking.
         self.auto_elapsed = None;
-        self.transition = None;
+        self.finish_transition();
         if self.follow == Follow::Chase {
             self.set_follow(Follow::Orbit)
         }
@@ -422,12 +431,26 @@ impl Camera {
     pub fn reset(&mut self) {
         self.set_follow(Follow::Orbit);
         self.zoom = 1.;
+        self.orbit_zoom = 1.;
         self.yaw = 0.;
         self.pitch = 0.
     }
     pub fn change_zoom(&mut self, factor: f32) {
-        self.transition = None;
-        self.zoom = (self.zoom * factor).clamp(0.25, MAX_ZOOM);
+        let scale = |zoom: f32| (zoom * factor).clamp(0.25, MAX_ZOOM);
+        let target_zoom = if let Some(t) = &mut self.transition {
+            // Retarget both endpoints instead of dropping the spatial blend at
+            // an accidental intermediate magnification. Keep the same time.
+            t.from_zoom = scale(t.from_zoom);
+            t.to_zoom = scale(t.to_zoom);
+            self.zoom = interpolated_zoom(*t);
+            t.to_zoom
+        } else {
+            self.zoom = scale(self.zoom);
+            self.zoom
+        };
+        if self.follow == Follow::Orbit {
+            self.orbit_zoom = target_zoom;
+        }
     }
     // Explicit offscreen Center16 retains the previous initial phase rate for
     // exact baseline comparison; actual runtime wheel still eases naturally.
@@ -445,7 +468,7 @@ impl Camera {
     pub fn curve_changed(&mut self) {
         self.chase = None;
         self.fractal_pose = None;
-        self.transition = None;
+        self.finish_transition();
     }
     pub fn speed(&self) -> f32 {
         self.speed
@@ -496,8 +519,7 @@ impl Camera {
         }
         if let Some(t) = &mut self.transition {
             t.elapsed += wall_dt as f32;
-            let u = smooth_transition(t.elapsed);
-            self.zoom = (t.from_zoom.ln() + (t.to_zoom.ln() - t.from_zoom.ln()) * u).exp();
+            self.zoom = interpolated_zoom(*t);
             if t.elapsed >= TRANSITION_SECONDS {
                 self.zoom = t.to_zoom;
                 self.transition = None;
