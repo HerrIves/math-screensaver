@@ -1,7 +1,7 @@
 name: R106 native pause playback evidence
 on:
   push:
-    branches: [lab/r106-keyboard-native-evidence]
+    branches: [lab/r106-idle-fix-evidence]
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 9488da13214bc6f5bd6c4d2a1a9d195ec749d228
+          ref: 67b2359f788af5ff3ff65b0872a24c85f586c42d
           path: head
           persist-credentials: false
       - name: Actual X11/Vulkan motion and process CPU comparisons
@@ -67,7 +67,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 9488da13214bc6f5bd6c4d2a1a9d195ec749d228
+          ref: 67b2359f788af5ff3ff65b0872a24c85f586c42d
           path: head
           persist-credentials: false
       - name: Actual native Windows pause, keyboard and Auto sequence
