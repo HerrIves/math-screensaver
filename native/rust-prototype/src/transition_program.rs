@@ -379,7 +379,6 @@ fn replace(shader: &mut String, before: &str, after: &str) {
     shader.replace_range(start..end, after);
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
