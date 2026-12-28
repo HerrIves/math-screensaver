@@ -1356,7 +1356,12 @@ impl SceneGpu {
             let (right, up, forward, origin) = if let Some(pose) = transition {
                 // w = offset + dot(forward, world - focus). This gives
                 // conservative affine culling for every intermediate plane.
-                (pose.right, pose.up, -pose.back * pose.perspective, pose.focus)
+                (
+                    pose.right,
+                    pose.up,
+                    -pose.back * pose.perspective,
+                    pose.focus,
+                )
             } else if camera.follow == Follow::Chase {
                 (right, vertical, forward, eye)
             } else {
@@ -1499,7 +1504,8 @@ impl SceneGpu {
                 elapsed,
                 if let Some(pose) = transition {
                     let ortho_origin = camera.view.project_for_curve(pose.focus, curve).truncate();
-                    let chase_origin = Vec2::new(pose.focus.dot(pose.right), pose.focus.dot(pose.up));
+                    let chase_origin =
+                        Vec2::new(pose.focus.dot(pose.right), pose.focus.dot(pose.up));
                     let origin = ortho_origin.lerp(chase_origin, pose.perspective);
                     let turn = Vec2::new(camera.yaw.sin(), camera.pitch.sin())
                         .lerp(Vec2::new(-pose.back.x, -pose.back.y), pose.perspective);
@@ -2767,22 +2773,10 @@ mod tests {
             max,
             count: (BLOCK + 1) as u16,
         };
-        assert!(f.outside(bounds(
-            Vec3::new(0.9, -0.1, 0.),
-            Vec3::new(1.0, 0.1, 0.1)
-        )));
-        assert!(!f.outside(bounds(
-            Vec3::new(0.6, -0.1, 1.),
-            Vec3::new(0.7, 0.1, 1.1)
-        )));
-        assert!(f.outside(bounds(
-            Vec3::new(-0.1, -0.1, -3.),
-            Vec3::new(0.1, 0.1, -2.)
-        )));
-        assert!(!f.outside(bounds(
-            Vec3::new(-0.1, -0.1, -3.),
-            Vec3::new(0.1, 0.1, 1.)
-        )));
+        assert!(f.outside(bounds(Vec3::new(0.9, -0.1, 0.), Vec3::new(1.0, 0.1, 0.1))));
+        assert!(!f.outside(bounds(Vec3::new(0.6, -0.1, 1.), Vec3::new(0.7, 0.1, 1.1))));
+        assert!(f.outside(bounds(Vec3::new(-0.1, -0.1, -3.), Vec3::new(0.1, 0.1, -2.))));
+        assert!(!f.outside(bounds(Vec3::new(-0.1, -0.1, -3.), Vec3::new(0.1, 0.1, 1.))));
     }
     #[test]
     fn invisible_tail_bound_and_mini_alignment() {
