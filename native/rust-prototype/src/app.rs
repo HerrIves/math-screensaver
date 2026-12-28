@@ -78,7 +78,6 @@ impl Entry {
             .fractal
             .is_some()
             .then(|| Box::new(std::cell::RefCell::new(FractalThumbnail::default())));
-        camera.set_tracking_zoom(spatial_fractal_zoom(&entry.formula));
         Ok(Self {
             formula,
             curve,
@@ -397,6 +396,7 @@ impl App {
         if entry.formula.is_discrete() && spatial_fractal_zoom(&entry.formula).is_none() {
             camera.view = View::Xy;
         }
+        camera.set_tracking_zoom(spatial_fractal_zoom(&entry.formula));
         Ok(Self {
             current_formula: entry.formula.clone(),
             formula_layout: Default::default(),
