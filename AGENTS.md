@@ -66,7 +66,14 @@ receipts describe past experiments, not today's acceptance threshold.
   A/A envelope, at least four of five paired-block medians rise, at least three
   blocks have both candidate measurements above both baseline measurements,
   and at least three paired-block median ratios exceed that envelope.
-  One outlier cannot conceal a repeatable increase. **Only a confirmed increase
+  One outlier cannot conceal a repeatable increase. One run tests about 100
+  metrics, so a single series confirms a random difference in about every
+  seventh run. The gate therefore measures five fresh blocks automatically
+  whenever a timing or memory metric is confirmed, and the increase counts only
+  if this complete second series confirms it by the same rule. A metric that
+  grew in only one of the two series is `not_reproduced`, a warning with both
+  series in the receipt. Geometry growth needs no second series, and geometry
+  that differs between the two series fails the gate. **Only a confirmed increase
   fails the gate** (owner decision, 2026-12-27: runner noise turned PRs without
   any Rust change red). Above-resolution but insufficiently supported positive
   effects are inconclusive: a visible warning, not a failure.
@@ -81,6 +88,9 @@ receipts describe past experiments, not today's acceptance threshold.
   as diagnostics rather than separately gated, because preparation may trade
   work for lower total load; total CPU/GPU/wall/RSS and first-image metrics
   remain gated. Physical-machine testing remains necessary.
+  If both measured executables (scene and full application) are byte-identical
+  in target and candidate, nothing is measured: `identical_programs` with both
+  hashes in the receipt.
   Deterministic submitted work counts cannot increase at all. Missing A/A/A/B
   metrics, changed adapter, nondeterministic geometry, unsupported GPU
   timestamps, unavailable baseline, or missing workloads fail closed.
