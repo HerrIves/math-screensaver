@@ -2273,11 +2273,7 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
     let active = checked || response.hovered() || response.has_focus();
     let accent = ui_accent(ui);
     let painter = ui.painter();
-    let fill = if active {
-        selected_fill(accent)
-    } else {
-        PANEL
-    };
+    let fill = if active { selected_fill(accent) } else { PANEL };
     painter.rect_filled(r, 6., fill);
     let border = if checked {
         accent
@@ -2314,10 +2310,7 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
                 Vec2::new(-12., 1.),
                 Vec2::new(-7., 5.),
             ] {
-                painter.line_segment(
-                    [c + Vec2::new(-1., 0.), c + d],
-                    Stroke::new(1.0_f32, icon),
-                );
+                painter.line_segment([c + Vec2::new(-1., 0.), c + d], Stroke::new(1.0_f32, icon));
             }
         }
         PointEffect::SparkFlint => {
@@ -2725,15 +2718,7 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
             ));
         }
     } else {
-        draw_curve(
-            &paint,
-            plot,
-            entry.curve(),
-            View::Iso,
-            THUMBNAIL,
-            false,
-            4,
-        );
+        draw_curve(&paint, plot, entry.curve(), View::Iso, THUMBNAIL, false, 4);
     }
     paint.text(
         r.center_bottom() - Vec2::new(0., 5.),
@@ -3959,7 +3944,9 @@ mod tests {
         let next = swatch_pos(&focused, Palette::Neon);
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==selected && c.stroke.color==theme_accent(Palette::Pink))));
         assert!(focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(next) && (r.rect.width()-25.).abs()<1. && r.stroke.color==Color32::WHITE)));
-        assert!(!focused.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next)));
+        assert!(!focused.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius==12. && c.center==next)
+        ));
         frame(&mut a, &ctx, &mut time, vec![key(egui::Key::Space, true)]);
         assert_eq!(a.palette, Palette::Neon);
         drop(a);

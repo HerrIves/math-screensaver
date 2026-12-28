@@ -458,12 +458,7 @@ fn tip(ctx: &egui::Context, panel: Rect, size: Vec2, paint: impl FnOnce(&Painter
     let p = ctx.layer_painter(layer);
     let top = (panel.top() - 8. - size.y).max(ctx.screen_rect().top());
     let rect = Rect::from_min_size(pos2(panel.left(), top), size);
-    p.rect(
-        rect,
-        8.,
-        CONTROL_BG,
-        Stroke::new(1.0_f32, BORDER),
-    );
+    p.rect(rect, 8., CONTROL_BG, Stroke::new(1.0_f32, BORDER));
     paint(&p, rect);
 }
 
