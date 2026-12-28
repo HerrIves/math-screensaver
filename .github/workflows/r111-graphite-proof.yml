@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 0e1a94e2f9ea7de1d494076e31e700cd67413ab5
+          ref: b467b1be721118f5846c2501219c921d84339b58
           fetch-depth: 0
       - run: |
           sudo apt-get update
@@ -65,12 +65,12 @@ jobs:
                   receipts.append({'palette':palette,'kind':kind,'same':same,'a':hashlib.sha256(aa).hexdigest(),'b':hashlib.sha256(bb).hexdigest()})
                   for f in [a,b]:
                       Image.open(f).save(f.with_suffix('.png'));f.unlink()
-          (p/'receipt.json').write_text(json.dumps({'base':'087413883a4a3ab0f13009dd1208081a2f45606e','head':'0e1a94e2f9ea7de1d494076e31e700cd67413ab5','captures':receipts},indent=2))
+          (p/'receipt.json').write_text(json.dumps({'base':'087413883a4a3ab0f13009dd1208081a2f45606e','head':'b467b1be721118f5846c2501219c921d84339b58','captures':receipts},indent=2))
           print('Hidden and auto-idle 8/8 byte exact; matched before/after for each visible context')
           for palette in palettes:
               tag=palette.replace(' ','_')
               # cropped settings panels; same page and phase. Original screenshots retained.
-              canvas=Image.new('RGB',(800,530),'#111417');d=ImageDraw.Draw(canvas)
+              canvas=Image.new('RGB',(800,554),'#111417');d=ImageDraw.Draw(canvas)
               for i,bin in enumerate(['base','head']):
                   im=Image.open(p/f'{tag}-{bin}-settings.png').crop((0,35,400,565))
                   canvas.paste(im,(i*400,24));d.text((i*400+18,5),('BEFORE' if i==0 else 'GRAPHITE B')+' / '+palette,fill='white')
