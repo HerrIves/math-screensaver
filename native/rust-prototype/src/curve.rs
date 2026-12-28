@@ -312,7 +312,7 @@ impl RecurrenceKind {
     pub fn mathematical_caption(&self) -> &'static str {
         match self {
             Self::SinCosMap => "2D discrete map",
-            Self::RecursiveNebula => "Four recursively scaled 3D epicycles",
+            Self::RecursiveNebula => "Four recursive nested helix scales",
             Self::ThomasFlow => "x′ = sin(y) − 0.208186 x (cyclic)",
             Self::ThreeBodyOrbit => "Newtonian gravity, one of three bodies",
         }
@@ -439,32 +439,50 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
 // reversible numerical atlas, not a claim of infinite geometry.
 const SPATIAL_STEPS: usize = 16384;
 const SPATIAL_WINDOWS: usize = 8;
-fn recursive_nebula(t: f64) -> glam::DVec3 {
+fn recursive_nebula() -> Vec<glam::DVec3> {
     use glam::DVec3;
-    // Recursive epicycles in the radial/vertical plane of a slow orbit:
-    // each child is one-third the angular scale and 0.44 the radius.
-    // The irrational precession makes the sampled section spatial rather
-    // than a closed flat rose. Four terms are a finite truncation.
-    let mut radial = 1.;
-    let mut vertical = 0.;
-    let mut frequency = 3.;
-    let mut amplitude = 0.44;
+    let radius = |t: f64| 0.35 + 0.65 * (2. * (t - 1.)).exp();
+    let mut path = (0..=SPATIAL_STEPS)
+        .map(|i| {
+            let t = i as f64 / SPATIAL_STEPS as f64;
+            let (sin, cos) = (48. * PI * t).sin_cos();
+            DVec3::new(radius(t) * cos, radius(t) * sin, 2.4 * (t - 0.5))
+        })
+        .collect::<Vec<_>>();
+    let mut next = Vec::with_capacity(path.len());
+    let mut turns = 24.;
+    let mut amplitude = 0.29;
+    // A helix around a helix around a helix: each child winds three
+    // times per parent turn and has 0.44 of the parent's amplitude.
+    // Parallel-transport the transverse frame along the previous level
+    // instead of rotating about a fixed axis or introducing corner flips.
     for level in 0..3 {
-        let q = frequency * t + f64::from(level) * 0.73;
-        let (sin, cos) = q.sin_cos();
-        radial += amplitude * cos;
-        vertical += amplitude * sin;
-        frequency *= 3.;
+        turns *= 3.;
+        let mut normal = DVec3::ZERO;
+        for i in 0..path.len() {
+            let tangent =
+                (path[(i + 1).min(SPATIAL_STEPS)] - path[i.saturating_sub(1)]).normalize_or_zero();
+            let transported = normal - tangent * normal.dot(tangent);
+            normal = if transported.length_squared() > 1e-12 {
+                transported.normalize()
+            } else {
+                let guide = if tangent.z.abs() < 0.9 {
+                    DVec3::Z
+                } else {
+                    DVec3::X
+                };
+                tangent.cross(guide).normalize_or_zero()
+            };
+            let binormal = tangent.cross(normal);
+            let t = i as f64 / SPATIAL_STEPS as f64;
+            let (sin, cos) = (2. * PI * turns * t + f64::from(level) * 0.73).sin_cos();
+            next.push(path[i] + amplitude * radius(t) * (normal * cos + binormal * sin));
+        }
+        std::mem::swap(&mut path, &mut next);
+        next.clear();
         amplitude *= 0.44;
     }
-    let p = DVec3::new(radial * t.cos(), radial * t.sin(), vertical);
-    let tilt = t * 2f64.sqrt() / 12.;
-    let (sin, cos) = tilt.sin_cos();
-    let p = DVec3::new(p.x, p.y * cos - p.z * sin, p.y * sin + p.z * cos);
-    // A logarithmic scale journey makes the nested epicycles open in depth;
-    // the finite section deliberately samples several exponential scales.
-    p * (0.16 + 0.84 * ((t / (32. * PI) - 1.) * 2.2).exp())
-        + DVec3::Z * (0.45 * (t / (16. * PI) - 1.))
+    path
 }
 fn thomas_step(p: glam::DVec3, dt: f64) -> glam::DVec3 {
     use glam::DVec3;
@@ -537,9 +555,7 @@ fn compile_spatial_trajectory(r: &Recurrence) -> Result<Curve, String> {
     let mut raw = Vec::with_capacity(SPATIAL_STEPS + 1);
     match r.kind {
         RecurrenceKind::RecursiveNebula => {
-            for i in 0..=SPATIAL_STEPS {
-                raw.push(recursive_nebula(i as f64 * 32. * PI / SPATIAL_STEPS as f64));
-            }
+            raw = recursive_nebula();
         }
         RecurrenceKind::ThomasFlow => {
             let mut p = DVec3::new(0.1, 0.02, 0.03);
