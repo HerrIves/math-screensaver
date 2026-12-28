@@ -672,8 +672,8 @@ impl Sparkler {
             // Hot fragments leave the moving source in a forward fan, not
             // on a screen-aligned ray. Keep the emission direction in world space.
             let tangent = (curve.track(phase + 0.1) - curve.track(phase - 0.1)).normalize_or_zero();
-            let velocity = (radial * 0.78 + tangent * 0.72) * speed / zoom.max(1.);
-            let lifetime = 0.23 + 0.28 * f64::from(rand01(seed ^ 0x9b1d));
+            let velocity = (radial * 1.10 + tangent * 0.92) * speed / zoom.max(1.);
+            let lifetime = 0.35 + 0.29 * f64::from(rand01(seed ^ 0x9b1d));
             (velocity, lifetime)
         } else {
             (
@@ -3227,7 +3227,7 @@ mod tests {
             .sum::<f32>()
             / 32.;
         assert!(mean > 0.3);
-        assert!(sparkler.sparks.iter().all(|p| p.lifetime <= 0.511));
+        assert!(sparkler.sparks.iter().all(|p| p.lifetime <= 0.641));
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {

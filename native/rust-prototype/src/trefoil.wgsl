@@ -147,18 +147,18 @@ fn vertex(i:u32)->VertexOut{
             // Radial motion retains its own world direction. Compress only
             // diffraction extent and birth-to-current approach so the visual
             // reads as a sparkler, not a directional comet wake.
-            let compact_scale=select(1.0,0.65,p.vertical.w>1.5);
+            let compact_scale=select(1.0,0.88,p.vertical.w>1.5);
             let extent=max(0.1,(22.0+48.0*a)*screen_scale*compact_scale);
             let drift=radial*inverseSqrt(1.0+dot(radial,radial)/(extent*extent));
             let carry_extent=max(0.1,10.0*screen_scale*compact_scale);
             let carry=translation*inverseSqrt(1.0+dot(translation,translation)/(carry_extent*carry_extent));
             let axis=select(vec2<f32>(1.0,0.0),radial/max(length(radial),0.0001),length(radial)>0.0001);
             let normal=vec2<f32>(-axis.y,axis.x);
-            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale*select(1.0,0.48,p.vertical.w>1.5);
-            let stretch=select(1.8+1.1*sqrt(parcel.w),3.7+2.5*sqrt(parcel.w),p.vertical.w>1.5);
+            let width=(1.6+1.65*sqrt(parcel.w))*screen_scale*select(1.0,0.52,p.vertical.w>1.5);
+            let stretch=select(1.8+1.1*sqrt(parcel.w),4.7+3.0*sqrt(parcel.w),p.vertical.w>1.5);
             out.pos=clip(head,(carry+drift+axis*uv.x*width*stretch+normal*uv.y*width)*pixel());
             if parcel.w<=0.0 || (p.camera.z>1.5 && (v.z<CLEAR_NEAR || origin.z<CLEAR_NEAR)){out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
-            out.uv=uv;out.freshness=parcel.w*select(1.0,0.55,p.vertical.w>1.5);out.depth=a;out.spot=f32(k%3u)/2.0;out.kind=6u;out.radius=width;out.camera_z=v.z;return out;
+            out.uv=uv;out.freshness=parcel.w*select(1.0,0.95,p.vertical.w>1.5);out.depth=a;out.spot=f32(k%3u)/2.0;out.kind=6u;out.radius=width;out.camera_z=v.z;return out;
         }
         if spark>16u {
             let k=spark-17u;
@@ -490,11 +490,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             // A compact welding arc: saturated white-hot center, amber edge,
             // and no decorative diffraction cross. The hot fragments carry
             // the directional motion independently.
-            let px=v.uv*22.0;
+            let px=v.uv*31.0;
             let r2=dot(px,px);
             let amber=mix(vec3<f32>(1.0,0.42,0.08),p.tint.xyz,0.22);
-            let halo=amber*(0.24*exp(-r2/90.0)+0.66*exp(-r2/24.0));
-            let core=vec3<f32>(1.0,0.98,0.88)*1.6*exp(-r2/7.2);
+            let halo=amber*(0.15*exp(-r2/110.0)+0.48*exp(-r2/32.0));
+            let core=vec3<f32>(1.0,0.99,0.92)*1.8*exp(-r2/7.2);
             return vec4<f32>(halo+core,1.0);
         }
         if p.vertical.w>0.5 {
@@ -542,7 +542,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
             // Thin streak fades from white-yellow to hot copper as it cools.
             let xy=v.uv*v.uv;
             let copper=mix(vec3<f32>(1.0,0.23,0.025),vec3<f32>(1.0,0.91,0.60),1.0-v.depth);
-            let light=(0.24*exp(-xy.x*2.1-xy.y*3.1)+1.08*exp(-xy.x*3.6-xy.y*8.0))*v.freshness;
+            let light=(0.20*exp(-xy.x*1.9-xy.y*3.3)+1.16*exp(-xy.x*3.1-xy.y*8.5))*v.freshness;
             return vec4<f32>(copper*light,1.0);
         }
         let d=dot(v.uv,v.uv);
