@@ -233,9 +233,9 @@ class CompareTests(unittest.TestCase):
             # Both series stay in the receipt, whatever the verdict is.
             self.assertEqual(result["x/gpu_p95_ms"]["first_series"]["verdict"], "confirmed_regression")
             self.assertEqual(result["x/gpu_p95_ms"]["second_series"], again["x/gpu_p95_ms"])
-        # The second series only answers the question asked; it raises no new alarm.
-        self.assertEqual(apply_second_series(flat, up)["x/gpu_p95_ms"]["verdict"],
-                         flat["x/gpu_p95_ms"]["verdict"])
+        # Growth seen only by the second series is visible, but never fails the run.
+        self.assertEqual(apply_second_series(flat, up)["x/gpu_p95_ms"]["verdict"], "not_reproduced")
+        self.assertEqual(apply_second_series(flat, flat), flat)
 
     def test_geometry_growth_needs_no_second_series(self):
         cal = calibrate_blocks(balanced([block([10,10],[10,10])] * 3))
@@ -243,8 +243,8 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(needs_second_series(more), [])
         self.assertEqual(more["x/submitted_segments"]["verdict"], "confirmed_regression")
 
-    def second_series_run(self, first, second):
-        cal = calibrate_blocks(balanced([block([100,100],[100.1,100.1])] * 3))
+    def second_series_run(self, first, second, same_program=None):
+        cal = calibrate_blocks(balanced([same_program or block([100,100],[100.1,100.1])] * 3))
         series = {"base": balanced([first] * 5), "base_second_series": balanced([second] * 5)}
         def collect(builds, cases, root, env, output, name, first_images, receipt, blocks):
             blocks.append(series[name][len(blocks)])
@@ -264,6 +264,33 @@ class CompareTests(unittest.TestCase):
         failed, receipt = self.second_series_run(flat, up)
         self.assertEqual(failed, {"confirmed": [], "inconclusive": []})
         self.assertNotIn("base_second_series", receipt["comparisons"])
+
+    def test_geometry_that_changes_between_the_series_fails(self):
+        def timing(candidate, submitted):
+            return block([100,100], candidate, 100, submitted)
+        up, flat = [101,101], [100,100]
+        # Growth only in the second series, growth only in the first one, less work
+        # in the second one: the count of one program must never change.
+        for first, second in ((100, 101), (101, 100), (100, 99)):
+            with self.subTest(first=first, second=second), \
+                    self.assertRaisesRegex(ValueError, "x/submitted_segments.*between the two series"):
+                self.second_series_run(timing(up, first), timing(flat, second))
+        failed, _ = self.second_series_run(timing(up, 101), timing(flat, 101))
+        self.assertEqual(failed, {"confirmed": ["x/submitted_segments"], "inconclusive": ["x/gpu_p95_ms"]})
+        failed, _ = self.second_series_run(timing(up, 99), timing(flat, 99))
+        self.assertEqual(failed, {"confirmed": [], "inconclusive": ["x/gpu_p95_ms"]})
+
+    def test_growth_only_in_the_second_series_is_a_warning(self):
+        def two(first_metric, second_metric):
+            b = block([100,100], [first_metric]*2)
+            for run in b:
+                run["result"]["metrics"]["x/wall_p95_ms"] = (
+                    100 if run["variant"] == "base" else second_metric)
+            return b
+        failed, receipt = self.second_series_run(two(101, 100), two(100, 101), two(100.1, 100.1))
+        self.assertEqual(failed, {"confirmed": [], "inconclusive": ["x/gpu_p95_ms", "x/wall_p95_ms"]})
+        late = receipt["comparisons"]["base"]["summary"]["x/wall_p95_ms"]
+        self.assertEqual(late["second_series"]["verdict"], "confirmed_regression")
 
     def test_only_byte_identical_programs_need_no_measurement(self):
         a = {"scene_sha256": "s", "app_sha256": "a"}

@@ -70,9 +70,10 @@ receipts describe past experiments, not today's acceptance threshold.
   metrics, so a single series confirms a random difference in about every
   seventh run. The gate therefore measures five fresh blocks automatically
   whenever a timing or memory metric is confirmed, and the increase counts only
-  if this complete second series confirms it by the same rule. Otherwise the
-  metric is `not_reproduced`, a warning with both series in the receipt.
-  Geometry growth needs no second series. **Only a confirmed increase
+  if this complete second series confirms it by the same rule. A metric that
+  grew in only one of the two series is `not_reproduced`, a warning with both
+  series in the receipt. Geometry growth needs no second series, and geometry
+  that differs between the two series fails the gate. **Only a confirmed increase
   fails the gate** (owner decision, 2026-12-27: runner noise turned PRs without
   any Rust change red). Above-resolution but insufficiently supported positive
   effects are inconclusive: a visible warning, not a failure.

@@ -546,14 +546,19 @@ def apply_second_series(summary, again):
 
     A run tests about 100 metrics, so one series alone confirms a random
     difference in roughly every seventh run. The second series is fixed in
-    advance and automatic; it can only answer for metrics the first one named.
+    advance and automatic. Growth in only one of the two is a warning.
+    Geometry is exact: the same program must submit the same work in both.
     """
     result = dict(summary)
-    for metric in needs_second_series(summary):
-        repeated = again[metric]["verdict"] == "confirmed_regression"
-        result[metric] = {**summary[metric], "first_series": summary[metric],
-                          "second_series": again[metric],
-                          "verdict": "confirmed_regression" if repeated else "not_reproduced"}
+    for metric, value in summary.items():
+        if metric.endswith(EXACT_SUFFIX):
+            if any(value[side] != again[metric][side] for side in ("baseline", "candidate")):
+                raise ValueError(f"{metric}: fixed geometry changed between the two series")
+            continue
+        confirmed = [s["verdict"] == "confirmed_regression" for s in (value, again[metric])]
+        if any(confirmed):
+            result[metric] = {**value, "first_series": value, "second_series": again[metric],
+                              "verdict": "confirmed_regression" if all(confirmed) else "not_reproduced"}
     return result
 
 
@@ -589,8 +594,9 @@ def run_comparison(builds, cases, root, env, output, name, first, receipt, calib
         again = compare_calibrated(again_blocks, calibration)
         # Not under "summary": these verdicts are evidence, not results of the run.
         receipt["comparisons"][second]["second_series_summary"] = again
-        print_summary(second, {metric: again[metric] for metric in suspected})
         summary = apply_second_series(summary, again)
+        print_summary(second, {metric: again[metric] for metric, value in summary.items()
+                               if "second_series" in value})
         receipt["comparisons"][name]["summary"] = summary
         (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
     failed = {
