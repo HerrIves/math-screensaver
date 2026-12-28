@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: spatial
-            sha: 70a2789ab4d52e4608076d0f57ba53edc2412dbc
           - label: exact-ribbon
-            sha: 68cafe8de9137c908895281154ef7383c04b4945
+            sha: 037eaa9a05b9e117f35c75961e42c4f99970edff
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
