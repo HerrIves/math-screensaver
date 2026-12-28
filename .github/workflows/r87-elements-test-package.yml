@@ -1,0 +1,135 @@
+name: R87 combined Elements test package
+on:
+  push:
+    branches: [lab/r87-elements-owner-package]
+permissions:
+  contents: read
+jobs:
+  windows-native:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1e914aafe9b1742d4a459fab4ff6b45889cbc439
+      - name: Locked Windows release build and native tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.101.0 test --release --locked --target x86_64-pc-windows-msvc load::windows_gpu::tests::nvml_units_and_unsupported_or_missing_functions_are_handled -- --exact --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.101.0 test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package exact unsigned owner test
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'MathSaver-R87-Elements'
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          Copy-Item 'target/x86_64-pc-windows-msvc/release/math-saver-native.exe' "$dest/MathSaver.exe"
+          Copy-Item Compare-Backend.cmd,Run-DX12-Comparison.cmd,Run-Vulkan-Comparison.cmd,BACKEND-COMPARISON.md,BENCHMARK-THROUGHPUT.md $dest
+          foreach ($profile in @('auto-test','dx12-test','vulkan-test')) {
+              $dir = New-Item -ItemType Directory -Path (Join-Path $dest $profile)
+              '{"palette":"Gold","point_effect":"Comet","speed":0.6,"curves":[]}' | Set-Content -Encoding utf8 -NoNewline (Join-Path $dir.FullName 'curves.json')
+          }
+          @'
+          @echo off
+          setlocal
+          start "" /wait "%~dp0MathSaver.exe" --window --profile "%~dp0auto-test"
+          if errorlevel 1 pause
+          '@ | Set-Content -Encoding ascii "$dest/Run-Auto-Test.cmd"
+          @'
+          EXPERIMENTAL VISUAL TEST ONLY. Unsigned native Windows x64, not a release.\n          Fire Ember/Molten, Water Caustic/Current, Wind Zephyr/Sirocco are selectable in the third Palette row. Garland last.\n          Standalone studies failed the resource gate; do not treat these as accepted optimizations.
+          Run-Auto-Test.cmd: normal default backend, separate synthetic profile.
+          Settings > Advanced: Frame rate (test): Current / 30 / 60 / Display. Session only.
+          Max FPS: continuously attempts uncapped non-FIFO; overrides cap until unchecked.
+          Run-DX12-Comparison.cmd / Run-Vulkan-Comparison.cmd: unique physical NVIDIA only, same 30 FPS cap, 180 seconds, separate profiles.
+          Keep Max FPS unchecked when comparing backends. Actual display FPS or energy is not proven by this build.
+          Run only if your normal system protection permits; do not bypass antivirus.
+          Do not use the test scripts with your live profile. No install or changes to OS settings.
+          '@ | Set-Content -Encoding utf8 "$dest/README-TEST.txt"
+          git rev-parse HEAD | Set-Content -Encoding ascii "$dest/commit.txt"
+          Get-FileHash "$dest/MathSaver.exe" -Algorithm SHA256 | Format-List
+          Get-AuthenticodeSignature "$dest/MathSaver.exe" | Select-Object Status | Format-List
+          Compress-Archive -Path "$dest/*" -DestinationPath "$env:RUNNER_TEMP/MathSaver-R87-Elements-Windows-x64.zip"
+          Get-FileHash "$env:RUNNER_TEMP/MathSaver-R87-Elements-Windows-x64.zip" -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r87-elements-windows-test
+          path: ${{ runner.temp }}/MathSaver-R87-Elements-Windows-x64.zip
+          retention-days: 3
+  linux-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1e914aafe9b1742d4a459fab4ff6b45889cbc439
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+      - name: Build exact baseline and integrated native renderer
+        run: |
+          set -eux
+          mkdir -p "$RUNNER_TEMP/capture/evidence"
+          git worktree add --detach "$RUNNER_TEMP/base" 959bda5c3987b4186d102ca212dfd872067bd87d
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/r87-target"
+          cargo +1.101.0 build --release --locked --manifest-path "$RUNNER_TEMP/base/native/rust-prototype/Cargo.toml"
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/capture/base"
+          cargo +1.101.0 build --release --locked --manifest-path native/rust-prototype/Cargo.toml
+          cp "$CARGO_TARGET_DIR/release/math-saver-native" "$RUNNER_TEMP/capture/head"
+      - name: Actual settings, default parity and motion for six materials
+        run: |
+          set -eux
+          cd "$RUNNER_TEMP/capture"
+          mkdir -p pbase phead
+          printf '{"palette":"Gold","point_effect":"Comet","speed":0.6,"curves":[]}' > pbase/curves.json
+          cp pbase/curves.json phead/curves.json
+          for tag in base head; do
+            "./$tag" --profile "$PWD/p$tag" --focus --capture "evidence/$tag-default.ppm" --capture-size 1280x720 --capture-phase 320
+          done
+          cmp evidence/base-default.ppm evidence/head-default.ppm
+          for material in 'Fire Ember' 'Fire Molten' 'Water Caustic' 'Water Current' 'Wind Zephyr' 'Wind Sirocco'; do
+            slug="${material// /-}"
+            mkdir -p "profile-$slug"
+            printf '{"palette":"%s","point_effect":"Comet","speed":0.6,"curves":[]}' "$material" > "profile-$slug/curves.json"
+            ./head --profile "$PWD/profile-$slug" --curve 'Christmas tree' --capture "evidence/$slug-selection.ppm" --capture-size 1280x720 --capture-settings --capture-phase 320
+            ./head --profile "$PWD/profile-$slug" --curve 'Christmas tree' --focus --follow --capture "evidence/$slug-motion.ppm" --capture-size 1280x720 --capture-phase 320 --capture-zoom 16 --capture-frames 8
+          done
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          p=Path('evidence')
+          materials=('Fire-Ember','Fire-Molten','Water-Caustic','Water-Current','Wind-Zephyr','Wind-Sirocco')
+          for f in p.glob('*.ppm'):
+              Image.open(f).save(f.with_suffix('.png'))
+          sheet=Image.new('RGB',(1280,3*385),(20,20,20))
+          d=ImageDraw.Draw(sheet)
+          for i,m in enumerate(materials):
+              im=Image.open(p/f'{m}-selection.png');im.thumbnail((640,360))
+              x=(i%2)*640;y=(i//2)*385
+              d.text((x+10,y+5),m,fill='white');sheet.paste(im,(x,y+25))
+          sheet.save(p/'elements-selection.png')
+          motion=Image.new('RGB',(1600,6*150),(20,20,20))
+          d=ImageDraw.Draw(motion)
+          for row,m in enumerate(materials):
+              for i in range(8):
+                  im=Image.open(p/f'{m}-motion-{i:03d}.png')
+                  im.thumbnail((200,112))
+                  x=i*200;y=row*150
+                  d.text((x+4,y+3),f'{m} {i}',fill='white');motion.paste(im,(x,y+25))
+          motion.save(p/'elements-motion.png')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r87-elements-linux-visual
+          path: ${{ runner.temp }}/capture/evidence
+          retention-days: 3
