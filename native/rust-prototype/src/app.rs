@@ -2799,6 +2799,87 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn interrupted_auto_orbit() -> App {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        a.camera.set_auto_interval(10);
+        for _ in 0..3 {
+            a.shortcut(egui::Key::G);
+        }
+        assert!(a.camera.auto_tracking());
+        assert_eq!(a.camera.follow, Follow::Chase);
+        assert_eq!(a.camera.zoom, 3.);
+        for _ in 0..600 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        for _ in 0..44 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert!((a.camera.zoom - 3_f32.sqrt()).abs() < 0.001);
+        a
+    }
+
+    #[test]
+    fn auto_orbit_projection_interrupt_restores_committed_zoom_and_rate() {
+        let mut a = interrupted_auto_orbit();
+        let phase = a.camera.phase;
+        a.camera.choose_projection(View::Xy);
+        assert_eq!(a.camera.phase, phase);
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.view, View::Xy);
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+        for _ in 0..600 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+    }
+
+    #[test]
+    fn auto_orbit_curve_interrupt_does_not_save_midpoint_as_orbit_zoom() {
+        let mut a = interrupted_auto_orbit();
+        let phase = a.camera.phase;
+        a.choose_named("Christmas tree").unwrap();
+        assert_eq!(a.camera.phase, phase);
+        assert!(a.camera.auto_tracking());
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+        for _ in 0..600 {
+            a.camera.advance(1. / 60., false);
+            if a.camera.follow == Follow::Center {
+                break;
+            }
+        }
+        assert_eq!(a.camera.follow, Follow::Center);
+        a.shortcut(egui::Key::G);
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        assert_eq!(a.camera.zoom, 1.);
+        assert!(!a.full_rate());
+    }
+
+    #[test]
+    fn auto_orbit_user_zoom_survives_g_stop_and_midtransition_wheel() {
+        let mut a = interrupted_auto_orbit();
+        let phase = a.camera.phase;
+        a.camera.change_zoom(2.);
+        assert_eq!(a.camera.phase, phase);
+        assert!((a.camera.zoom - 2. * 3_f32.sqrt()).abs() < 0.001);
+        for _ in 0..46 {
+            a.camera.advance(1. / 60., false);
+        }
+        assert_eq!(a.camera.zoom, 2.);
+        a.camera.change_zoom(1.5);
+        assert_eq!(a.camera.zoom, 3.);
+        a.shortcut(egui::Key::G);
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.follow, Follow::Orbit);
+        assert_eq!(a.camera.zoom, 3.);
+    }
+
     fn app() -> App {
         let path = std::env::temp_dir().join(
             format!(
