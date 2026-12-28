@@ -328,9 +328,13 @@ pub enum Palette {
     StardustNebula,
     StardustTrail,
     YellowArrow,
+    FireEmber,
+    FireMolten,
+    WaterCaustic,
+    WaterCurrent,
 }
 impl Palette {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -349,6 +353,10 @@ impl Palette {
         Self::StardustNebula,
         Self::StardustTrail,
         Self::YellowArrow,
+        Self::FireEmber,
+        Self::FireMolten,
+        Self::WaterCaustic,
+        Self::WaterCurrent,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -370,6 +378,10 @@ impl Palette {
             Self::StardustNebula => "Stardust Nebula",
             Self::StardustTrail => "Stardust Trail",
             Self::YellowArrow => "Yellow Arrow",
+            Self::FireEmber => "Fire Ember",
+            Self::FireMolten => "Fire Molten",
+            Self::WaterCaustic => "Water Caustic",
+            Self::WaterCurrent => "Water Current",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -395,6 +407,10 @@ impl Palette {
             Self::StardustNebula => [179, 160, 240],
             Self::StardustTrail => [205, 184, 231],
             Self::YellowArrow => [255, 215, 34],
+            Self::FireEmber => [255, 105, 24],
+            Self::FireMolten => [255, 65, 21],
+            Self::WaterCaustic => [80, 236, 231],
+            Self::WaterCurrent => [32, 149, 255],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -410,6 +426,10 @@ impl Palette {
             Self::StardustNebula => 7.,
             Self::StardustTrail => 8.,
             Self::YellowArrow => 9.,
+            Self::FireEmber => 10.,
+            Self::FireMolten => 11.,
+            Self::WaterCaustic => 12.,
+            Self::WaterCurrent => 13.,
             _ => 0.,
         }
     }
@@ -1836,6 +1856,10 @@ mod tests {
             (Palette::StardustNebula, "Stardust Nebula", [179, 160, 240]),
             (Palette::StardustTrail, "Stardust Trail", [205, 184, 231]),
             (Palette::YellowArrow, "Yellow Arrow", [255, 215, 34]),
+            (Palette::FireEmber, "Fire Ember", [255, 105, 24]),
+            (Palette::FireMolten, "Fire Molten", [255, 65, 21]),
+            (Palette::WaterCaustic, "Water Caustic", [80, 236, 231]),
+            (Palette::WaterCurrent, "Water Current", [32, 149, 255]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
