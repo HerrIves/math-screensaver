@@ -167,3 +167,34 @@ Reference: Intel's official
 [Xe-LP API Developer and Optimization Guide](https://www.intel.com/content/www/us/en/developer/articles/guide/lp-api-developer-optimization-guide.html)
 and [Graphics Performance Analyzers shader profiling](https://www.intel.com/content/www/us/en/docs/gpa/user-guide/2025-1/optimize-shaders.html).
 These inform measurement and optimization; actual application evidence is authoritative.
+
+## Event-driven paused playback and static UI assets
+
+- Freeze the logical scene clock, point phase, particles, camera and Auto dwell
+  together when Space pauses playback; resume the exact state without a time
+  jump. Keep the existing editor/preview and keyboard input exceptions. Freeze
+  animation with on-demand redraws, not an ordinary full-rate render loop.
+- Never call request_redraw in response to winit RedrawRequested even when
+  egui-winit reports repaint: that creates a feedback loop. Wake on real input,
+  topology/surface maintenance, pending Fade animation or visible UI needs;
+  visible diagnostics refresh at 1 Hz, hidden or disabled diagnostics do not
+  add paused frame work. Keep controls usable and the normal active render
+  cadence unchanged.
+- Compare equal 8-second windows of active and paused playback with the same
+  scene, actual Space press/release, diagnostics off/on, present counts and
+  process CPU; also exercise Auto dwell freeze/resume and input/Fade/topology.
+  Record synthetic software results honestly; they do not prove physical watts
+  or battery savings.
+- Material preview thumbnails are a static atlas, decoded and uploaded lazily
+  on first Settings open, retained for that application session. No per-frame
+  texture writes, preview scene rendering or extra passes when closed/hidden.
+  Verify real menu and tab clicks, first-open texture lifetime, compact scroll,
+  and active/hidden rendered parity; preserve existing resource acceptance.
+
+- When a native shader compiler demonstrably fails on an oversized material
+  branch, prefer moving exact per-palette constants to already-unused uniform
+  components in the specific effect, retaining real shader interpolation. Do
+  not hide a native crash by increasing stack reserves, relaxing physical
+  adapter validation, reducing quality, or silently changing default behavior.
+  Verify the default native executable on the actual failing backend, every
+  affected ON/OFF mode, complete Auto transitions and unchanged uniform size.
