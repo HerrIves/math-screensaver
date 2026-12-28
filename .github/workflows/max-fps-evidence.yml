@@ -8,47 +8,61 @@ permissions:
 jobs:
   visual:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: |
+      - name: Build exact final candidate (original baseline artifact retained)
+        run: |
           set -euxo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config xvfb xauth xdotool imagemagick tesseract-ocr
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config xvfb xauth xdotool imagemagick tesseract-ocr
           rustup toolchain install 1.101.0 --profile minimal
           mkdir -p "$RUNNER_TEMP/max-fps-lab" "$RUNNER_TEMP/evidence"
           cd "$RUNNER_TEMP/max-fps-lab"
-          for pair in base:0c9b293c474611d0c93606775efe5d491bcaeb92 candidate:d1807d6328d69ba8d25a9ba7629f47a91d8901e9; do
-            name=${pair%:*}; sha=${pair#*:}
-            git -C "$GITHUB_WORKSPACE" worktree add --detach "$PWD/$name" "$sha"
-            test "$(git -C "$name" rev-parse HEAD)" = "$sha"
-            CARGO_TARGET_DIR="$PWD/target" cargo +1.101.0 build --release --locked --manifest-path "$name/native/rust-prototype/Cargo.toml"
-            cp target/release/math-saver-native "$name-bin"
-            sha256sum "$name-bin" | tee -a "$RUNNER_TEMP/evidence/binaries.sha256"
-          done
+          sha=6017e3ce674b4d3f1eb7203045e48d45a4334776
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$PWD/candidate" "$sha"
+          test "$(git -C candidate rev-parse HEAD)" = "$sha"
+          CARGO_TARGET_DIR="$PWD/target" cargo +1.101.0 build --release --locked --manifest-path candidate/native/rust-prototype/Cargo.toml
+          cp target/release/math-saver-native candidate-bin
+          sha256sum candidate-bin | tee "$RUNNER_TEMP/evidence/binaries.sha256"
+          mkdir profile runtime
+          chmod 700 runtime
+          printf '%s\n' '{"speed":0.6,"palette":"Gold","point_effect":"Comet"}' > profile/curves.json
+          touch profile/tour-seen
+      - name: Actual static settings captures (desktop and compact)
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/max-fps-lab"
           export WGPU_BACKEND=vulkan
           export VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n 1)
           export XDG_RUNTIME_DIR="$PWD/runtime"
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          mkdir profile
-          printf '%s\n' '{"speed":0.6,"palette":"Gold","point_effect":"Comet"}' > profile/curves.json
-          touch profile/tour-seen
-          for variant in base candidate; do
-            "./$variant-bin" --profile "$PWD/profile" --curve Trefoil --capture-phase 220 --capture-size 1280x720 --capture-settings --capture "$PWD/$variant.ppm" 2>&1 | tee "$RUNNER_TEMP/evidence/$variant-capture.log"
-            convert "$variant.ppm" "$RUNNER_TEMP/evidence/$variant-settings.png"
+          for size in 1280x720 320x240; do
+            ./candidate-bin --profile "$PWD/profile" --curve Trefoil --capture-phase 220 --capture-size "$size" --capture-settings --capture "$PWD/$size.ppm" 2>&1 | tee "$RUNNER_TEMP/evidence/$size-capture.log"
+            convert "$size.ppm" "$RUNNER_TEMP/evidence/settings-$size.png"
           done
+      - name: Actual virtual desktop checkbox trial with bounded window search
+        timeout-minutes: 3
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/max-fps-lab"
+          export WGPU_BACKEND=vulkan
+          export VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n 1)
+          export XDG_RUNTIME_DIR="$PWD/runtime"
           cat > trial.sh <<'SH'
           set -euxo pipefail
           ./candidate-bin --window --seconds 48 --profile "$PWD/profile" --curve Trefoil > "$RUNNER_TEMP/evidence/desktop.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          wid=$(xdotool search --sync --onlyvisible --name '^Math Screensaver$' | head -n 1)
+          if ! wid=$(timeout 20s xdotool search --sync --onlyvisible --name '^Math Screensaver$' | head -n 1); then
+            cat "$RUNNER_TEMP/evidence/desktop.log"
+            exit 1
+          fi
           xdotool windowfocus --sync "$wid"
           sleep 2
-          xdotool mousemove --window "$wid" 85 29 click 1
+          xdotool mousemove --window "$wid" 100 29 click 1
           sleep 4
           import -window "$wid" "$RUNNER_TEMP/evidence/desktop-off.png"
           tesseract "$RUNNER_TEMP/evidence/desktop-off.png" stdout --psm 11 tsv > "$RUNNER_TEMP/evidence/ocr.tsv"
@@ -66,7 +80,6 @@ jobs:
           sleep 5
           import -window "$wid" "$RUNNER_TEMP/evidence/desktop-on.png"
           if grep -q 'Max FPS active' "$RUNNER_TEMP/evidence/desktop.log"; then
-            # Prove continuous mode remains on beyond the old twenty-second cap.
             sleep 17
             import -window "$wid" "$RUNNER_TEMP/evidence/desktop-after-22s.png"
             ! grep -q 'Max FPS stopped' "$RUNNER_TEMP/evidence/desktop.log"
@@ -82,10 +95,10 @@ jobs:
           wait "$pid"
           trap - EXIT
           SH
-          xvfb-run -a -s '-screen 0 1280x720x24' bash trial.sh
+          timeout 90s xvfb-run -a -s '-screen 0 1280x720x24' bash trial.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: max-fps-native-evidence
+          name: max-fps-native-evidence-v2
           path: ${{ runner.temp }}/evidence
           retention-days: 3
