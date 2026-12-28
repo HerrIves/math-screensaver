@@ -1316,8 +1316,8 @@ impl SceneGpu {
             // Extreme perspective magnifies near-clip/raster precision. The
             // original dense path remains the fallback beyond the verified
             // compact Chase range, including its original visibility rules.
-            let compact = curve.spatial_dragon
-                && !(camera.follow == Follow::Chase && camera.zoom >= 32.);
+            let compact =
+                curve.spatial_dragon && !(camera.follow == Follow::Chase && camera.zoom >= 32.);
             let (segments, epsilon) = if compact && original > iterations as u32 * 4 {
                 (
                     iterations as u32 * 4,
