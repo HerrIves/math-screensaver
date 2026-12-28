@@ -26,7 +26,7 @@ REFS = {"c1": "726d80677590b888f710de17927dc8050b181017",
         "silver-b": "c64e0086f25feb4611af32329d121e8adc9fc0f5",
         "projection": "5b238215369f3add67a35257f3c46fa21243c129",
         "camera-trig": "4cade51a91f00299fc7be65cdb34cdf8d4b08baa",
-        "combined": "85527e188e31135b98dc838ea5e0ae346ff94c76",
+        "combined": "e9a0b3318e9d07c14eb00fe8076e76957241e533",
         "vertex": "23c91ea2438aedaac13dd1674b655fdfeec7ac01",
         "hidden-ui": "16790a90edf1b8c5637d8b8f21f9025fdebac384"}
 MODE = os.environ["R72_MODE"]
@@ -87,7 +87,7 @@ if MODE == "linux":
     os.sched_setaffinity(0, set(affinity))
     icd = str(gate.discover_lavapipe_icd())
     env.update(WGPU_BACKEND="vulkan", VK_DRIVER_FILES=icd, VK_ICD_FILENAMES=icd)
-    if NAME=="vertex":
+    if NAME in ("vertex","combined"):
         anchor='            "tree-center16" =>'
         assert fixed.count(anchor)==1
         fixed=fixed.replace(anchor,'            "tree-center8" => ("Christmas tree", Follow::Center, 8., 1920,1080, Palette::Garland, PointEffect::Comet, 348.),\n'+anchor)
@@ -655,9 +655,9 @@ try:
                       ("Silver Mercury","tree-chase16"),("Stardust Trail","tree-chase64-wide")],
         "camera-trig":[("Gold","trefoil-orbit-fhd"),("Garland","tree-center16"),
                        ("Gold","tree-chase16"),("Neon Arc","trefoil-orbit-fhd")],
-        "combined":[("Gold","trefoil-orbit-fhd"),("Gold","tree-center16"),("Garland","tree-chase64-wide"),
+        "combined":[("Gold","trefoil-orbit-fhd"),("Gold","tree-center8"),("Garland","tree-chase64-wide"),
                     ("Silver Mercury","trefoil-orbit-fhd"),("Silver Chrome","trefoil-orbit-fhd"),
-                    ("Silver Mercury","tree-center16"),("Silver Chrome","tree-chase64-wide")],
+                    ("Silver Mercury","tree-center16"),("Silver Chrome","tree-chase64-wide"),("Neon Arc","tree-chase16")],
         "vertex":[("Gold","trefoil-orbit-fhd"),("Gold","tree-center8"),("Garland","tree-center16"),
                   ("Neon Arc","tree-chase16"),("Silver Chrome","tree-chase64-wide")],
     }[NAME]
@@ -681,7 +681,7 @@ try:
             parity_failed |= available and not equal
             capture_ok &= equal
             save()
-    if NAME=="vertex":
+    if NAME in ("vertex","combined"):
         parity_failed |= not vertex_motion()
     if MODE=="linux" or capture_ok:
         for key,tree in TREES.items():
