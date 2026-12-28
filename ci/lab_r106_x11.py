@@ -20,9 +20,12 @@ def wait(log,pred,after=0,timeout=25):
 def cpu(pid):
  t=pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()
  return (int(t[11])+int(t[12]))/os.sysconf('SC_CLK_TCK')
-def run(name):
- log=evidence/f'{name}-trace.log';profile=root/f'{name}-profile';profile.mkdir(exist_ok=True);(profile/'tour-seen').touch()
- env=dict(os.environ,R106_TRACE=str(log)); output=open(evidence/f'{name}-native.log','w')
+def run(name,diagnostic=False):
+ label=name+('-diag' if diagnostic else '')
+ log=evidence/f'{label}-trace.log';profile=root/f'{label}-profile';profile.mkdir(exist_ok=True);(profile/'tour-seen').touch()
+ env=dict(os.environ,R106_TRACE=str(log));
+ if diagnostic:env['R106_DIAGNOSTICS']='1'
+ output=open(evidence/f'{label}-native.log','w')
  p=subprocess.Popen([str(root/f'{name}-bin'),'--window','--profile',str(profile),'--curve','Trefoil','--garland'],env=env,stdout=output,stderr=output)
  try:
   wait(log,lambda x:True,timeout=30)
@@ -33,7 +36,10 @@ def run(name):
   cmd('xdotool','windowfocus',win)
   def move(y):cmd('xdotool','mousemove','--window',win,str(x+4),str(y));time.sleep(.12);cmd('xdotool','mousemove','--window',win,str(x),str(y));time.sleep(.3)
   def click(y):move(y);cmd('xdotool','click','1')
-  def capture(tag):subprocess.run(['import','-window',win,str(evidence/f'{name}-{tag}.png')],check=True)
+  def capture(tag):subprocess.run(['import','-window',win,str(evidence/f'{label}-{tag}.png')],check=True)
+  if diagnostic:
+   fade=round((track+lower)/2);click(fade);time.sleep(.4);click(fade);time.sleep(.4)
+   capture('diagnostics-always')
   time.sleep(4)
   before=rows(log)[-1];c0=cpu(p.pid);t0=time.monotonic();time.sleep(8);c1=cpu(p.pid);t1=time.monotonic();after=rows(log)[-1]
   result={'active_cpu_seconds':c1-c0,'active_wall_seconds':t1-t0,'active_frames':after['frames']-before['frames']}
@@ -47,7 +53,8 @@ def run(name):
   before=rows(log)[-1];c0=cpu(p.pid);t0=time.monotonic();time.sleep(8);c1=cpu(p.pid);t1=time.monotonic()
   after=rows(log)[-1]
   result.update(paused_cpu_seconds=c1-c0,paused_wall_seconds=t1-t0,paused_idle_frames=after['frames']-before['frames'])
-  assert result['paused_idle_frames']<=4,result
+  assert result['paused_idle_frames']<=(14 if diagnostic else 4),result
+  assert result['paused_cpu_seconds']<result['active_cpu_seconds'],result
   move(track)
   awake=wait(log,lambda r:r['paused'],after['frames']);capture('pause-awake')
   for key in ['phase','yaw','pitch','zoom','mode','auto','scene']:
@@ -55,6 +62,9 @@ def run(name):
   cmd('xdotool','key','space');resumed=wait(log,lambda r:not r['paused'],awake['frames'])
   assert resumed['phase']==frozen['phase'],(resumed,frozen)
   assert resumed['scene']==frozen['scene'],(resumed,frozen)
+  if diagnostic:
+   result.update(frozen=frozen,awake=awake,resumed=resumed)
+   return result
   for predicate in [lambda r:r['mode']=='Center' and not r['auto'],lambda r:r['mode']=='Chase' and not r['auto'],lambda r:r['auto']]:
    n=rows(log)[-1]['frames'];cmd('xdotool','key','g');wait(log,predicate,n)
   n=rows(log)[-1]['frames'];cmd('xdotool','key','space');auto_frozen=wait(log,lambda r:r['paused'] and r['auto'],n)
@@ -75,5 +85,6 @@ def run(name):
   except subprocess.TimeoutExpired:p.kill();p.wait()
   output.close()
 results={n:run(n) for n in ('base','head')}
+results.update({n+'-diag':run(n,True) for n in ('base','head')})
 (evidence/'results.json').write_text(json.dumps(results,indent=2))
 print(json.dumps(results,indent=2))
