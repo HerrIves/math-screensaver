@@ -224,7 +224,12 @@ impl PathCache {
         // Preserve the original order: generate, aggregate/prune, then
         // upload the exact contiguous/wrapped bytes before the slice expires.
         consume(slot, points);
-        (self.slot(grid - i64::from(segments)), slot, points.len(), full)
+        (
+            self.slot(grid - i64::from(segments)),
+            slot,
+            points.len(),
+            full,
+        )
     }
     fn visible_minis(&self, grid: i64, frustum: Frustum) -> Vec<i32> {
         let start = grid - i64::from(self.segments);
@@ -1268,22 +1273,23 @@ impl SceneGpu {
         };
         let cache_start = std::time::Instant::now();
         let curve_buffer = &self.curve;
-        let (offset, _, count, full) = self.cache.update(
-            curve, grid, segments, revision, step,
-            |slot, points| {
-                if points.is_empty() { return; }
-                let capacity = PathCache::capacity(segments) as usize;
-                let first = points.len().min(capacity - slot as usize);
-                queue.write_buffer(
-                    curve_buffer,
-                    u64::from(slot) * 16,
-                    bytemuck::cast_slice(&points[..first]),
-                );
-                if first < points.len() {
-                    queue.write_buffer(curve_buffer, 0, bytemuck::cast_slice(&points[first..]));
-                }
-            },
-        );
+        let (offset, _, count, full) =
+            self.cache
+                .update(curve, grid, segments, revision, step, |slot, points| {
+                    if points.is_empty() {
+                        return;
+                    }
+                    let capacity = PathCache::capacity(segments) as usize;
+                    let first = points.len().min(capacity - slot as usize);
+                    queue.write_buffer(
+                        curve_buffer,
+                        u64::from(slot) * 16,
+                        bytemuck::cast_slice(&points[..first]),
+                    );
+                    if first < points.len() {
+                        queue.write_buffer(curve_buffer, 0, bytemuck::cast_slice(&points[first..]));
+                    }
+                });
         if count != 0 {
             self.cache_event = Some((
                 count as u32,
@@ -2400,11 +2406,12 @@ mod tests {
         let mut ring = vec![[0.; 4]; cap];
         for advance in 0..(cap as i64 * 3) {
             let grid = g + advance;
-            let (offset, _, count, full) = cache.update(&curve, grid, n, 42, step, |slot, points| {
-                for (i, p) in points.iter().enumerate() {
-                    ring[(slot as usize + i) % cap] = *p;
-                }
-            });
+            let (offset, _, count, full) =
+                cache.update(&curve, grid, n, 42, step, |slot, points| {
+                    for (i, p) in points.iter().enumerate() {
+                        ring[(slot as usize + i) % cap] = *p;
+                    }
+                });
             assert_eq!(full, advance == 0);
             if advance > 0 {
                 assert!(count <= CACHE_PREFETCH as usize + 1);
@@ -2453,7 +2460,11 @@ mod tests {
             assert_eq!(count, cap);
             let first = cache.end + 1;
             let grid = cache.end - 2 + delta;
-            let expected = if delta == 0 { 0 } else { (delta + CACHE_PREFETCH) as usize };
+            let expected = if delta == 0 {
+                0
+            } else {
+                (delta + CACHE_PREFETCH) as usize
+            };
             let expected_slot = cache.slot(first);
             let (_, slot, count, full) = cache.update(&curve, grid, n, 42, step, |slot, points| {
                 assert_eq!(slot, expected_slot);
