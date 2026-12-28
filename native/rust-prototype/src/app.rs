@@ -37,6 +37,10 @@ const MATERIAL_PALETTES: &[Palette] = &[
     Palette::StardustNebula,
     Palette::StardustTrail,
     Palette::YellowArrow,
+    Palette::FireEmber,
+    Palette::FireMolten,
+    Palette::WaterCaustic,
+    Palette::WaterCurrent,
     Palette::Garland,
 ];
 
@@ -3375,7 +3379,7 @@ mod tests {
         let ctx = egui::Context::default();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 18);
+        assert_eq!(Palette::ALL.len(), 22);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let out = settle(&mut a, &ctx, &mut time);
