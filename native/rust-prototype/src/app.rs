@@ -3758,6 +3758,8 @@ mod tests {
                     total: 25.,
                     saver: 13.,
                     windows: 5.,
+                    saver_peak: 13.,
+                    ..Default::default()
                 }),
                 cpu: Some(2.),
                 memory_mb: Some(180.),

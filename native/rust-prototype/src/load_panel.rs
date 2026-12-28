@@ -132,9 +132,11 @@ impl History {
         let mut lines = Vec::new();
         if let Some(g) = self.latest().and_then(|r| r.load.gpu) {
             let (own, dwm, other) = g.rounded_parts();
-            lines.push(format!("MathSaver {own:.0}% · DWM {dwm:.0}% · Other {other:.0}%"));
+            lines.push(format!("MathSaver own max {:.0}% ({})", g.saver_peak, g.saver_engine.label()));
+            lines.push(format!("Total-engine shares: saver {own:.0}% · DWM {dwm:.0}% · other {other:.0}%"));
         } else {
-            lines.push("MathSaver / DWM / Other: n/a".into());
+            lines.push("MathSaver own max: n/a".into());
+            lines.push("Total-engine shares: n/a".into());
         }
         if let Some(r) = self.latest() {
             if r.load.power_source == PowerSource::NvidiaBoard && r.load.gpu_watts.is_none() {
@@ -495,8 +497,9 @@ pub fn draw(
     if let Some(g) = history.latest().and_then(|r| r.load.gpu) {
         // Rounded so that the three parts add up to the number in the row.
         let (own, dwm, other) = g.rounded_parts();
-        rows.push(("Busiest engine total", format!("{:.0}%", g.total)));
-        rows.push(("MathSaver", format!("{own:.0}%")));
+        rows.push(("Busiest engine total", format!("{:.0}% ({})", g.total, g.total_engine.label())));
+        rows.push(("MathSaver own max", format!("{:.0}% ({})", g.saver_peak, g.saver_engine.label())));
+        rows.push(("MathSaver share", format!("{own:.0}%")));
         rows.push(("DWM compositor", format!("{dwm:.0}%")));
         rows.push(("Other apps", format!("{other:.0}%")));
     }
@@ -674,6 +677,8 @@ mod tests {
                     total: gpu,
                     saver: gpu / 2.,
                     windows: gpu / 2.,
+                    saver_peak: gpu / 2.,
+                    ..GpuLoad::default()
                 }),
                 cpu: Some(cpu),
                 memory_mb: Some(142.),
@@ -822,7 +827,7 @@ mod tests {
         let ctx = egui::Context::default();
         let (panel, shapes) = paint(&ctx, &h, &[], Some(CORNER));
         assert!(has(&shapes, "Board") && has(&shapes, "126.5 W"));
-        assert!(h.summary_lines().iter().any(|s| s.contains("MathSaver 30% · DWM 30% · Other 0%")));
+        assert!(h.summary_lines().iter().any(|s| s.contains("Total-engine shares: saver 30% · DWM 30% · other 0%")));
         assert_clean(panel, &shapes, "NVIDIA power");
         r.load.gpu_watts = None;
         r.load.gpu = None;
@@ -879,9 +884,9 @@ mod tests {
         let ctx = egui::Context::default();
         let h = full(reading(50., Some(16.), 4., 60., 60.));
         let (panel, shapes) = paint(&ctx, &h, &[], None);
-        assert!(has(&shapes, "50%") && !has(&shapes, "100%") && !has(&shapes, "MathSaver"));
+        assert!(has(&shapes, "50%") && !has(&shapes, "100%") && !has(&shapes, "MathSaver share"));
         for (y, scale, detail, value) in [
-            (47., "100%", "MathSaver", "25%"),
+            (47., "100%", "MathSaver share", "25%"),
             (109., "16 W", "Average, 1 min", "16.0 W"),
             (154., "100%", "Memory", "142 MB"),
             (196., "60", "Target", "60"),
@@ -895,7 +900,7 @@ mod tests {
             assert!(tip.unwrap().1.bottom() < panel.top());
         }
         let (_, shapes) = paint(&ctx, &h, &[], Some(pos2(20., 300.)));
-        assert!(!has(&shapes, "MathSaver"));
+        assert!(!has(&shapes, "MathSaver share"));
     }
     #[test]
     fn panel_is_narrow_and_clear_until_the_pointer_comes() {

@@ -57,7 +57,8 @@ type Power = unsafe extern "C" fn(Device, *mut u32) -> Status;
 type Clock = unsafe extern "C" fn(Device, u32, *mut u32) -> Status;
 type Energy = unsafe extern "C" fn(Device, *mut u64) -> Status;
 
-/// NVML R535 nvmlPciInfo_t, via nvmlDeviceGetPciInfo_v3.
+/// NVML nvmlPciInfo_t, via nvmlDeviceGetPciInfo_v3.
+/// ABI checked against NVIDIA/go-nvml v0.12.0-1 pkg/nvml/nvml.h.
 #[repr(C)]
 struct PciInfo {
     bus_id_legacy: [u8; 16],

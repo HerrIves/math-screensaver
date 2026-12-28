@@ -17,11 +17,48 @@ const PERIOD: Duration = Duration::from_secs(1);
 const STALE: Duration = Duration::from_secs(3);
 
 /// Percent of the busiest graphics engine, split by who uses that engine.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GpuLoad {
     pub total: f32,
     pub saver: f32,
     pub windows: f32,
+    /// Highest own utilization on any single engine of this adapter.
+    pub saver_peak: f32,
+    pub saver_engine: EngineKind,
+    pub total_engine: EngineKind,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EngineKind {
+    ThreeD,
+    Compute,
+    Copy,
+    VideoDecode,
+    VideoEncode,
+    #[default]
+    Other,
+}
+impl EngineKind {
+    #[cfg(any(windows, test))]
+    fn from_instance(instance: &str) -> Self {
+        match instance.split_once("_engtype_").map(|(_, kind)| kind) {
+            Some("3D") => Self::ThreeD,
+            Some("Compute") => Self::Compute,
+            Some("Copy") => Self::Copy,
+            Some("VideoDecode") => Self::VideoDecode,
+            Some("VideoEncode") => Self::VideoEncode,
+            _ => Self::Other,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ThreeD => "3D",
+            Self::Compute => "compute",
+            Self::Copy => "copy",
+            Self::VideoDecode => "video decode",
+            Self::VideoEncode => "video encode",
+            Self::Other => "engine",
+        }
+    }
 }
 impl GpuLoad {
     pub fn rounded_parts(self) -> (f32, f32, f32) {
@@ -101,8 +138,8 @@ impl Load {
         if let Some(g) = self.gpu {
             let (own, dwm, other) = g.rounded_parts();
             parts.push(format!(
-                "GPU busiest engine {:.0}% (MathSaver {own:.0}%, DWM {dwm:.0}%, other {other:.0}%)",
-                g.total
+                "GPU busiest {} {:.0}% (MathSaver share {own:.0}%, DWM {dwm:.0}%, other {other:.0}%); MathSaver own busiest {} {:.0}%",
+                g.total_engine.label(), g.total, g.saver_engine.label(), g.saver_peak
             ));
         }
         let mut add = |name: &str, value: Option<f32>, digits: usize, unit: &str| {
@@ -192,7 +229,14 @@ fn gpu_load(readings: &[(String, f32)], own: u32, windows: &[u32], luid: Option<
         if adapter != luid || !value.is_finite() || *value < 0. {
             continue;
         }
-        let e = engines.entry(engine).or_insert(GpuLoad {total: 0., saver: 0., windows: 0.});
+        let kind = EngineKind::from_instance(name);
+        let e = engines.entry(engine).or_insert(GpuLoad {
+            total_engine: kind,
+            ..GpuLoad::default()
+        });
+        if e.total_engine != kind {
+            e.total_engine = EngineKind::Other;
+        }
         e.total += value;
         if pid == own {
             e.saver += value;
@@ -200,13 +244,20 @@ fn gpu_load(readings: &[(String, f32)], own: u32, windows: &[u32], luid: Option<
             e.windows += value;
         }
     }
-    let mut busiest = engines.into_values().max_by(|a, b| a.total.total_cmp(&b.total))?;
-    if busiest.total > 100. {
-        let scale = 100. / busiest.total;
-        busiest.saver *= scale;
-        busiest.windows *= scale;
-        busiest.total = 100.;
+    for e in engines.values_mut() {
+        if e.total > 100. {
+            let scale = 100. / e.total;
+            e.saver *= scale;
+            e.windows *= scale;
+            e.total = 100.;
+        }
     }
+    let own_busiest = engines.values().max_by(|a, b| a.saver.total_cmp(&b.saver))?;
+    let own_peak = own_busiest.saver;
+    let own_engine = own_busiest.total_engine;
+    let mut busiest = engines.into_values().max_by(|a, b| a.total.total_cmp(&b.total))?;
+    busiest.saver_peak = own_peak;
+    busiest.saver_engine = own_engine;
     Some(busiest)
 }
 /// The meter covers the graphics part of an Intel chip, not a separate card.
@@ -603,6 +654,23 @@ mod tests {
         let g = gpu_load(&readings, 7, &[9], Some(0xa)).unwrap();
         assert_eq!((g.total, g.saver, g.windows), (50., 24., 25.));
         assert_eq!(g.rounded_parts(), (24., 25., 1.));
+        assert_eq!(g.saver_peak, 24.);
+        assert_eq!(g.total_engine, EngineKind::ThreeD);
+    }
+    #[test]
+    fn own_busiest_engine_is_independent_of_system_busiest_engine() {
+        let data = named(&[
+            ("pid_7_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 45.),
+            ("pid_9_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 3.),
+            ("pid_5_luid_0x0_0xA_phys_0_eng_1_engtype_VideoDecode", 90.),
+            ("pid_7_luid_0x0_0xB_phys_0_eng_0_engtype_3D", 99.),
+        ]);
+        let g = gpu_load(&data, 7, &[9], Some(0xa)).unwrap();
+        assert_eq!(g.total, 90.);
+        assert_eq!(g.rounded_parts(), (0., 0., 90.));
+        assert_eq!(g.total_engine, EngineKind::VideoDecode);
+        assert_eq!(g.saver_peak, 45.);
+        assert_eq!(g.saver_engine, EngineKind::ThreeD);
     }
     #[test]
     fn gpu_load_at_zero_above_hundred_and_missing() {
