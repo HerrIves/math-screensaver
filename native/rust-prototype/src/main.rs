@@ -247,6 +247,22 @@ fn advance_experiment(camera: &mut Camera, dt: f32, can_orbit: bool) {
         remaining -= step;
     }
 }
+fn advance_playback(
+    camera: &mut Camera,
+    rate: ExperimentFps,
+    dt: f32,
+    can_orbit: bool,
+    paused: bool,
+) {
+    if paused {
+        return;
+    }
+    if rate == ExperimentFps::Current {
+        camera.advance(dt, can_orbit);
+    } else {
+        advance_experiment(camera, dt, can_orbit);
+    }
+}
 #[cfg(test)]
 mod pacing_tests {
     use super::*;
@@ -300,6 +316,58 @@ mod pacing_tests {
         }
     }
     #[test]
+    fn paused_playback_freezes_auto_dwell_and_scene_time_until_resume() {
+        let start = Instant::now();
+        let mut clock = PlaybackClock::default();
+        for rate in ExperimentFps::ALL {
+            let mut camera = Camera::default();
+            camera.enable_auto_tracking_from_current();
+            for _ in 0..49 {
+                advance_playback(&mut camera, rate, 0.1, true, false);
+            }
+            assert_eq!(camera.follow, Follow::Orbit);
+            let before = format!("{camera:?}");
+            let phase = camera.phase;
+            for _ in 0..100 {
+                advance_playback(&mut camera, rate, 1., true, true);
+            }
+            assert_eq!(
+                format!("{camera:?}"),
+                before,
+                "all camera/Auto state remains frozen"
+            );
+            advance_playback(&mut camera, rate, 0.1, true, false);
+            assert_eq!(
+                camera.follow,
+                Follow::Center,
+                "resume the remaining dwell, not the wall time"
+            );
+            assert!(camera.phase > phase);
+            let before = format!("{camera:?}");
+            advance_playback(&mut camera, rate, 60., true, true);
+            assert_eq!(
+                format!("{camera:?}"),
+                before,
+                "freeze an in-progress transition"
+            );
+        }
+        let stop = start + Duration::from_secs(3);
+        assert!(clock.sync(stop, true));
+        assert_eq!(
+            clock.elapsed(start, stop + Duration::from_secs(30)),
+            Duration::from_secs(3)
+        );
+        assert!(clock.sync(stop + Duration::from_secs(30), false));
+        assert_eq!(
+            clock.elapsed(start, stop + Duration::from_secs(30)),
+            Duration::from_secs(3)
+        );
+        assert_eq!(
+            clock.elapsed(start, stop + Duration::from_secs(31)),
+            Duration::from_secs(4)
+        );
+    }
+    #[test]
     fn orbit_deadline_does_not_drift_and_skips_missed_intervals() {
         let start = Instant::now();
         let interval = Duration::from_millis(33);
@@ -315,6 +383,33 @@ mod pacing_tests {
             next_orbit_deadline(start + interval, start, interval),
             start + interval
         );
+    }
+}
+#[derive(Default)]
+struct PlaybackClock {
+    paused_at: Option<Instant>,
+    paused_total: Duration,
+}
+impl PlaybackClock {
+    fn sync(&mut self, now: Instant, paused: bool) -> bool {
+        match (self.paused_at, paused) {
+            (None, true) => {
+                self.paused_at = Some(now);
+                true
+            }
+            (Some(at), false) => {
+                self.paused_total += now.saturating_duration_since(at);
+                self.paused_at = None;
+                true
+            }
+            _ => false,
+        }
+    }
+    fn elapsed(&self, start: Instant, now: Instant) -> Duration {
+        self.paused_at
+            .unwrap_or(now)
+            .saturating_duration_since(start)
+            .saturating_sub(self.paused_total)
     }
 }
 fn effective_timer_hz(rate: ExperimentFps, full_rate: bool, max_active: bool) -> Option<u32> {
@@ -540,6 +635,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut benchmark_signature = None;
     let mut max_fps_active = false;
     let mut previous_max_fps_active = false;
+    let mut playback_clock = PlaybackClock::default();
+    let mut paused_repaint_at: Option<Instant> = None;
     event_loop.run(move |event, target| {
         match event {
             Event::WindowEvent { window_id, event } if window_id != window.id() => {
@@ -578,6 +675,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::WindowEvent { window_id, event } if window_id == window.id() => {
                 let response = state.on_window_event(window.as_ref(), &event);
+                if app.paused
+                    && (response.repaint
+                        || matches!(
+                            &event,
+                            WindowEvent::CursorMoved { .. }
+                                | WindowEvent::MouseInput { .. }
+                                | WindowEvent::MouseWheel { .. }
+                                | WindowEvent::KeyboardInput { .. }
+                                | WindowEvent::Resized(_)
+                                | WindowEvent::ScaleFactorChanged { .. }
+                                | WindowEvent::Focused(_)
+                                | WindowEvent::Occluded(false)
+                        ))
+                {
+                    window.request_redraw();
+                }
                 match event {
                     WindowEvent::CloseRequested | WindowEvent::Destroyed => target.exit(),
                     WindowEvent::Focused(false) => {
@@ -635,6 +748,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             match event.physical_key {
                                 PhysicalKey::Code(KeyCode::KeyF) => shortcuts.push(egui::Key::F),
                                 PhysicalKey::Code(KeyCode::KeyG) => shortcuts.push(egui::Key::G),
+                                PhysicalKey::Code(KeyCode::Space) => {
+                                    shortcuts.push(egui::Key::Space)
+                                }
                                 _ => {}
                             }
                             if !app.typing && !response.consumed {
@@ -696,7 +812,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     WindowEvent::RedrawRequested if !occluded && drawable => {
                         let now = Instant::now();
-                        if app.experiment_fps != ExperimentFps::Current {
+                        if !app.paused && app.experiment_fps != ExperimentFps::Current {
                             if let Some(hz) = effective_timer_hz(
                                 app.experiment_fps,
                                 app.full_rate(),
@@ -713,24 +829,64 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     Duration::from_secs_f64(1. / f64::from(hz)),
                                 );
                             }
-                            advance_experiment(
-                                &mut app.camera,
-                                now.duration_since(last).as_secs_f32(),
-                                !drag && !app.editor,
-                            );
-                        } else {
-                            app.camera.advance(
-                                now.duration_since(last).as_secs_f32(),
-                                !drag && !app.editor,
-                            );
                         }
+                        advance_playback(
+                            &mut app.camera,
+                            app.experiment_fps,
+                            now.duration_since(last).as_secs_f32(),
+                            !drag && !app.editor,
+                            app.paused,
+                        );
                         last = now;
-                        let input = state.take_egui_input(window.as_ref());
+                        let mut input = state.take_egui_input(window.as_ref());
+                        // A global Space must not also activate egui's focused
+                        // button. Keep it as text in the editor or a text field.
+                        if shortcuts.contains(&egui::Key::Space)
+                            && !app.editor
+                            && !app.typing
+                            && !input.events.iter().any(|e| {
+                                matches!(e, egui::Event::PointerButton { pressed: true, .. })
+                            })
+                        {
+                            input.events.retain(|e| {
+                                !matches!(
+                                    e,
+                                    egui::Event::Key {
+                                        key: egui::Key::Space,
+                                        ..
+                                    }
+                                ) && !matches!(e, egui::Event::Text(text) if text == " ")
+                            });
+                        }
+                        let paused_before_ui = app.paused;
                         let mut output = context.run(input, |ctx| app.ui(ctx));
                         // UI first: a text field clicked in this same frame must protect typed F/G.
+                        let space_consumed_by_ui = app.paused != paused_before_ui;
                         for key in shortcuts.drain(..) {
-                            app.native_shortcut(&context, key);
+                            if key != egui::Key::Space || !space_consumed_by_ui {
+                                app.native_shortcut(&context, key);
+                            }
                         }
+                        if playback_clock.sync(now, app.paused) {
+                            last = now;
+                            next = now;
+                            app.reset_present_clock();
+                            app.benchmark.reset_comparison();
+                        }
+                        paused_repaint_at = if app.paused {
+                            let ui_delay = output
+                                .viewport_output
+                                .get(&egui::ViewportId::ROOT)
+                                .map(|v| v.repaint_delay)
+                                .unwrap_or(Duration::MAX);
+                            let delay = app
+                                .paused_redraw_delay(&context)
+                                .unwrap_or(Duration::MAX)
+                                .min(ui_delay);
+                            now.checked_add(delay.max(Duration::from_millis(16)))
+                        } else {
+                            None
+                        };
                         state.handle_platform_output(
                             window.as_ref(),
                             std::mem::take(&mut output.platform_output),
@@ -746,7 +902,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.benchmark.reset_comparison();
                             benchmark_signature = signature;
                         }
-                        if app.benchmark.requested && !app.benchmark.active() {
+                        if app.paused {
+                            app.benchmark.stop("motion paused");
+                        } else if app.benchmark.requested && !app.benchmark.active() {
                             app.benchmark.start(renderer.benchmark_mode_name());
                         } else if !app.benchmark.requested && app.benchmark.active() {
                             app.benchmark.stop("unchecked");
@@ -791,7 +949,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.palette,
                             app.point_effect,
                             vp,
-                            start.elapsed().as_secs_f32(),
+                            playback_clock.elapsed(start, Instant::now()).as_secs_f32(),
                         );
                         app.record_cache_update(renderer.scene.take_cache_event());
                         match renderer.render(vp, &context, output) {
@@ -799,7 +957,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 frames += 1;
                                 let elapsed = start.elapsed().as_secs_f64();
                                 app.record_present(elapsed);
-                                if app.benchmark.available
+                                if !app.paused
+                                    && app.benchmark.available
                                     && (app.settings || app.benchmark.active())
                                 {
                                     app.benchmark.present(
@@ -817,7 +976,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 app.surface_error("Lost/outdated surface");
                                 app.reset_present_clock();
-                                renderer.resize(window.inner_size())
+                                renderer.resize(window.inner_size());
+                                if app.paused {
+                                    paused_repaint_at = Some(now + Duration::from_millis(250));
+                                }
                             }
                             Err(wgpu::SurfaceError::OutOfMemory) => {
                                 app.surface_error("GPU out of memory");
@@ -831,6 +993,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     app.reset_present_clock();
                                 }
                                 app.surface_error("Surface timeout");
+                                if app.paused {
+                                    paused_repaint_at = Some(now + Duration::from_millis(250));
+                                }
                             }
                         }
                     }
@@ -889,6 +1054,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     next = now;
                     target
                         .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
+                } else if app.paused {
+                    if paused_repaint_at.is_some_and(|at| now >= at) {
+                        paused_repaint_at = None;
+                        window.request_redraw();
+                    }
+                    // Keep topology/preview checks alive without submitting
+                    // a frame merely because the display refreshes.
+                    let maintenance = last_parent_check + Duration::from_millis(500);
+                    target.set_control_flow(ControlFlow::WaitUntil(
+                        paused_repaint_at.map_or(maintenance, |at| at.min(maintenance)),
+                    ));
                 } else if let Some(hz) = timer_hz {
                     if now >= next {
                         window.request_redraw();
