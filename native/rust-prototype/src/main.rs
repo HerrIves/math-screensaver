@@ -237,7 +237,16 @@ mod pacing_tests {
         );
     }
 }
-fn benchmark_scene_signature(app: &App) -> (u64, gpu::Palette, gpu::PointEffect, camera::View, Follow, [u32; 7]) {
+fn benchmark_scene_signature(
+    app: &App,
+) -> (
+    u64,
+    gpu::Palette,
+    gpu::PointEffect,
+    camera::View,
+    Follow,
+    [u32; 7],
+) {
     (
         app.revision,
         app.palette,
@@ -625,7 +634,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 frames += 1;
                                 let elapsed = start.elapsed().as_secs_f64();
                                 app.record_present(elapsed);
-                                if app.benchmark.available && (app.settings || app.benchmark.active()) {
+                                if app.benchmark.available
+                                    && (app.settings || app.benchmark.active())
+                                {
                                     app.benchmark.present(
                                         elapsed,
                                         app.settings,
