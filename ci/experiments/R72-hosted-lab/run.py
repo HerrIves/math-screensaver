@@ -27,9 +27,12 @@ REFS = {"c1": "726d80677590b888f710de17927dc8050b181017",
         "projection": "5b238215369f3add67a35257f3c46fa21243c129",
         "camera-trig": "4cade51a91f00299fc7be65cdb34cdf8d4b08baa"}
 MODE = os.environ["R72_MODE"]
+STAGE = os.environ.get("R72_STAGE","paired")
 NAME = os.environ["R72_CANDIDATE"]
 assert os.environ["R72_EXPECTED"] == REFS[NAME]
 assert MODE in ("mac", "linux")
+assert STAGE in ("paired", "wide-receipt")
+assert STAGE!="wide-receipt" or MODE=="linux"
 if MODE == "mac":
     assert NAME == "c1" and platform.system() == "Darwin" and platform.machine() == "arm64"
 else:
@@ -39,7 +42,7 @@ EXPECTED = {"base": BASE, "candidate": REFS[NAME]}
 RUST = "native/rust-prototype"
 TOOLCHAIN = "1.101.0"
 RECEIPT = {"status": "running", "mode": MODE, "candidate": NAME,
-           "expected": EXPECTED, "host": platform.platform(),
+           "expected": EXPECTED, "host": platform.platform(), "stage":STAGE,
            "note": "Standard hosted virtual runner; not physical-machine GPU acceptance. Supplemental only.",
            "builds": {}, "captures": {}, "measurements": {}}
 def save():
@@ -122,12 +125,12 @@ def capture_args(exe, profile, out, case, focus=True):
     args = {"trefoil-orbit-fhd":["--curve","Trefoil","--capture-phase","165","--capture-zoom","1","--capture-size","1920x1080"],
             "tree-center16":["--curve","Christmas tree","--follow","--capture-phase","348","--capture-zoom","16","--capture-size","1920x1080"],
             "tree-chase16":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","16","--capture-size","1920x1080"],
-            "tree-chase64-wide":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","64","--capture-size","3440x1440"]}[case]
+            "tree-chase64-wide":["--curve","Christmas tree","--chase","--capture-phase","320","--capture-zoom","64","--capture-size","3456x1440"]}[case]
     return [str(exe),"--profile",str(profile),*(["--focus"] if focus else []),
             "--capture",str(out),"--capture-frames","1",*args]
 
 def validate_ppm(path, case):
-    width,height=(3440,1440) if case=="tree-chase64-wide" else (1920,1080)
+    width,height=(3456,1440) if case=="tree-chase64-wide" else (1920,1080)
     with path.open("rb") as f:
         header=f.read(128)
     match=re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\n",header)
@@ -230,6 +233,29 @@ def scene_measure(key, palette, case, label):
             res["first_image"]=first
     return res
 
+def wide_first_only(key, label, palette):
+    # Shipping capture supports widths divisible by 64. 3456x1440 is the
+    # smallest supported width ABOVE 3440; this is a distinct app first-image
+    # workload, never a substitution for the exact 3440x1440 scene measurement.
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        p=Path(folder)
+        profile=p/"profile"
+        config,before,effect=fixture(profile,palette,"tree-chase64-wide")
+        image=p/"first.ppm"
+        text,stats=gate.timed(capture_args(bins[key]["app"],profile,image,"tree-chase64-wide",False),
+            TREES[key]/RUST,env,OUT/(label+".log"))
+        adapter=next((x for x in text.splitlines() if "Offscreen adapter:" in x),"")
+        if "llvmpipe" not in adapter.lower() or "Vulkan" not in adapter:
+            raise ValueError("app first-image adapter unavailable")
+        validate_ppm(image,"tree-chase64-wide")
+        if sha(config)!=before:
+            raise ValueError("synthetic capture profile unexpectedly changed")
+        data={"image_sha256":sha(image),"profile_sha256":before,"palette":palette,"point_effect":effect,
+              "app_capture_size":"3456x1440","process":stats}
+        print(label,"wide_first_image",json.dumps(data),flush=True)
+        return {"adapter":adapter,"metrics":{f"first/wide3456/{k}":stats[k] for k in ("cpu_seconds","rss_kib","wall_seconds")},
+                **data}
+
 def cpu_measure(key, label):
     r=run([str(bins[key]["cpu"])],TREES[key]/RUST,label,env,timeout=120)
     raw=[x for x in r.stdout.splitlines() if x.startswith("R72_CPU_RAW ")]
@@ -293,6 +319,37 @@ def install_cpu(tree):
     (d/"r72-cpu-probe.rs").write_text('#![allow(dead_code)]\n#[path="../camera.rs"] mod camera;\n#[path="../curve.rs"] mod curve;\n#[path="../gpu.rs"] mod gpu;\nfn main(){gpu::r72_cpu_entry();}\n')
 
 try:
+    if STAGE=="wide-receipt":
+        palette={"c1":"Garland","coherent":"Stardust Trail","silver-a":"Silver Chrome",
+                 "silver-b":"Silver Chrome","stardust-glint":"Stardust Trail","projection":"Stardust Trail"}[NAME]
+        RECEIPT["scope"]="Recover only failed wide application capture; existing exact 3440x1440 scene timing retained; no scene repeat"
+        RECEIPT["app_capture_size"]="3456x1440"
+        RECEIPT["previous_scene_size"]="3440x1440"
+        for key in TREES:
+            bins[key]={"app":build(key,"math-saver-native")}
+        # A fresh synthetic profile, Star effect (same as wide scene), actual
+        # focus mode, exact image digests on both sources at supported size.
+        a=capture("base",palette,"tree-chase64-wide",True)
+        b=capture("candidate",palette,"tree-chase64-wide",True)
+        equal=bool(a.get("sha256") and a.get("sha256")==b.get("sha256")
+                   and a["adapter"]==b["adapter"]
+                   and a["profile_unchanged"] and b["profile_unchanged"])
+        RECEIPT["capture_parity"]=equal
+        ok=True
+        if NAME=="projection":
+            ok=paired("first-only-wide3456-"+palette.replace(" ","-"),lambda key,label:wide_first_only(key,label,palette))
+            # The exact visual state and adapter must be stable in every
+            # first-image measurement; only A/B resource statistics vary.
+            for rec in RECEIPT["measurements"].values():
+                rows=[r["result"] for block in rec["aa"]+rec["ab"] for r in block]
+                if not rows or len({r.get("image_sha256") for r in rows})!=1:
+                    ok=False
+                    rec["image_parity_failed"]=True
+                if any(v["verdict"]=="confirmed_regression" for v in rec.get("summary",{}).values()):
+                    ok=False
+        RECEIPT.update(status="completed_with_evidence",wide_first_image_ok=ok)
+        save()
+        sys.exit(0 if equal and ok else 1)
     for key,tree in TREES.items():
         bins[key]={}
         if MODE=="mac":

@@ -1,4 +1,4 @@
-name: R72 hosted lab stage 2 (experimental only)
+name: R72 hosted lab stage 3 wide app receipt (experimental only)
 on:
   push:
     branches:
@@ -6,20 +6,24 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: r72-hosted-lab-stage2
+  group: r72-hosted-lab-stage3-wide
   cancel-in-progress: false
 
 jobs:
   linux-experiments:
     if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
-    name: Linux software Vulkan - ${{ matrix.name }}
+    name: Corrected wide app receipt - ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
         include:
+          - name: c1
+            head: 726d80677590b888f710de17927dc8050b181017
+          - name: coherent
+            head: 53008b0273eea65dfb0b8e3a49128b14d1b19699
           - name: silver-a
             head: 130b8a5f43f1c895ac6769e2a5d6f5943716b402
           - name: stardust-glint
@@ -28,8 +32,6 @@ jobs:
             head: c64e0086f25feb4611af32329d121e8adc9fc0f5
           - name: projection
             head: 5b238215369f3add67a35257f3c46fa21243c129
-          - name: camera-trig
-            head: 4cade51a91f00299fc7be65cdb34cdf8d4b08baa
     steps:
       - name: Checkout lab driver
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -58,9 +60,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
           rustup toolchain install 1.101.0 --profile minimal
           rustc +1.101.0 -Vv
-      - name: Build exact pairs and run supplemental material workloads
+      - name: Build exact pairs and recover only invalid wide-app evidence
         env:
           R72_MODE: linux
+          R72_STAGE: wide-receipt
           R72_CANDIDATE: ${{ matrix.name }}
           R72_EXPECTED: ${{ matrix.head }}
         run: python3 lab/ci/experiments/R72-hosted-lab/run.py
@@ -68,7 +71,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r72-stage2-linux-${{ matrix.name }}-${{ github.run_attempt }}
+          name: r72-stage3-wide-${{ matrix.name }}-${{ github.run_attempt }}
           path: r72-evidence
           retention-days: 3
           if-no-files-found: warn
