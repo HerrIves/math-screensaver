@@ -775,12 +775,12 @@ fn electric_triangle(x:f32)->f32{
 fn shade_electric(v:VertexOut, age:f32, fade:f32, near_visibility:f32, electric_footprint:f32)->vec3<f32>{
     let d=v.uv.x*v.radius;
     let x=v.uv.x;
-    let phase=age*145.0*p.scene.w;
+    let phase=age*95.0*sqrt(p.scene.w);
     let cell=floor(phase);
     let u=fract(phase);
     let seed=fract(cell*0.61803398875+0.37);
     let seed2=fract(cell*0.41421356237+0.71);
-    let detail=1.0-smoothstep(0.10,0.65,electric_footprint);
+    let detail=1.0-smoothstep(0.18,0.82,electric_footprint);
     let side=select(-1.0,1.0,seed2>0.5);
     let time=p.right.w;
     let life=smoothstep(0.075,0.21,v.freshness)*sqrt(fade)*near_visibility;
@@ -790,23 +790,23 @@ fn shade_electric(v:VertexOut, age:f32, fade:f32, near_visibility:f32, electric_
         // weaker fork splitting away from each leader, localized knots.
         // Cell endpoints erase the branch envelope, preserving continuity.
         let jitter=(electric_triangle(phase*3.0)-0.5)*1.25*detail;
-        let spine=electric_filament(d,jitter,max(0.72,1.12*fade));
+        let spine=electric_filament(d,jitter,max(1.05,1.8*fade));
         let end=0.55+0.40*seed;
         let climb=clamp(u/end,0.0,1.0);
         let zig=(electric_triangle(u*3.0+seed2)-0.5)*climb*0.22;
         let reach=side*v.radius*(climb*(0.50+0.36*seed)+zig);
         let on=(1.0-smoothstep(end*0.73,end,u))*smoothstep(0.0,0.075,u);
-        let limb=electric_filament(d,reach+jitter,mix(1.25,0.66,climb))*on;
+        let limb=electric_filament(d,reach+jitter,mix(2.0,0.85,climb))*on;
         let split=clamp((u-0.31)/max(0.18,end-0.31),0.0,1.0);
         let fork_center=reach+side*v.radius*split*0.24;
-        let fork=electric_filament(d,fork_center+jitter,mix(0.95,0.68,split))
+        let fork=electric_filament(d,fork_center+jitter,mix(1.45,0.82,split))
             *on*smoothstep(0.31,0.42,u)*(1.0-smoothstep(0.70,1.0,split));
         let knot=(1.0-smoothstep(0.045,0.20,u))*smoothstep(0.52,0.95,seed);
         let pulse=0.79+0.21*sin(time*0.71+seed*6.2831853);
         let blue=vec3<f32>(0.12,0.36,1.0);
         let ice=vec3<f32>(0.78,0.90,1.0);
-        let glow=blue*(1.0-smoothstep(0.0,max(1.6,4.0*fade),abs(d-jitter)))*0.20;
-        let leader=blue*(limb*0.68+fork*0.42)*detail;
+        let glow=blue*(1.0-smoothstep(0.0,max(1.6,4.0*fade),abs(d-jitter)))*0.32;
+        let leader=blue*(limb*1.35+fork*0.89)*detail;
         let white=ice*spine*(0.91+knot*0.41)*pulse;
         return (white+(leader+glow)*edge)*life;
     }
@@ -821,17 +821,17 @@ fn shade_electric(v:VertexOut, age:f32, fade:f32, near_visibility:f32, electric_
     let c1=v.radius*side*(bend+drift*u);
     let c2=-v.radius*side*(0.62*u*u-0.12*u+drift*u);
     let c3=c1*0.63+v.radius*side*u*u*0.14;
-    let brush1=electric_filament(d,c1,mix(1.7,0.72,u))*root;
-    let brush2=electric_filament(d,c2,mix(1.3,0.70,u))*root;
-    let brush3=electric_filament(d,c3,mix(1.1,0.68,u))*root*swell;
-    let inner=electric_filament(d,0.0,max(0.72,0.92*fade));
-    let sheath=(1.0-smoothstep(0.0,1.0,abs(x)))*0.17;
+    let brush1=electric_filament(d,c1,mix(3.0,1.10,u))*root;
+    let brush2=electric_filament(d,c2,mix(2.7,0.92,u))*root;
+    let brush3=electric_filament(d,c3,mix(2.0,0.86,u))*root*swell;
+    let inner=electric_filament(d,0.0,max(0.90,1.25*fade));
+    let sheath=(1.0-smoothstep(0.0,1.0,abs(x)))*0.39;
     let indigo=vec3<f32>(0.22,0.08,0.78);
     let lavender=vec3<f32>(0.61,0.37,1.0);
     let pale=vec3<f32>(0.87,0.78,1.0);
     let breath=0.85+0.15*curl;
-    let tendrils=lavender*(brush1*0.38+brush2*0.25+brush3*0.18)*detail*breath;
-    return (pale*inner*0.76+(indigo*sheath+tendrils)*edge)*life;
+    let tendrils=lavender*(brush1*1.05+brush2*0.80+brush3*0.45)*detail*breath;
+    return (pale*inner*0.62+(indigo*sheath+tendrils)*edge)*life;
 }
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
@@ -839,7 +839,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // varying primitive-kind branches, and only for the new materials.
     var electric_footprint=0.0;
     if p.geometry.w==16.0 || p.geometry.w==17.0 {
-        electric_footprint=fwidth(v.freshness)*145.0*p.scene.w;
+        electric_footprint=fwidth(v.freshness)*95.0*sqrt(p.scene.w);
     }
     var fire_footprint=0.0;
     if p.geometry.w==10.0 || p.geometry.w==11.0 {

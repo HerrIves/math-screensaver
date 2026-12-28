@@ -2504,7 +2504,11 @@ mod tests {
             (Palette::WaterCurrent, "Water Current", [32, 149, 255]),
             (Palette::WindZephyr, "Wind Zephyr", [156, 229, 200]),
             (Palette::WindSirocco, "Wind Sirocco", [223, 177, 115]),
-            (Palette::ElectricLightning, "Electric Lightning", [180, 219, 255]),
+            (
+                Palette::ElectricLightning,
+                "Electric Lightning",
+                [180, 219, 255],
+            ),
             (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
