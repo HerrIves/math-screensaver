@@ -1,0 +1,558 @@
+--- a/native/rust-prototype/build.rs
++++ b/native/rust-prototype/build.rs
+@@ -1,4 +1,8 @@
+ use std::{env, fs, path::PathBuf};
++
++#[path = "src/shader_template.rs"]
++mod shader_template;
++
+ fn main() {
+     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../collections");
+     println!("cargo:rerun-if-changed={}", root.display());
+@@ -41,4 +45,12 @@
+         source,
+     )
+     .unwrap();
++    let shader = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src/trefoil.wgsl");
++    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
++    println!("cargo:rerun-if-changed={}", shader.display());
++    println!("cargo:rerun-if-changed=src/shader_template.rs");
++    let template = fs::read_to_string(shader).expect("material shader template");
++    let (legacy, optical) = shader_template::material_shaders(&template);
++    fs::write(out.join("trefoil-legacy.wgsl"), legacy).expect("legacy shader output");
++    fs::write(out.join("trefoil-optical.wgsl"), optical).expect("optical shader output");
+ }
+--- a/native/rust-prototype/src/gpu.rs
++++ b/native/rust-prototype/src/gpu.rs
+@@ -6,6 +6,13 @@
+ use std::{collections::BTreeMap, ops::Range, sync::Arc};
+ use wgpu::util::DeviceExt;
+ use winit::{dpi::PhysicalSize, window::Window};
++
++#[cfg(test)]
++#[path = "shader_template.rs"]
++mod shader_template;
++
++const LEGACY_SHADER: &str = include_str!(concat!(env!("OUT_DIR"), "/trefoil-legacy.wgsl"));
++const OPTICAL_SHADER: &str = include_str!(concat!(env!("OUT_DIR"), "/trefoil-optical.wgsl"));
+ 
+ const BASE_SEGMENTS: u32 = 4096;
+ const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 64;
+@@ -992,10 +999,11 @@
+     ambient_field: [[f32; 4]; AMBIENT_MAX],
+ }
+ pub struct SceneGpu {
+-    core: wgpu::RenderPipeline,
+-    compact_core: wgpu::RenderPipeline,
++    legacy_core: wgpu::RenderPipeline,
++    optical_core: wgpu::RenderPipeline,
+     quad_indices: wgpu::Buffer,
+     indexed_enabled: bool,
++    optical_material: bool,
+     mini_buffer: wgpu::Buffer,
+     packed_count: u32,
+     packed_enabled: bool,
+@@ -1108,10 +1116,6 @@
+             bind_group_layouts: &[&layout],
+             push_constant_ranges: &[],
+         });
+-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+-            label: Some("Native ribbon shader"),
+-            source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
+-        });
+         let add = wgpu::BlendComponent {
+             src_factor: wgpu::BlendFactor::One,
+             dst_factor: wgpu::BlendFactor::One,
+@@ -1121,32 +1125,38 @@
+             color: add,
+             alpha: wgpu::BlendComponent::REPLACE,
+         };
+-        let make = |label, vertex, fragment, topology, depth_write, compare, blend| {
++        let make = |label: &str, source: &'static str| {
++            // Construct both existing pipeline slots eagerly, once. This
++            // local shader handle is dropped when its pipeline is returned.
++            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++                label: Some(label),
++                source: wgpu::ShaderSource::Wgsl(source.into()),
++            });
+             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                 label: Some(label),
+                 layout: Some(&pl),
+                 vertex: wgpu::VertexState {
+                     module: &shader,
+-                    entry_point: vertex,
++                    entry_point: "vs",
+                     buffers: &[],
+                 },
+                 fragment: Some(wgpu::FragmentState {
+                     module: &shader,
+-                    entry_point: fragment,
++                    entry_point: "fs",
+                     targets: &[Some(wgpu::ColorTargetState {
+                         format,
+-                        blend,
++                        blend: Some(additive),
+                         write_mask: wgpu::ColorWrites::ALL,
+                     })],
+                 }),
+                 primitive: wgpu::PrimitiveState {
+-                    topology,
++                    topology: wgpu::PrimitiveTopology::TriangleList,
+                     ..Default::default()
+                 },
+                 depth_stencil: Some(wgpu::DepthStencilState {
+                     format: DEPTH,
+-                    depth_write_enabled: depth_write,
+-                    depth_compare: compare,
++                    depth_write_enabled: false,
++                    depth_compare: wgpu::CompareFunction::Always,
+                     stencil: wgpu::StencilState::default(),
+                     bias: wgpu::DepthBiasState::default(),
+                 }),
+@@ -1154,16 +1164,8 @@
+                 multiview: None,
+             })
+         };
+-        let core = make(
+-            "Continuously composited luminous core",
+-            "vs",
+-            "fs",
+-            wgpu::PrimitiveTopology::TriangleList,
+-            false,
+-            wgpu::CompareFunction::Always,
+-            Some(additive),
+-        );
+-        // A 192 KiB local index template; base_vertex selects an absolute
++        let legacy_core = make("Legacy material scene", LEGACY_SHADER);
++        // A 192 KiB local index template; instance ID selects an absolute
+         // group. Preserve the exact triangle order (including near clipping).
+         let indices: Vec<u16> = (0..INDEX_SEGMENTS)
+             .flat_map(|seg| {
+@@ -1176,20 +1178,13 @@
+             contents: bytemuck::cast_slice(&indices),
+             usage: wgpu::BufferUsages::INDEX,
+         });
+-        let compact_core = make(
+-            "Exact compacted ribbon triangle lists",
+-            "compact_vs",
+-            "fs",
+-            wgpu::PrimitiveTopology::TriangleList,
+-            false,
+-            wgpu::CompareFunction::Always,
+-            Some(additive),
+-        );
++        let optical_core = make("Optical material scene", OPTICAL_SHADER);
+         Self {
+-            core,
+-            compact_core,
++            legacy_core,
++            optical_core,
+             quad_indices,
+             indexed_enabled: false,
++            optical_material: false,
+             mini_buffer,
+             packed_count: 0,
+             packed_enabled: false,
+@@ -1442,6 +1437,8 @@
+         } else {
+             (SPARKS + DUST_COUNT + 1) as u32
+         };
++        let material_id = palette.material_id();
++        self.optical_material = material_id != 0.;
+         let v = Params {
+             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
+             camera: [
+@@ -1490,7 +1487,7 @@
+                 } else {
+                     1.
+                 },
+-                palette.material_id(),
++                material_id,
+             ],
+             star_positions,
+             star_origins,
+@@ -1504,23 +1501,26 @@
+     pub fn paint<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, vp: Viewport) {
+         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
+         pass.set_bind_group(0, &self.bind, &[]);
++        // Both existing slots are selected by material family, not draw
++        // topology. Palette switches never construct or destroy a pipeline.
++        pass.set_pipeline(if self.optical_material {
++            &self.optical_core
++        } else {
++            &self.legacy_core
++        });
+         if self.ambient_count > 0 {
+-            pass.set_pipeline(&self.core);
+             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
+             pass.draw(start..start + self.ambient_count * 6, 0..1);
+         }
+         if self.packed_enabled {
+             if self.packed_count > 0 {
+-                pass.set_pipeline(&self.compact_core);
+-                pass.draw(0..self.packed_count * 6, 0..1);
+-            }
+-            pass.set_pipeline(&self.core);
++                pass.draw(0..self.packed_count * 6, 1..2);
++            }
+             pass.draw(
+                 (self.cache.segments) * 6..(self.cache.segments + 1) * 6,
+                 0..1,
+             );
+         } else if self.indexed_enabled {
+-            pass.set_pipeline(&self.compact_core);
+             pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
+             for range in &self.ranges {
+                 let mut start = range.start;
+@@ -1530,19 +1530,19 @@
+                     let end = range.end.min(origin + INDEX_SEGMENTS);
+                     pass.draw_indexed(
+                         (start - origin) * 6..(end - origin) * 6,
+-                        (origin * 4) as i32,
+-                        0..1,
++                        // Mode 0 is direct, 1 packed, and origin+2 indexed.
++                        // Keep the stage6 zero-base indexed addressing fix.
++                        0,
++                        origin + 2..origin + 3,
+                     );
+                     start = end;
+                 }
+             }
+         } else {
+-            pass.set_pipeline(&self.core);
+             for range in &self.ranges {
+                 pass.draw(range.start * 6..range.end * 6, 0..1);
+             }
+         }
+-        pass.set_pipeline(&self.core);
+         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
+     }
+ }
+@@ -3367,13 +3367,52 @@
+     }
+     #[test]
+     fn shader_is_valid_wgsl() {
+-        let module = naga::front::wgsl::parse_str(include_str!("trefoil.wgsl")).unwrap();
+-        naga::valid::Validator::new(
+-            naga::valid::ValidationFlags::all(),
+-            naga::valid::Capabilities::all(),
+-        )
+-        .validate(&module)
+-        .unwrap();
++        for source in [super::LEGACY_SHADER, super::OPTICAL_SHADER] {
++            let module = naga::front::wgsl::parse_str(source).unwrap();
++            naga::valid::Validator::new(
++                naga::valid::ValidationFlags::all(),
++                naga::valid::Capabilities::all(),
++            )
++            .validate(&module)
++            .unwrap();
++        }
++    }
++    #[test]
++    fn experiment_shader_sources_match_pinned_bytes() {
++        // FNV-1a is a deterministic byte guard without another dependency.
++        // Independent source SHA256 receipts prove exact pinned origins.
++        let fingerprint = |source: &str| {
++            source.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
++                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
++            })
++        };
++        assert_eq!(fingerprint(super::LEGACY_SHADER), 0xbbb635a560d60417);
++        assert_eq!(fingerprint(super::OPTICAL_SHADER), 0x01336afd5afc2c62);
++    }
++    #[test]
++    fn experiment_shader_generator_canonicalizes_crlf() {
++        let template = include_str!("trefoil.wgsl");
++        let lf = template.replace("\r\n", "\n");
++        let crlf = lf.replace('\n', "\r\n");
++        let generated = super::shader_template::material_shaders(&lf);
++        assert_eq!(generated, super::shader_template::material_shaders(&crlf));
++        assert_eq!(generated.0, super::LEGACY_SHADER);
++        assert_eq!(generated.1, super::OPTICAL_SHADER);
++    }
++    #[test]
++    #[should_panic(expected = "bare CR in material shader template")]
++    fn experiment_shader_generator_rejects_bare_cr() {
++        let malformed = include_str!("trefoil.wgsl").replace("\r\n", "\n");
++        super::shader_template::material_shaders(&format!("\r{malformed}"));
++    }
++    #[test]
++    #[should_panic(expected = "unknown shader marker")]
++    fn experiment_shader_generator_rejects_unknown_marker() {
++        let malformed = include_str!("trefoil.wgsl").replace(
++            "// @R72:optical-begin",
++            "// @R72:unknown",
++        );
++        super::shader_template::material_shaders(&malformed);
+     }
+     #[test]
+     fn menus_and_focus_leave_full_scene_viewport_unchanged() {
+--- a/native/rust-prototype/src/trefoil.wgsl
++++ b/native/rust-prototype/src/trefoil.wgsl
+@@ -13,7 +13,10 @@
+     dust_vectors: array<vec4<f32>,30>, // own emission direction, remaining light
+     appearance: vec4<f32>, // comet appearance or four star diffraction lengths
+     spark_ages: array<vec4<f32>,4>,
++// @R72:legacy:    geometry: vec4<f32>, // curve warp, packed path, point head light, reserved|
++// @R72:optical-begin
+     geometry: vec4<f32>, // curve warp, packed path, point head light, material ID
++// @R72:optical-end
+     star_positions: array<vec4<f32>,32>,
+     star_origins: array<vec4<f32>,32>,
+     ambient_field: array<vec4<f32>,64>,
+@@ -89,14 +92,11 @@
+     @location(6) camera_z:f32,
+ }
+ @vertex
+-fn vs(@builtin(vertex_index) i:u32)->VertexOut{
+-    return vertex(i);
+-}
+-@vertex
+-fn compact_vs(@builtin(vertex_index) i:u32)->VertexOut{
+-    // One alternate triangle-list pipeline, mode constant for the draw.
+-    // The ordinary direct path remains a separate unchanged entry.
+-    if p.geometry.y>0.5 {
++fn vs(@builtin(vertex_index) i:u32,@builtin(instance_index) mode:u32)->VertexOut{
++    // Exercise the same entry and pipeline for all original draw types.
++    // The sole instance ID is 0 for direct, 1 for packed, origin+2 for indexed.
++    if mode==0u {return vertex(i);}
++    if mode==1u {
+         let slot=i/6u;
+         let seg=mini_blocks[slot/32u]+i32(slot%32u);
+         if seg<0 || seg>=i32(p.eye.w) {
+@@ -109,7 +109,7 @@
+     // Same exact oriented triangle list and shared corner order.
+     let corner=i%4u;
+     let edge=select(corner,5u,corner==3u);
+-    return vertex((i/4u)*6u+edge);
++    return vertex(((mode-2u)+i/4u)*6u+edge);
+ }
+ fn vertex(i:u32)->VertexOut{
+     let segments=u32(p.eye.w);
+@@ -173,15 +173,21 @@
+             // dusty near-field at extreme magnification. This is not a
+             // fixed-length straight tail or reorientation to today's tangent.
+             let delta=screen_delta(v,head);
++// @R72:legacy:            let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w;|
++// @R72:optical-begin
+             let trail=p.geometry.w==8.0;
+             let max_extent=mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*select(1.0,1.42,trail);
++// @R72:optical-end
+             let age_extent=max(0.1,max_extent*age*(1.35-0.35*age));
+             let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(age_extent*age_extent));
+             let projected=screen_delta(camera(parcel.xyz+emission.xyz*0.05),v);
+             let direction=select(vec2<f32>(1.0,0.0),projected/max(length(projected),0.0001),length(projected)>0.0001);
+             let normal=vec2<f32>(-direction.y,direction.x);
+             let nominal_width=mix(6.5,20.0,age)*screen_scale;
++// @R72:legacy:            let width=nominal_width*p.appearance.y;|
++// @R72:optical-begin
+             let width=nominal_width*p.appearance.y*select(1.0,0.82,trail);
++// @R72:optical-end
+             let stretch=mix(1.0,1.8,smoothstep(0.0,4.0,length(projected)));
+             let offset=direction*uv.x*width*stretch+normal*uv.y*width;
+             // Each parcel stays broad and diffuse, and snowballing overlap
+@@ -205,17 +211,25 @@
+         let particle=p.sparks[index];
+         let age=p.spark_ages[index/4u][index%4u];
+         let v=camera(particle.xyz); 
++// @R72:legacy:        let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x;|
++// @R72:optical-begin
+         let trail=p.geometry.w==8.0;
+         let size=(1.8+2.3*sqrt(particle.w))*p.appearance.x*select(1.0,1.08,trail);
++// @R72:optical-end
+         if particle.w<=0.0 || p.vertical.w>0.5 || (p.camera.z>1.5 && v.z<CLEAR_NEAR) {
+             out.pos=vec4<f32>(2.0,2.0,2.0,1.0);
+         } else {
+             let delta=screen_delta(v,head);
+             let screen_scale=clamp(min(p.scene.y,p.scene.z)/720.0,0.6,1.4);
++// @R72:legacy:            let extent=max(0.1,mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*age*(1.4-0.30*age));|
++// @R72:optical-begin
+             let extent=max(0.1,mix(65.0,98.0,smoothstep(1.0,8.0,p.scene.w))*screen_scale*p.appearance.w*age*(1.4-0.30*age)*select(1.0,1.68,trail));
++// @R72:optical-end
+             let compact=delta*inverseSqrt(1.0+dot(delta,delta)/(extent*extent));
+             out.pos=clip(head,(compact+uv*size)*pixel());
+         }
++// @R72:legacy:        out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=0.0;out.kind=4u;out.radius=0.0;out.camera_z=v.z;|
++// @R72:optical-begin
+         var spark_tint=0.0;
+         if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+             // Recover each parcel's immutable emission energy from its light
+@@ -225,6 +239,7 @@
+             spark_tint=smoothstep(0.56,1.0,energy);
+         }
+         out.uv=uv;out.freshness=particle.w*p.appearance.z;out.depth=v.z;out.spot=spark_tint;out.kind=4u;out.radius=0.0;out.camera_z=v.z;
++// @R72:optical-end
+         return out;
+     }
+     let kind=i/mesh;
+@@ -309,6 +324,8 @@
+     let width=max(12.0*f,1.2*f+2.4)*bevel;
+     let radius=width;
+     out.pos=clip(v,normal*side*width*pixel());
++// @R72:legacy:    out.uv=vec2<f32>(side,0.0);out.freshness=freshness;|
++// @R72:optical-begin
+     // Existing ribbon uv.y is otherwise unused. A signed screen-normal
+     // projection approximates a distant studio key reflected by the tube;
+     // as the camera turns, the highlight follows the projected orientation.
+@@ -317,6 +334,7 @@
+         reflected_key=dot(normal,vec2<f32>(0.66,-0.75));
+     }
+     out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
++// @R72:optical-end
+     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
+     return out;
+ }
+@@ -331,6 +349,7 @@
+     let light=0.6+0.4*sin(mod_positive(p.scene.x/36.0,20.0)*1.570796327+i*2.4);
+     return mix(vec3<f32>(0.03,0.42,0.12),bulb*light*2.4,exp(-d*d*26.0));
+ }
++// @R72:optical-begin
+ // Emissive cross sections reuse the same energy-preserving profiles. The
+ // tube reads as orange-red discharge around an overexposed warm core, and
+ // the arc has a cool filament with a broad violet sheath that flows slowly
+@@ -474,8 +493,10 @@
+     let sparks=glint*pearl*(1.38+0.90*seed);
+     return (streak+ink*outer*0.90+sparks)*value;
+ }
++// @R72:optical-end
+ @fragment
+ fn fs(v:VertexOut)->@location(0) vec4<f32>{
++// @R72:optical-begin
+     // Derivative is evaluated in uniform material control flow, before
+     // varying primitive-kind branches, and only for the new materials.
+     var stardust_footprint=0.0;
+@@ -483,6 +504,7 @@
+         stardust_footprint=fwidth(v.spot);
+     }
+ 
++// @R72:optical-end
+     if v.kind==3u{
+         let warm=vec3<f32>(1.0,0.97,0.90);
+         let tint=mix(p.tint.xyz,warm,0.13);
+@@ -540,12 +562,14 @@
+         // Overlapping low-energy Gaussian parcels form a widening smoke-like
+         // wake. The brighter young part gives way to diffuse, cooler old dust.
+         let light=(0.32*(1.0-v.depth)*exp(-d*4.5)+0.32*exp(-d*2.0))*v.freshness*near_visibility;
++// @R72:optical-begin
+         if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+             let nebula=p.geometry.w<7.5;
+             let dust=mix(vec3<f32>(0.34,0.46,0.98),vec3<f32>(0.98,0.50,0.72),1.0-v.depth);
+             let gain=select(0.56,0.87,nebula);
+             return vec4<f32>(dust*light*gain,1.0);
+         }
++// @R72:optical-end
+         return vec4<f32>(ink*light,1.0);
+     }
+     if v.kind==4u{
+@@ -554,6 +578,7 @@
+         let ink=mix(p.tint.xyz,vec3<f32>(1.0,0.96,0.85),0.46);
+         let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
+         let light=(0.62*exp(-d*5.2)+0.15*exp(-d*2.7))*v.freshness*near_visibility;
++// @R72:optical-begin
+         if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+             let pearl=mix(vec3<f32>(0.68,0.79,1.0),vec3<f32>(1.0,0.74,0.46),v.spot);
+             if p.geometry.w==8.0 {
+@@ -566,6 +591,7 @@
+             }
+             return vec4<f32>(pearl*light*0.68,1.0);
+         }
++// @R72:optical-end
+         return vec4<f32>(ink*light,1.0);
+     }
+     let age=1.0-v.freshness;
+@@ -576,11 +602,13 @@
+     // an entire strand. The head at z=1.3 stays fully visible.
+     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
+     if near_visibility<0.002{discard;}
++// @R72:optical-begin
+     if p.geometry.w==5.0 || p.geometry.w==6.0 {
+         let material=shade_silver_material(v,fade,near_visibility);
+         if material.z<0.002 {discard;}
+         return vec4<f32>(material,1.0);
+     }
++// @R72:optical-end
+     let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
+     let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
+     let distance=v.uv.x*v.radius;
+@@ -599,9 +627,12 @@
+     let middle=0.18*exp(-d2/(mid_width*mid_width)*4.0)*(mid0/mid_width);
+     let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
+     let strength=outer+middle+core;
++// @R72:optical-begin
+     // Preserve the exact R44 visible-fragment mask and oldest-history cull
+     // proof. New optical color can never revive a discarded fragment.
++// @R72:optical-end
+     if strength*value<0.002{discard;}
++// @R72:optical-begin
+     if p.geometry.w>0.5 && p.geometry.w<2.5 {
+         // Preserve the exact R44 discard mask; its conservative culling
+         // proof depends on the original strength*value threshold. Smoothly
+@@ -617,6 +648,7 @@
+         if max(max(material.r,material.g),material.b)<0.002{discard;}
+         return vec4<f32>(material,1.0);
+     }
++// @R72:optical-end
+     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
+     return vec4<f32>(ink*strength*value,1.0);
+ }
+--- /dev/null
++++ b/native/rust-prototype/src/shader_template.rs
+@@ -0,0 +1,57 @@
++// One WGSL authoring source: the optical shader is ordinary WGSL, with
++// comment-delimited optical-only spans and commented legacy alternatives.
++// This experiment's variants are generated at Cargo build time; no runtime
++// file access, shader-source generation, or extra dependency is required.
++pub(crate) fn material_shaders(template: &str) -> (String, String) {
++    // Git autocrlf can make the checkout CRLF on Windows. Emit exactly the
++    // same canonical LF shader bytes, without normalizing any other input.
++    let canonical = template.replace("\r\n", "\n");
++    let template = canonical.as_str();
++    assert!(!template.contains('\r'), "bare CR in material shader template");
++    assert!(template.ends_with('\n'), "material shader template newline");
++    let mut legacy = String::new();
++    let mut optical = String::new();
++    let mut in_optical = false;
++    let mut optical_spans = 0;
++    let mut legacy_lines = 0;
++    for line in template.split_inclusive('\n') {
++        match line {
++            "// @R72:optical-begin\n" => {
++                assert!(!in_optical, "nested optical shader span");
++                in_optical = true;
++                optical_spans += 1;
++            }
++            "// @R72:optical-end\n" => {
++                assert!(in_optical, "unmatched optical shader span end");
++                in_optical = false;
++            }
++            _ => {
++                if let Some(alternative) = line.strip_prefix("// @R72:legacy:") {
++                    assert!(!in_optical, "legacy alternative inside optical span");
++                    legacy.push_str(
++                        alternative
++                            .strip_suffix("|\n")
++                            .expect("legacy shader line terminator"),
++                    );
++                    legacy.push('\n');
++                    legacy_lines += 1;
++                } else {
++                    assert!(
++                        !line.trim_start().starts_with("// @R72"),
++                        "unknown shader marker"
++                    );
++                    optical.push_str(line);
++                    if !in_optical {
++                        legacy.push_str(line);
++                    }
++                }
++            }
++        }
++    }
++    assert!(!in_optical, "unterminated optical shader span");
++    assert!(
++        optical_spans > 0 && legacy_lines > 0,
++        "missing material alternatives"
++    );
++    (legacy, optical)
++}

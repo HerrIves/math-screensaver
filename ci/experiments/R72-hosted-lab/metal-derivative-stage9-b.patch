@@ -1,0 +1,11 @@
+--- a/native/rust-prototype/src/trefoil.wgsl
++++ b/native/rust-prototype/src/trefoil.wgsl
+@@ -480,7 +480,7 @@
+     // varying primitive-kind branches, and only for the new materials.
+     var stardust_footprint=0.0;
+     if p.geometry.w>=7.0 && p.geometry.w<=8.0 {
+-        stardust_footprint=fwidth(v.spot);
++        stardust_footprint=abs(dpdx(v.spot))+abs(dpdy(v.spot));
+     }
+ 
+     if v.kind==3u{

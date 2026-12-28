@@ -1,0 +1,60 @@
+name: R72 hosted lab stage 10b isolated build old palette family (experimental only)
+on:
+  push:
+    branches:
+      - experiment/r72-hosted-lab
+permissions:
+  contents: read
+concurrency:
+  group: r72-hosted-lab-stage10b-isolated-target
+  cancel-in-progress: false
+
+jobs:
+  linux-index-control:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
+    name: Old palette material-family specialization (software Vulkan only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout lab driver
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: lab
+          persist-credentials: false
+      - name: Checkout exact tested baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: baseline
+          persist-credentials: false
+      - name: Checkout exact baseline for temporary smoke patch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+          path: candidate
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          uname -a
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+          rustc +1.101.0 -Vv
+      - name: Compile, exact visual parity, actual switch/cold resource, conditional scene lab
+        env:
+          R72_MODE: linux
+          R72_STAGE: index-diagnostic
+          R72_CANDIDATE: metal-smoke
+          R72_EXPECTED: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
+        run: python3 lab/ci/experiments/R72-hosted-lab/material_family_experiment.py
+      - name: Preserve exact logs and raw measurements
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: r72-stage10b-vulkan-index-${{ github.run_attempt }}
+          path: r72-evidence
+          retention-days: 3
+          if-no-files-found: warn
