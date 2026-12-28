@@ -1,0 +1,65 @@
+name: Recursive Koch scope native visual prototype
+on:
+  push:
+    branches:
+      - experiment/koch-recursive-scope-visual
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/koch-recursive-scope-visual'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: fe36035f069213054e5895e332835e3d6f023c55
+          persist-credentials: false
+      - name: Install signed Ubuntu graphics dependencies and pinned Rust
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config python3-pil
+          rustup toolchain install 1.101.0 --profile minimal
+          icd=$(PYTHONPATH=ci python3 -c 'from perf_gate import discover_lavapipe_icd; print(discover_lavapipe_icd())')
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
+      - name: Verify rolling-scope unit tests and actual native renderer capture
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cargo +1.101.0 test --locked --manifest-path native/rust-prototype/Cargo.toml fractal_journey::tests -- --nocapture | tee evidence/scope-tests.log
+          cargo +1.101.0 build --locked --release --manifest-path native/rust-prototype/Cargo.toml
+          bin=native/rust-prototype/target/release/math-saver-native
+          sha256sum "$bin" > evidence/binary-sha.txt
+          git rev-parse HEAD > evidence/revision.txt
+          "$bin" --profile "$RUNNER_TEMP/full" --curve 'Koch snowflake' --garland --capture evidence/full.ppm --capture-phase 343.2 --capture-size 1280x720
+          for scope in root 1 12 123 12301230 12301230123012301230123012301230; do
+            address="$scope"
+            [[ "$scope" != root ]] || address=''
+            MATHSAVER_CAPTURE_KOCH_SCOPE="$address" "$bin" --profile "$RUNNER_TEMP/scope-$scope" --curve 'Koch snowflake' --garland --capture "evidence/scope-$scope.ppm" --capture-phase 343.2 --capture-size 1280x720
+          done
+          MATHSAVER_CAPTURE_KOCH_SCOPE=12301230123012301230123012301230 "$bin" --profile "$RUNNER_TEMP/deep4k" --curve 'Koch snowflake' --garland --capture evidence/deep4k.ppm --capture-phase 343.2 --capture-size 3840x2160
+          MATHSAVER_CAPTURE_KOCH_SCOPE=12301230 "$bin" --profile "$RUNNER_TEMP/motion" --curve 'Koch snowflake' --garland --capture evidence/motion.ppm --capture-phase 343.2 --capture-size 1280x720 --capture-zoom 3.7 --chase --capture-frames 8
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          from pathlib import Path
+          import hashlib
+          p=Path("evidence")
+          rows=[]
+          for f in p.glob("*.ppm"):
+              im=Image.open(f)
+              rows.append(f"{f.name} {im.size} {hashlib.sha256(im.tobytes()).hexdigest()}")
+              im.save(f.with_suffix(".png"))
+              f.unlink()
+          (p/"pixels-sha.txt").write_text("\n".join(sorted(rows)))
+          PY
+      - name: Retain evidence even when a test fails
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: koch-scope-native
+          path: evidence
+          retention-days: 3
+          if-no-files-found: warn
