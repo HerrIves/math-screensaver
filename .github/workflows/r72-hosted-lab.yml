@@ -1,60 +1,125 @@
-name: R72 hosted lab stage 10b isolated build old palette family (experimental only)
+name: R73 Gold Garland actual native visual comparison
 on:
   push:
     branches:
-      - experiment/r72-hosted-lab
+      - experiment/r73-gold-garland-visual-lab
 permissions:
   contents: read
-concurrency:
-  group: r72-hosted-lab-stage10b-isolated-target
-  cancel-in-progress: false
-
 jobs:
-  linux-index-control:
-    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r72-hosted-lab'
-    name: Old palette material-family specialization (software Vulkan only)
+  visual:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r73-gold-garland-visual-lab'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - name: Checkout lab driver
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.sha }}
-          path: lab
-          persist-credentials: false
-      - name: Checkout exact tested baseline
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-          path: baseline
+          path: base
           persist-credentials: false
-      - name: Checkout exact baseline for temporary smoke patch
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-          path: candidate
+          ref: b9b0124272e03aa2dee857f73d2bd542eb479708
+          path: branch62
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5c024e4ea67de5803fe612b16171167ab29648b8
+          path: branch78
           persist-credentials: false
       - name: Install signed Ubuntu graphics dependencies and pinned Rust
         run: |
           set -euo pipefail
-          uname -a
-          test "$(uname -m)" = x86_64
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
           rustup toolchain install 1.101.0 --profile minimal
-          rustc +1.101.0 -Vv
-      - name: Compile, exact visual parity, actual switch/cold resource, conditional scene lab
-        env:
-          R72_MODE: linux
-          R72_STAGE: index-diagnostic
-          R72_CANDIDATE: metal-smoke
-          R72_EXPECTED: e9e7aa2a6dd2b52e2a0400e9f177862e37166455
-        run: python3 lab/ci/experiments/R72-hosted-lab/material_family_experiment.py
-      - name: Preserve exact logs and raw measurements
+      - name: Native captures and exact pixel comparison (no timing claim)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, sys
+          from pathlib import Path
+          root=Path.cwd()
+          evidence=root/"evidence"
+          evidence.mkdir()
+          runtime=root/"runtime"
+          runtime.mkdir(mode=0o700)
+          icds=list(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
+          assert len(icds)==1,icds
+          env=dict(os.environ,WGPU_BACKEND="vulkan",VK_DRIVER_FILES=str(icds[0]),VK_ICD_FILENAMES=str(icds[0]),XDG_RUNTIME_DIR=str(runtime),CARGO_BUILD_JOBS="2",LC_ALL="C",LP_NUM_THREADS="2")
+          refs={"base":"e9e7aa2a6dd2b52e2a0400e9f177862e37166455","branch62":"b9b0124272e03aa2dee857f73d2bd542eb479708","branch78":"5c024e4ea67de5803fe612b16171167ab29648b8"}
+          cases=[
+             ("gold-orbit-normal","Trefoil","Gold","Comet","165","1","1920x1080",[],1),
+             ("gold-orbit-focus","Trefoil","Gold","Comet","165","1","1920x1080",["--focus"],1),
+             ("garland-center32wide","Christmas tree","Garland","Comet","348","32","3456x1440",["--follow","--focus"],1),
+             ("garland-chase64-motion","Christmas tree","Garland","Star","320","64","1920x1080",["--chase","--focus"],8),
+             ("silver-control-wide","Christmas tree","Silver Chrome","Star","320","64","3456x1440",["--chase","--focus"],1)
+          ]
+          receipt={"status":"running","refs":refs,"measurements":"visual only; no physical GPU or timing claims","cases":cases,"captures":{},"builds":{}}
+          def save():
+              (evidence/"receipt.json").write_text(json.dumps(receipt,indent=2))
+          def sha(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          def run(args,cwd,log,env):
+              r=subprocess.run(args,cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1800)
+              (evidence/log).write_text(r.stdout)
+              print(log,r.stdout[-2000:],flush=True)
+              if r.returncode: raise RuntimeError(log)
+              return r.stdout
+          save()
+          try:
+              for key,ref in refs.items():
+                  tree=root/key
+                  assert subprocess.check_output(["git","-C",str(tree),"rev-parse","HEAD"],text=True).strip()==ref
+                  assert not subprocess.check_output(["git","-C",str(tree),"status","--porcelain"],text=True).strip()
+                  target=root/("target-"+key)
+                  buildenv=dict(env,CARGO_TARGET_DIR=str(target))
+                  run(["cargo","+1.101.0","build","--release","--locked","--bin","math-saver-native"],tree/"native/rust-prototype",key+"-build.log",buildenv)
+                  exe=target/"release/math-saver-native"
+                  receipt["builds"][key]={"sha256":sha(exe)}
+                  save()
+                  for case,curve,palette,effect,phase,zoom,size,flags,count in cases:
+                      folder=evidence/key/case
+                      folder.mkdir(parents=True)
+                      profile=folder/"profile"
+                      profile.mkdir()
+                      cfg=profile/"curves.json"
+                      cfg.write_text(json.dumps({"curves":[],"palette":palette,"point_effect":effect,"speed":0.6}))
+                      (profile/"tour-seen").write_bytes(b"")
+                      before=sha(cfg)
+                      out=folder/"frame.ppm"
+                      args=[str(exe),"--profile",str(profile),*flags,"--curve",curve,"--capture-phase",phase,"--capture-zoom",zoom,"--capture-size",size,"--capture-frames",str(count),"--capture",str(out)]
+                      txt=run(args,tree/"native/rust-prototype",key+"-"+case+".log",env)
+                      adapter=next((x for x in txt.splitlines() if "Offscreen adapter:" in x),"")
+                      assert "llvmpipe" in adapter.lower() and "Vulkan" in adapter,adapter
+                      assert sha(cfg)==before
+                      frames=sorted(folder.glob("*.ppm"))
+                      assert len(frames)==count,(case,len(frames))
+                      w,h=map(int,size.split("x"))
+                      for f in frames:
+                          data=f.read_bytes()
+                          m=re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\n",data[:128])
+                          assert m and (int(m[1]),int(m[2]))==(w,h) and len(data)==m.end()+w*h*3
+                      receipt["captures"][key+"/"+case]={"frames":[{"path":str(f.relative_to(evidence)),"sha256":sha(f)} for f in frames],"adapter":adapter,"profile_unchanged":True}
+                      save()
+              equal={}
+              for case,*_ in cases:
+                  baseline=receipt["captures"]["base/"+case]["frames"]
+                  basehash=[x["sha256"] for x in baseline]
+                  for key in ["branch62","branch78"]:
+                      other=[x["sha256"] for x in receipt["captures"][key+"/"+case]["frames"]]
+                      equal[key+"/"+case]=basehash==other
+              receipt.update(status="complete",exact=equal)
+              save()
+              if not all(equal.values()):sys.exit(1)
+          except Exception as exc:
+              receipt.update(status="incomplete",error=repr(exc))
+              save()
+              raise
+          PY
+      - name: Preserve actual before and after rasters
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: r72-stage10b-vulkan-index-${{ github.run_attempt }}
-          path: r72-evidence
+          name: r73-gold-garland-visuals
+          path: evidence
           retention-days: 3
           if-no-files-found: warn
