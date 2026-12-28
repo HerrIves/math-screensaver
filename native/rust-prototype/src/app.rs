@@ -412,13 +412,15 @@ fn frame_rate_ui(ui: &mut egui::Ui, fps: &mut ExperimentFps, max_active: bool) {
     );
 }
 
-fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark) {
+fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark, paused: bool) {
     ui.add_enabled(
-        benchmark.available,
+        benchmark.available && !paused,
         egui::Checkbox::new(&mut benchmark.requested, "Max FPS"),
     );
     ui.label(
-        RichText::new(if benchmark.available {
+        RichText::new(if paused {
+            "Resume motion before benchmarking."
+        } else if benchmark.available {
             "Attempt uncapped presentation. Uncheck or Esc to stop."
         } else {
             "Available in the standalone desktop renderer."
@@ -456,6 +458,7 @@ pub struct App {
     /// The small system preview: too small for the tour, however it is asked for.
     pub preview: bool,
     pub focus: bool,
+    pub paused: bool,
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
@@ -595,6 +598,7 @@ impl App {
             tour_seen: store.tour_seen(),
             preview: false,
             focus: false,
+            paused: false,
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
@@ -931,7 +935,7 @@ impl App {
         self.diagnostics.enabled
     }
     pub fn record_present(&mut self, elapsed: f64) {
-        let target = if self.benchmark.active() {
+        let target = if self.paused || self.benchmark.active() {
             0.
         } else {
             self.experiment_fps
@@ -970,7 +974,8 @@ impl App {
             .filter(|&&dt| dt > median * 1.5)
             .count();
         d.latest = format!(
-            "{:.1} FPS / {:.1} ms · p95 {:.1} · max {:.1} ({} gaps) | {:?} | zoom {:.2}x | speed {:.2}x",
+            "{}{:.1} FPS / {:.1} ms · p95 {:.1} · max {:.1} ({} gaps) | {:?} | zoom {:.2}x | speed {:.2}x",
+            if self.paused { "Paused · on-demand redraws · " } else { "" },
             1. / mean,
             mean * 1000.,
             p95,max,gaps,
@@ -1190,6 +1195,59 @@ impl App {
         self.typing = false;
         self.choose(self.selected, false);
     }
+    fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        if self.paused {
+            self.benchmark.stop("motion paused");
+        }
+        self.reset_present_clock();
+    }
+
+    /// The scene is static while paused. Only UI activity, the remaining Fade
+    /// animation, or visible diagnostics need future presents.
+    pub fn paused_redraw_delay(
+        &self,
+        ctx: &egui::Context,
+        ui_delay: std::time::Duration,
+        recent_input: bool,
+    ) -> Option<std::time::Duration> {
+        use std::time::Duration;
+        let always = self.fade_always
+            || self.focus
+            || self.editor
+            || self.settings
+            || self.menu
+            || self.tour.is_some();
+        let now = ctx.input(|i| i.time);
+        let fade_at = self.last_ui_activity.map(|t| t + AUTO_FADE_DELAY);
+        let visible = always || fade_at.is_none_or(|t| now < t + AUTO_FADE_DURATION);
+        let fade = if always {
+            None
+        } else {
+            fade_at.and_then(|t| {
+                if now < t {
+                    Some(Duration::from_secs_f64(t - now))
+                } else if now < t + AUTO_FADE_DURATION {
+                    Some(Duration::from_millis(16))
+                } else {
+                    None
+                }
+            })
+        };
+        let diagnostics =
+            (self.diagnostics.enabled && visible && !self.focus).then_some(Duration::from_secs(1));
+        // The only continuous UI animations while paused are actual panel
+        // interaction (e.g. text cursor) and a short hover/tooltip window.
+        // An idle egui repaint hint is not permission to redraw a static scene.
+        let panel = self.editor || self.settings || self.menu || self.tour.is_some();
+        let requested = (visible && (recent_input || panel) && ui_delay != Duration::MAX)
+            .then_some(ui_delay.max(Duration::from_millis(33)));
+        [fade, diagnostics, requested].into_iter().flatten().min()
+    }
+
+    pub fn wake_ui(&mut self) {
+        self.last_ui_activity = None;
+    }
     pub fn shortcut(&mut self, key: egui::Key) {
         if self.typing {
             return;
@@ -1197,6 +1255,7 @@ impl App {
         match key {
             egui::Key::F => self.focus = !self.focus,
             egui::Key::G => self.cycle_tracking(),
+            egui::Key::Space if !self.editor && !self.preview => self.toggle_pause(),
             _ => {}
         }
     }
@@ -1864,7 +1923,7 @@ impl App {
                                             self.benchmark.active(),
                                         );
                                     }
-                                    max_fps_ui(ui, &mut self.benchmark);
+                                    max_fps_ui(ui, &mut self.benchmark, self.paused);
                                 });
                             ui.separator();
                             ui.horizontal(|ui| {
@@ -3233,6 +3292,66 @@ mod tests {
         }
         assert!(visible > 0, "Fade must always remain available");
     }
+    #[test]
+    fn paused_idle_only_schedules_visible_diagnostics_or_real_ui_activity() {
+        use std::time::Duration;
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        a.fade_always = true;
+        a.shortcut(egui::Key::Space);
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert_eq!(a.paused_redraw_delay(&ctx, Duration::ZERO, false), None);
+        a.toggle_diagnostics(true);
+        assert_eq!(
+            a.paused_redraw_delay(&ctx, Duration::ZERO, false),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            a.paused_redraw_delay(&ctx, Duration::ZERO, true),
+            Some(Duration::from_millis(33))
+        );
+        a.fade_always = false;
+        a.last_ui_activity = Some(-100.);
+        frame(&mut a, &ctx, &mut time, vec![]);
+        assert_eq!(a.paused_redraw_delay(&ctx, Duration::ZERO, false), None);
+    }
+
+    #[test]
+    fn space_pause_preserves_fade_editor_and_profile_without_new_controls() {
+        let mut a = app();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let data = a.data();
+        for _ in 0..4 {
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        let phase = a.camera.phase;
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(a.paused);
+        assert_eq!(a.camera.phase, phase);
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        a.typing = true;
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        a.typing = false;
+        a.editor = true;
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        a.editor = false;
+        a.shortcut(egui::Key::Space);
+        a.shortcut(egui::Key::F);
+        let hidden = frame(&mut a, &ctx, &mut time, vec![]);
+        assert_only_fade(&hidden);
+        assert!(a.paused);
+        a.native_shortcut(&ctx, egui::Key::Space);
+        assert!(!a.paused);
+        assert_eq!(a.data(), data, "session pause must not persist to profile");
+    }
+
     #[test]
     fn fade_control_click_and_f_restore_only_dimmed_control() {
         let mut a = app();
