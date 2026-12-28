@@ -106,8 +106,9 @@ for case,palette,size,follow,zoom,phase,frames,curve,keep in cases:
         motion(files,keep,22,case,1);motion(files,keep,22,case,4)
         motion(files,keep,44,case,4)
     elif frames>1:
-        # Seeded glint 3 is normally bright during this window.
-        motion(files,keep,3,case,4)
+        # Seeded glints 30 and 45 are bright through this fixed window.
+        motion(files,keep,30,case,4)
+        motion(files,keep,45,case,4)
     save()
 old=["Gold","Teal","Blue","Violet","Pink","Garland","Neon","Silver","Stardust","Neon Tube","Neon Arc","Gold Satin","Gold Mirror","Silver Mercury","Silver Chrome","Stardust Nebula","Stardust Trail","Yellow Arrow"]
 for i,palette in enumerate(old):
