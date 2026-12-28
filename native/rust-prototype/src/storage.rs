@@ -10,6 +10,7 @@ use std::{
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_CURVES: usize = 256;
 const TOUR_FILE: &str = "tour-seen";
+const AUTO_INTERVAL_FILE: &str = "auto-camera-interval.txt";
 pub const PROJECT_URL: &str = "https://github.com/HerrIves/math-screensaver";
 const ISSUE_FORM: &str = "https://github.com/HerrIves/math-screensaver/issues/new";
 // Conservative URL budget for browser/OS launch compatibility; never truncate.
@@ -768,6 +769,87 @@ impl Store {
     }
     /// Kept outside curves.json: builds without the tour reject unknown fields
     /// there, and going back to one must not lose access to the profile.
+    /// Separate preference so older/frozen builds with strict curves.json
+    /// schemas still open the same collection without losing formulas.
+    pub fn auto_interval(&self) -> Result<u32, String> {
+        let path = self.dir.join(AUTO_INTERVAL_FILE);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(crate::camera::DEFAULT_AUTO_INTERVAL)
+            }
+            Err(e) => return Err(format!("Read auto camera interval: {:?}", e.kind())),
+        };
+        if !meta.file_type().is_file() {
+            return Err("Auto camera preference is not a regular file.".into());
+        }
+        let mut text = String::new();
+        fs::File::open(path)
+            .and_then(|f| f.take(33).read_to_string(&mut text))
+            .map_err(|e| format!("Read auto camera interval: {:?}", e.kind()))?;
+        if text.len() > 32 {
+            return Err("Auto camera preference is invalid; default used.".into());
+        }
+        let value = text
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| "Auto camera preference is invalid; default used.")?;
+        Ok(crate::camera::normalize_auto_interval(value))
+    }
+    pub fn set_auto_interval(&self, seconds: u32) -> Result<(), String> {
+        fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("Create auto camera preference folder: {:?}", e.kind()))?;
+        let _lock = self.lock().map_err(|e| e.to_string())?;
+        let path = self.dir.join(AUTO_INTERVAL_FILE);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.file_type().is_file() => {
+                return Err(
+                    "Auto camera preference is not a regular file; existing file kept.".into(),
+                )
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => {
+                return Err(format!(
+                    "Check auto camera preference: {:?}; existing file kept.",
+                    e.kind()
+                ))
+            }
+        }
+        let temp = self.dir.join(format!(
+            ".auto-camera-{}-{}.tmp",
+            std::process::id(),
+            stamp()
+        ));
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)
+            .map_err(|e| format!("Create temporary auto camera preference: {:?}", e.kind()))?;
+        let result = write!(
+            file,
+            "{}\n",
+            crate::camera::normalize_auto_interval(seconds)
+        )
+        .and_then(|_| file.sync_all());
+        drop(file);
+        let result = result.and_then(|_| {
+            retry_replace(
+                || fs::rename(&temp, &path),
+                cfg!(windows),
+                |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+            )
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result.map_err(|e| {
+            format!(
+                "Save auto camera interval: {:?}; existing preference kept.",
+                e.kind()
+            )
+        })
+    }
     pub fn tour_seen(&self) -> bool {
         self.dir.join(TOUR_FILE).is_file()
     }
@@ -1371,6 +1453,48 @@ mod tests {
         store.set_tour_seen(false).unwrap();
         store.set_tour_seen(false).unwrap();
         assert!(!store.tour_seen());
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn auto_interval_sidecar_preserves_old_profile_and_clamps_invalid_values() {
+        let dir = std::env::temp_dir().join(
+            format!(
+                "mathsaver-auto-interval-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(Some(dir.clone())).unwrap();
+        assert_eq!(store.auto_interval().unwrap(), 10);
+        store.save(&LocalData::default()).unwrap();
+        let original = fs::read(dir.join("curves.json")).unwrap();
+        for (requested, expected) in [(0, 5), (12, 10), (33, 35), (999, 60), (20, 20)] {
+            store.set_auto_interval(requested).unwrap();
+            assert_eq!(
+                Store::new(Some(dir.clone()))
+                    .unwrap()
+                    .auto_interval()
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        }
+        fs::write(dir.join(AUTO_INTERVAL_FILE), "invalid").unwrap();
+        assert!(store.auto_interval().is_err());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        fs::remove_file(dir.join(AUTO_INTERVAL_FILE)).unwrap();
+        fs::create_dir(dir.join(AUTO_INTERVAL_FILE)).unwrap();
+        assert!(store.set_auto_interval(35).is_err());
+        assert!(dir.join(AUTO_INTERVAL_FILE).is_dir());
+        assert_eq!(fs::read(dir.join("curves.json")).unwrap(), original);
+        let separate = dir.join("separate-test-profile");
+        let other = Store::new(Some(separate.clone())).unwrap();
+        assert_eq!(other.auto_interval().unwrap(), 10);
+        other.set_auto_interval(45).unwrap();
+        assert_eq!(other.auto_interval().unwrap(), 45);
+        assert!(store.auto_interval().is_err());
         let _ = fs::remove_dir_all(dir);
     }
     #[test]
