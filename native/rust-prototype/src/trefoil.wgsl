@@ -343,6 +343,9 @@ fn vertex(i:u32)->VertexOut{
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
         // Fire plumes occupy at most 14px, inside the existing conservative 16px cull margin.
         width=max(14.0*f,4.2+2.3*f)*bevel;
+    } else if p.geometry.w==16.0 || p.geometry.w==17.0 {
+        // Electrical streamers stay within the same 16px conservative cull padding.
+        width=max(14.0*f,3.8+1.6*f)*bevel;
     }
     let radius=width;
     out.pos=clip(v,normal*side*width*pixel());
@@ -758,10 +761,86 @@ fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let edge=1.0-smoothstep(0.74,0.98,length(v.uv));
     return (color*a*0.23+alternate*b*0.18+vec3<f32>(1.0,0.96,0.83)*core*0.24)*rise*fade*edge;
 }
+// Electric field studies: sharp forked leaders and soft ionized corona
+// brushes. The visible branch network is analytical inside the existing
+// padded ribbon, not extra vertices or a stochastic particle simulator.
+// Screen-footprint filtering washes tiny branch detail into a glow rather
+// than flickering at unresolved distances. Local breathing is slow.
+fn electric_filament(distance:f32, center:f32, width:f32)->f32{
+    return 1.0-smoothstep(0.0,max(0.68,width),abs(distance-center));
+}
+fn electric_triangle(x:f32)->f32{
+    return 1.0-abs(fract(x)*2.0-1.0);
+}
+fn shade_electric(v:VertexOut, age:f32, fade:f32, near_visibility:f32, electric_footprint:f32)->vec3<f32>{
+    let d=v.uv.x*v.radius;
+    let x=v.uv.x;
+    let phase=age*145.0*p.scene.w;
+    let cell=floor(phase);
+    let u=fract(phase);
+    let seed=fract(cell*0.61803398875+0.37);
+    let seed2=fract(cell*0.41421356237+0.71);
+    let detail=1.0-smoothstep(0.10,0.65,electric_footprint);
+    let side=select(-1.0,1.0,seed2>0.5);
+    let time=p.right.w;
+    let life=smoothstep(0.075,0.21,v.freshness)*sqrt(fade)*near_visibility;
+    let edge=1.0-smoothstep(0.78,1.0,abs(x));
+    if p.geometry.w==16.0 {
+        // A thin icy return channel, nonuniform sharp zigzag branches,
+        // weaker fork splitting away from each leader, localized knots.
+        // Cell endpoints erase the branch envelope, preserving continuity.
+        let jitter=(electric_triangle(phase*3.0)-0.5)*1.25*detail;
+        let spine=electric_filament(d,jitter,max(0.72,1.12*fade));
+        let end=0.55+0.40*seed;
+        let climb=clamp(u/end,0.0,1.0);
+        let zig=(electric_triangle(u*3.0+seed2)-0.5)*climb*0.22;
+        let reach=side*v.radius*(climb*(0.50+0.36*seed)+zig);
+        let on=(1.0-smoothstep(end*0.73,end,u))*smoothstep(0.0,0.075,u);
+        let limb=electric_filament(d,reach+jitter,mix(1.25,0.66,climb))*on;
+        let split=clamp((u-0.31)/max(0.18,end-0.31),0.0,1.0);
+        let fork_center=reach+side*v.radius*split*0.24;
+        let fork=electric_filament(d,fork_center+jitter,mix(0.95,0.68,split))
+            *on*smoothstep(0.31,0.42,u)*(1.0-smoothstep(0.70,1.0,split));
+        let knot=(1.0-smoothstep(0.045,0.20,u))*smoothstep(0.52,0.95,seed);
+        let pulse=0.79+0.21*sin(time*0.71+seed*6.2831853);
+        let blue=vec3<f32>(0.12,0.36,1.0);
+        let ice=vec3<f32>(0.78,0.90,1.0);
+        let glow=blue*(1.0-smoothstep(0.0,max(1.6,4.0*fade),abs(d-jitter)))*0.20;
+        let leader=blue*(limb*0.68+fork*0.42)*detail;
+        let white=ice*spine*(0.91+knot*0.41)*pulse;
+        return (white+(leader+glow)*edge)*life;
+    }
+    // Corona: translucent violet ionized sheath with asymmetric curved
+    // streamer brushes. Two opposing tapered curls drift gently along
+    // the path, a softer less flashy shape than angular lightning.
+    let curl=sin(time*0.58+seed2*6.2831853);
+    let drift=(0.12*curl+0.22*(seed-0.5))*detail;
+    let swell=0.45+0.55*electric_triangle(u);
+    let bend=u*u*(0.55+0.32*seed);
+    let root=(1.0-smoothstep(0.73,1.0,u))*smoothstep(0.0,0.10,u);
+    let c1=v.radius*side*(bend+drift*u);
+    let c2=-v.radius*side*(0.62*u*u-0.12*u+drift*u);
+    let c3=c1*0.63+v.radius*side*u*u*0.14;
+    let brush1=electric_filament(d,c1,mix(1.7,0.72,u))*root;
+    let brush2=electric_filament(d,c2,mix(1.3,0.70,u))*root;
+    let brush3=electric_filament(d,c3,mix(1.1,0.68,u))*root*swell;
+    let inner=electric_filament(d,0.0,max(0.72,0.92*fade));
+    let sheath=(1.0-smoothstep(0.0,1.0,abs(x)))*0.17;
+    let indigo=vec3<f32>(0.22,0.08,0.78);
+    let lavender=vec3<f32>(0.61,0.37,1.0);
+    let pale=vec3<f32>(0.87,0.78,1.0);
+    let breath=0.85+0.15*curl;
+    let tendrils=lavender*(brush1*0.38+brush2*0.25+brush3*0.18)*detail*breath;
+    return (pale*inner*0.76+(indigo*sheath+tendrils)*edge)*life;
+}
 @fragment
 fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // Derivative is evaluated in uniform material control flow, before
     // varying primitive-kind branches, and only for the new materials.
+    var electric_footprint=0.0;
+    if p.geometry.w==16.0 || p.geometry.w==17.0 {
+        electric_footprint=fwidth(v.freshness)*145.0*p.scene.w;
+    }
     var fire_footprint=0.0;
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
         fire_footprint=clamp(fwidth(v.freshness)*215.0*p.scene.w,0.001,0.5);
@@ -927,6 +1006,11 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     // an entire strand. The head at z=1.3 stays fully visible.
     let near_visibility=select(1.0,smoothstep(CLEAR_NEAR,FADE_NEAR,v.camera_z),p.camera.z>1.5);
     if near_visibility<0.002{discard;}
+    if p.geometry.w==16.0 || p.geometry.w==17.0 {
+        let material=shade_electric(v,age,fade,near_visibility,electric_footprint);
+        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        return vec4<f32>(material,1.0);
+    }
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
         let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
         if max(max(material.r,material.g),material.b)<0.002{discard;}
