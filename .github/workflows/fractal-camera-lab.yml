@@ -1,4 +1,4 @@
-name: Fractal camera slow-speed refinement comparison
+name: Fractal camera single slow-orientation fallback comparison
 on:
   push:
     branches:
@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: e47295cd2c56a32779cbab8ffa4f4550408bc39a
+          ref: a15215bc7fb8b2fdf0608f29701489973d11cbdc
           path: after
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -45,7 +45,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Fractal-camera-slow-speed-evidence
+          name: Fractal-camera-slow-orientation-fallback
           path: r90-evidence
           retention-days: 3
           if-no-files-found: warn
