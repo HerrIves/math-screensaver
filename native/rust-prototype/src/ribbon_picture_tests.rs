@@ -1,6 +1,7 @@
 //! Offscreen A/B of the shared and the specialized ribbon program. No window.
-//! `WGPU_BACKEND` selects the API.
+//! `WGPU_BACKEND` selects the API, `WGPU_POWER_PREF` the graphics card.
 use super::*;
+use std::time::{Duration, Instant};
 
 struct Lab {
     device: Arc<wgpu::Device>,
@@ -18,8 +19,10 @@ impl Lab {
             backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
             ..Default::default()
         });
+        let power_preference =
+            wgpu::util::power_preference_from_env().unwrap_or(wgpu::PowerPreference::LowPower);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
+            power_preference,
             compatible_surface: None,
             force_fallback_adapter: false,
         }))?;
@@ -154,18 +157,15 @@ impl Lab {
             12.,
         );
     }
+    /// The path of the running program: poll until the worker has delivered.
     fn specialize(&self, scene: &mut SceneGpu) {
-        let key = scene.ribbon_key.unwrap();
-        if !scene.specialized.iter().any(|(k, _)| *k == key) {
-            let layout = Arc::clone(&scene.pipeline_layout);
-            let device = Arc::clone(&self.device);
-            let pair = std::thread::Builder::new()
-                .stack_size(SHADER_WORKER_STACK)
-                .spawn(move || build_specialized_ribbon(&device, &layout, FORMAT, key))
-                .unwrap()
-                .join()
-                .unwrap();
-            scene.store_specialized(key, pair);
+        scene.specialized_enabled = true;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        scene.poll_specialized_ribbon(&self.device);
+        while scene.specialized_ribbon().is_none() {
+            assert!(Instant::now() < deadline, "no specialized ribbon program");
+            std::thread::sleep(Duration::from_millis(2));
+            scene.poll_specialized_ribbon(&self.device);
         }
     }
 }
@@ -200,7 +200,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         }
     }
     assert_eq!(keys.len(), 19, "18 materials and Garland");
-    let mut worst = 0;
+    let mut changed_too_much = Vec::new();
     for (palette, (follow, zoom)) in cases {
         for (c, curve) in curves.iter().enumerate() {
             let effect = [PointEffect::Comet, PointEffect::Star][c];
@@ -217,26 +217,94 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             let shared = lab.image(&scene);
             scene.specialized_enabled = true;
             lab.specialize(&mut scene);
-            assert!(scene.specialized_ribbon().is_some());
+            scene.transition_active = true;
+            assert!(scene.specialized_ribbon().is_none(), "auto camera flight");
+            scene.transition_active = false;
             let special = lab.image(&scene);
             let lit = shared.chunks(4).filter(|p| p[..3] != [0; 3]).count();
             assert!(lit > 1000, "{palette:?} {follow:?} drew nothing");
-            let (mut max, mut count) = (0, 0);
+            let (mut max, mut count, mut above_one) = (0, 0, 0);
             for (a, b) in shared.iter().zip(&special) {
                 let d = a.abs_diff(*b);
                 max = max.max(d);
                 count += usize::from(d > 0);
+                above_one += usize::from(d > 1);
             }
-            worst = worst.max(max);
-            eprintln!(
-                "PIXELS {palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count}"
+            let picture = format!(
+                "{palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count} above_one={above_one}"
             );
+            eprintln!("PIXELS {picture}");
+            // Compilers may round differently once a branch is gone. On Intel
+            // Iris Xe that changed 0.03% of the lit values and at most two
+            // values in one picture by 2 of 255. More than that is a change.
+            if max > 2 || above_one > 10 || count * 1000 > lit * 3 {
+                changed_too_much.push(picture);
+            }
         }
     }
-    eprintln!("PIXELS WORST max={worst}");
-    // Compilers may round a removed branch differently. Two steps of 255 were
-    // seen on Intel Iris Xe with Vulkan, in 2 of 114 pictures.
-    assert!(worst <= 2, "specialized ribbon changed the picture");
+    assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
+}
+
+#[test]
+#[ignore = "GPU timing: run alone on real hardware"]
+fn frames_continue_while_a_ribbon_program_compiles() {
+    let Some(lab) = Lab::new([1920, 1080]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let curve = curve("Trefoil");
+    let frame = |scene: &mut SceneGpu, palette| {
+        let begin = Instant::now();
+        lab.prepare(
+            scene,
+            &curve,
+            1,
+            Follow::Chase,
+            2.,
+            palette,
+            PointEffect::Comet,
+        );
+        scene.poll_specialized_ribbon(&lab.device);
+        let mut enc = lab.device.create_command_encoder(&Default::default());
+        lab.draw(&mut enc, scene, None);
+        lab.queue.submit(Some(enc.finish()));
+        lab.device.poll(wgpu::Maintain::Wait);
+        let busy = begin.elapsed();
+        std::thread::sleep(Duration::from_micros(16_667).saturating_sub(busy));
+        busy.as_secs_f64() * 1000.
+    };
+    let summary = |ms: &mut Vec<f64>| {
+        ms.sort_by(f64::total_cmp);
+        let late = ms.iter().filter(|ms| **ms > 16.6).count();
+        format!(
+            "median {:.2} slowest {:.2} ms, {late} of {} above 16.6 ms",
+            ms[ms.len() / 2],
+            ms[ms.len() - 1],
+            ms.len()
+        )
+    };
+    let (mut compiling, mut ready) = (Vec::new(), Vec::new());
+    for palette in [
+        Palette::Gold,
+        Palette::SilverChrome,
+        Palette::ElectricCorona,
+        Palette::WaterCaustic,
+        Palette::FireMolten,
+    ] {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            compiling.push(frame(&mut scene, palette));
+            if scene.specialized_ribbon().is_some() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no specialized ribbon program");
+        }
+        for _ in 0..60 {
+            ready.push(frame(&mut scene, palette));
+        }
+    }
+    eprintln!("LIVE while compiling: {}", summary(&mut compiling));
+    eprintln!("LIVE afterwards: {}", summary(&mut ready));
 }
 
 #[test]
@@ -245,7 +313,7 @@ fn specialized_ribbon_gpu_time() {
     let Some(lab) = Lab::new([1920, 1080]) else {
         return;
     };
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     eprintln!("RIBBON shared_compile_ms={}", started.elapsed().as_millis());
     let curve = curve("Trefoil");
@@ -293,7 +361,7 @@ fn specialized_ribbon_gpu_time() {
             palette,
             PointEffect::Comet,
         );
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         lab.specialize(&mut scene);
         let compile = started.elapsed().as_millis();
         // [shared, specialized] x [GPU timestamps, elapsed]
@@ -310,7 +378,7 @@ fn specialized_ribbon_gpu_time() {
                     enc.resolve_query_set(q, 0..PASSES * 2, &resolve, 0);
                     enc.copy_buffer_to_buffer(&resolve, 0, &readback, 0, bytes);
                 }
-                let begin = std::time::Instant::now();
+                let begin = Instant::now();
                 lab.queue.submit(Some(enc.finish()));
                 lab.device.poll(wgpu::Maintain::Wait);
                 let wall = begin.elapsed().as_secs_f64() * 1000. / f64::from(PASSES);

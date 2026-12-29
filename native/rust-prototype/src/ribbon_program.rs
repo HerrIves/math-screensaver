@@ -4,6 +4,12 @@
 //! run time, so every fragment carries the code of all materials. As constants,
 //! they let the compiler drop the unused branches. The formulas stay the same.
 
+use std::{
+    io,
+    sync::mpsc::{Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
+
 /// Everything that is a constant in one specialized ribbon program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RibbonKey {
@@ -45,9 +51,97 @@ fn source_from(steady: &str, key: RibbonKey) -> String {
     )
 }
 
+/// Finished programs, and at most one in the making.
+///
+/// Generic, so that the tests can drive it without a graphics device.
+pub(super) struct RibbonCache<T> {
+    /// Least recently used first.
+    ready: Vec<(RibbonKey, T)>,
+    loading: Option<(RibbonKey, Receiver<T>)>,
+    /// Compilation is deterministic, so these keys are not tried again.
+    failed: Vec<RibbonKey>,
+    failed_starts: u32,
+    next_start: Option<Instant>,
+}
+
+impl<T> RibbonCache<T> {
+    /// Switching back to a recent palette or camera mode needs no compilation.
+    pub const CAPACITY: usize = 6;
+    /// A worker thread that cannot start may be a passing shortage.
+    const START_ATTEMPTS: u32 = 3;
+    const START_DELAY: Duration = Duration::from_secs(5);
+
+    pub fn new() -> Self {
+        Self {
+            ready: Vec::new(),
+            loading: None,
+            failed: Vec::new(),
+            failed_starts: 0,
+            next_start: None,
+        }
+    }
+
+    pub fn get(&self, key: RibbonKey) -> Option<&T> {
+        self.ready
+            .iter()
+            .find(|(ready, _)| *ready == key)
+            .map(|(_, program)| program)
+    }
+
+    /// Call once per frame with the key this frame draws.
+    pub fn poll(
+        &mut self,
+        key: RibbonKey,
+        now: Instant,
+        start: impl FnOnce(RibbonKey) -> io::Result<Receiver<T>>,
+    ) {
+        // Before anything is stored: the key in use must never be the oldest.
+        if let Some(at) = self.ready.iter().position(|(ready, _)| *ready == key) {
+            self.ready[at..].rotate_left(1);
+        }
+        if let Some((loading, result)) = &self.loading {
+            let loading = *loading;
+            match result.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Ok(program) => {
+                    if self.ready.len() == Self::CAPACITY {
+                        self.ready.remove(0);
+                    }
+                    self.ready.push((loading, program));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    eprintln!("Ribbon program {loading:?} failed; keeping the shared one");
+                    self.failed.push(loading);
+                }
+            }
+            self.loading = None;
+        }
+        if self.get(key).is_some()
+            || self.failed.contains(&key)
+            || self.failed_starts == Self::START_ATTEMPTS
+            || self.next_start.is_some_and(|at| now < at)
+        {
+            return;
+        }
+        match start(key) {
+            Ok(result) => {
+                self.loading = Some((key, result));
+                self.failed_starts = 0;
+                self.next_start = None;
+            }
+            Err(error) => {
+                eprintln!("Ribbon program worker did not start: {error}");
+                self.failed_starts += 1;
+                self.next_start = Some(now + Self::START_DELAY);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
 
     #[test]
     fn every_specialized_ribbon_program_is_valid_wgsl() {
@@ -69,6 +163,105 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn key(material: u8) -> RibbonKey {
+        RibbonKey {
+            material,
+            garland: false,
+            follow: 0,
+        }
+    }
+
+    fn never(_: RibbonKey) -> io::Result<Receiver<u8>> {
+        panic!("unexpected compilation")
+    }
+
+    /// Compile `material` completely; the program is its own number.
+    fn load(cache: &mut RibbonCache<u8>, material: u8, now: Instant) {
+        let (tx, rx) = channel();
+        cache.poll(key(material), now, |_| Ok(rx));
+        assert_eq!(cache.get(key(material)), None, "not ready yet");
+        tx.send(material).unwrap();
+        cache.poll(key(material), now, never);
+        assert_eq!(cache.get(key(material)), Some(&material));
+    }
+
+    #[test]
+    fn a_program_is_offered_only_for_its_own_key() {
+        let (mut cache, now) = (RibbonCache::new(), Instant::now());
+        let (tx, rx) = channel();
+        cache.poll(key(1), now, |_| Ok(rx));
+        // The palette changes twice while the first program compiles.
+        cache.poll(key(2), now, never);
+        cache.poll(key(3), now, never);
+        tx.send(1).unwrap();
+        let (tx, rx) = channel();
+        cache.poll(key(3), now, |wanted| {
+            assert_eq!(wanted, key(3), "skip the palette nobody waits for");
+            Ok(rx)
+        });
+        assert_eq!(cache.get(key(3)), None, "the late result is not for key 3");
+        assert_eq!(cache.get(key(2)), None);
+        assert_eq!(cache.get(key(1)), Some(&1));
+        tx.send(3).unwrap();
+        cache.poll(key(3), now, never);
+        assert_eq!(cache.get(key(3)), Some(&3));
+    }
+
+    #[test]
+    fn a_late_result_never_evicts_the_program_in_use() {
+        let (mut cache, now) = (RibbonCache::new(), Instant::now());
+        for material in 0..6 {
+            load(&mut cache, material, now);
+        }
+        // 0 is the oldest. Start 6, return to 0, then 6 arrives.
+        let (tx, rx) = channel();
+        cache.poll(key(6), now, |_| Ok(rx));
+        cache.poll(key(0), now, never);
+        tx.send(6).unwrap();
+        cache.poll(key(0), now, never);
+        assert_eq!(cache.get(key(0)), Some(&0), "in use");
+        assert_eq!(cache.get(key(1)), None, "least recently used");
+        assert_eq!(cache.get(key(6)), Some(&6));
+        assert_eq!(cache.ready.len(), RibbonCache::<u8>::CAPACITY);
+    }
+
+    #[test]
+    fn a_failed_compilation_is_not_repeated_and_blocks_no_other_key() {
+        let (mut cache, now) = (RibbonCache::new(), Instant::now());
+        let (tx, rx) = channel::<u8>();
+        cache.poll(key(1), now, |_| Ok(rx));
+        drop(tx); // What a panicking worker does.
+        cache.poll(key(1), now, never);
+        cache.poll(key(1), now + Duration::from_secs(60), never);
+        assert_eq!(cache.get(key(1)), None);
+        load(&mut cache, 2, now);
+    }
+
+    #[test]
+    fn a_worker_that_cannot_start_is_retried_later_and_only_three_times() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let refuse = |_| Err(io::Error::other("no thread"));
+        let mut cache = RibbonCache::<u8>::new();
+        cache.poll(key(1), at(0), refuse);
+        cache.poll(key(1), at(4), never);
+        load(&mut cache, 1, at(5));
+        for seconds in [10, 15, 20] {
+            cache.poll(key(2), at(seconds), refuse);
+        }
+        cache.poll(key(2), at(600), never);
+        assert_eq!(cache.get(key(1)), Some(&1), "finished programs stay");
+    }
+
+    #[test]
+    fn closing_during_a_compilation_leaves_the_worker_harmless() {
+        let mut cache = RibbonCache::new();
+        let (tx, rx) = channel();
+        cache.poll(key(1), Instant::now(), |_| Ok(rx));
+        drop(cache);
+        assert!(tx.send(1).is_err());
     }
 
     #[test]
