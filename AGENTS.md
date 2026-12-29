@@ -239,3 +239,28 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+## Bounded recursive solid-surface presets
+
+- A native-only canonical preset may provide a documented recursive spatial
+  surface and continuous traversal, with a backward-readable root parametric
+  formula. Match the exact complete canonical formula, not just its name;
+  renamed/edited custom formulas retain ordinary formula behavior. Do not
+  reinterpret existing persisted shapes or change their order, camera, or
+  shader. Label the actual expanded route in the formula overlay.
+- Cache the exact affine geometry at selection; use a single indexed depth
+  surface in the existing scene pass, immutable vertex/index buffers, lazy
+  pipeline creation and release on leaving the preset. Allocate detail only
+  to the actually traversed child and grandchild; use bounded low-resolution
+  context geometry and conservative padded common-plane culling of contiguous
+  index strips. Preserve exact visible triangles; verify actual cull/uncull
+  readback equality. No per-frame mesh regeneration, texture upload, raymarch,
+  or reduced display resolution/FPS. Use derivative-filtered procedural
+  filigree to avoid distant-pixel shimmer.
+- Local-scale magnification follows the same finite mathematical route
+  continuously, blended with existing Auto transitions; do not overwrite the
+  user's zoom multiplier. Preserve head tracking, camera continuity, manual
+  and automatic controls, and all prior figures' pixels. Ease finite route
+  endpoints; label finite recursion honestly. Measure actual new scene load
+  including surface indices, and keep the mandatory existing-scene paired gate
+  unchanged. No physical energy claim from software rendering.

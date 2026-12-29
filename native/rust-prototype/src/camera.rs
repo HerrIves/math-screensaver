@@ -117,6 +117,7 @@ pub struct Camera {
     transition: Option<AutoTransition>,
     tracking_zoom: Option<f32>,
     fractal_pose: Option<FractalPose>,
+    ornament_depth: f32,
 }
 pub const MAX_ZOOM: f32 = 64.;
 pub const MIN_SPEED: f32 = 0.1;
@@ -163,6 +164,7 @@ impl Default for Camera {
             transition: None,
             tracking_zoom: None,
             fractal_pose: None,
+            ornament_depth: 1.,
         }
     }
 }
@@ -469,6 +471,7 @@ impl Camera {
         self.chase = None;
         self.fractal_pose = None;
         self.finish_transition();
+        self.ornament_depth = 1.;
     }
     pub fn speed(&self) -> f32 {
         self.speed
@@ -494,6 +497,52 @@ impl Camera {
     pub fn initialize_speed(&mut self, speed: f32) {
         self.set_speed(speed);
         self.phase_rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
+    }
+    /// The Silk Spiral's bounded inward traversal preserves apparent detail
+    /// as the logarithmic radius shrinks. Keep `zoom` the user's manual
+    /// multiplier; blend depth assistance through the existing Auto state,
+    /// with no reselection or cancellation of a camera transition.
+    pub(crate) fn ornament_detail_scale(&self, curve: &Curve) -> f32 {
+        let Some(mesh) = &curve.ornament else {
+            return 0.;
+        };
+        let phase = self.phase.rem_euclid(1440.);
+        let q = (phase.min(1440. - phase) / 720. * (mesh.detail_scales.len() - 1) as f64) as f32;
+        let j = (q.floor() as usize).min(mesh.detail_scales.len() - 2);
+        let u = q - j as f32;
+        let local = mesh.detail_scales[j] * (1. - u) + mesh.detail_scales[j + 1] * u;
+        let track = if let Some(t) = self.transition {
+            let u = smooth_transition(t.elapsed);
+            let a = (t.from != Follow::Orbit) as u8 as f32;
+            let b = (self.follow != Follow::Orbit) as u8 as f32;
+            a + (b - a) * u
+        } else {
+            (self.follow != Follow::Orbit) as u8 as f32
+        };
+        local.powf(track)
+    }
+    pub(crate) fn ornament_render_zoom(&mut self, curve: &Curve) -> f32 {
+        let Some(mesh) = &curve.ornament else {
+            self.ornament_depth = 1.;
+            return self.zoom;
+        };
+        let track = if let Some(t) = self.transition {
+            let u = smooth_transition(t.elapsed);
+            let from = (t.from != Follow::Orbit) as u8 as f32;
+            let to = (self.follow != Follow::Orbit) as u8 as f32;
+            from + (to - from) * u
+        } else {
+            (self.follow != Follow::Orbit) as u8 as f32
+        };
+        let phase = self.phase.rem_euclid(1440.);
+        let q = (phase.min(1440. - phase) / 720. * (mesh.depth_scales.len() - 1) as f64) as f32;
+        let j = (q.floor() as usize).min(mesh.depth_scales.len() - 2);
+        let u = q - j as f32;
+        let local = mesh.depth_scales[j] * (1. - u) + mesh.depth_scales[j + 1] * u;
+        let inward = (1. / local.max(0.001) - 1.).max(0.);
+        let depth = (1. + inward / (1. + inward / 40.)).powf(track);
+        self.ornament_depth = depth.min(MAX_ZOOM / self.zoom.max(0.25));
+        (self.zoom * self.ornament_depth).clamp(0.25, MAX_ZOOM)
     }
     pub fn advance(&mut self, dt: f32, can_orbit: bool) {
         let limit = if self.follow != Follow::Orbit || self.zoom >= 1.5 {
@@ -527,7 +576,7 @@ impl Camera {
         }
         // At high magnification use a slower screen-space follow speed;
         // approach it continuously rather than jumping at a mode change.
-        let rate = 36. * self.effective_speed() / self.zoom.max(1.).sqrt();
+        let rate = 36. * self.effective_speed() / (self.zoom * self.ornament_depth).max(1.).sqrt();
         let k = 1. - (-dt / 0.12).exp();
         let previous = self.phase_rate;
         self.phase_rate += (rate - self.phase_rate) * k;
@@ -736,6 +785,19 @@ impl Camera {
             curve.track(self.phase + 5.) - curve.track(self.phase - 5.),
             self.chase.map(|(_, b)| b.forward).unwrap_or(Vec3::Z),
         );
+        let target = if let Some(mesh) = &curve.ornament {
+            // Look gently across the narrowing scroll instead of directly
+            // along its silhouette. The existing camera angular smoothing
+            // and head-centered eye remain unchanged for continuity.
+            let radial = mesh.center - curve.base_point(self.phase.rem_euclid(1440.) as f32);
+            let inward = unit(
+                Vec3::new(radial.x, radial.y, -0.23 * radial.truncate().length()),
+                target,
+            );
+            unit(target + 0.85 * inward, target)
+        } else {
+            target
+        };
         let mut b = if let Some((old_phase, prev)) = self.chase {
             let delta = (self.phase - old_phase) as f32;
             if delta > 0. {
@@ -781,6 +843,32 @@ impl Camera {
 mod tests {
     use super::*;
     use crate::curve::{builtin_formulas, compile};
+    #[test]
+    fn silk_depth_assistance_is_bounded_continuous_and_track_only() {
+        let forms = builtin_formulas().unwrap();
+        let curve = compile(forms.iter().find(|f| f.name == "Silk Spiral").unwrap()).unwrap();
+        let ordinary =
+            compile(forms.iter().find(|f| f.name == "Heighway dragon").unwrap()).unwrap();
+        let mut camera = Camera::default();
+        camera.phase = 650.;
+        assert_eq!(camera.ornament_render_zoom(&curve), camera.zoom);
+        camera.set_tracking_zoom(Some(1.65));
+        camera.set_follow(Follow::Center);
+        camera.phase = 0.;
+        let first = camera.ornament_render_zoom(&curve);
+        let mut last = first;
+        for i in 1..721 {
+            camera.phase = i as f64;
+            let next = camera.ornament_render_zoom(&curve);
+            assert!(next >= 1.65 && next <= MAX_ZOOM);
+            assert!((next - last).abs() < 1.8, "{i}, {last}, {next}");
+            last = next;
+        }
+        assert!(last > first * 3.);
+        assert_eq!(camera.zoom, 1.65);
+        assert_eq!(camera.ornament_render_zoom(&ordinary), 1.65);
+        assert_eq!(camera.ornament_depth, 1.);
+    }
     #[test]
     fn fractal_camera_pose_is_bounded_and_does_not_change_phase() {
         for formula in builtin_formulas()

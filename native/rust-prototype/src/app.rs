@@ -124,6 +124,15 @@ impl Entry {
         })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
+        if formula.is_silk_spiral() {
+            return Ok(Self {
+                formula,
+                curve: std::cell::OnceCell::new(),
+                fractal_thumbnail: Some(Box::new(std::cell::RefCell::new(
+                    FractalThumbnail::default(),
+                ))),
+            });
+        }
         if formula.fractal.is_some()
             || formula
                 .recurrence
@@ -152,6 +161,9 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if formula.is_silk_spiral() {
+        return Some(1.65);
+    }
     if let Some(r) = &formula.recurrence {
         match r.kind {
             crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
@@ -1452,6 +1464,10 @@ impl App {
                     .show(ctx, |ui| {
                         if opacity < 1. {
                             ui.set_opacity(opacity);
+                        }
+                        if self.curve.ornament.is_some() {
+                            ui.colored_label(overlay, "Silk Spiral · recursive route");
+                            ui.colored_label(overlay, "Root + 2 affine child levels");
                         }
                         let max =
                             Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
@@ -2872,7 +2888,7 @@ fn miniature_curve_shape(
     step: usize,
     dpi: f32,
 ) -> egui::Shape {
-    if !curve.spatial_discrete() {
+    if !curve.spatial_discrete() && curve.ornament.is_none() {
         return projected_curve_shape(r, curve, view, color, step);
     }
     let center = r.center();
@@ -2900,7 +2916,69 @@ struct FractalThumbnailKey {
 }
 #[derive(Clone, Default)]
 struct FractalThumbnail(Option<(FractalThumbnailKey, egui::Mesh)>);
+fn silk_thumbnail_shape(r: Rect) -> egui::Shape {
+    let center = r.center();
+    let unit = r.width().min(r.height()) * 0.32;
+    let scroll = |origin: Pos2, s: f32, angle: f32, n: usize| {
+        egui::Shape::line(
+            (0..=n)
+                .map(|i| {
+                    let t = 5.2 * std::f32::consts::PI * i as f32 / n as f32;
+                    let radial = 0.865_f32.powf(t);
+                    origin + Vec2::new((t + angle).cos(), -(t + angle).sin()) * s * radial
+                })
+                .collect(),
+            Stroke::new(1.0, THUMBNAIL),
+        )
+    };
+    let mut shapes = vec![scroll(center, unit, 0., 64)];
+    for i in 0..12 {
+        let t = 0.2 + 15.0 * i as f32 / 12.;
+        let radial = 0.865_f32.powf(t);
+        let origin = center + Vec2::new(t.cos(), -t.sin()) * unit * 1.12 * radial;
+        shapes.push(scroll(origin, unit * 0.19 * radial, t - 1., 20));
+    }
+    egui::Shape::Vec(shapes)
+}
 impl FractalThumbnail {
+    fn paint_silk(&mut self, painter: &egui::Painter, r: Rect) {
+        let key = FractalThumbnailKey {
+            size: r.size(),
+            dpi: painter.ctx().pixels_per_point(),
+            options: painter.ctx().tessellation_options(|o| *o),
+        };
+        if key.options.debug_paint_clip_rects || key.options.debug_ignore_clip_rects {
+            painter.add(silk_thumbnail_shape(r));
+            return;
+        }
+        if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+            let local = Rect::from_min_size(Pos2::ZERO, key.size);
+            let mut tessellator = egui::epaint::tessellator::Tessellator::new(
+                key.dpi,
+                key.options,
+                [1, 1],
+                Vec::new(),
+            );
+            let mut output = Vec::new();
+            tessellator.tessellate_clipped_shape(
+                egui::epaint::ClippedShape {
+                    clip_rect: local,
+                    shape: silk_thumbnail_shape(local),
+                },
+                &mut output,
+            );
+            let mut mesh = egui::Mesh::default();
+            for primitive in output {
+                if let egui::epaint::Primitive::Mesh(part) = primitive.primitive {
+                    mesh.append(part);
+                }
+            }
+            self.0 = Some((key, mesh));
+        }
+        let mut mesh = self.0.as_ref().unwrap().1.clone();
+        mesh.translate(r.min.to_vec2());
+        painter.add(egui::Shape::mesh(mesh));
+    }
     fn paint(&mut self, painter: &egui::Painter, r: Rect, curve: &Curve) {
         let key = FractalThumbnailKey {
             size: r.size(),
@@ -2982,7 +3060,9 @@ impl ProjectionCache {
         let options = ui.ctx().tessellation_options(|o| *o);
         if !ui.is_visible()
             || !ui.is_enabled()
-            || (curve.recurrence_steps.is_some() && !curve.spatial_discrete())
+            || (curve.recurrence_steps.is_some()
+                && !curve.spatial_discrete()
+                && curve.ornament.is_none())
             || options.debug_paint_clip_rects
             || options.debug_ignore_clip_rects
         {
@@ -3103,7 +3183,13 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         ),
     );
     let plot = Rect::from_min_max(r.min + Vec2::new(4., 4.), r.max - Vec2::new(4., 23.));
-    if let Some(cache) = &entry.fractal_thumbnail {
+    if entry.formula.is_silk_spiral() {
+        if let Some(cache) = &entry.fractal_thumbnail {
+            cache.borrow_mut().paint_silk(&paint, plot);
+        } else {
+            paint.add(silk_thumbnail_shape(plot));
+        }
+    } else if let Some(cache) = &entry.fractal_thumbnail {
         if ui.is_enabled() {
             cache.borrow_mut().paint(&paint, plot, entry.curve());
         } else {
@@ -3460,10 +3546,29 @@ mod tests {
         assert_eq!(a.camera.zoom, 3.7);
     }
     #[test]
+    fn silk_surface_startup_and_thumbnail_do_not_compile_mesh_until_selection() {
+        let mut a = app();
+        let index = a
+            .builtins
+            .iter()
+            .position(|f| f.formula.is_silk_spiral())
+            .unwrap();
+        assert!(a.builtins[index].curve.get().is_none());
+        let ctx = crate::fonts::context();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = card(ui, &a.builtins[index], 120., false);
+            });
+        });
+        assert!(a.builtins[index].curve.get().is_none());
+        a.choose_named("Silk Spiral").unwrap();
+        assert!(a.curve.ornament.is_some());
+    }
+    #[test]
     fn fractals_are_lazy_until_selected_and_save_depth_without_change_to_defaults() {
         let mut a = app();
         for e in &a.builtins {
-            if e.formula.fractal.is_some() {
+            if e.formula.fractal.is_some() || e.formula.is_silk_spiral() {
                 assert!(
                     e.curve.get().is_none(),
                     "fractals must not allocate startup geometry"

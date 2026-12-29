@@ -1456,6 +1456,82 @@ fn build_auto_pipelines(
         ),
     )
 }
+struct OrnamentGpu {
+    pipeline: wgpu::RenderPipeline,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    parts: Vec<crate::curve::ornament::Part>,
+    visible: Vec<Range<u32>>,
+}
+impl OrnamentGpu {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        format: wgpu::TextureFormat,
+        mesh: &crate::curve::ornament::Mesh,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Silk Spiral shaded recursive surface"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("ornament.wgsl").into()),
+        });
+        const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Silk Spiral indexed surface"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "surface_vs",
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<crate::curve::ornament::Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTRIBUTES,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: "surface_fs",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+        });
+        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Immutable recursive surface vertices"),
+            contents: bytemuck::cast_slice(&mesh.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Immutable recursive surface indices"),
+            contents: bytemuck::cast_slice(&mesh.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        Self {
+            pipeline,
+            vertices,
+            indices,
+            count: mesh.indices.len() as u32,
+            parts: mesh.parts.clone(),
+            visible: Vec::with_capacity(mesh.parts.len()),
+        }
+    }
+}
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
@@ -1479,6 +1555,7 @@ pub struct SceneGpu {
     context_blocks: Vec<ContextBlock>,
     context_ranges: Vec<Range<u32>>,
     context_pipeline: Option<wgpu::RenderPipeline>,
+    ornament: Option<Box<OrnamentGpu>>,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1644,6 +1721,7 @@ impl SceneGpu {
             context_blocks: Vec::new(),
             context_ranges: Vec::new(),
             context_pipeline: None,
+            ornament: None,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1716,6 +1794,21 @@ impl SceneGpu {
     // relevant collection selection. Ordinary rendering compiles no extra
     // pipeline, binds no additional buffer and submits no context draws.
     pub fn prepare_context_pipeline(&mut self, device: &wgpu::Device, curve: &Curve) {
+        // This one canonical immutable mesh is generated and uploaded only
+        // upon selection. No product startup cost for old figures. Release
+        // its two small GPU buffers and pipeline on leaving the collection.
+        if let Some(mesh) = &curve.ornament {
+            if self.ornament.is_none() {
+                self.ornament = Some(Box::new(OrnamentGpu::new(
+                    device,
+                    &self.pipeline_layout,
+                    self.format,
+                    mesh,
+                )));
+            }
+        } else {
+            self.ornament = None;
+        }
         if curve.context_stride == 0 || self.context_pipeline.is_some() {
             return;
         }
@@ -1746,6 +1839,8 @@ impl SceneGpu {
         viewport: Viewport,
         elapsed: f32,
     ) {
+        let user_zoom = camera.zoom;
+        camera.zoom = camera.ornament_render_zoom(curve);
         let head = curve.track(camera.phase);
         let basis = if camera.follow == Follow::Chase {
             Some(camera.basis(curve))
@@ -1781,6 +1876,7 @@ impl SceneGpu {
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
         let has_context = curve.context_stride != 0 && self.context_pipeline.is_some();
+        let has_surface = self.ornament.is_some();
         self.context_ranges.clear();
         if has_context {
             if self.context_revision != Some(revision) {
@@ -1809,7 +1905,7 @@ impl SceneGpu {
             self.context_revision = None;
         }
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let segments = if has_context {
+            let segments = if has_context || has_surface {
                 (iterations / 2) as u32
             } else {
                 recurrence_segments(baseline, iterations)
@@ -1821,8 +1917,19 @@ impl SceneGpu {
             let (grid, step) = phase_grid_with_history(
                 camera.phase,
                 segments,
-                if has_context { 360. } else { 720. },
+                if has_context || has_surface {
+                    360.
+                } else {
+                    720.
+                },
             );
+            (segments, grid, step)
+        } else if has_surface {
+            // Same source-edge density as the ordinary 10080-unit history,
+            // retaining a short exact trail above the persistent surface.
+            let segments = (continuous_detail / 28).max(128);
+            let (grid, step) =
+                phase_grid_with_history(curve.mesh_coordinate(camera.phase), segments, 360.);
             (segments, grid, step)
         } else {
             let (grid, step) = phase_grid(curve.mesh_coordinate(camera.phase), continuous_detail);
@@ -1867,7 +1974,7 @@ impl SceneGpu {
                     glam::Vec3::ZERO,
                 ))
         };
-        if segments >= 16_384 || has_context {
+        if segments >= 16_384 || has_context || has_surface {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
             let (sb, cb) = camera.pitch.sin_cos();
@@ -1911,6 +2018,53 @@ impl SceneGpu {
                 perspective: transition.is_some() || camera.follow == Follow::Chase,
                 w_offset: transition.map_or(0., |p| 1. + 0.3 * p.perspective),
             };
+            if let Some(mesh) = &mut self.ornament {
+                mesh.visible.clear();
+                // The surface uses ordinary triangle near-plane clipping, not
+                // the ribbon's slightly more conservative CLEAR_NEAR cutoff.
+                // Cull only common screen planes with padded affine bounds.
+                if camera.follow == Follow::Orbit && camera.zoom <= 1.5 && transition.is_none() {
+                    mesh.visible.push(0..mesh.count);
+                } else {
+                    let outside = |lo: Vec3, hi: Vec3| {
+                        let c = (lo + hi) * 0.5 - frustum.origin;
+                        let e = (hi - lo) * 0.5;
+                        let x = frustum.scale[0];
+                        let y = frustum.scale[1];
+                        let mx = frustum.margin[0];
+                        let my = frustum.margin[1];
+                        let w = if frustum.perspective {
+                            frustum.w_offset
+                        } else {
+                            1.
+                        };
+                        let f = if frustum.perspective {
+                            frustum.forward
+                        } else {
+                            Vec3::ZERO
+                        };
+                        [
+                            (frustum.right * x - f * mx, mx),
+                            (-frustum.right * x - f * mx, mx),
+                            (frustum.up * y - f * my, my),
+                            (-frustum.up * y - f * my, my),
+                        ]
+                        .iter()
+                        .any(|&(axis, margin)| axis.dot(c) - axis.abs().dot(e) > w * margin + 0.001)
+                    };
+                    for part in &mesh.parts {
+                        if outside(part.min, part.max) {
+                            continue;
+                        }
+                        if let Some(last) = mesh.visible.last_mut().filter(|r| r.end == part.start)
+                        {
+                            last.end = part.end;
+                        } else {
+                            mesh.visible.push(part.start..part.end);
+                        }
+                    }
+                }
+            }
             if has_context {
                 let fine = self.context_count > self.context_coarse && detail > 4.;
                 let (start, end) = if fine {
@@ -1971,7 +2125,7 @@ impl SceneGpu {
         // The shader discards every fragment when freshness <= .07:
         // the analytic maximum strength*value is < .00138 (threshold .002).
         // Cull only through .065, leaving margin for f32 interpolation.
-        let history = if has_context {
+        let history = if has_context || has_surface {
             360.
         } else if curve.recurrence_steps.is_some() {
             720.
@@ -2110,7 +2264,7 @@ impl SceneGpu {
                 target.x,
                 target.y,
                 target.z,
-                if has_context {
+                if has_context || has_surface {
                     3.
                 } else if curve.recurrence_steps.is_some() {
                     2.
@@ -2149,9 +2303,17 @@ impl SceneGpu {
             star_positions,
             star_origins,
             ambient_field,
-            transition: transition.map_or([0.; 4], |p| [1., p.perspective, p.tracking, 0.]),
+            transition: transition.map_or([0., 0., 0., camera.ornament_detail_scale(curve)], |p| {
+                [
+                    1.,
+                    p.perspective,
+                    p.tracking,
+                    camera.ornament_detail_scale(curve),
+                ]
+            }),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
+        camera.zoom = user_zoom;
     }
     pub fn take_cache_event(&mut self) -> Option<(u32, f32, bool)> {
         self.cache_event.take()
@@ -2172,6 +2334,14 @@ impl SceneGpu {
             pass.set_pipeline(core);
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
+        }
+        if let Some(mesh) = &self.ornament {
+            pass.set_pipeline(&mesh.pipeline);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+            for range in &mesh.visible {
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
         }
         if !self.context_ranges.is_empty() {
             pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
@@ -4610,6 +4780,54 @@ mod tests {
             }
         }
         assert!(visible >= 10);
+        let forms = crate::curve::builtin_formulas().unwrap();
+        let silk =
+            crate::curve::compile(forms.iter().find(|f| f.name == "Silk Spiral").unwrap()).unwrap();
+        scene.prepare_context_pipeline(&device, &silk);
+        let mut any_culled = false;
+        for (follow, view) in [
+            (Follow::Center, crate::camera::View::Iso),
+            (Follow::Center, crate::camera::View::Xy),
+            (Follow::Center, crate::camera::View::Xz),
+            (Follow::Center, crate::camera::View::Yz),
+            (Follow::Chase, crate::camera::View::Iso),
+        ] {
+            for phase in [320., 660.] {
+                let mut cam = Camera::default();
+                cam.set_follow(follow);
+                cam.view = view;
+                cam.capture_zoom(3.);
+                cam.phase = phase;
+                scene.prepare(
+                    &queue,
+                    &silk,
+                    99,
+                    &mut cam,
+                    Palette::StardustNebula,
+                    PointEffect::Comet,
+                    vp,
+                    0.,
+                );
+                scene.ranges.clear();
+                scene.head_count = 0;
+                scene.ambient_count = 0;
+                let bounded = render(&scene);
+                let gpu = scene.ornament.as_mut().unwrap();
+                let submitted = gpu.visible.iter().map(|r| r.len()).sum::<usize>();
+                assert!(submitted <= gpu.count as usize);
+                any_culled |= submitted < gpu.count as usize;
+                gpu.visible = vec![0..gpu.count];
+                assert!(
+                    bounded == render(&scene),
+                    "Silk Spiral {follow:?} {view:?} {phase}"
+                );
+            }
+        }
+        assert!(any_culled);
+        let ordinary =
+            crate::curve::compile(forms.iter().find(|f| f.name == "Trefoil").unwrap()).unwrap();
+        scene.prepare_context_pipeline(&device, &ordinary);
+        assert!(scene.ornament.is_none());
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
