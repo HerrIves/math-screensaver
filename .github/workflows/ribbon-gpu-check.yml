@@ -1,0 +1,80 @@
+name: Ribbon check kit for real graphics cards
+# Isolated from PR 137 and never to be merged: builds the unchanged renderer.
+on:
+  push:
+    branches: [claude/ribbon-gpu-check]
+permissions:
+  contents: read
+concurrency:
+  group: ribbon-gpu-check
+  cancel-in-progress: true
+env:
+  REVISION: 56ba44fb6a0bf62a661ea9843af13ec630dd8422
+jobs:
+  kit:
+    name: kit ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: windows-x64, os: windows-2022, flags: "-C target-feature=+crt-static"}
+          - {name: linux-x64, os: ubuntu-24.04, flags: ""}
+          - {name: macos-arm64, os: macos-15, flags: ""}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The renderer and its tests are exactly the reviewed revision
+        run: git diff --exit-code "$REVISION" HEAD -- native collections
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+      - name: Build
+        working-directory: native/rust-prototype
+        env:
+          RUSTFLAGS: ${{ matrix.flags }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 test --release --locked --no-run --message-format=json > "$RUNNER_TEMP/build.json"
+          mkdir -p "$RUNNER_TEMP/kit"
+          py=$(command -v python3 || command -v python)
+          "$py" - "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, shutil, sys
+          root = pathlib.Path(sys.argv[1])
+          found = [m["executable"] for m in map(json.loads, open(root / "build.json", encoding="utf-8"))
+                   if m.get("executable") and m["target"]["name"] == "math-saver-native"]
+          assert len(found) == 1, found
+          shutil.copy2(found[0], root / "kit" / ("trial-tests" + pathlib.Path(found[0]).suffix))
+          PY
+      - name: Pack
+        run: |
+          set -euo pipefail
+          kit="$RUNNER_TEMP/kit"
+          printf '%s\n' "$REVISION" > "$kit/REVISION.txt"
+          cp ci/gpu-check/README.txt "$kit"
+          if [ "$RUNNER_OS" = Windows ]; then cp ci/gpu-check/{1-TEST.cmd,check-gpu.ps1} "$kit"; else cp ci/gpu-check/check-gpu.sh "$kit"; fi
+          ls -l "$kit"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ribbon-check-${{ matrix.name }}
+          path: ${{ runner.temp }}/kit
+          retention-days: 30
+          if-no-files-found: error
+      # Linux: the kit must refuse the software driver. macOS: the runner has a
+      # virtual Apple card; its result is shown but does not count as physical.
+      - name: Try the kit here
+        if: runner.os != 'Windows'
+        run: |
+          cd "$RUNNER_TEMP/kit"
+          code=0; CHECK_VIRTUAL=${{ runner.os == 'macOS' && 1 || 0 }} bash check-gpu.sh || code=$?
+          echo "KIT_EXIT $code"
+          grep -hE "panicked|error" raw/* | head -20 || true
+          [ "$code" = 2 ]
