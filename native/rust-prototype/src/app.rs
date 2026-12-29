@@ -475,7 +475,8 @@ pub struct App {
     auto_interval_error: Option<String>,
     pub palette: Palette,
     pub point_effect: PointEffect,
-    pub match_particle_palette: bool,
+    // Kept only in old profile storage; never controls this app's rendering.
+    legacy_match_particle_palette: bool,
     pub display: Option<String>,
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
@@ -516,6 +517,13 @@ pub struct App {
     overlay_focus: Option<egui::Id>,
 }
 impl App {
+    /// The removed preference cannot disable palette matching in this app.
+    /// Keep its original stored value for rollback, so ordinary compatible
+    /// profiles do not need an extension journal just for this removed setting.
+    pub fn particle_palette_matches(&self) -> bool {
+        true
+    }
+
     pub fn new(profile: Option<PathBuf>, configure: bool) -> Result<Self, String> {
         let store = Store::new(profile)?;
         let (data, message, persistence_ok) = match store.load() {
@@ -625,7 +633,7 @@ impl App {
             auto_interval_error,
             palette,
             point_effect,
-            match_particle_palette: data.match_particle_palette,
+            legacy_match_particle_palette: data.match_particle_palette,
             display: data.display,
             display_choices: Vec::new(),
             settings: false,
@@ -751,7 +759,7 @@ impl App {
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
             point_effect: Some(self.point_effect.profile_label().into()),
-            match_particle_palette: self.match_particle_palette,
+            match_particle_palette: self.legacy_match_particle_palette,
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
             old_tour_seen: Default::default(),
@@ -916,7 +924,7 @@ impl App {
                     self.palette = color;
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
-                self.match_particle_palette = data.match_particle_palette;
+                self.legacy_match_particle_palette = data.match_particle_palette;
                 self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
                 self.display = data.display;
                 self.save_succeeded(new_file);
@@ -1754,7 +1762,6 @@ impl App {
         let mut action = None;
         let mut chosen = None;
         let mut chosen_palette = None;
-        let mut match_particle_palette = self.match_particle_palette;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut auto_interval = self.camera.auto_interval();
@@ -1799,54 +1806,95 @@ impl App {
                                     ui.spacing_mut().item_spacing.x = 8.;
                                     let size = Vec2::new((w - 8.) / 2., 40.);
                                     for effect in row.iter().copied() {
-                                        if effect_segment(ui, effect, self.point_effect == effect, size) {
+                                        if effect_segment(
+                                            ui,
+                                            effect,
+                                            self.point_effect == effect,
+                                            size,
+                                        ) {
                                             chosen = Some(effect);
                                         }
                                     }
                                 });
                             }
-                            egui::Frame::none().fill(PANEL).stroke(Stroke::new(1.0_f32,BORDER)).rounding(5.).inner_margin(8.).show(ui, |ui| {
-                                ui.set_width((w-16.).max(20.));
-                                ui.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1.0_f32,MUTED);
-                                ui.checkbox(&mut match_particle_palette,"Match particles to palette")
-                                    .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
-                            });
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Palette").size(15.).strong());
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(palette_name(self.palette)).color(ui_accent(ui)));
-                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(palette_name(self.palette))
+                                                .color(ui_accent(ui)),
+                                        );
+                                    },
+                                );
                             });
                             ui.label(RichText::new("Base colors").color(MUTED));
-                            let simple_columns = if w >= 390. { 8 } else if w >= 180. { 4 } else { 2 };
-                            let simple_width = (w - 4. * (simple_columns - 1) as f32) / simple_columns as f32;
+                            let simple_columns = if w >= 390. {
+                                8
+                            } else if w >= 180. {
+                                4
+                            } else {
+                                2
+                            };
+                            let simple_width =
+                                (w - 4. * (simple_columns - 1) as f32) / simple_columns as f32;
                             for row in SIMPLE_PALETTES.chunks(simple_columns) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.;
                                     for &color in row {
-                                        if swatch(ui, color, palette_name(color), self.palette == color, simple_width) {
+                                        if swatch(
+                                            ui,
+                                            color,
+                                            palette_name(color),
+                                            self.palette == color,
+                                            simple_width,
+                                        ) {
                                             chosen_palette = Some(color);
                                         }
                                     }
                                 });
                             }
-                            let material_columns = if w >= 360. { 3 } else if w >= 200. { 2 } else { 1 };
-                            let material_width = (w - 8. * (material_columns - 1) as f32) / material_columns as f32;
-                            for (label, palettes, offset) in [("Materials", MATERIAL_PALETTES, 0), ("Elements & celebration", ELEMENT_PALETTES, MATERIAL_PALETTES.len())] {
+                            let material_columns = if w >= 360. {
+                                3
+                            } else if w >= 200. {
+                                2
+                            } else {
+                                1
+                            };
+                            let material_width =
+                                (w - 8. * (material_columns - 1) as f32) / material_columns as f32;
+                            for (label, palettes, offset) in [
+                                ("Materials", MATERIAL_PALETTES, 0),
+                                (
+                                    "Elements & celebration",
+                                    ELEMENT_PALETTES,
+                                    MATERIAL_PALETTES.len(),
+                                ),
+                            ] {
                                 ui.scope(|ui| {
-                                    ui.spacing_mut().item_spacing.y=4.;
-                                ui.label(RichText::new(label).color(MUTED));
-                                for (row_index, row) in palettes.chunks(material_columns).enumerate() {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.;
-                                        for (i, &color) in row.iter().enumerate() {
-                                            if material_card(ui, color, offset + row_index * material_columns + i, texture, material_width, self.palette == color) {
-                                                chosen_palette = Some(color);
+                                    ui.spacing_mut().item_spacing.y = 4.;
+                                    ui.label(RichText::new(label).color(MUTED));
+                                    for (row_index, row) in
+                                        palettes.chunks(material_columns).enumerate()
+                                    {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 8.;
+                                            for (i, &color) in row.iter().enumerate() {
+                                                if material_card(
+                                                    ui,
+                                                    color,
+                                                    offset + row_index * material_columns + i,
+                                                    texture,
+                                                    material_width,
+                                                    self.palette == color,
+                                                ) {
+                                                    chosen_palette = Some(color);
+                                                }
                                             }
-                                        }
-                                    });
-                                }
+                                        });
+                                    }
                                 });
                             }
                             ui.separator();
@@ -1888,27 +1936,54 @@ impl App {
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Auto camera interval");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(format!("{auto_interval} s")));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(format!("{auto_interval} s")),
+                                );
                             });
                             ui.scope(|ui| {
-                                ui.spacing_mut().slider_width=w;
-                                ui.spacing_mut().item_spacing.y=0.;
+                                ui.spacing_mut().slider_width = w;
+                                ui.spacing_mut().item_spacing.y = 0.;
                                 let accent = ui_accent(ui);
-                                ui.visuals_mut().selection.bg_fill=accent;
-                                let slider=ui.add(egui::Slider::new(&mut auto_interval,crate::camera::MIN_AUTO_INTERVAL..=crate::camera::MAX_AUTO_INTERVAL).step_by(5.).show_value(false).trailing_fill(true));
-                                slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));
-                                auto_interval_commit=slider.drag_stopped() || (slider.changed() && !slider.dragged());
+                                ui.visuals_mut().selection.bg_fill = accent;
+                                let slider = ui.add(
+                                    egui::Slider::new(
+                                        &mut auto_interval,
+                                        crate::camera::MIN_AUTO_INTERVAL
+                                            ..=crate::camera::MAX_AUTO_INTERVAL,
+                                    )
+                                    .step_by(5.)
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                                );
+                                slider.widget_info(|| {
+                                    egui::WidgetInfo::slider(
+                                        f64::from(auto_interval),
+                                        "Auto camera interval (seconds)",
+                                    )
+                                });
+                                auto_interval_commit = slider.drag_stopped()
+                                    || (slider.changed() && !slider.dragged());
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
-                                    d.insert_temp(egui::Id::new("test-auto-interval-rect"),slider.rect);
-                                    d.insert_temp(egui::Id::new("test-auto-interval-clip"),ui.clip_rect());
+                                    d.insert_temp(
+                                        egui::Id::new("test-auto-interval-rect"),
+                                        slider.rect,
+                                    );
+                                    d.insert_temp(
+                                        egui::Id::new("test-auto-interval-clip"),
+                                        ui.clip_rect(),
+                                    );
                                 });
                             });
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("5 s").size(11.5).color(MUTED));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|ui.label(RichText::new("60 s").size(11.5).color(MUTED)));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(RichText::new("60 s").size(11.5).color(MUTED)),
+                                );
                             });
-                            if let Some(error)=&self.auto_interval_error {
+                            if let Some(error) = &self.auto_interval_error {
                                 ui.label(RichText::new(error).size(11.5).color(ui_accent(ui)));
                             }
                             ui.separator();
@@ -1978,22 +2053,26 @@ impl App {
                                     ui.add_space((w - group_width) / 2.);
                                 }
                                 let accent = ui_accent(ui);
-                                let link = |text: &str| egui::Button::new(RichText::new(text).color(accent));
+                                let link = |text: &str| {
+                                    egui::Button::new(RichText::new(text).color(accent))
+                                };
                                 if !self.preview {
                                     tour = ui.add_sized([96., 30.], link("Show tour")).clicked();
                                 }
-                                project = ui.add_sized([82., 30.], link("GitHub")).on_hover_text("Opens your browser").clicked();
-                                donate = ui.add_sized([146., 30.], link("Donate via PayPal")).on_hover_text("Opens your browser").clicked();
+                                project = ui
+                                    .add_sized([82., 30.], link("GitHub"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
+                                donate = ui
+                                    .add_sized([146., 30.], link("Donate via PayPal"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
                             });
                         });
                 });
             });
         if let Some(effect) = chosen {
             self.choose_point_effect(effect);
-        }
-        if match_particle_palette != self.match_particle_palette {
-            self.match_particle_palette = match_particle_palette;
-            self.remember_settings("particle color");
         }
         if let Some(color) = chosen_palette {
             self.choose_palette(color);
@@ -4457,49 +4536,91 @@ mod tests {
         assert!(a.export_json.is_none());
     }
     #[test]
-    fn particle_palette_checkbox_preserves_effect_and_profile_when_clicked() {
+    fn particle_palette_is_always_matched_and_preserves_old_profiles() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-particle-palette-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
+        for (i, flag) in [
+            "",
+            ",\"match_particle_palette\":false",
+            ",\"match_particle_palette\":true",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let profile = path.join(i.to_string());
+            std::fs::create_dir_all(&profile).unwrap();
+            let raw = format!(
+                r#"{{"curves":[],"point_effect":"Spark Flint","palette":"Neon Arc","speed":0.55{flag}}}"#
+            );
+            std::fs::write(profile.join("curves.json"), &raw).unwrap();
+            let mut a = App::new(Some(profile.clone()), false).unwrap();
+            assert!(a.particle_palette_matches());
+            assert_eq!(a.data().match_particle_palette, i == 2);
+            assert_eq!(
+                std::fs::read_to_string(profile.join("curves.json")).unwrap(),
+                raw
+            );
+            let formula = a.current_formula.clone();
+            assert_eq!(a.palette, Palette::NeonArc);
+            assert_eq!(a.point_effect, PointEffect::SparkFlint);
+            assert_eq!(a.camera.speed(), 0.55);
+            a.settings = true;
+            let ctx = egui::Context::default();
+            App::apply_style(&ctx);
+            let mut time = 0.;
+            let out = settle(&mut a, &ctx, &mut time);
+            assert!(!has_label(&out, "Match particles to palette"));
+            a.choose_palette(Palette::Pink);
+            let reopened = App::new(Some(profile.clone()), false).unwrap();
+            assert!(reopened.particle_palette_matches());
+            assert_eq!(reopened.data().match_particle_palette, i == 2);
+            assert_eq!(
+                reopened.store.load().unwrap().match_particle_palette,
+                i == 2
+            );
+            assert_eq!(reopened.palette, Palette::Pink);
+            assert_eq!(reopened.point_effect, PointEffect::SparkFlint);
+            assert_eq!(reopened.camera.speed(), 0.55);
+            assert_eq!(reopened.current_formula, formula);
+            // The older strict schema's primary projection still cannot contain
+            // this newer field; the full extension keeps the effective setting.
+            assert_eq!(
+                std::fs::read_to_string(profile.join("curves.json")).unwrap(),
+                raw
+            );
+            let generation = std::fs::read_dir(&profile)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("curves-v1-")
+                })
+                .expect("older-compatible generation");
+            let projected = std::fs::read_to_string(generation).unwrap();
+            assert!(!projected.contains("match_particle_palette"));
+        }
+        let compatible = path.join("compatible");
+        std::fs::create_dir_all(&compatible).unwrap();
         std::fs::write(
-            path.join("curves.json"),
-            r#"{"curves":[],"point_effect":"Spark Flint","palette":"Neon Arc","speed":0.55}"#,
+            compatible.join("curves.json"),
+            r#"{"curves":[],"point_effect":"Comet","palette":"Gold","speed":0.55}"#,
         )
         .unwrap();
-        let mut a = App::new(Some(path.clone()), false).unwrap();
-        assert!(!a.match_particle_palette);
-        let old_formula = a.current_formula.clone();
-        let old_speed = a.camera.speed();
-        let old_palette = a.palette;
-        assert_eq!(old_palette, Palette::NeonArc);
-        let old_effect = a.point_effect;
-        assert_eq!(old_effect, PointEffect::SparkFlint);
-        a.settings = true;
-        let ctx = egui::Context::default();
-        App::apply_style(&ctx);
-        let mut time = 0.;
-        let out = settle(&mut a, &ctx, &mut time);
-        let pos = label_position(&out, "Match particles to palette");
-        assert!(pos.y < label_position(&out, "Palette").y);
-        click(&mut a, &ctx, &mut time, pos);
-        assert!(a.match_particle_palette);
-        let b = App::new(Some(path.clone()), false).unwrap();
-        assert!(b.match_particle_palette);
-        assert_eq!(b.point_effect, old_effect);
-        assert_eq!(b.palette, old_palette);
-        assert_eq!(b.camera.speed(), old_speed);
-        assert_eq!(b.current_formula, old_formula);
-        let out = settle(&mut a, &ctx, &mut time);
-        click_label(&mut a, &ctx, &mut time, "Match particles to palette");
-        assert!(
-            !App::new(Some(path.clone()), false)
-                .unwrap()
-                .match_particle_palette
-        );
-        let data = std::fs::read_to_string(path.join("curves.json")).unwrap();
-        assert!(!data.contains("match_particle_palette"));
-        std::fs::remove_dir_all(path).unwrap();
+        let mut a = App::new(Some(compatible.clone()), false).unwrap();
+        assert!(a.particle_palette_matches());
+        a.choose_palette(Palette::Pink);
+        let saved = std::fs::read_to_string(compatible.join("curves.json")).unwrap();
+        assert!(saved.contains("Pink"));
+        assert!(!saved.contains("match_particle_palette"));
+        assert!(!std::fs::read_dir(&compatible).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.contains("extension") || name.starts_with("curves-v1-")
+        }));
+        let _ = std::fs::remove_dir_all(path);
     }
     #[test]
     fn palette_click_survives_restart_and_preserves_selection() {
@@ -6105,7 +6226,7 @@ mod tests {
         let texture_id = a.material_preview.as_ref().unwrap().id();
         assert_eq!(a.draft, draft);
         assert!(a.export_json.is_some());
-        assert!(has_label(&settings, "Match particles to palette"));
+        assert!(!has_label(&settings, "Match particles to palette"));
         // Clicking an overlapping in-panel tile must not change the graph.
         let view = a.camera.view;
         click(&mut a, &ctx, &mut t, label_position(&settings, "Comet"));
