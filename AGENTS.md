@@ -239,3 +239,32 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+## Discrete changing-attractor presentation (R128 C)
+
+- Discrete simultaneous recurrences are point clouds, never interpolated
+  ribbons. The canonical Changing Attractor uses the actual previous x
+  coordinate as depth; do not connect unrelated iterates, import a texture or
+  attach a surrogate surface. Preserve existing Sin-Cos Map, Dragon, Nebula
+  and all other scene definitions and rendering.
+- Keep a bounded 48,000 actual-sample ring and integrate the parameter clock
+  from logical elapsed time, not frame count. Upload only newly generated
+  consecutive ring ranges (at most two writes); reuse existing curve storage
+  exclusively while the point-cloud renderer is active. Invalidate ordinary
+  path/context caches on deselection; optional pipeline/state must be absent
+  for ordinary figures. Freeze sample history and camera together on pause.
+- Center/Chase follow a smoothed distribution centroid with an independently
+  smoothed orientation/zoom, not instantaneous chaotic jumps; the marker
+  remains a real discrete sample and has no fabricated comet or chord trail.
+  Small projections show actual sampled points, refreshed at a bounded cadence.
+- Prefer one point-list vertex/pixel per actual sample. Fold palette and
+  viewport invariants into per-frame CPU constants. Four-pixel weighted
+  coverage of every sample was rejected after actual GPU-pass/CPU regression;
+  preserve that experiment separately. Do not mask a resource increase by
+  dropping sample density, resolution or animation fidelity.
+- A canonical definition must be identified by the complete existing
+  backward-readable formula. Older profile projections must select a known
+  old built-in and the extension must retain the exact newer selection across
+  older edits. Renaming or editing the definition remains the ordinary
+  mathematical map. Run the normal locked tests and mandatory resource gate,
+  plus actual native point samples, projections, motion and paired timing.

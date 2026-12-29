@@ -20,7 +20,12 @@ fn main() {
         (
             matches!(
                 p.file_stem().and_then(|s| s.to_str()),
-                Some("r102-recursive-nebula" | "r102-thomas-flow" | "r102-three-body-orbit")
+                Some(
+                    "r102-recursive-nebula"
+                        | "r102-thomas-flow"
+                        | "r102-three-body-orbit"
+                        | "r128-changing-attractor"
+                )
             ),
             p.file_stem().and_then(|s| s.to_str()) != Some("trefoil"),
             matches!(

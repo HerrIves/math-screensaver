@@ -111,7 +111,8 @@ struct Entry {
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
         let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
-        let fractal_thumbnail = (formula.fractal.is_some()
+        let fractal_thumbnail = (formula.is_changing_attractor()
+            || formula.fractal.is_some()
             || formula
                 .recurrence
                 .as_ref()
@@ -124,13 +125,16 @@ impl Entry {
         })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
-        if formula.fractal.is_some()
+        if formula.is_changing_attractor()
+            || formula.fractal.is_some()
             || formula
                 .recurrence
                 .as_ref()
                 .is_some_and(|r| r.kind.spatial())
         {
-            if let Some(r) = formula.recurrence.as_ref() {
+            if formula.is_changing_attractor() {
+                // The exact canonical old-readable map is already validated.
+            } else if let Some(r) = formula.recurrence.as_ref() {
                 r.validate_spatial()?;
             } else {
                 formula.validate_fractal()?;
@@ -152,6 +156,9 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if formula.is_changing_attractor() {
+        return Some(1.65);
+    }
     if let Some(r) = &formula.recurrence {
         match r.kind {
             crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
@@ -187,6 +194,7 @@ fn gallery_entries<'a>(
             .recurrence
             .as_ref()
             .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::SinCosMap)
+            && !e.formula.is_changing_attractor()
     });
     tree.into_iter()
         .map(move |i| (Selection::Builtin(i), &builtins[i]))
@@ -2322,6 +2330,13 @@ impl App {
                                 changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
                             }
                         });
+                    } else if self.draft.is_changing_attractor() {
+                        ui.label("Changing Attractor");
+                        ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
+                        ui.small("y[n+1] = cos(2·x[n]·y[n] + b)");
+                        ui.small("z[n] = x[n−1], a = 5.86 + .028 cos(t), b = 3.83 + .03 sin(t)");
+                        ui.small("48,000 real samples; 8 s parameter cycle at 0.6×. Center/Chase follow the density, not discontinuous jumps.");
+                        ui.small("Older profiles select the original Sin-Cos Map; this preset is restored in a newer app.");
                     } else if self.draft.recurrence.as_ref().is_some_and(|r| r.kind.spatial()) {
                         let r = self.draft.recurrence.as_ref().unwrap();
                         ui.label(r.kind.title());
@@ -2864,6 +2879,22 @@ fn simplify_fractal_preview(points: &[Pos2], tolerance: f32) -> Vec<Pos2> {
         .filter_map(|(p, keep)| keep.then_some(*p))
         .collect()
 }
+fn attractor_points_shape(
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    points: &[glam::Vec3],
+) -> egui::Shape {
+    let mut mesh = egui::Mesh::default();
+    let scale = r.width().min(r.height()) / 7.6;
+    for p in points.iter().step_by((points.len() / 384).max(1)) {
+        let v = view.project_for_curve(*p, curve);
+        let q = r.center() + Vec2::new(v.x, -v.y) * scale;
+        mesh.add_colored_rect(Rect::from_center_size(q, Vec2::splat(1.0)), color);
+    }
+    egui::Shape::mesh(mesh)
+}
 fn miniature_curve_shape(
     r: Rect,
     curve: &Curve,
@@ -2872,6 +2903,9 @@ fn miniature_curve_shape(
     step: usize,
     dpi: f32,
 ) -> egui::Shape {
+    if curve.is_changing_attractor() {
+        return attractor_points_shape(r, curve, view, color, &curve.points);
+    }
     if !curve.spatial_discrete() {
         return projected_curve_shape(r, curve, view, color, step);
     }
@@ -2977,6 +3011,35 @@ impl ProjectionCache {
         revision: u64,
     ) {
         let painter = ui.painter();
+        if let Some(preview) = &curve.attractor_preview {
+            draw_axes(painter, r, view, axes);
+            let preview = preview.lock().unwrap();
+            let key = ProjectionKey {
+                revision: revision
+                    .wrapping_mul(1_000_003)
+                    .wrapping_add(preview.generation),
+                view,
+                rect: r,
+                clip: painter.clip_rect(),
+                color,
+                dpi: ui.ctx().pixels_per_point(),
+                options: ui.ctx().tessellation_options(|o| *o),
+            };
+            if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+                let points = if preview.samples.is_empty() {
+                    &curve.points
+                } else {
+                    &preview.samples
+                };
+                let mesh = match attractor_points_shape(r, curve, view, color, points) {
+                    egui::Shape::Mesh(mesh) => mesh,
+                    _ => unreachable!(),
+                };
+                self.0 = Some((key, mesh));
+            }
+            painter.add(egui::Shape::mesh(self.0.as_ref().unwrap().1.clone()));
+            return;
+        }
         // Area setup can temporarily hide/disable the Painter; keep the exact
         // original path for these cases, debug clipping, or larger recurrence maps.
         let options = ui.ctx().tessellation_options(|o| *o);
@@ -3268,6 +3331,23 @@ mod tests {
         }
         let corner = [Pos2::new(0., 0.), Pos2::new(1., 1.), Pos2::new(2., 0.)];
         assert_eq!(simplify_fractal_preview(&corner, 0.25), corner);
+    }
+    #[test]
+    fn changing_attractor_catalog_lazy_and_distinct_from_easter_egg_map() {
+        let mut a = app();
+        let i = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.is_changing_attractor())
+            .unwrap();
+        assert!(a.builtins[i].curve.get().is_none());
+        a.choose_named("Changing Attractor").unwrap();
+        assert!(a.curve.is_changing_attractor());
+        assert!(a.data().selected.unwrap().is_changing_attractor());
+        a.cycle_tracking();
+        assert_eq!(a.camera.zoom, 1.65);
+        a.choose_named("Sin-Cos Map").unwrap();
+        assert!(!a.curve.is_changing_attractor());
     }
     #[test]
     fn active_curve_shares_catalog_geometry_and_preview_is_independent() {

@@ -436,6 +436,15 @@ impl Layout<'_> {
             ];
         }
         if let Some(map) = &f.recurrence {
+            if f.is_changing_attractor() {
+                let mut rows = self.map_rows(map, size);
+                rows.truncate(2);
+                rows.push(self.text("z[n] = x[n−1]", size * 0.85));
+                rows.push(self.text("a = 5.86 + .028 cos(t)", size * 0.8));
+                rows.push(self.text("b = 3.83 + .03 sin(t)", size * 0.8));
+                rows.push(self.text("48,000 actual samples", size * 0.72));
+                return rows;
+            }
             return self.map_rows(map, size);
         }
         let mut out = Vec::new();

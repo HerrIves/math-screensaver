@@ -1,4 +1,6 @@
 use glam::Vec3;
+#[path = "changing_attractor.rs"]
+pub(crate) mod changing_attractor;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -74,6 +76,23 @@ impl Fractal {
     }
 }
 impl Formula {
+    /// Backward-readable canonical frozen Sin-Cos Map. Older binaries render
+    /// the static real recurrence; only this exact definition enables motion.
+    pub fn is_changing_attractor(&self) -> bool {
+        self.name == "Changing Attractor"
+            && self.fractal.is_none()
+            && [&self.x, &self.y, &self.z, &self.from, &self.to]
+                .iter()
+                .all(|s| s.is_empty())
+            && self.recurrence.as_ref().is_some_and(|r| {
+                r.kind == RecurrenceKind::SinCosMap
+                    && r.a == "5.888"
+                    && r.b == "3.83"
+                    && r.x0 == "0.127"
+                    && r.y0 == "0.218"
+                    && r.iterations == "2048"
+            })
+    }
     pub fn is_discrete(&self) -> bool {
         self.recurrence.is_some() || self.fractal.is_some()
     }
@@ -279,6 +298,7 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error: 0.,
+        attractor_preview: None,
     })
 }
 /// Only the explicitly supported iterative map; no evaluated user expressions.
@@ -440,6 +460,7 @@ fn compile_recurrence(r: &Recurrence, include_context: bool) -> Result<Curve, St
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error: 0.,
+        attractor_preview: None,
     })
 }
 // Eight history windows of 2048 exact source edges; the GPU always sees
@@ -654,6 +675,7 @@ fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<C
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error: 0.,
+        attractor_preview: None,
     })
 }
 #[derive(Clone, Debug)]
@@ -671,8 +693,13 @@ pub struct Curve {
     mesh_forward: Vec<f32>,
     mesh_inverse: Vec<f32>,
     source_error: f32,
+    pub(crate) attractor_preview:
+        Option<std::sync::Arc<std::sync::Mutex<changing_attractor::Preview>>>,
 }
 impl Curve {
+    pub fn is_changing_attractor(&self) -> bool {
+        self.attractor_preview.is_some()
+    }
     pub fn spatial_discrete(&self) -> bool {
         self.fractal || self.trajectory_spans > 1
     }
@@ -790,6 +817,15 @@ impl Curve {
     /// decimated polyline drawn in the miniature previews. No scene wobble;
     /// each phase maps to one of the displayed segments in O(log n).
     pub fn preview_point(&self, phase: f64) -> Vec3 {
+        if let Some(p) = &self.attractor_preview {
+            let p = p.lock().unwrap();
+            return if p.generation == 0 {
+                *self.points.last().unwrap()
+            } else {
+                p.head
+            };
+        }
+
         if self.recurrence_steps.is_some() {
             return self.map_display_point(phase);
         }
@@ -846,6 +882,9 @@ impl Curve {
     }
     pub fn track(&self, phase: impl Into<f64>) -> Vec3 {
         let q = phase.into();
+        if self.is_changing_attractor() {
+            return self.preview_point(q);
+        }
         if self.recurrence_steps.is_some() {
             return self.map_display_point(q);
         }
@@ -1056,7 +1095,15 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         }
         let include_context = formula.name == "Recursive Nebula"
             && recurrence.kind == RecurrenceKind::RecursiveNebula;
-        return compile_recurrence(recurrence, include_context);
+        let mut curve = compile_recurrence(recurrence, include_context)?;
+        if formula.is_changing_attractor() {
+            curve.points = changing_attractor::initial_preview();
+            curve.arc = curve.points.clone();
+            curve.attractor_preview = Some(std::sync::Arc::new(std::sync::Mutex::new(
+                changing_attractor::Preview::default(),
+            )));
+        }
+        return Ok(curve);
     }
     let from = expression(&formula.from, false)?.eval(0.);
     let to = expression(&formula.to, false)?.eval(0.);
@@ -1162,6 +1209,7 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error,
+        attractor_preview: None,
     };
     curve.build_mesh_warp();
     Ok(curve)
@@ -1188,6 +1236,31 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_map_exact_signature_and_old_readable_fallback() {
+        let f = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(Formula::is_changing_attractor)
+            .unwrap();
+        let c = compile(&f).unwrap();
+        assert!(c.is_changing_attractor());
+        assert_eq!(c.points.len(), 2049);
+        assert!(c.points.windows(2).all(|p| p[0].x == p[1].z));
+        assert!(c.points.iter().any(|p| p.z.abs() > 0.5));
+        assert_eq!(
+            serde_json::from_slice::<Formula>(&serde_json::to_vec(&f).unwrap()).unwrap(),
+            f
+        );
+        let mut copy = f.clone();
+        copy.name.push_str(" copy");
+        let fallback = compile(&copy).unwrap();
+        assert!(!fallback.is_changing_attractor());
+        assert!(fallback.points.iter().all(|p| p.z == 0.));
+        let mut modified = f.clone();
+        modified.recurrence.as_mut().unwrap().a = "5.86".into();
+        assert!(!compile(&modified).unwrap().is_changing_attractor());
+    }
     #[test]
     fn canonical_fractal_context_preserves_saved_definitions_and_exact_motion() {
         let formulas = builtin_formulas().unwrap();
@@ -1523,7 +1596,7 @@ mod tests {
     #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 14);
         assert_eq!(
             all.iter()
                 .take(10)

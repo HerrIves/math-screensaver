@@ -11,6 +11,8 @@ use std::{
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
+#[path = "changing_attractor_gpu.rs"]
+mod changing_attractor_gpu;
 #[path = "transition_program.rs"]
 mod transition_program;
 
@@ -1479,6 +1481,7 @@ pub struct SceneGpu {
     context_blocks: Vec<ContextBlock>,
     context_ranges: Vec<Range<u32>>,
     context_pipeline: Option<wgpu::RenderPipeline>,
+    attractor: Option<Box<changing_attractor_gpu::AttractorGpu>>,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1644,6 +1647,7 @@ impl SceneGpu {
             context_blocks: Vec::new(),
             context_ranges: Vec::new(),
             context_pipeline: None,
+            attractor: None,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1716,6 +1720,23 @@ impl SceneGpu {
     // relevant collection selection. Ordinary rendering compiles no extra
     // pipeline, binds no additional buffer and submits no context draws.
     pub fn prepare_context_pipeline(&mut self, device: &wgpu::Device, curve: &Curve) {
+        if curve.is_changing_attractor() {
+            if self.attractor.is_none() {
+                self.attractor = Some(Box::new(changing_attractor_gpu::AttractorGpu::new(
+                    device,
+                    self.format,
+                    &self.curve,
+                )));
+            }
+            return;
+        }
+        if self.attractor.take().is_some() {
+            // The point cloud owns the shared world buffer while selected.
+            // Invalidate all old ribbon/context contents before restoring them.
+            self.cache = PathCache::default();
+            self.context_revision = None;
+        }
+
         if curve.context_stride == 0 || self.context_pipeline.is_some() {
             return;
         }
@@ -1732,6 +1753,26 @@ impl SceneGpu {
             "vs",
         ));
     }
+    /// Update the mathematical samples before egui reads the same frame's
+    /// projection markers. prepare() consumes the pending camera delta without
+    /// generating duplicate samples.
+    pub fn prepare_attractor_preview(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        curve: &Curve,
+        revision: u64,
+        speed: f32,
+        elapsed: f32,
+    ) {
+        if curve.is_changing_attractor() {
+            self.prepare_context_pipeline(device, curve);
+            self.attractor
+                .as_mut()
+                .expect("prepared attractor pipeline")
+                .advance_history(queue, &self.curve, curve, revision, speed, elapsed);
+        }
+    }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
     }
@@ -1746,6 +1787,24 @@ impl SceneGpu {
         viewport: Viewport,
         elapsed: f32,
     ) {
+        if curve.is_changing_attractor() {
+            self.transition_active = false;
+            self.cache_event = None;
+            self.attractor
+                .as_mut()
+                .expect("prepared attractor pipeline")
+                .prepare(
+                    queue,
+                    &self.curve,
+                    curve,
+                    revision,
+                    camera,
+                    palette,
+                    viewport,
+                    elapsed,
+                );
+            return;
+        }
         let head = curve.track(camera.phase);
         let basis = if camera.follow == Follow::Chase {
             Some(camera.basis(curve))
@@ -2157,6 +2216,12 @@ impl SceneGpu {
         self.cache_event.take()
     }
     pub fn paint<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, vp: Viewport) {
+        if let Some(attractor) = self.attractor.as_ref() {
+            pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
+            attractor.paint(pass);
+            return;
+        }
+
         let (core, compact_core) = if self.transition_active {
             let pair = self
                 .transition_core
@@ -2909,6 +2974,12 @@ mod tests {
         };
         for (index, formula) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
             let curve = crate::curve::compile(formula).unwrap();
+            // This test checks ribbon geometry; the point-only renderer has
+            // an independent actual draw/readback test below.
+            if curve.is_changing_attractor() {
+                continue;
+            }
+
             for (follow, zoom) in [
                 (Follow::Orbit, 1.),
                 (Follow::Center, 16.),
@@ -4454,6 +4525,264 @@ mod tests {
         )
         .validate(&module)
         .unwrap();
+    }
+    #[test]
+    fn changing_attractor_actual_points_and_restored_ribbon_are_rendered() {
+        use super::*;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..Default::default()
+        });
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("native Vulkan adapter");
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let size = [256, 144];
+        let vp = Viewport::for_scene(size[0], size[1], false, true, 1.);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let depth = depth_texture(&device, size[0], size[1]);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(size[0] * size[1] * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let render = |scene: &SceneGpu| -> Vec<u8> {
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                scene.paint(&mut pass, vp);
+            }
+            enc.copy_texture_to_buffer(
+                wgpu::ImageCopyTexture {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyBuffer {
+                    buffer: &buffer,
+                    layout: wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: Some(size[1]),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+            device.poll(wgpu::Maintain::Wait);
+            rx.recv().unwrap().unwrap();
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            bytes
+        };
+        let forms = crate::curve::builtin_formulas().unwrap();
+        let old = crate::curve::compile(&forms[0]).unwrap();
+        let cloud =
+            crate::curve::compile(forms.iter().find(|f| f.is_changing_attractor()).unwrap())
+                .unwrap();
+        let mut scene = SceneGpu::new(&device, format);
+        let prepare =
+            |scene: &mut SceneGpu, curve: &Curve, revision, mode, view, elapsed, palette| {
+                let mut camera = Camera::default();
+                camera.set_tracking_zoom(Some(1.65));
+                camera.set_follow(mode);
+                camera.view = view;
+                scene.prepare_context_pipeline(&device, curve);
+                scene.prepare(
+                    &queue,
+                    curve,
+                    revision,
+                    &mut camera,
+                    palette,
+                    PointEffect::Comet,
+                    vp,
+                    elapsed,
+                );
+            };
+        use crate::camera::View;
+        prepare(
+            &mut scene,
+            &old,
+            1,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        let mut control = SceneGpu::new(&device, format);
+        prepare(
+            &mut control,
+            &old,
+            1,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        assert!(render(&control) == render(&scene));
+        assert!(scene.attractor.is_none());
+        for (i, palette) in [Palette::Gold, Palette::StardustNebula, Palette::WindZephyr]
+            .into_iter()
+            .enumerate()
+        {
+            prepare(
+                &mut scene,
+                &cloud,
+                2,
+                Follow::Orbit,
+                View::Iso,
+                i as f32 / 30.,
+                palette,
+            );
+            let image = render(&scene);
+            assert!(
+                image
+                    .chunks_exact(4)
+                    .filter(|p| p[..3].iter().any(|x| *x > 8))
+                    .count()
+                    > 1000
+            );
+            assert!(scene.attractor.is_some());
+        }
+        let head = cloud.preview_point(0.);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Orbit,
+            View::Iso,
+            2. / 30.,
+            Palette::WindZephyr,
+        );
+        let a = render(&scene);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Orbit,
+            View::Iso,
+            2. / 30.,
+            Palette::WindZephyr,
+        );
+        assert_eq!(a, render(&scene));
+        assert_eq!(head, cloud.preview_point(0.));
+        for mode in [Follow::Center, Follow::Chase] {
+            for view in View::SIDES {
+                prepare(
+                    &mut scene,
+                    &cloud,
+                    2,
+                    mode,
+                    view,
+                    0.2,
+                    Palette::StardustNebula,
+                );
+                assert!(
+                    render(&scene)
+                        .chunks_exact(4)
+                        .filter(|p| p[..3].iter().any(|x| *x > 8))
+                        .count()
+                        > 100
+                );
+            }
+        }
+        scene.prepare_attractor_preview(&device, &queue, &cloud, 2, 0.6, 0.25);
+        let same_frame = cloud.preview_point(0.);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Chase,
+            View::Iso,
+            0.25,
+            Palette::StardustNebula,
+        );
+        assert_eq!(same_frame, cloud.preview_point(0.));
+        let frozen = render(&scene);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Chase,
+            View::Iso,
+            0.25,
+            Palette::StardustNebula,
+        );
+        assert!(
+            frozen == render(&scene),
+            "paused mid-transition camera and actual samples unchanged"
+        );
+        prepare(
+            &mut scene,
+            &old,
+            3,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        assert!(scene.attractor.is_none());
+        // The original Comet keeps its emission serial across a selection.
+        // Match that exact old-old sequence instead of comparing different
+        // particle histories; this checks the shared ring restoration.
+        prepare(
+            &mut control,
+            &old,
+            3,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        assert!(
+            render(&control) == render(&scene),
+            "shared ribbon cache rebuilt after attractor"
+        );
     }
     #[test]
     fn actual_fractal_context_culling_preserves_rendered_pixels() {
