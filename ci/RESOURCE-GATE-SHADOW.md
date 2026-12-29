@@ -14,13 +14,35 @@ used for reporting; a candidate's own reporter cannot certify itself.
 | Green | No detected growth at adequate measured A/A resolution (including `not_detectable_with_current_runner` within that resolution); exact geometry does not increase | Only the measured software-proxy criterion is satisfied. It is not proof of mathematical zero change or energy savings. |
 
 The byte-identical case is explicitly labelled `byte_identical`; there is no
-measurement. A non-Rust case is explicitly labelled `not_applicable`. Internal
+measurement, and the note says so instead of naming an A/A resolution. The same
+holds for a non-Rust case, labelled `not_applicable`. Internal
 prepare timing remains diagnostic. All source verdicts, raw runs, absolute
 numbers and A/A resolutions stay in the original evidence. No automatic change
 to the existing check, its output, or its exit code: for example main
 `50f9143f` warns on inconclusive results, whereas the reviewed stacked targets
 failed those signals. The reporting command returns nonzero for shadow red in
 its own non-binding step only. Yellow is never described as release-qualified.
+
+## The receipt alone is not enough
+
+The gate writes its receipt before it cleans up and exits. The workflow
+therefore passes the real outcome of the required step to the reporter:
+
+| Outcome of the required step | Receipt | Shadow |
+|---|---|---|
+| `success` | no confirmed increase | Green or yellow, from the evidence |
+| `failure` | confirmed increase | Red, from the evidence |
+| `failure` | no confirmed increase, for example an error after the last write | Technical red |
+| `cancelled`, `skipped`, empty or unknown | any | Technical red |
+
+The rejected evidence is kept under `unaccepted_evidence` for diagnosis. A gate
+that still fails on unclear values is also a technical red here, because its
+receipt does not say why the step failed. A replay of an old receipt without an
+outcome is marked `"gate_outcome": "not_provided"`.
+
+The reporter also recomputes what links the numbers: the blocks and medians of
+every summary from its raw runs, the A/A resolution from the raw A/A runs, and
+one adapter for the A/A, A/B and second series. It does not recompute verdicts.
 
 ## Potential future RSS exception, disabled
 
@@ -110,7 +132,8 @@ python3 ci/test_perf_gate_receipt.py
 python3 ci/perf_gate_receipt.py --receipt evidence.json --out shadow-status.json
 ```
 
-Missing or malformed snapshots, missing metrics/blocks, wrong adapter,
+Missing or malformed snapshots, missing metrics/blocks, a summary that does not
+match its raw runs, a wrong or changed adapter,
 unrecognized verdicts or mismatched CI revisions produce technical red.
 The gate and all source evidence are left untouched. No exception to the
 required gate has been approved.

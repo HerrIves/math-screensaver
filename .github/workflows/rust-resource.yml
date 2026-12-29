@@ -63,6 +63,7 @@ jobs:
             libxkbcommon-dev libwayland-dev pkg-config time
           rustup toolchain install 1.101.0 --profile minimal
       - name: Compare exact merge tree with target on this runner
+        id: measurement
         shell: bash
         run: |
           python3 "$RUNNER_TEMP/rust-gate-driver/perf_gate.py" \
@@ -73,6 +74,9 @@ jobs:
         # Presentation only. Never change the required gate's result.
         continue-on-error: true
         shell: bash
+        env:
+          # A complete receipt does not prove that the step finished.
+          GATE_OUTCOME: ${{ steps.measurement.outcome }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rust-gate-evidence"
@@ -88,7 +92,8 @@ jobs:
           python3 "$RUNNER_TEMP/rust-gate-shadow.py" \
             --receipt "$RUNNER_TEMP/rust-gate-evidence/evidence.json" \
             --out "$RUNNER_TEMP/rust-gate-evidence/shadow-status.json" \
-            --expected-base "$BASE_SHA" --expected-head "$MERGE_SHA"
+            --expected-base "$BASE_SHA" --expected-head "$MERGE_SHA" \
+            --gate-outcome "$GATE_OUTCOME"
       - name: Preserve metrics even on a failed gate
         if: always()
         # Raw results are also printed in logs; quota failure is not a measured regression.
