@@ -239,3 +239,35 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+## Coupled-body trajectory presentation
+
+- Preserve the original Newtonian integrator, masses, source step, p0
+  normalization, numerical sample timing, finite endpoint easing, phase and
+  tracked camera. For the canonical Three-body orbit, retain p1/p2 samples from
+  the same integration step and normalize all bodies in the p0 coordinate
+  system; never independently center or scale companion paths. Use identical
+  endpoint time easings, and show companion positions at exactly the same
+  phase as p0. Renamed or imported variants remain the old single-body
+  renderer; the persisted formula/enum is unchanged.
+- Cache the real orbital context as an ordered chord-error-bounded polyline
+  of actual integrated samples, splitting at the largest world-space source
+  deviation; no arbitrary polygonal fixed-stride loops. Keep one bounded
+  static context in existing reserved storage, reuse the existing indexed quad
+  template with exactly the same triangle order, cull whole conservative
+  padded frustum blocks, and keep companion marker uploads to two vec4s per
+  frame in the pre-existing unused tail. Do not add a render pass or ordinary
+  scene shader/pipeline cost. Verify direct/indexed and culled/unculled pixels;
+  use the existing lazy selection pathway.
+- All three true paths also appear in cached side projections. Dim static
+  context to preserve legible independent moving points. Draw only the new
+  two simple markers each frame; do not rebuild projection meshes per frame.
+  Compare measured new-feature work (including all context and markers) with
+  the old p0-only scene, recording extra visual geometry honestly rather than
+  claiming physical power or identical-scene resource certification. Keep
+  mandatory existing-scene resource gates unchanged.
+- Reuse the precomputed camera projection/culling rows within the coupled-body
+  context pass rather than recomputing them for each block. Validate exact
+  pixels before accepting such work elimination. Do not trade curved orbit
+  fidelity for a coarser overview LOD: a 0.008 world-space chord tolerance
+  produced visibly faceted curves; the 0.004 tolerance is retained at all zooms.

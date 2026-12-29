@@ -1489,6 +1489,7 @@ impl App {
             self.tour_ui(ctx, &targets);
         }
         let head = self.curve.preview_point(self.camera.phase);
+        let companion_heads = self.curve.three_body_positions(self.camera.phase);
         egui::Area::new(egui::Id::new("projections"))
             .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
             .show(ctx, |ui| {
@@ -1510,6 +1511,7 @@ impl App {
                         &mut self.projection_cache[i],
                         self.revision,
                         head,
+                        companion_heads,
                     ) {
                         self.camera.choose_projection(side);
                     }
@@ -2864,6 +2866,17 @@ fn simplify_fractal_preview(points: &[Pos2], tolerance: f32) -> Vec<Pos2> {
         .filter_map(|(p, keep)| keep.then_some(*p))
         .collect()
 }
+fn body_thumbnail_color(base: Color32, body: usize) -> Color32 {
+    let target = if body == 1 {
+        [255., 150., 56.]
+    } else {
+        [46., 235., 217.]
+    };
+    let [r, g, b, a] = base.to_srgba_unmultiplied();
+    let mix = |x: u8, y: f32| ((x as f32) * 0.3 + y * 0.7) as u8;
+    Color32::from_rgba_unmultiplied(mix(r, target[0]), mix(g, target[1]), mix(b, target[2]), a)
+        .gamma_multiply(0.75)
+}
 fn miniature_curve_shape(
     r: Rect,
     curve: &Curve,
@@ -2877,6 +2890,33 @@ fn miniature_curve_shape(
     }
     let center = r.center();
     let scale = r.width().min(r.height()) / 7.6;
+    if curve.context_stride == 16 {
+        let shapes = std::iter::once(&curve.points)
+            .chain(curve.context_levels.iter())
+            .enumerate()
+            .map(|(i, path)| {
+                let points: Vec<_> = path
+                    .iter()
+                    .map(|p| {
+                        let v = view.project_for_curve(*p, curve);
+                        center + Vec2::new(v.x, -v.y) * scale
+                    })
+                    .collect();
+                egui::Shape::line(
+                    simplify_fractal_preview(&points, 0.25 / dpi.max(0.01)),
+                    Stroke::new(
+                        0.85,
+                        if i == 0 {
+                            color.gamma_multiply(0.30)
+                        } else {
+                            body_thumbnail_color(color, i).gamma_multiply(0.30)
+                        },
+                    ),
+                )
+            })
+            .collect();
+        return egui::Shape::Vec(shapes);
+    }
     let points: Vec<_> = curve
         .points
         .iter()
@@ -2929,9 +2969,19 @@ impl FractalThumbnail {
                 },
                 &mut output,
             );
-            let mesh = match output.pop().map(|p| p.primitive) {
-                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
-                _ => egui::Mesh::default(),
+            let mesh = if curve.context_stride == 16 {
+                let mut mesh = egui::Mesh::default();
+                for primitive in output {
+                    if let egui::epaint::Primitive::Mesh(part) = primitive.primitive {
+                        mesh.append(part);
+                    }
+                }
+                mesh
+            } else {
+                match output.pop().map(|p| p.primitive) {
+                    Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                    _ => egui::Mesh::default(),
+                }
             };
             self.0 = Some((key, mesh));
         }
@@ -3026,9 +3076,19 @@ impl ProjectionCache {
                 },
                 &mut output,
             );
-            let mesh = match output.pop().map(|p| p.primitive) {
-                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
-                _ => egui::Mesh::default(),
+            let mesh = if curve.context_stride == 16 {
+                let mut mesh = egui::Mesh::default();
+                for primitive in output {
+                    if let egui::epaint::Primitive::Mesh(part) = primitive.primitive {
+                        mesh.append(part);
+                    }
+                }
+                mesh
+            } else {
+                match output.pop().map(|p| p.primitive) {
+                    Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                    _ => egui::Mesh::default(),
+                }
             };
             self.0 = Some((key, mesh));
         }
@@ -3050,6 +3110,7 @@ fn projection(
     cache: &mut ProjectionCache,
     revision: u64,
     head: glam::Vec3,
+    companions: Option<[glam::Vec3; 2]>,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let p = ui.painter();
@@ -3072,6 +3133,15 @@ fn projection(
             2.2,
             Color32::WHITE,
         );
+        if let Some(heads) = companions {
+            for (i, head) in heads.into_iter().enumerate() {
+                p.with_clip_rect(r).circle_filled(
+                    projection_dot(r, curve, view, head),
+                    1.8,
+                    body_thumbnail_color(color, i + 1),
+                );
+            }
+        }
     }
     if response.hovered() || response.has_focus() {
         p.rect_stroke(rect, 4., Stroke::new(0.8_f32, TEXT));
