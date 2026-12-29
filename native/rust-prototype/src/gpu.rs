@@ -1390,9 +1390,9 @@ fn build_auto_pipelines(
         ),
     )
 }
-/// Only the fragment program is specialized. A specialized vertex program is
-/// rounded differently, and the grain of some materials multiplies that tiny
-/// shift by more than a thousand.
+/// Only the fragment program is specialized. A specialized vertex program also
+/// rounds positions differently, which changed Fire Molten by 2 of 255 on
+/// Intel Iris Xe with Vulkan.
 fn build_specialized_ribbon(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
