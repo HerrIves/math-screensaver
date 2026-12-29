@@ -84,7 +84,7 @@ fn capture(
             |ctx| app.ui(ctx),
         );
         let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
-        scene.set_particle_palette(app.match_particle_palette);
+        scene.set_particle_palette(app.particle_palette_matches());
         scene.prepare(
             &queue,
             &app.curve,
@@ -130,7 +130,7 @@ fn capture(
                 |ctx| app.ui(ctx),
             );
             let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
-            scene.set_particle_palette(app.match_particle_palette);
+            scene.set_particle_palette(app.particle_palette_matches());
             scene.prepare(
                 &queue,
                 &app.curve,
@@ -473,7 +473,7 @@ fn benchmark_scene_signature(
     gpu::PointEffect,
     camera::View,
     Follow,
-    [u32; 9],
+    [u32; 8],
 ) {
     (
         app.revision,
@@ -490,7 +490,6 @@ fn benchmark_scene_signature(
             app.settings as u32,
             app.diagnostics_enabled() as u32,
             app.experiment_fps as u32,
-            app.match_particle_palette as u32,
         ],
     )
 }
@@ -972,7 +971,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         renderer
                             .scene
-                            .set_particle_palette(app.match_particle_palette);
+                            .set_particle_palette(app.particle_palette_matches());
                         let scene_elapsed = playback_clock.elapsed(
                             start,
                             if playback_changed {
