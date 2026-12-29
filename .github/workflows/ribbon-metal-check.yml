@@ -17,17 +17,20 @@ jobs:
       - run: rustup toolchain install 1.101.0 --profile minimal
       - working-directory: native/rust-prototype
         run: cargo +1.101.0 test --release --locked --no-run
-      - name: Keep the pairs outside the limit
+      - name: Film each look with both programs
         working-directory: native/rust-prototype
         env: {WGPU_BACKEND: metal}
         run: |
-          export LAB_DUMP="$RUNNER_TEMP/dump"; mkdir -p "$LAB_DUMP"
-          cargo +1.101.0 test --release --locked -- specialized_ribbon_ --nocapture --test-threads=1 > "$RUNNER_TEMP/log.txt" 2>&1 || true
-          grep -c "^PIXELS" "$RUNNER_TEMP/log.txt"
-          python3 ../../ci/metal-lab/pick.py "$LAB_DUMP" "$RUNNER_TEMP/pairs"
+          python3 -m venv "$RUNNER_TEMP/v"; "$RUNNER_TEMP/v/bin/pip" install -q --only-binary :all: numpy pillow imageio-ffmpeg
+          export LAB_DUMP="$RUNNER_TEMP/dump"; mkdir -p "$LAB_DUMP" "$RUNNER_TEMP/video"
+          for clip in 1 2 3 4; do
+            LAB_CLIP=$clip cargo +1.101.0 test --release --locked -- lab_clip_frames --nocapture 2>&1 | grep -E "RIBBON|test result: .* 1 passed|panicked" 
+            "$RUNNER_TEMP/v/bin/python" ../../ci/metal-lab/film.py $clip "$LAB_DUMP" "$RUNNER_TEMP/video"
+          done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
         with:
-          name: ribbon-metal-pairs
-          path: ${{ runner.temp }}/pairs
+          name: ribbon-metal-video
+          path: ${{ runner.temp }}/video
           retention-days: 7
           if-no-files-found: error
