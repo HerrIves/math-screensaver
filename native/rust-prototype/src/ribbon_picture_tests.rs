@@ -11,10 +11,14 @@ struct Lab {
     depth: wgpu::TextureView,
     size: [u32; 2],
     timed: bool,
+    format: wgpu::TextureFormat,
 }
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 impl Lab {
     fn new(size: [u32; 2]) -> Option<Self> {
+        Self::with_format(size, FORMAT)
+    }
+    fn with_format(size: [u32; 2], format: wgpu::TextureFormat) -> Option<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
             ..Default::default()
@@ -49,7 +53,7 @@ impl Lab {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -63,6 +67,7 @@ impl Lab {
             depth,
             size,
             timed: !features.is_empty(),
+            format,
         })
     }
     fn viewport(&self) -> Viewport {
@@ -113,7 +118,7 @@ impl Lab {
         bytes
     }
     fn image(&self, scene: &SceneGpu) -> Vec<u8> {
-        let row = (self.size[0] * 4).next_multiple_of(256);
+        let row = (self.size[0] * if self.format == FORMAT { 4 } else { 8 }).next_multiple_of(256);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(row * self.size[1]),
@@ -572,5 +577,62 @@ fn specialized_ribbon_gpu_time() {
             median(&ms[0][0]), median(&ms[1][0]), ratio(0),
             median(&ms[0][1]), median(&ms[1][1]), ratio(1),
         );
+    }
+}
+
+#[test]
+#[ignore = "diagnosis"]
+fn rounding_lab() {
+    let half = |b: &[u8]| {
+        let v = u16::from_le_bytes([b[0], b[1]]);
+        let (e, m) = (i32::from(v >> 10 & 31), f32::from(v & 1023));
+        if e == 0 { m / 1024. * 2f32.powi(-14) } else { (1. + m / 1024.) * 2f32.powi(e - 15) }
+    };
+    for (name, palette, follow, zoom) in [
+        ("Koch snowflake", Palette::Garland, Follow::Center, 32.),
+        ("Lissajous", Palette::FireMolten, Follow::Chase, 64.),
+    ] {
+        let curve = curve(name);
+        let mut images = Vec::new();
+        for format in [FORMAT, wgpu::TextureFormat::Rgba16Float] {
+            let lab = Lab::with_format([1280, 720], format).unwrap();
+            let mut scene = SceneGpu::new(&lab.device, format);
+            let mut camera = Camera::default();
+            camera.set_follow(follow);
+            camera.capture_zoom(zoom);
+            camera.phase = 320.;
+            let mut frames = Vec::new();
+            for frame in 1..=3 {
+                camera.advance(1. / 60., true);
+                lab.prepare_camera(&mut scene, &curve, 1, &mut camera, palette, PointEffect::Comet, frame as f32 / 60.);
+                scene.specialized_enabled = false;
+                let shared = lab.image(&scene);
+                let again = lab.image(&scene);
+                lab.specialize(&mut scene);
+                let special = lab.image(&scene);
+                eprintln!("LAB {name} {format:?} frame={frame} shared_twice_identical={}", shared == again);
+                frames.push((shared, special));
+            }
+            images.push(frames);
+        }
+        for frame in 0..3 {
+            let (s8, n8) = &images[0][frame];
+            let (sf, nf) = &images[1][frame];
+            let value = |f: &Vec<u8>, i: usize| {
+                let c = [2, 1, 0, 3][i % 4]; // BGRA to RGBA
+                half(&f[(i / 4 * 4 + c) * 2..]) * 255.
+            };
+            let (mut worst, mut all) = (0f32, 0);
+            for i in 0..s8.len() {
+                let d = (value(sf, i) - value(nf, i)).abs();
+                if value(sf, i) < 255. { worst = worst.max(d); }
+                all += usize::from(s8[i] != n8[i]);
+                if s8[i].abs_diff(n8[i]) > 1 {
+                    eprintln!("LAB   two steps at {},{} channel {}: 8 bit {} -> {}, unrounded {:.4} -> {:.4}",
+                        i / 4 % 1280, i / 4 / 1280, i % 4, s8[i], n8[i], value(sf, i), value(nf, i));
+                }
+            }
+            eprintln!("LAB {name} frame={} 8-bit values changed={all}, largest unrounded difference={worst:.4} of 255", frame + 1);
+        }
     }
 }
