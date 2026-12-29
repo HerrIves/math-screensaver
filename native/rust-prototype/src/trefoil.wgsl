@@ -88,33 +88,19 @@ struct VertexOut {
     @location(5) @interpolate(linear) radius:f32,
     @location(6) camera_z:f32,
 }
-// The same values as the vertex program returns them. Drivers compile it again
-// for every fragment program, and the ribbon must not move when one that reads
-// fewer inputs takes over. The fragment side stays unmarked: DirectX would also
-// round its colours differently.
-struct PlacedVertex {
-    @builtin(position) @invariant pos:vec4<f32>,
-    @location(0) @interpolate(linear) uv:vec2<f32>,
-    @location(1) freshness:f32,
-    @location(2) depth:f32,
-    @location(3) spot:f32,
-    @location(4) @interpolate(flat) kind:u32,
-    @location(5) @interpolate(linear) radius:f32,
-    @location(6) camera_z:f32,
-}
 @vertex
-fn vs(@builtin(vertex_index) i:u32)->PlacedVertex{
+fn vs(@builtin(vertex_index) i:u32)->VertexOut{
     return vertex(i);
 }
 @vertex
-fn compact_vs(@builtin(vertex_index) i:u32)->PlacedVertex{
+fn compact_vs(@builtin(vertex_index) i:u32)->VertexOut{
     // One alternate triangle-list pipeline, mode constant for the draw.
     // The ordinary direct path remains a separate unchanged entry.
     if p.geometry.y>0.5 {
         let slot=i/6u;
         let seg=mini_blocks[slot/32u]+i32(slot%32u);
         if seg<0 || seg>=i32(p.eye.w) {
-            var out:PlacedVertex;
+            var out:VertexOut;
             out.pos=vec4<f32>(2.0,2.0,2.0,1.0);out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=0u;out.radius=0.0;out.camera_z=0.0;
             return out;
         }
@@ -125,13 +111,13 @@ fn compact_vs(@builtin(vertex_index) i:u32)->PlacedVertex{
     let edge=select(corner,5u,corner==3u);
     return vertex((i/4u)*6u+edge);
 }
-fn vertex(i:u32)->PlacedVertex{
+fn vertex(i:u32)->VertexOut{
     let segments=u32(p.eye.w);
     let mesh=(segments+1u)*6u;
     let edge=i%6u;
     let endpoint=select(0.0,1.0,edge==1u||edge==2u||edge==4u);
     let side=select(-1.0,1.0,edge==2u||edge==4u||edge==5u);
-    var out:PlacedVertex;
+    var out:VertexOut;
     if i>=3u*mesh{
         let uv=vec2<f32>(endpoint*2.0-1.0,side);
         let spark=(i-3u*mesh)/6u;
