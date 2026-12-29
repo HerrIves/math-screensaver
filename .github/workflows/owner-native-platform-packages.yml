@@ -7,12 +7,12 @@ permissions:
   contents: read
 jobs:
   packages:
-    if: github.head_ref == 'release/r130-owner-candidate' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.head_ref == 'release/r130-owner-candidate' || github.head_ref == 'release/r130-specialized-candidate') && github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -113,7 +113,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   windows-package:
-    if: github.head_ref == 'release/r130-owner-candidate' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.head_ref == 'release/r130-owner-candidate' || github.head_ref == 'release/r130-specialized-candidate') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-2022
     timeout-minutes: 45
     env:
@@ -166,7 +166,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   windows-crt-diagnostic:
-    if: github.head_ref == 'release/r130-owner-candidate' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.head_ref == 'release/r130-owner-candidate' || github.head_ref == 'release/r130-specialized-candidate') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-2022
     timeout-minutes: 60
     env:

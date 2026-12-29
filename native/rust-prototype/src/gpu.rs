@@ -15,8 +15,11 @@ use winit::{dpi::PhysicalSize, window::Window};
 mod changing_attractor_gpu;
 #[path = "electric_discharge.rs"]
 mod electric_discharge;
+#[path = "ribbon_program.rs"]
+mod ribbon_program;
 #[path = "transition_program.rs"]
 mod transition_program;
+use ribbon_program::{RibbonCache, RibbonKey};
 
 const BASE_SEGMENTS: u32 = 4096;
 const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 64;
@@ -1434,11 +1437,14 @@ struct Params {
     transition: [f32; 4],
 }
 type RibbonPipelines = (wgpu::RenderPipeline, wgpu::RenderPipeline);
+// The Windows shader compiler recurses deeply; the default 2 MiB is not enough
+// headroom for a worker.
+const SHADER_WORKER_STACK: usize = 16 * 1024 * 1024;
 
 fn ribbon_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    [vertex_shader, fragment_shader]: [&wgpu::ShaderModule; 2],
     format: wgpu::TextureFormat,
     label: &str,
     vertex: &str,
@@ -1455,12 +1461,12 @@ fn ribbon_pipeline(
         label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
-            module: shader,
+            module: vertex_shader,
             entry_point: vertex,
             buffers: &[],
         },
         fragment: Some(wgpu::FragmentState {
-            module: shader,
+            module: fragment_shader,
             entry_point: "fs",
             targets: &[Some(wgpu::ColorTargetState {
                 format,
@@ -1494,11 +1500,18 @@ fn build_auto_pipelines(
         source: wgpu::ShaderSource::Wgsl(transition_program::source().into()),
     });
     (
-        ribbon_pipeline(device, layout, &shader, format, "Auto camera ribbon", "vs"),
         ribbon_pipeline(
             device,
             layout,
-            &shader,
+            [&shader; 2],
+            format,
+            "Auto camera ribbon",
+            "vs",
+        ),
+        ribbon_pipeline(
+            device,
+            layout,
+            [&shader; 2],
             format,
             "Auto camera compact ribbon",
             "compact_vs",
@@ -1572,7 +1585,14 @@ impl ElectricGpu {
             source: wgpu::ShaderSource::Wgsl(include_str!("electric_discharge.wgsl").into()),
         });
         Self {
-            pipeline: ribbon_pipeline(device, &pl, &shader, format, "Electric discharge", "vs"),
+            pipeline: ribbon_pipeline(
+                device,
+                &pl,
+                [&shader; 2],
+                format,
+                "Electric discharge",
+                "vs",
+            ),
             buffer,
             bind,
             event: None,
@@ -1606,7 +1626,45 @@ impl ElectricGpu {
     }
 }
 
+fn is_vulkan(device: &wgpu::Device) -> bool {
+    // SAFETY: the handle is only checked for presence, never used or destroyed.
+    #[cfg(not(target_os = "macos"))]
+    return unsafe { device.as_hal::<wgpu::hal::api::Vulkan, _, _>(|d| d.is_some()) }
+        .unwrap_or(false);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = device;
+        false
+    }
+}
+/// Only the fragment program is specialized. A specialized vertex program also
+/// rounds positions differently, which changed Fire Molten by 2 of 255 on
+/// Intel Iris Xe with Vulkan. See also `ribbon_program::KEEP_INPUTS`.
+fn build_specialized_ribbon(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shared: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    key: RibbonKey,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Specialized ribbon shader"),
+        source: wgpu::ShaderSource::Wgsl(ribbon_program::source(key, is_vulkan(device)).into()),
+    });
+    ribbon_pipeline(
+        device,
+        layout,
+        [shared, &shader],
+        format,
+        "Specialized ribbon",
+        if key.compact { "compact_vs" } else { "vs" },
+    )
+}
 pub struct SceneGpu {
+    specialized_enabled: bool,
+    ribbon_key: Option<RibbonKey>,
+    specialized: RibbonCache<wgpu::RenderPipeline>,
+    shared_shader: Arc<wgpu::ShaderModule>,
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
     pipeline_layout: Arc<wgpu::PipelineLayout>,
@@ -1752,7 +1810,7 @@ impl SceneGpu {
         let core = ribbon_pipeline(
             device,
             &pl,
-            &shader,
+            [&shader; 2],
             format,
             "Continuously composited luminous core",
             "vs",
@@ -1773,12 +1831,18 @@ impl SceneGpu {
         let compact_core = ribbon_pipeline(
             device,
             &pl,
-            &shader,
+            [&shader; 2],
             format,
             "Exact compacted ribbon triangle lists",
             "compact_vs",
         );
         Self {
+            // MATHSAVER_SPECIALIZED=0 keeps the shared program, for comparisons.
+            specialized_enabled: std::env::var_os("MATHSAVER_SPECIALIZED")
+                .map_or(true, |v| v != "0"),
+            ribbon_key: None,
+            specialized: RibbonCache::new(),
+            shared_shader: Arc::new(shader),
             core,
             compact_core,
             pipeline_layout: pl,
@@ -1908,7 +1972,7 @@ impl SceneGpu {
                 self.trajectory_pipeline = Some(ribbon_pipeline(
                     device,
                     &self.pipeline_layout,
-                    &shader,
+                    [&shader; 2],
                     self.format,
                     "Ordered trajectory context",
                     "vs",
@@ -1926,7 +1990,7 @@ impl SceneGpu {
         self.context_pipeline = Some(ribbon_pipeline(
             device,
             &self.pipeline_layout,
-            &shader,
+            [&shader; 2],
             self.format,
             "Fractal context",
             "vs",
@@ -1970,6 +2034,47 @@ impl SceneGpu {
         self.holiday_requested = (clock, greeting);
         self.new_year_age = age.filter(|age| (0. ..60.).contains(age));
     }
+    /// Compile the program for the current material and camera mode on a worker.
+    /// The shared program keeps drawing until it is ready, and stays the
+    /// fallback when the compilation fails.
+    pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {
+        let Some(key) = self.specialized_key() else {
+            return;
+        };
+        let (layout, shared) = (&self.pipeline_layout, &self.shared_shader);
+        let format = self.format;
+        self.specialized
+            .poll(key, std::time::Instant::now(), |key| {
+                let device = Arc::clone(device);
+                let layout = Arc::clone(layout);
+                let shared = Arc::clone(shared);
+                let (tx, rx) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("mathsaver-ribbon".into())
+                    .stack_size(SHADER_WORKER_STACK)
+                    .spawn(move || {
+                        let ribbon =
+                            build_specialized_ribbon(&device, &layout, &shared, format, key);
+                        let _ = tx.send(ribbon);
+                    })?;
+                Ok(rx)
+            });
+    }
+    /// A frame draws nearly all of its ribbon with one vertex program.
+    fn specialized_key(&self) -> Option<RibbonKey> {
+        let key = self.ribbon_key.filter(|_| self.specialized_enabled)?;
+        Some(RibbonKey {
+            compact: self.packed_enabled || self.indexed_enabled,
+            ..key
+        })
+    }
+    /// The program for exactly this frame, never one for another material.
+    fn specialized_ribbon(&self) -> Option<&wgpu::RenderPipeline> {
+        if self.transition_active {
+            return None;
+        }
+        self.specialized.get(self.specialized_key()?)
+    }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
     }
@@ -1985,6 +2090,7 @@ impl SceneGpu {
         elapsed: f32,
     ) {
         if curve.is_changing_attractor() {
+            self.ribbon_key = None;
             self.transition_active = false;
             self.cache_event = None;
             self.attractor
@@ -2010,6 +2116,16 @@ impl SceneGpu {
         };
         let transition = camera.transition_pose(curve, head, basis);
         self.transition_active = transition.is_some();
+        // Electric Gap uses a newer material ID and an independent discharge
+        // pipeline. Keep its original ribbon program until specialized parity
+        // on that material is established.
+        let material = palette.material_id() as u8;
+        self.ribbon_key = (material <= 17).then_some(RibbonKey {
+            material,
+            garland: palette.rgb()[3] > 0.5,
+            follow: camera.follow as u8,
+            compact: false,
+        });
         // Screen-space chord size also grows with physical resolution and perspective.
         let (screen_scale, perspective_scale) = if let Some(pose) = transition {
             let physical_scale = (viewport.w.min(viewport.h) / 720.).max(1.);
@@ -2470,6 +2586,8 @@ impl SceneGpu {
         } else {
             (&self.core, &self.compact_core)
         };
+        // Only the ribbon draws change; background and particles keep `core`.
+        let specialized = self.specialized_ribbon();
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
         if self.ambient_count > 0 {
@@ -2516,16 +2634,17 @@ impl SceneGpu {
         }
         if self.packed_enabled {
             if self.packed_count > 0 {
-                pass.set_pipeline(compact_core);
+                pass.set_pipeline(specialized.unwrap_or(compact_core));
                 pass.draw(0..self.packed_count * 6, 0..1);
             }
+            // One moving segment is not worth a second compilation.
             pass.set_pipeline(core);
             pass.draw(
                 (self.cache.segments) * 6..(self.cache.segments + 1) * 6,
                 0..1,
             );
         } else if self.indexed_enabled {
-            pass.set_pipeline(compact_core);
+            pass.set_pipeline(specialized.unwrap_or(compact_core));
             pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
             for range in &self.ranges {
                 let mut start = range.start;
@@ -2542,7 +2661,7 @@ impl SceneGpu {
                 }
             }
         } else {
-            pass.set_pipeline(core);
+            pass.set_pipeline(specialized.unwrap_or(core));
             for range in &self.ranges {
                 pass.draw(range.start * 6..range.end * 6, 0..1);
             }
@@ -3076,6 +3195,9 @@ impl Renderer {
         Ok(())
     }
 }
+#[cfg(test)]
+#[path = "ribbon_picture_tests.rs"]
+mod ribbon_picture_tests;
 #[cfg(test)]
 mod tests {
     #[test]
