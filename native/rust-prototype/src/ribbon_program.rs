@@ -5,6 +5,7 @@
 //! they let the compiler drop the unused branches. The formulas stay the same.
 
 use std::{
+    borrow::Cow,
     io,
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
@@ -24,6 +25,29 @@ pub(super) struct RibbonKey {
 const ENTRY: &str = "@fragment\nfn fs(v:VertexOut)->@location(0) vec4<f32>{\n";
 // Ribbon geometry always has kind 0; particles keep the shared program.
 const RIBBON_ENTRY: &str = "@fragment\nfn fs(ribbon:VertexOut)->@location(0) vec4<f32>{\n    var v=ribbon;\n    v.kind=0u;\n";
+
+const POSITION: &str = "@builtin(position) pos:";
+
+/// The shared shader, which also supplies the vertex program of every ribbon.
+///
+/// A Vulkan driver compiles the vertex code again for each fragment program.
+/// Intel's rounds positions differently for one that reads fewer inputs, which
+/// changed a few colour values by 2 of 255. `@invariant` forbids that. DirectX
+/// compiles the two separately, so it needs no mark and keeps its programs.
+pub(super) fn shared_source(vulkan: bool) -> Cow<'static, str> {
+    let steady = include_str!("trefoil.wgsl");
+    if !vulkan {
+        return steady.into();
+    }
+    assert_eq!(
+        steady.matches(POSITION).count(),
+        1,
+        "ribbon position anchor"
+    );
+    steady
+        .replace(POSITION, "@builtin(position) @invariant pos:")
+        .into()
+}
 
 pub(super) fn source(key: RibbonKey) -> String {
     source_from(include_str!("trefoil.wgsl"), key)
@@ -165,6 +189,25 @@ mod tests {
                     .unwrap();
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_vulkan_marks_the_position_as_invariant() {
+        assert_eq!(shared_source(false), include_str!("trefoil.wgsl"));
+        let module = naga::front::wgsl::parse_str(&shared_source(true)).unwrap();
+        for entry in ["vs", "compact_vs"] {
+            let entry = module.entry_points.iter().find(|e| e.name == entry);
+            let output = entry.unwrap().function.result.as_ref().unwrap().ty;
+            let naga::TypeInner::Struct { members, .. } = &module.types[output].inner else {
+                panic!("vertex output is a struct")
+            };
+            assert_eq!(
+                members[0].binding,
+                Some(naga::Binding::BuiltIn(naga::BuiltIn::Position {
+                    invariant: true
+                }))
+            );
         }
     }
 
