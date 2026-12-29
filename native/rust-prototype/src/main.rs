@@ -50,6 +50,7 @@ fn capture(
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     scene.prepare_context_pipeline(&device, &app.curve);
+    scene.prepare_electric_pipeline(&device, app.palette);
     if app.camera.auto_tracking() {
         scene.prepare_auto_capture(&device);
     }
@@ -985,6 +986,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         renderer
                             .scene
                             .prepare_context_pipeline(&renderer.device, &app.curve);
+                        renderer
+                            .scene
+                            .prepare_electric_pipeline(&renderer.device, app.palette);
                         renderer.scene.prepare(
                             &renderer.queue,
                             &app.curve,

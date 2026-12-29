@@ -11,6 +11,8 @@ use std::{
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
+#[path = "electric_discharge.rs"]
+mod electric_discharge;
 #[path = "transition_program.rs"]
 mod transition_program;
 
@@ -437,9 +439,11 @@ pub enum Palette {
     WindSirocco,
     ElectricLightning,
     ElectricCorona,
+    ElectricFork,
+    ElectricGap,
 }
 impl Palette {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -466,6 +470,8 @@ impl Palette {
         Self::WindSirocco,
         Self::ElectricLightning,
         Self::ElectricCorona,
+        Self::ElectricFork,
+        Self::ElectricGap,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -495,6 +501,8 @@ impl Palette {
             Self::WindSirocco => "Wind Sirocco",
             Self::ElectricLightning => "Electric Lightning",
             Self::ElectricCorona => "Electric Corona",
+            Self::ElectricFork => "Electric Fork",
+            Self::ElectricGap => "Electric Gap",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -528,6 +536,8 @@ impl Palette {
             Self::WindSirocco => [223, 177, 115],
             Self::ElectricLightning => [180, 219, 255],
             Self::ElectricCorona => [170, 125, 255],
+            Self::ElectricFork => [119, 178, 225],
+            Self::ElectricGap => [143, 166, 239],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -551,7 +561,16 @@ impl Palette {
             Self::WindSirocco => 15.,
             Self::ElectricLightning => 16.,
             Self::ElectricCorona => 17.,
+            Self::ElectricFork => 18.,
+            Self::ElectricGap => 19.,
             _ => 0.,
+        }
+    }
+    fn discharge(self) -> Option<electric_discharge::Kind> {
+        match self {
+            Self::ElectricFork => Some(electric_discharge::Kind::Fork),
+            Self::ElectricGap => Some(electric_discharge::Kind::Gap),
+            _ => None,
         }
     }
     fn rgb(self) -> [f32; 4] {
@@ -918,6 +937,8 @@ fn spark_material_endpoints(palette: Palette, seed: f32) -> Option<([f32; 4], [f
         Palette::WindSirocco => (v(0.72, 0.59, 0.40), v(0.94, 0.85, 0.67)),
         Palette::ElectricLightning => (v(0.12, 0.36, 1.), v(0.77, 0.92, 1.)),
         Palette::ElectricCorona => (v(0.48, 0.24, 1.), v(0.82, 0.70, 1.)),
+        Palette::ElectricFork => (v(0.25, 0.48, 1.), v(0.91, 0.96, 1.)),
+        Palette::ElectricGap => (v(0.46, 0.35, 1.), v(0.87, 0.93, 1.)),
         _ => return None,
     })
 }
@@ -1456,6 +1477,108 @@ fn build_auto_pipelines(
         ),
     )
 }
+// Optional material-only pipeline and tiny endpoint buffer. The original
+// ribbon, auto and context pipelines, uniforms, and buffers remain unchanged.
+struct ElectricGpu {
+    pipeline: wgpu::RenderPipeline,
+    buffer: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    event: Option<(electric_discharge::Kind, u64, u64)>,
+    edges: u32,
+    draw_edges: u32,
+}
+impl ElectricGpu {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, uniforms: &wgpu::Buffer) -> Self {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Cached electric discharge endpoints"),
+            size: (electric_discharge::MAX_EDGES * 2 * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Electric discharge parameters and cached endpoints"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Electric discharge"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Electric discharge pipeline"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Isolated electric discharge shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("electric_discharge.wgsl").into()),
+        });
+        Self {
+            pipeline: ribbon_pipeline(device, &pl, &shader, format, "Electric discharge", "vs"),
+            buffer,
+            bind,
+            event: None,
+            edges: 0,
+            draw_edges: 0,
+        }
+    }
+    fn prepare(
+        &mut self,
+        queue: &wgpu::Queue,
+        curve: &Curve,
+        revision: u64,
+        kind: electric_discharge::Kind,
+        phase: f64,
+        elapsed: f32,
+    ) {
+        let (epoch, age) = electric_discharge::clock(elapsed);
+        self.draw_edges = 0;
+        if age >= electric_discharge::ACTIVE {
+            return;
+        }
+        let event = (kind, revision, epoch);
+        if self.event != Some(event) {
+            let points = electric_discharge::segments(kind, curve, phase, epoch);
+            self.edges = (points.len() / 2) as u32;
+            if !points.is_empty() {
+                queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&points));
+            }
+            self.event = Some(event);
+        }
+        self.draw_edges = self.edges;
+    }
+}
+
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
@@ -1479,6 +1602,7 @@ pub struct SceneGpu {
     context_blocks: Vec<ContextBlock>,
     context_ranges: Vec<Range<u32>>,
     context_pipeline: Option<wgpu::RenderPipeline>,
+    electric: Option<Box<ElectricGpu>>,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1644,6 +1768,7 @@ impl SceneGpu {
             context_blocks: Vec::new(),
             context_ranges: Vec::new(),
             context_pipeline: None,
+            electric: None,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1731,6 +1856,20 @@ impl SceneGpu {
             "Fractal context",
             "vs",
         ));
+    }
+    pub fn prepare_electric_pipeline(&mut self, device: &wgpu::Device, palette: Palette) {
+        if palette.discharge().is_some() {
+            if self.electric.is_none() {
+                self.electric = Some(Box::new(ElectricGpu::new(
+                    device,
+                    self.format,
+                    &self.uniforms,
+                )));
+            }
+        } else {
+            // Deselection releases all optional material allocations.
+            self.electric = None;
+        }
     }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
@@ -2152,6 +2291,13 @@ impl SceneGpu {
             transition: transition.map_or([0.; 4], |p| [1., p.perspective, p.tracking, 0.]),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
+        if let Some(discharge) = self.electric.as_mut() {
+            if let Some(kind) = palette.discharge() {
+                discharge.prepare(queue, curve, revision, kind, camera.phase, elapsed);
+            } else {
+                discharge.draw_edges = 0;
+            }
+        }
     }
     pub fn take_cache_event(&mut self) -> Option<(u32, f32, bool)> {
         self.cache_event.take()
@@ -2211,6 +2357,12 @@ impl SceneGpu {
             for range in &self.ranges {
                 pass.draw(range.start * 6..range.end * 6, 0..1);
             }
+        }
+        if let Some(discharge) = self.electric.as_ref().filter(|d| d.draw_edges > 0) {
+            pass.set_pipeline(&discharge.pipeline);
+            pass.set_bind_group(0, &discharge.bind, &[]);
+            pass.draw(0..discharge.draw_edges * 6, 0..1);
+            pass.set_bind_group(0, &self.bind, &[]);
         }
         pass.set_pipeline(core);
         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
@@ -2836,6 +2988,8 @@ mod tests {
                 [180, 219, 255],
             ),
             (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
+            (Palette::ElectricFork, "Electric Fork", [119, 178, 225]),
+            (Palette::ElectricGap, "Electric Gap", [143, 166, 239]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
@@ -5147,9 +5301,113 @@ mod tests {
     }
 
     #[test]
+    fn electric_discharge_is_lazy_bounded_and_stable_across_camera_and_time() {
+        use super::*;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
+            ..Default::default()
+        });
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            }))
+        else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let mut scene = SceneGpu::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let curve = crate::curve::compile(
+            &crate::curve::builtin_formulas()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.name == "Trefoil")
+                .unwrap(),
+        )
+        .unwrap();
+        let mut camera = Camera::default();
+        camera.phase = 165.;
+        let vp = Viewport::for_scene(1280, 720, false, true, 1.);
+        scene.prepare_electric_pipeline(&device, Palette::ElectricLightning);
+        assert!(scene.electric.is_none());
+        scene.prepare_electric_pipeline(&device, Palette::ElectricFork);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            0.,
+        );
+        let first = scene.electric.as_ref().unwrap();
+        assert_eq!(first.draw_edges, 31);
+        let event = first.event;
+        camera.phase += 5.;
+        camera.yaw += 0.2;
+        camera.capture_zoom(16.);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            0.2,
+        );
+        let next = scene.electric.as_ref().unwrap();
+        assert_eq!(next.event, event);
+        assert_eq!(next.draw_edges, 31);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            1.6,
+        );
+        assert_eq!(scene.electric.as_ref().unwrap().draw_edges, 0);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            3.,
+        );
+        assert_ne!(scene.electric.as_ref().unwrap().event, event);
+        camera.phase = 165.;
+        scene.prepare_electric_pipeline(&device, Palette::ElectricGap);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricGap,
+            PointEffect::Comet,
+            vp,
+            0.,
+        );
+        assert_eq!(scene.electric.as_ref().unwrap().draw_edges, 26);
+        scene.prepare_electric_pipeline(&device, Palette::ElectricCorona);
+        assert!(scene.electric.is_none());
+    }
+
+    #[test]
     fn shader_is_valid_wgsl() {
         let transition = super::transition_program::source();
-        for src in [include_str!("trefoil.wgsl"), transition.as_str()] {
+        for src in [
+            include_str!("trefoil.wgsl"),
+            transition.as_str(),
+            include_str!("electric_discharge.wgsl"),
+        ] {
             let module = naga::front::wgsl::parse_str(src).unwrap();
             naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),

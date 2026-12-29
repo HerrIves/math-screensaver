@@ -75,6 +75,8 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WindSirocco,
     Palette::ElectricLightning,
     Palette::ElectricCorona,
+    Palette::ElectricFork,
+    Palette::ElectricGap,
     Palette::Garland,
 ];
 
@@ -1898,9 +1900,10 @@ impl App {
                                 ui.scope(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.;
                                     ui.label(RichText::new(label).color(MUTED));
-                                    for (row_index, row) in
-                                        palettes.chunks(material_columns).enumerate()
-                                    {
+                                    // Keep the original eight element swatches together.
+                                    // Two new electrical variants sit side-by-side, not as an orphan.
+                                    let columns = material_columns.min(8);
+                                    for (row_index, row) in palettes.chunks(columns).enumerate() {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 4.;
                                             for (i, &color) in row.iter().enumerate() {
@@ -1912,7 +1915,12 @@ impl App {
                                                     material_width,
                                                     Some((
                                                         texture,
-                                                        offset + row_index * material_columns + i,
+                                                        material_cell_index(
+                                                            color,
+                                                            offset
+                                                                + row_index * material_columns
+                                                                + i,
+                                                        ),
                                                     )),
                                                 ) {
                                                     chosen_palette = Some(color);
@@ -1925,12 +1933,7 @@ impl App {
                                             ui.spacing_mut().item_spacing.x = 4.;
                                             for (color, index) in [
                                                 (Palette::YellowArrow, MATERIAL_PALETTES.len() - 1),
-                                                (
-                                                    Palette::Garland,
-                                                    MATERIAL_PALETTES.len()
-                                                        + ELEMENT_PALETTES.len()
-                                                        - 1,
-                                                ),
+                                                (Palette::Garland, 17),
                                             ] {
                                                 if swatch(
                                                     ui,
@@ -2530,7 +2533,7 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
 // decoded lazily; no per-frame masks, thumbnail draws or texture writes.
 const MATERIAL_CELL: usize = 28;
 const MATERIAL_ATLAS_W: usize = MATERIAL_CELL * 3;
-const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 6;
+const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 7;
 fn material_atlas_image() -> egui::ColorImage {
     let encoded = include_str!("material_preview.rgba.hex").trim().as_bytes();
     let digit = |b: u8| match b {
@@ -2544,15 +2547,22 @@ fn material_atlas_image() -> egui::ColorImage {
         .collect();
     egui::ColorImage::from_rgba_unmultiplied([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgba)
 }
+fn material_cell_index(palette: Palette, old_index: usize) -> usize {
+    match palette {
+        Palette::ElectricFork => 18,
+        Palette::ElectricGap => 19,
+        _ => old_index,
+    }
+}
 fn material_preview_uv(index: usize) -> Rect {
     let u = (index % 3) as f32 / 3.;
-    let v = (index / 3) as f32 / 6.;
+    let v = (index / 3) as f32 / 7.;
     // Half-texel inset keeps interpolation from adjacent cells.
     let dx = 0.5 / MATERIAL_ATLAS_W as f32;
     let dy = 0.5 / MATERIAL_ATLAS_H as f32;
     Rect::from_min_max(
         Pos2::new(u + dx, v + dy),
-        Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
+        Pos2::new(u + 1. / 3. - dx, v + 1. / 7. - dy),
     )
 }
 // The full readable name remains on the selection header, tooltip and
@@ -2576,6 +2586,8 @@ fn swatch_label(palette: Palette) -> &'static str {
         Palette::WindSirocco => "Wind\nSirocco",
         Palette::ElectricLightning => "Electric\nLightning",
         Palette::ElectricCorona => "Electric\nCorona",
+        Palette::ElectricFork => "Electric\nFork",
+        Palette::ElectricGap => "Electric\nGap",
         _ => palette_name(palette),
     }
 }
@@ -4820,11 +4832,11 @@ mod tests {
     }
 
     #[test]
-    fn native_material_atlas_has_eighteen_distinct_nonempty_cells() {
+    fn native_material_atlas_has_twenty_distinct_nonempty_cells() {
         let image = material_atlas_image();
         assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
         let mut cells = Vec::new();
-        for index in 0..18 {
+        for index in 0..20 {
             let x = (index % 3) * MATERIAL_CELL;
             let y = (index / 3) * MATERIAL_CELL;
             let cell: Vec<_> = (y..y + MATERIAL_CELL)
@@ -4870,7 +4882,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(previews.len(), 18);
+        assert_eq!(previews.len(), 20);
         for rect in previews {
             assert_eq!(
                 rect.size(),
@@ -4937,8 +4949,8 @@ mod tests {
         };
         for (group, columns) in [
             (SIMPLE_PALETTES, 8),
-            (&MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1], 9),
-            (&ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1], 9),
+            (&MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1], 8),
+            (&ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1], 8),
         ] {
             for row in group.chunks(columns) {
                 for pair in row.windows(2) {
@@ -4965,7 +4977,7 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 26);
+        assert_eq!(Palette::ALL.len(), 28);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));
