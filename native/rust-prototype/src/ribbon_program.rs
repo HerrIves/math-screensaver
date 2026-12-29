@@ -39,7 +39,11 @@ pub(super) fn shared_source(vulkan: bool) -> Cow<'static, str> {
     if !vulkan {
         return steady.into();
     }
-    assert_eq!(steady.matches(POSITION).count(), 1, "ribbon position anchor");
+    assert_eq!(
+        steady.matches(POSITION).count(),
+        1,
+        "ribbon position anchor"
+    );
     steady
         .replace(POSITION, "@builtin(position) @invariant pos:")
         .into()
