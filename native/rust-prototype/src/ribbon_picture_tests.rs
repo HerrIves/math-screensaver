@@ -19,8 +19,8 @@ impl Lab {
             backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
             ..Default::default()
         });
-        let power_preference = wgpu::util::power_preference_from_env()
-            .unwrap_or(wgpu::PowerPreference::LowPower);
+        let power_preference =
+            wgpu::util::power_preference_from_env().unwrap_or(wgpu::PowerPreference::LowPower);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference,
             compatible_surface: None,
@@ -159,6 +159,7 @@ impl Lab {
     }
     /// The path of the running program: poll until the worker has delivered.
     fn specialize(&self, scene: &mut SceneGpu) {
+        scene.specialized_enabled = true;
         let deadline = Instant::now() + Duration::from_secs(60);
         scene.poll_specialized_ribbon(&self.device);
         while scene.specialized_ribbon().is_none() {

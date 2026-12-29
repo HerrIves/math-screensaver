@@ -1665,18 +1665,19 @@ impl SceneGpu {
             return;
         };
         let (layout, format) = (&self.pipeline_layout, self.format);
-        self.specialized.poll(key, std::time::Instant::now(), |key| {
-            let device = Arc::clone(device);
-            let layout = Arc::clone(layout);
-            let (tx, rx) = mpsc::channel();
-            std::thread::Builder::new()
-                .name("mathsaver-ribbon".into())
-                .stack_size(SHADER_WORKER_STACK)
-                .spawn(move || {
-                    let _ = tx.send(build_specialized_ribbon(&device, &layout, format, key));
-                })?;
-            Ok(rx)
-        });
+        self.specialized
+            .poll(key, std::time::Instant::now(), |key| {
+                let device = Arc::clone(device);
+                let layout = Arc::clone(layout);
+                let (tx, rx) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("mathsaver-ribbon".into())
+                    .stack_size(SHADER_WORKER_STACK)
+                    .spawn(move || {
+                        let _ = tx.send(build_specialized_ribbon(&device, &layout, format, key));
+                    })?;
+                Ok(rx)
+            });
     }
     /// The program for exactly this frame, never one for another material.
     fn specialized_ribbon(&self) -> Option<&RibbonPipelines> {

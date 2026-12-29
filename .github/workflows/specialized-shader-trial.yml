@@ -62,7 +62,7 @@ jobs:
           rustup toolchain install 1.101.0 --profile minimal --component rustfmt
           rustup default 1.101.0
       - name: Formatting
-        run: cargo fmt && git diff
+        run: cargo fmt && git diff --exit-code
       - name: Same picture for every material (software Vulkan)
         run: cargo test --release --locked ribbon_ -- --nocapture --test-threads=1
       - name: All other tests
