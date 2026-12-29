@@ -26,6 +26,17 @@ behavior, or publish private files.
   approval to weaken checks, alter authentication/security, or remove fallback
   functionality.
 
+## Small picture differences (owner decision, 2026-12-29)
+
+Graphics compilers round differently, so the same formulas compiled another way
+may change single points. On every computer this is normal while it cannot be
+seen: at most 0.1% of the lit colour values differ by more than 8 of 255, and at
+most 5% differ at all. More is a change of the picture and fails the test.
+
+Keep watching it: whenever more than 0.1% of the lit values differ, or any by more
+than 1 of 255, the test prints a warning. Report it in the pull request with the
+graphics card and the numbers.
+
 ## Resource regression gate (mandatory)
 
 The owner requires **zero confirmed resource regressions on every iteration**.

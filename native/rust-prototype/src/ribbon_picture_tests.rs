@@ -247,11 +247,11 @@ impl Comparison {
     fn lit(&self) -> usize {
         self.original_to_shared.lit
     }
-    /// The same limit for each step and for the whole change.
-    fn too_much(&self) -> bool {
-        self.original_to_shared.too_much()
-            || self.shared_to_specialized.too_much()
-            || self.original_to_specialized.too_much()
+    /// The same limits for each step and for the whole change.
+    fn any(&self, limit: fn(&Difference) -> bool) -> bool {
+        limit(&self.original_to_shared)
+            || limit(&self.shared_to_specialized)
+            || limit(&self.original_to_specialized)
     }
 }
 #[derive(Debug)]
@@ -261,6 +261,8 @@ struct Difference {
     max: u8,
     /// Colour values that differ at all.
     count: usize,
+    /// Colour values that differ by more than 8 of 255.
+    visible: usize,
 }
 impl Difference {
     fn between(before: &[u8], after: &[u8]) -> Self {
@@ -268,18 +270,55 @@ impl Difference {
             lit: before.chunks(4).filter(|p| p[..3] != [0; 3]).count(),
             max: 0,
             count: 0,
+            visible: 0,
         };
         for (a, b) in before.iter().zip(after) {
             let d = a.abs_diff(*b);
             difference.max = difference.max.max(d);
             difference.count += usize::from(d > 0);
+            difference.visible += usize::from(d > 8);
         }
         difference
     }
     /// Compilers may round differently once a branch is gone: a few values by
-    /// the smallest step. More than that is a change.
-    fn too_much(&self) -> bool {
+    /// the smallest step. More than that is accepted, but reported.
+    fn notable(&self) -> bool {
         self.max > 1 || self.count * 1000 > self.lit * 3
+    }
+    /// The limit of "Small picture differences" in `AGENTS.md`.
+    fn too_much(&self) -> bool {
+        self.visible * 1000 > self.lit * 3 || self.count * 20 > self.lit * 3
+    }
+}
+/// Collects the pictures of one test that differ.
+#[derive(Default)]
+struct Watch {
+    notable: Vec<String>,
+    too_much: Vec<String>,
+}
+impl Watch {
+    fn add(&mut self, picture: String, difference: &Comparison) {
+        eprintln!("PIXELS {picture}");
+        if difference.any(Difference::too_much) {
+            self.too_much.push(picture);
+        } else if difference.any(Difference::notable) {
+            self.notable.push(picture);
+        }
+    }
+    fn finish(self, test: &str) {
+        if let Some(first) = self.notable.first() {
+            // Not `eprintln`, which stays hidden while the test passes.
+            // GitHub shows a line with this prefix as a warning.
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!(
+                    "\n::warning title=Small picture differences::{test}: {} pictures, first {first}\n",
+                    self.notable.len()
+                )
+                .as_bytes(),
+            );
+        }
+        assert!(self.too_much.is_empty(), "{:#?}", self.too_much);
     }
 }
 /// Which of the three ribbon draws of `SceneGpu::paint` runs, if any.
@@ -301,6 +340,24 @@ fn curve(name: &str) -> Curve {
         .find(|f| f.name == name)
         .unwrap();
     crate::curve::compile(&formula).unwrap()
+}
+#[test]
+fn small_differences_are_reported_and_larger_ones_fail() {
+    // 1000 lit pixels: 3000 colour values.
+    let before = vec![100u8; 4000];
+    let limits = |values: usize, by: u8| {
+        let mut after = before.clone();
+        after[..values].iter_mut().for_each(|value| *value += by);
+        let difference = Difference::between(&before, &after);
+        (difference.notable(), difference.too_much())
+    };
+    assert_eq!(limits(3, 1), (false, false));
+    assert_eq!(limits(4, 1), (true, false));
+    assert_eq!(limits(1, 2), (true, false));
+    assert_eq!(limits(3, 100), (true, false));
+    assert_eq!(limits(4, 100), (true, true));
+    assert_eq!(limits(150, 8), (true, false));
+    assert_eq!(limits(151, 8), (true, true));
 }
 const VIEWS: [(Follow, f32); 3] = [
     (Follow::Orbit, 1.),
@@ -326,7 +383,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         }
     }
     assert_eq!(keys.len(), 19, "18 materials and Garland");
-    let mut changed_too_much = Vec::new();
+    let mut watch = Watch::default();
     let mut vertex_programs = Vec::new();
     for (palette, (follow, zoom)) in cases {
         for (c, curve) in curves.iter().enumerate() {
@@ -350,13 +407,10 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 "{palette:?} {follow:?} drew nothing"
             );
             let picture = format!("{palette:?} {follow:?} curve={c} {difference:?}");
-            eprintln!("PIXELS {picture}");
-            if difference.too_much() {
-                changed_too_much.push(picture);
-            }
+            watch.add(picture, &difference);
         }
     }
-    assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
+    watch.finish("every material");
     assert_eq!(vertex_programs.len(), 2, "plain and compact draws");
 }
 
@@ -367,7 +421,7 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
     };
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let mut original = lab.original(&scene);
-    let mut changed_too_much = Vec::new();
+    let mut watch = Watch::default();
     let mut paths = std::collections::BTreeSet::new();
     for (follow, zoom) in [
         (Follow::Orbit, 1.),
@@ -399,15 +453,12 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
                         "{} {palette:?} {follow:?} {zoom}x frame={frame} {path:?} {difference:?}",
                         formula.name
                     );
-                    eprintln!("PIXELS {picture}");
-                    if difference.too_much() {
-                        changed_too_much.push(picture);
-                    }
+                    watch.add(picture, &difference);
                 }
             }
         }
     }
-    assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
+    watch.finish("every draw path");
     assert_eq!(
         paths.into_iter().collect::<Vec<_>>(),
         ["direct", "indexed", "packed"]
@@ -427,6 +478,7 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
     camera.set_auto_interval(5);
     camera.enable_auto_tracking();
     let (mut flights, mut landed, mut flying) = (0, Vec::new(), false);
+    let mut watch = Watch::default();
     for frame in 1..=170 {
         camera.advance(0.1, true);
         lab.prepare_camera(
@@ -452,12 +504,12 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
         } else if flying || frame == 1 {
             let difference = lab.compare(&mut scene, &mut original);
             let picture = format!("{:?} frame={frame} {difference:?}", camera.follow);
-            eprintln!("PIXELS landed {picture}");
-            assert!(!difference.too_much(), "{picture}");
+            watch.add(format!("landed {picture}"), &difference);
             landed.push(camera.follow);
         }
         flying = scene.transition_active;
     }
+    watch.finish("after a flight");
     assert_eq!(flights, 3);
     assert_eq!(
         landed,
