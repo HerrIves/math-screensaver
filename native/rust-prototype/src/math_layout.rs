@@ -399,6 +399,16 @@ impl Layout<'_> {
         rows
     }
     fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
+        if let Some(preset) = f.trajectory_preset() {
+            return vec![
+                self.text(&f.name, size),
+                self.text(preset.rule(), size * 0.9),
+                self.text(
+                    format!("n = {}, N = {}, 3D", preset.depth(), preset.count()),
+                    size * 0.8,
+                ),
+            ];
+        }
         if let Some(fractal) = &f.fractal {
             let small = size * 0.9;
             let (prefix, base, note) = match fractal.kind {

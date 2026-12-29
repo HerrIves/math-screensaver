@@ -111,7 +111,8 @@ struct Entry {
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
         let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
-        let fractal_thumbnail = (formula.fractal.is_some()
+        let fractal_thumbnail = (formula.trajectory_preset().is_some()
+            || formula.fractal.is_some()
             || formula
                 .recurrence
                 .as_ref()
@@ -124,7 +125,8 @@ impl Entry {
         })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
-        if formula.fractal.is_some()
+        if formula.trajectory_preset().is_some()
+            || formula.fractal.is_some()
             || formula
                 .recurrence
                 .as_ref()
@@ -132,7 +134,7 @@ impl Entry {
         {
             if let Some(r) = formula.recurrence.as_ref() {
                 r.validate_spatial()?;
-            } else {
+            } else if formula.trajectory_preset().is_none() {
                 formula.validate_fractal()?;
             }
             Ok(Self {
@@ -152,6 +154,9 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if let Some(preset) = formula.trajectory_preset() {
+        return Some(preset.tracking_zoom());
+    }
     if let Some(r) = &formula.recurrence {
         match r.kind {
             crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
@@ -2312,7 +2317,11 @@ impl App {
                         if visible==0{ui.label("No curves");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
-                    if let Some(fractal)=self.draft.fractal.as_mut() {
+                    if let Some(preset)=self.draft.trajectory_preset() {
+                        ui.label(&self.draft.name);
+                        ui.small(format!("{} · depth {} · {} exact line edges. Finite open trajectory, reverses at endpoints.",preset.rule(),preset.depth(),preset.count()));
+                        ui.small("Fixed recursive preset. Older builds can read its root motif, not recursion.");
+                    } else if let Some(fractal)=self.draft.fractal.as_mut() {
                         ui.label(fractal.kind.name());
                         ui.small(format!("Recursive depth 1–{}. Higher depth adds exact corners; finite approximation of an infinite mathematical curve.",fractal.kind.max_depth()));
                         egui::Grid::new("fractal-fields").num_columns(2).show(ui,|ui|{
@@ -3066,7 +3075,19 @@ fn projection(
     );
     let r = Rect::from_min_max(rect.min + Vec2::new(0., font * 1.5), rect.max);
     if r.height() > 0. {
-        cache.paint(ui, r, curve, view, color, axes, revision);
+        cache.paint(
+            ui,
+            r,
+            curve,
+            view,
+            if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+                color.gamma_multiply(0.42)
+            } else {
+                color
+            },
+            axes,
+            revision,
+        );
         p.with_clip_rect(r).circle_filled(
             projection_dot(r, curve, view, head),
             2.2,
@@ -3222,6 +3243,23 @@ mod tests {
             .replace(['(', ')'], ""),
         );
         App::new(Some(path), false).unwrap()
+    }
+    #[test]
+    fn spatial_levy_preset_is_lazy_and_selected_by_name_without_changing_old_defaults() {
+        let mut a = app();
+        let index = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.name == "Spatial Levy C")
+            .unwrap();
+        assert!(a.builtins[index].curve.get().is_none());
+        assert_ne!(a.current_formula.name, "Spatial Levy C");
+        a.choose_named("Spatial Levy C").unwrap();
+        assert_eq!(a.current_formula.name, "Spatial Levy C");
+        assert_eq!(a.curve.points.len(), 16385);
+        assert_eq!(a.camera.view, View::Iso);
+        a.camera.set_follow(Follow::Center);
+        assert_eq!(a.camera.zoom, 3.2);
     }
     #[test]
     fn fractal_miniature_lod_is_bounded_and_keeps_resolvable_corners() {

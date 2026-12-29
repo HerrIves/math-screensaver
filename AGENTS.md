@@ -239,3 +239,32 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+## Ordered spatial trajectory presets
+
+- Use actual finite recursively transformed line samples only; no extra shells,
+  attached models, decorative branches, or raster-image approximations. Carry
+  each source segment's local frame and normalize the entire connected path
+  once. Retain every exact corner of the bounded approved recursion; the dot
+  traverses those same ordered vertices at a constant edge interval and
+  reverses at its finite endpoints. Do not promise infinite detail.
+- Preserve old profile readability by using an exact canonical ordinary
+  root-motif formula as the preset identifier, not a new unrecognized JSON
+  enum. Older readers can parse the root; builds lacking the preset may use
+  their ordinary fallback when it is selected. Never reinterpret an altered
+  formula with only the same name. Keep the saved user's text/data intact.
+- Static context is the same full mathematical route, not a second model:
+  indexed existing line quads, lazy pipeline, exact point buffer upload once
+  per revision in bounded reserved idle storage. Retain the existing moving
+  point effects and exact discrete history; cull only conservative complete
+  blocks and compare cull/uncull pixels. No quality/FPS/resolution reduction.
+- In Chase, use oblique local ancestor orientation of these presets rather
+  than following the tangent edge-on. Reuse existing bounded position and
+  angular damping; verify the true point remains visible and old curves are
+  pixel-exact. Record actual new-scene GPU/CPU/work counts separately from the
+  unchanged mandatory paired gate; physical energy requires actual hardware.
+- Reuse the already computed frustum view rows in the trajectory context
+  vertex shader instead of repeating yaw/pitch trig per vertex; existing core
+  and old context shaders are untouched. Verify matched native pixels (all
+  nine trajectory modes/zooms/axes for each approved preset) and measure the
+  actual new-scene cost rather than assuming a physical GPU power saving.

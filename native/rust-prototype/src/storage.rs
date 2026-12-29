@@ -2039,6 +2039,41 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn recursive_line_preset_profile_has_old_readable_selection_and_custom_data() {
+        for f in builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.trajectory_preset().is_some())
+        {
+            let (root, store) = compat_root();
+            let mut custom = builtin_formulas().unwrap()[0].clone();
+            custom.name = "Unrelated formula".into();
+            let full = LocalData {
+                curves: vec![custom.clone(), f.clone()],
+                selected: Some(f.clone()),
+                palette: Some("Teal".into()),
+                ..Default::default()
+            };
+            store.save(&full).unwrap();
+            let projected = compatible_projection(&full).unwrap();
+            assert_eq!(projected.selected, Some(f.clone()));
+            assert_eq!(projected.curves, vec![custom, f]);
+            let raw = fs::read(store.profile_path()).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<LocalData>(&raw).unwrap(),
+                projected
+            );
+            let mut old = projected;
+            old.speed = Some(0.8);
+            old_write(&store, &old);
+            let restored = store.load().unwrap();
+            assert_eq!(restored.selected, full.selected);
+            assert_eq!(restored.curves, full.curves);
+            assert_eq!(restored.speed, Some(0.8));
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test]
     fn older_generation_pruning_does_not_drop_committed_extension() {
         let (root, store) = compat_root();
         let full = compat_fixture();
