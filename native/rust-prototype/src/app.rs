@@ -475,7 +475,8 @@ pub struct App {
     auto_interval_error: Option<String>,
     pub palette: Palette,
     pub point_effect: PointEffect,
-    pub match_particle_palette: bool,
+    // Kept only in old profile storage; never controls this app's rendering.
+    legacy_match_particle_palette: bool,
     pub display: Option<String>,
     pub display_choices: Vec<ScreenOption>,
     pub settings: bool,
@@ -516,6 +517,13 @@ pub struct App {
     overlay_focus: Option<egui::Id>,
 }
 impl App {
+    /// The removed preference cannot disable palette matching in this app.
+    /// Keep its original stored value for rollback, so ordinary compatible
+    /// profiles do not need an extension journal just for this removed setting.
+    pub fn particle_palette_matches(&self) -> bool {
+        true
+    }
+
     pub fn new(profile: Option<PathBuf>, configure: bool) -> Result<Self, String> {
         let store = Store::new(profile)?;
         let (data, message, persistence_ok) = match store.load() {
@@ -625,7 +633,7 @@ impl App {
             auto_interval_error,
             palette,
             point_effect,
-            match_particle_palette: data.match_particle_palette,
+            legacy_match_particle_palette: data.match_particle_palette,
             display: data.display,
             display_choices: Vec::new(),
             settings: false,
@@ -751,7 +759,7 @@ impl App {
             selected: Some(self.entry(self.selected).formula.clone()),
             palette: Some(self.palette.label().into()),
             point_effect: Some(self.point_effect.profile_label().into()),
-            match_particle_palette: self.match_particle_palette,
+            match_particle_palette: self.legacy_match_particle_palette,
             speed: Some(self.camera.speed()),
             display: self.display.clone(),
             old_tour_seen: Default::default(),
@@ -916,7 +924,7 @@ impl App {
                     self.palette = color;
                 }
                 self.point_effect = PointEffect::from_label(data.point_effect.as_deref());
-                self.match_particle_palette = data.match_particle_palette;
+                self.legacy_match_particle_palette = data.match_particle_palette;
                 self.camera.set_speed(data.speed.unwrap_or(DEFAULT_SPEED));
                 self.display = data.display;
                 self.save_succeeded(new_file);
@@ -1411,18 +1419,24 @@ impl App {
         });
         let bottom = bottom_layout(screen, wanted);
         if (self.settings || self.editor) && height < 360. {
-            // Keep the same tab header and scrolling content at short heights,
-            // without projecting hidden controls through the overlay.
+            // Keep the short panel scrollable. When there is enough width,
+            // panel_geometry leaves a separate left rail for the scene controls.
             if self.editor {
                 self.collection_ui(ctx, screen, bottom.menu_bottom);
             } else {
                 self.settings_ui(ctx, screen, bottom.menu_bottom);
+            }
+            if compact_control_rail(screen) {
+                self.track_control(ctx, bottom.track, opacity, previous_track_press);
+                self.fade_control(ctx, bottom.fade, opacity);
             }
             return;
         }
         // The same single button toggles the current tabbed panel.
         let overlay = self.palette.color();
         self.menu_control(ctx, screen, overlay, opacity);
+        let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
+        let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
         if self.editor {
             self.collection_ui(ctx, screen, bottom.menu_bottom);
         } else {
@@ -1431,8 +1445,6 @@ impl App {
             let overlay = self.palette.color();
             // The formula makes room for the menu, and for the tour card that
             // opens in the same place to introduce it.
-            let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
-            let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
             let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
             if !self.settings && !tour_at_settings {
                 let area = egui::Area::new(egui::Id::new("formula"))
@@ -1456,82 +1468,25 @@ impl App {
             if self.settings && !self.editor {
                 self.settings_ui(ctx, screen, bottom.menu_bottom);
             }
-            egui::Area::new(egui::Id::new("follow"))
-                .fixed_pos(bottom.track.min)
-                .show(ctx, |ui| {
-                    let auto = self.camera.auto_tracking();
-                    let title = if auto {
-                        "Auto track · return to orbit (G)"
-                    } else {
-                        match self.camera.follow {
-                            Follow::Orbit => "Track point (G)",
-                            Follow::Center => "Chase point (G)",
-                            Follow::Chase => "Auto track (G)",
-                        }
-                    };
-                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    let active = auto || self.camera.follow != Follow::Orbit;
-                    let highlighted = response.hovered() || response.has_focus();
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
-                    });
-                    let color = overlay_tint(
-                        track_control_color(self.palette, self.camera.follow, highlighted),
-                        opacity,
-                    );
-                    let painter = ui.painter();
-                    let c = r.center();
-                    painter.circle_stroke(
-                        c,
-                        9.,
-                        Stroke::new(if active { 2.0_f32 } else { 1.3 }, color),
-                    );
-                    // A tracked point has four reticle marks, not only a stronger color.
-                    // Hover/keyboard focus is an independent rounded-square outline.
-                    if active {
-                        for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
-                            painter.line_segment(
-                                [c + d * 9.5, c + d * 12.5],
-                                Stroke::new(1.5_f32, color),
-                            );
-                        }
-                    }
-                    if highlighted {
-                        painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
-                    }
-                    ui.painter().circle_filled(r.center(), 3., color);
-                    if auto {
-                        painter.text(
-                            c + Vec2::new(9., -9.),
-                            egui::Align2::CENTER_CENTER,
-                            "A",
-                            egui::FontId::proportional(10.),
-                            color,
-                        );
-                    }
-                    let response = response.on_hover_text(title);
-                    let (count, pending) = track_activations(&response, previous_track_press);
-                    self.track_press = pending;
-                    for _ in 0..count {
-                        self.cycle_tracking();
-                    }
-                });
-            self.fade_control(ctx, bottom.fade, opacity);
-            if self.focus {
-                return;
-            }
-            if self.tour.is_some() && !self.editor && !self.settings {
-                let targets = Targets {
-                    formula: formula_rect,
-                    controls: bottom.track.union(bottom.fade),
-                    controls_top: bottom.track.top(),
-                    settings: Rect::from_min_size(
-                        Pos2::new(width * 0.04, height * 0.02),
-                        Vec2::splat(30.),
-                    ),
-                };
-                self.tour_ui(ctx, &targets);
-            }
+        }
+        // Track and Fade are shared scene controls, not children of the
+        // Settings/Formula branch. Collections must not remove them.
+        self.track_control(ctx, bottom.track, opacity, previous_track_press);
+        self.fade_control(ctx, bottom.fade, opacity);
+        if self.focus {
+            return;
+        }
+        if self.tour.is_some() && !self.editor && !self.settings {
+            let targets = Targets {
+                formula: formula_rect,
+                controls: bottom.track.union(bottom.fade),
+                controls_top: bottom.track.top(),
+                settings: Rect::from_min_size(
+                    Pos2::new(width * 0.04, height * 0.02),
+                    Vec2::splat(30.),
+                ),
+            };
+            self.tour_ui(ctx, &targets);
         }
         let head = self.curve.preview_point(self.camera.phase);
         egui::Area::new(egui::Id::new("projections"))
@@ -1667,6 +1622,72 @@ impl App {
                 }
             });
     }
+    fn track_control(
+        &mut self,
+        ctx: &egui::Context,
+        rect: Rect,
+        opacity: f32,
+        previous_track_press: Option<Pos2>,
+    ) {
+        egui::Area::new(egui::Id::new("follow"))
+            .fixed_pos(rect.min)
+            .show(ctx, |ui| {
+                let auto = self.camera.auto_tracking();
+                let title = if auto {
+                    "Auto track · return to orbit (G)"
+                } else {
+                    match self.camera.follow {
+                        Follow::Orbit => "Track point (G)",
+                        Follow::Center => "Chase point (G)",
+                        Follow::Chase => "Auto track (G)",
+                    }
+                };
+                let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                let active = auto || self.camera.follow != Follow::Orbit;
+                let highlighted = response.hovered() || response.has_focus();
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
+                });
+                let color = overlay_tint(
+                    track_control_color(self.palette, self.camera.follow, highlighted),
+                    opacity,
+                );
+                let painter = ui.painter();
+                let c = r.center();
+                painter.circle_stroke(
+                    c,
+                    9.,
+                    Stroke::new(if active { 2.0_f32 } else { 1.3 }, color),
+                );
+                // A tracked point has four reticle marks, not only a stronger color.
+                // Hover/keyboard focus is an independent rounded-square outline.
+                if active {
+                    for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                        painter
+                            .line_segment([c + d * 9.5, c + d * 12.5], Stroke::new(1.5_f32, color));
+                    }
+                }
+                if highlighted {
+                    painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
+                }
+                ui.painter().circle_filled(r.center(), 3., color);
+                if auto {
+                    painter.text(
+                        c + Vec2::new(9., -9.),
+                        egui::Align2::CENTER_CENTER,
+                        "A",
+                        egui::FontId::proportional(10.),
+                        color,
+                    );
+                }
+                let response = response.on_hover_text(title);
+                let (count, pending) = track_activations(&response, previous_track_press);
+                self.track_press = pending;
+                for _ in 0..count {
+                    self.cycle_tracking();
+                }
+            });
+    }
     fn fade_control(&mut self, ctx: &egui::Context, rect: Rect, opacity: f32) {
         let hidden = self.focus;
         let mut clicked = false;
@@ -1754,7 +1775,6 @@ impl App {
         let mut action = None;
         let mut chosen = None;
         let mut chosen_palette = None;
-        let mut match_particle_palette = self.match_particle_palette;
         let mut speed = self.camera.speed();
         let mut speed_commit = false;
         let mut auto_interval = self.camera.auto_interval();
@@ -1781,7 +1801,7 @@ impl App {
                     action = panel_tab_header(ui, w, true);
                     egui::ScrollArea::vertical()
                         .id_source("settings-scroll")
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .max_height((max_height - 52.).max(12.))
                         .show(ui, |ui| {
                             let w = ui.available_width().min(w);
@@ -1799,54 +1819,99 @@ impl App {
                                     ui.spacing_mut().item_spacing.x = 8.;
                                     let size = Vec2::new((w - 8.) / 2., 40.);
                                     for effect in row.iter().copied() {
-                                        if effect_segment(ui, effect, self.point_effect == effect, size) {
+                                        if effect_segment(
+                                            ui,
+                                            effect,
+                                            self.point_effect == effect,
+                                            size,
+                                        ) {
                                             chosen = Some(effect);
                                         }
                                     }
                                 });
                             }
-                            egui::Frame::none().fill(PANEL).stroke(Stroke::new(1.0_f32,BORDER)).rounding(5.).inner_margin(8.).show(ui, |ui| {
-                                ui.set_width((w-16.).max(20.));
-                                ui.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1.0_f32,MUTED);
-                                ui.checkbox(&mut match_particle_palette,"Match particles to palette")
-                                    .on_hover_text("Color the emitted particles with the selected palette. The luminous point and background remain unchanged.");
-                            });
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Palette").size(15.).strong());
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(palette_name(self.palette)).color(ui_accent(ui)));
-                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(palette_name(self.palette))
+                                                .color(ui_accent(ui)),
+                                        );
+                                    },
+                                );
                             });
                             ui.label(RichText::new("Base colors").color(MUTED));
-                            let simple_columns = if w >= 390. { 8 } else if w >= 180. { 4 } else { 2 };
-                            let simple_width = (w - 4. * (simple_columns - 1) as f32) / simple_columns as f32;
+                            let simple_columns = if w >= 390. {
+                                8
+                            } else if w >= 180. {
+                                4
+                            } else {
+                                2
+                            };
+                            let simple_width =
+                                (w - 4. * (simple_columns - 1) as f32) / simple_columns as f32;
                             for row in SIMPLE_PALETTES.chunks(simple_columns) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.;
                                     for &color in row {
-                                        if swatch(ui, color, palette_name(color), self.palette == color, simple_width) {
+                                        if swatch(
+                                            ui,
+                                            color,
+                                            palette_name(color),
+                                            self.palette == color,
+                                            simple_width,
+                                            None,
+                                        ) {
                                             chosen_palette = Some(color);
                                         }
                                     }
                                 });
                             }
-                            let material_columns = if w >= 360. { 3 } else if w >= 200. { 2 } else { 1 };
-                            let material_width = (w - 8. * (material_columns - 1) as f32) / material_columns as f32;
-                            for (label, palettes, offset) in [("Materials", MATERIAL_PALETTES, 0), ("Elements & celebration", ELEMENT_PALETTES, MATERIAL_PALETTES.len())] {
+                            let material_columns = if w >= 390. {
+                                9
+                            } else if w >= 180. {
+                                4
+                            } else {
+                                2
+                            };
+                            let material_width =
+                                (w - 4. * (material_columns - 1) as f32) / material_columns as f32;
+                            for (label, palettes, offset) in [
+                                ("Materials", MATERIAL_PALETTES, 0),
+                                (
+                                    "Elements & celebration",
+                                    ELEMENT_PALETTES,
+                                    MATERIAL_PALETTES.len(),
+                                ),
+                            ] {
                                 ui.scope(|ui| {
-                                    ui.spacing_mut().item_spacing.y=4.;
-                                ui.label(RichText::new(label).color(MUTED));
-                                for (row_index, row) in palettes.chunks(material_columns).enumerate() {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.;
-                                        for (i, &color) in row.iter().enumerate() {
-                                            if material_card(ui, color, offset + row_index * material_columns + i, texture, material_width, self.palette == color) {
-                                                chosen_palette = Some(color);
+                                    ui.spacing_mut().item_spacing.y = 4.;
+                                    ui.label(RichText::new(label).color(MUTED));
+                                    for (row_index, row) in
+                                        palettes.chunks(material_columns).enumerate()
+                                    {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.;
+                                            for (i, &color) in row.iter().enumerate() {
+                                                if swatch(
+                                                    ui,
+                                                    color,
+                                                    swatch_label(color),
+                                                    self.palette == color,
+                                                    material_width,
+                                                    Some((
+                                                        texture,
+                                                        offset + row_index * material_columns + i,
+                                                    )),
+                                                ) {
+                                                    chosen_palette = Some(color);
+                                                }
                                             }
-                                        }
-                                    });
-                                }
+                                        });
+                                    }
                                 });
                             }
                             ui.separator();
@@ -1888,27 +1953,54 @@ impl App {
                             ui.add_space(6.);
                             ui.horizontal(|ui| {
                                 ui.label("Auto camera interval");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(format!("{auto_interval} s")));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(format!("{auto_interval} s")),
+                                );
                             });
                             ui.scope(|ui| {
-                                ui.spacing_mut().slider_width=w;
-                                ui.spacing_mut().item_spacing.y=0.;
+                                ui.spacing_mut().slider_width = w;
+                                ui.spacing_mut().item_spacing.y = 0.;
                                 let accent = ui_accent(ui);
-                                ui.visuals_mut().selection.bg_fill=accent;
-                                let slider=ui.add(egui::Slider::new(&mut auto_interval,crate::camera::MIN_AUTO_INTERVAL..=crate::camera::MAX_AUTO_INTERVAL).step_by(5.).show_value(false).trailing_fill(true));
-                                slider.widget_info(||egui::WidgetInfo::slider(f64::from(auto_interval),"Auto camera interval (seconds)"));
-                                auto_interval_commit=slider.drag_stopped() || (slider.changed() && !slider.dragged());
+                                ui.visuals_mut().selection.bg_fill = accent;
+                                let slider = ui.add(
+                                    egui::Slider::new(
+                                        &mut auto_interval,
+                                        crate::camera::MIN_AUTO_INTERVAL
+                                            ..=crate::camera::MAX_AUTO_INTERVAL,
+                                    )
+                                    .step_by(5.)
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                                );
+                                slider.widget_info(|| {
+                                    egui::WidgetInfo::slider(
+                                        f64::from(auto_interval),
+                                        "Auto camera interval (seconds)",
+                                    )
+                                });
+                                auto_interval_commit = slider.drag_stopped()
+                                    || (slider.changed() && !slider.dragged());
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
-                                    d.insert_temp(egui::Id::new("test-auto-interval-rect"),slider.rect);
-                                    d.insert_temp(egui::Id::new("test-auto-interval-clip"),ui.clip_rect());
+                                    d.insert_temp(
+                                        egui::Id::new("test-auto-interval-rect"),
+                                        slider.rect,
+                                    );
+                                    d.insert_temp(
+                                        egui::Id::new("test-auto-interval-clip"),
+                                        ui.clip_rect(),
+                                    );
                                 });
                             });
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("5 s").size(11.5).color(MUTED));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|ui.label(RichText::new("60 s").size(11.5).color(MUTED)));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| ui.label(RichText::new("60 s").size(11.5).color(MUTED)),
+                                );
                             });
-                            if let Some(error)=&self.auto_interval_error {
+                            if let Some(error) = &self.auto_interval_error {
                                 ui.label(RichText::new(error).size(11.5).color(ui_accent(ui)));
                             }
                             ui.separator();
@@ -1978,22 +2070,26 @@ impl App {
                                     ui.add_space((w - group_width) / 2.);
                                 }
                                 let accent = ui_accent(ui);
-                                let link = |text: &str| egui::Button::new(RichText::new(text).color(accent));
+                                let link = |text: &str| {
+                                    egui::Button::new(RichText::new(text).color(accent))
+                                };
                                 if !self.preview {
                                     tour = ui.add_sized([96., 30.], link("Show tour")).clicked();
                                 }
-                                project = ui.add_sized([82., 30.], link("GitHub")).on_hover_text("Opens your browser").clicked();
-                                donate = ui.add_sized([146., 30.], link("Donate via PayPal")).on_hover_text("Opens your browser").clicked();
+                                project = ui
+                                    .add_sized([82., 30.], link("GitHub"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
+                                donate = ui
+                                    .add_sized([146., 30.], link("Donate via PayPal"))
+                                    .on_hover_text("Opens your browser")
+                                    .clicked();
                             });
                         });
                 });
             });
         if let Some(effect) = chosen {
             self.choose_point_effect(effect);
-        }
-        if match_particle_palette != self.match_particle_palette {
-            self.match_particle_palette = match_particle_palette;
-            self.remember_settings("particle color");
         }
         if let Some(color) = chosen_palette {
             self.choose_palette(color);
@@ -2166,7 +2262,7 @@ impl App {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing=Vec2::new(8.,8.);
                 action=panel_tab_header(ui,width,false);
-                egui::ScrollArea::vertical().id_source("collection-scroll").auto_shrink([false,false]).max_height((max_height-52.).max(12.)).show(ui,|ui|{
+                egui::ScrollArea::vertical().id_source("collection-scroll").auto_shrink([false,true]).max_height((max_height-52.).max(12.)).show(ui,|ui|{
                     let width=ui.available_width().min(width);
                     ui.set_width(width);
                     let card_w=((width-8.)/2.).max(28.);
@@ -2311,10 +2407,27 @@ enum PanelAction {
     Close,
 }
 
-// The same content rails, position and height belong to both tabs.
+// The compact panel reserves a separate rail at the established Track/Fade
+// position rather than drawing clickable icons through the menu. On extremely
+// tiny host previews keep content scrollable instead of overlapping controls.
+fn compact_control_rail(screen: Rect) -> bool {
+    screen.height() < 360. && screen.height() >= 200. && screen.width() >= 280.
+}
+
+// Both tabs share the rails and maximum height, but fit their own content.
 fn panel_geometry(screen: Rect, menu_bottom: f32) -> (Pos2, f32, f32) {
-    let outer_width = 460.0_f32.min((screen.width() - 12.).max(60.));
     let short = screen.height() < 360.;
+    let rail = compact_control_rail(screen);
+    let x = if rail {
+        bottom_layout(screen, None).track.right() + 8.
+    } else {
+        screen.left() + screen.width() * 0.02
+    };
+    let outer_width = if rail {
+        460.0_f32.min((screen.right() - x - 6.).max(60.))
+    } else {
+        460.0_f32.min((screen.width() - 12.).max(60.))
+    };
     let bottom = if short {
         screen.bottom() - 4.
     } else {
@@ -2326,7 +2439,7 @@ fn panel_geometry(screen: Rect, menu_bottom: f32) -> (Pos2, f32, f32) {
         (screen.top() + screen.height() * 0.02 + 36.).min(bottom)
     };
     (
-        Pos2::new(screen.left() + screen.width() * 0.02, y),
+        Pos2::new(x, y),
         (outer_width - 32.).max(24.),
         (bottom - y - 32.).max(52.),
     )
@@ -2379,90 +2492,58 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
     action
 }
 
-// Actual static native strips captured from #119, in group order. No shader,
-// draw pass or thumbnail generation runs while the panel is closed.
-const MATERIAL_ATLAS_W: usize = 288;
-const MATERIAL_ATLAS_H: usize = 168;
+// Actual #119 native material strips, downsampled and alpha-masked once
+// by ci/experiments/generate-material-circle-atlas.py. One smaller texture,
+// decoded lazily; no per-frame masks, thumbnail draws or texture writes.
+const MATERIAL_CELL: usize = 28;
+const MATERIAL_ATLAS_W: usize = MATERIAL_CELL * 3;
+const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 6;
 fn material_atlas_image() -> egui::ColorImage {
-    let encoded = include_str!("material_preview.rgb.hex").trim().as_bytes();
+    let encoded = include_str!("material_preview.rgba.hex").trim().as_bytes();
     let digit = |b: u8| match b {
         b'0'..=b'9' => b - b'0',
         b'a'..=b'f' => b - b'a' + 10,
         _ => unreachable!("checked build-time material preview asset"),
     };
-    let rgb: Vec<u8> = encoded
+    let rgba: Vec<u8> = encoded
         .chunks_exact(2)
         .map(|p| digit(p[0]) * 16 + digit(p[1]))
         .collect();
-    egui::ColorImage::from_rgb([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgb)
+    egui::ColorImage::from_rgba_unmultiplied([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgba)
 }
-fn material_card(
-    ui: &mut egui::Ui,
-    palette: Palette,
-    index: usize,
-    texture: egui::TextureId,
-    width: f32,
-    selected: bool,
-) -> bool {
-    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 44.), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::RadioButton,
-            selected,
-            palette_name(palette),
-        )
-    });
-    if ui.is_rect_visible(r) {
-        let accent = theme_accent(palette);
-        let painter = ui.painter();
-        painter.rect_filled(
-            r,
-            6.,
-            if selected {
-                selected_fill(accent)
-            } else {
-                PANEL
-            },
-        );
-        painter.rect_stroke(
-            r,
-            6.,
-            Stroke::new(1.0_f32, if selected { accent } else { BORDER }),
-        );
-        let u = (index % 3) as f32 / 3.;
-        let v = (index / 3) as f32 / 6.;
-        // Half-texel inset keeps interpolation from adjacent cells.
-        let dx = 0.5 / MATERIAL_ATLAS_W as f32;
-        let dy = 0.5 / MATERIAL_ATLAS_H as f32;
-        let sample = Rect::from_min_max(
-            Pos2::new(u + dx, v + dy),
-            Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
-        );
-        let image = Rect::from_min_max(
-            r.min + Vec2::new(4., 4.),
-            Pos2::new(r.right() - 4., r.top() + 28.),
-        );
-        painter.image(texture, image, sample, Color32::WHITE);
-        painter.text(
-            Pos2::new(r.center().x, r.bottom() - 9.),
-            egui::Align2::CENTER_CENTER,
-            palette_name(palette),
-            egui::FontId::proportional(12.),
-            if selected { accent } else { TEXT },
-        );
-        if response.has_focus() || response.hovered() {
-            painter.rect_stroke(r.shrink(2.), 4., Stroke::new(1.0_f32, TEXT));
-        }
-    }
-    if response
-        .clone()
-        .on_hover_text(palette_name(palette))
-        .clicked()
-    {
-        response.request_focus();
-        true
-    } else {
-        false
+fn material_preview_uv(index: usize) -> Rect {
+    let u = (index % 3) as f32 / 3.;
+    let v = (index / 3) as f32 / 6.;
+    // Half-texel inset keeps interpolation from adjacent cells.
+    let dx = 0.5 / MATERIAL_ATLAS_W as f32;
+    let dy = 0.5 / MATERIAL_ATLAS_H as f32;
+    Rect::from_min_max(
+        Pos2::new(u + dx, v + dy),
+        Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
+    )
+}
+// The full readable name remains on the selection header, tooltip and
+// accessible radio-button label. Two lines fit even the nine-column rows.
+fn swatch_label(palette: Palette) -> &'static str {
+    match palette {
+        Palette::NeonTube => "Neon\nTube",
+        Palette::NeonArc => "Neon\nArc",
+        Palette::GoldSatin => "Gold\nSatin",
+        Palette::GoldMirror => "Gold\nMirror",
+        Palette::SilverMercury => "Silver\nMercury",
+        Palette::SilverChrome => "Silver\nChrome",
+        Palette::StardustNebula => "Stardust\nNebula",
+        Palette::StardustTrail => "Stardust\nTrail",
+        Palette::YellowArrow => "Yellow\nArrow",
+        Palette::FireEmber => "Fire\nEmber",
+        Palette::FireMolten => "Fire\nMolten",
+        Palette::WaterCaustic => "Water\nCaustic",
+        Palette::WaterCurrent => "Water\nCurrent",
+        Palette::WindZephyr => "Wind\nZephyr",
+        Palette::WindSirocco => "Wind\nSirocco",
+        Palette::ElectricLightning => "Electric\nLightning",
+        Palette::ElectricCorona => "Electric\nCorona",
+        _ => palette_name(palette),
     }
 }
 const FORMULA_EXAMPLE: &str = "x(t): cos(t)\ny(t): sin(t)\nz(t): t/4\nFrom: 0\nTo: 4*pi";
@@ -2600,48 +2681,68 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         false
     }
 }
-fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool, width: f32) -> bool {
-    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 42.), Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, selected, label));
+fn swatch(
+    ui: &mut egui::Ui,
+    palette: Palette,
+    label: &str,
+    selected: bool,
+    width: f32,
+    preview: Option<(egui::TextureId, usize)>,
+) -> bool {
+    let (r, response) = ui.allocate_exact_size(
+        Vec2::new(width, if preview.is_some() { 48. } else { 42. }),
+        Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            selected,
+            palette_name(palette),
+        )
+    });
     let c = Pos2::new(r.center().x, r.top() + 11.);
-    ui.painter().circle_filled(c, 10., palette.color());
-    if palette == Palette::Garland {
-        for (i, color) in [
-            Color32::RED,
-            Color32::YELLOW,
-            Color32::GREEN,
-            Color32::BLUE,
-            Color32::from_rgb(190, 132, 255),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let a = i as f32 * std::f32::consts::TAU / 5.;
+    if ui.is_rect_visible(r) {
+        if let Some((texture, index)) = preview {
+            ui.painter().image(
+                texture,
+                Rect::from_center_size(c, Vec2::splat(20.)),
+                material_preview_uv(index),
+                Color32::WHITE,
+            );
             ui.painter()
-                .circle_filled(c + Vec2::new(a.cos(), a.sin()) * 5., 3.4, *color);
+                .circle_stroke(c, 10., Stroke::new(0.5_f32, BORDER));
+        } else {
+            ui.painter().circle_filled(c, 10., palette.color());
+        }
+        let text_ui = ui.painter().with_clip_rect(r);
+        text_ui.text(
+            Pos2::new(
+                r.center().x,
+                r.bottom() - if preview.is_some() { 13. } else { 8. },
+            ),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(if preview.is_some() { 10.5 } else { 11. }),
+            if selected {
+                theme_accent(palette)
+            } else {
+                TEXT
+            },
+        );
+        if selected {
+            ui.painter()
+                .circle_stroke(c, 12., Stroke::new(1.0_f32, theme_accent(palette)));
+        }
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_stroke(r.shrink(0.5), 3., Stroke::new(1.0_f32, Color32::WHITE));
         }
     }
-    ui.painter().text(
-        Pos2::new(r.center().x, r.bottom() - 8.),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(11.),
-        if selected {
-            theme_accent(palette)
-        } else {
-            TEXT
-        },
-    );
-    if selected {
-        ui.painter()
-            .circle_stroke(c, 12., Stroke::new(1.0_f32, theme_accent(palette)));
-    }
-    if response.hovered() || response.has_focus() {
-        ui.painter()
-            .rect_stroke(r.shrink(0.5), 3., Stroke::new(1.0_f32, Color32::WHITE));
-    }
-    if response.clone().on_hover_text(label).clicked() {
+    if response
+        .clone()
+        .on_hover_text(palette_name(palette))
+        .clicked()
+    {
         response.request_focus();
         true
     } else {
@@ -4457,49 +4558,91 @@ mod tests {
         assert!(a.export_json.is_none());
     }
     #[test]
-    fn particle_palette_checkbox_preserves_effect_and_profile_when_clicked() {
+    fn particle_palette_is_always_matched_and_preserves_old_profiles() {
         let path =
             std::env::temp_dir().join(format!("mathsaver-particle-palette-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
+        for (i, flag) in [
+            "",
+            ",\"match_particle_palette\":false",
+            ",\"match_particle_palette\":true",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let profile = path.join(i.to_string());
+            std::fs::create_dir_all(&profile).unwrap();
+            let raw = format!(
+                r#"{{"curves":[],"point_effect":"Spark Flint","palette":"Neon Arc","speed":0.55{flag}}}"#
+            );
+            std::fs::write(profile.join("curves.json"), &raw).unwrap();
+            let mut a = App::new(Some(profile.clone()), false).unwrap();
+            assert!(a.particle_palette_matches());
+            assert_eq!(a.data().match_particle_palette, i == 2);
+            assert_eq!(
+                std::fs::read_to_string(profile.join("curves.json")).unwrap(),
+                raw
+            );
+            let formula = a.current_formula.clone();
+            assert_eq!(a.palette, Palette::NeonArc);
+            assert_eq!(a.point_effect, PointEffect::SparkFlint);
+            assert_eq!(a.camera.speed(), 0.55);
+            a.settings = true;
+            let ctx = egui::Context::default();
+            App::apply_style(&ctx);
+            let mut time = 0.;
+            let out = settle(&mut a, &ctx, &mut time);
+            assert!(!has_label(&out, "Match particles to palette"));
+            a.choose_palette(Palette::Pink);
+            let reopened = App::new(Some(profile.clone()), false).unwrap();
+            assert!(reopened.particle_palette_matches());
+            assert_eq!(reopened.data().match_particle_palette, i == 2);
+            assert_eq!(
+                reopened.store.load().unwrap().match_particle_palette,
+                i == 2
+            );
+            assert_eq!(reopened.palette, Palette::Pink);
+            assert_eq!(reopened.point_effect, PointEffect::SparkFlint);
+            assert_eq!(reopened.camera.speed(), 0.55);
+            assert_eq!(reopened.current_formula, formula);
+            // The older strict schema's primary projection still cannot contain
+            // this newer field; the full extension keeps the effective setting.
+            assert_eq!(
+                std::fs::read_to_string(profile.join("curves.json")).unwrap(),
+                raw
+            );
+            let generation = std::fs::read_dir(&profile)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("curves-v1-")
+                })
+                .expect("older-compatible generation");
+            let projected = std::fs::read_to_string(generation).unwrap();
+            assert!(!projected.contains("match_particle_palette"));
+        }
+        let compatible = path.join("compatible");
+        std::fs::create_dir_all(&compatible).unwrap();
         std::fs::write(
-            path.join("curves.json"),
-            r#"{"curves":[],"point_effect":"Spark Flint","palette":"Neon Arc","speed":0.55}"#,
+            compatible.join("curves.json"),
+            r#"{"curves":[],"point_effect":"Comet","palette":"Gold","speed":0.55}"#,
         )
         .unwrap();
-        let mut a = App::new(Some(path.clone()), false).unwrap();
-        assert!(!a.match_particle_palette);
-        let old_formula = a.current_formula.clone();
-        let old_speed = a.camera.speed();
-        let old_palette = a.palette;
-        assert_eq!(old_palette, Palette::NeonArc);
-        let old_effect = a.point_effect;
-        assert_eq!(old_effect, PointEffect::SparkFlint);
-        a.settings = true;
-        let ctx = egui::Context::default();
-        App::apply_style(&ctx);
-        let mut time = 0.;
-        let out = settle(&mut a, &ctx, &mut time);
-        let pos = label_position(&out, "Match particles to palette");
-        assert!(pos.y < label_position(&out, "Palette").y);
-        click(&mut a, &ctx, &mut time, pos);
-        assert!(a.match_particle_palette);
-        let b = App::new(Some(path.clone()), false).unwrap();
-        assert!(b.match_particle_palette);
-        assert_eq!(b.point_effect, old_effect);
-        assert_eq!(b.palette, old_palette);
-        assert_eq!(b.camera.speed(), old_speed);
-        assert_eq!(b.current_formula, old_formula);
-        let out = settle(&mut a, &ctx, &mut time);
-        click_label(&mut a, &ctx, &mut time, "Match particles to palette");
-        assert!(
-            !App::new(Some(path.clone()), false)
-                .unwrap()
-                .match_particle_palette
-        );
-        let data = std::fs::read_to_string(path.join("curves.json")).unwrap();
-        assert!(!data.contains("match_particle_palette"));
-        std::fs::remove_dir_all(path).unwrap();
+        let mut a = App::new(Some(compatible.clone()), false).unwrap();
+        assert!(a.particle_palette_matches());
+        a.choose_palette(Palette::Pink);
+        let saved = std::fs::read_to_string(compatible.join("curves.json")).unwrap();
+        assert!(saved.contains("Pink"));
+        assert!(!saved.contains("match_particle_palette"));
+        assert!(!std::fs::read_dir(&compatible).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.contains("extension") || name.starts_with("curves-v1-")
+        }));
+        let _ = std::fs::remove_dir_all(path);
     }
     #[test]
     fn palette_click_survives_restart_and_preserves_selection() {
@@ -4649,20 +4792,63 @@ mod tests {
         assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
         let mut cells = Vec::new();
         for index in 0..18 {
-            let x = (index % 3) * 96;
-            let y = (index / 3) * 28;
-            let cell: Vec<_> = (y..y + 28)
+            let x = (index % 3) * MATERIAL_CELL;
+            let y = (index / 3) * MATERIAL_CELL;
+            let cell: Vec<_> = (y..y + MATERIAL_CELL)
                 .flat_map(|row| {
-                    image.pixels[row * MATERIAL_ATLAS_W + x..row * MATERIAL_ATLAS_W + x + 96]
+                    image.pixels
+                        [row * MATERIAL_ATLAS_W + x..row * MATERIAL_ATLAS_W + x + MATERIAL_CELL]
                         .iter()
                         .copied()
                 })
                 .collect();
-            assert!(cell.iter().any(|c| *c != Color32::BLACK));
+            assert_eq!(cell[0].a(), 0);
+            assert_eq!(cell[MATERIAL_CELL - 1].a(), 0);
+            assert_eq!(cell[(MATERIAL_CELL - 1) * MATERIAL_CELL].a(), 0);
+            assert_eq!(cell[MATERIAL_CELL * MATERIAL_CELL - 1].a(), 0);
+            assert!(cell.iter().any(|c| c.a() == 255 && *c != Color32::BLACK));
             assert!(!cells.contains(&cell));
             cells.push(cell);
         }
     }
+    #[test]
+    fn actual_material_previews_have_same_twenty_point_diameter_as_base_swatch() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut output = egui::FullOutput::default();
+        for i in 0..5 {
+            output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1200.))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
+        let texture = a.material_preview.as_ref().unwrap().id();
+        let previews = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == texture => Some(mesh.calc_bounds()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(previews.len(), 18);
+        for rect in previews {
+            assert_eq!(
+                rect.size(),
+                Vec2::splat(20.),
+                "material preview is not a circle-sized swatch"
+            );
+        }
+        let base = output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 10. && SIMPLE_PALETTES.iter().any(|p| p.color() == c.fill))).count();
+        assert_eq!(base, 8);
+    }
+
     #[test]
     fn settings_places_labeled_palettes_on_aligned_rows() {
         let mut a = app();
@@ -4681,12 +4867,12 @@ mod tests {
             );
         }
         let position = |palette: Palette| {
-            visible_label(&out, palette_name(palette)).expect("visible palette label")
+            visible_label(&out, swatch_label(palette)).expect("visible palette label")
         };
         for (group, columns) in [
             (SIMPLE_PALETTES, 8),
-            (MATERIAL_PALETTES, 3),
-            (ELEMENT_PALETTES, 3),
+            (MATERIAL_PALETTES, 9),
+            (ELEMENT_PALETTES, 9),
         ] {
             for row in group.chunks(columns) {
                 for pair in row.windows(2) {
@@ -4716,7 +4902,7 @@ mod tests {
         assert_eq!(Palette::ALL.len(), 26);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
-            let center = reveal_label(&mut a, &ctx, &mut time, palette_name(palette));
+            let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));
             click(&mut a, &ctx, &mut time, center);
             assert_eq!(a.palette, palette);
             let reopened = App::new(Some(path.clone()), false).unwrap();
@@ -4740,7 +4926,7 @@ mod tests {
         App::apply_style(&ctx);
         let mut time = 0.;
         for palette in [Palette::GoldSatin, Palette::GoldMirror, Palette::Gold] {
-            let center = reveal_label(&mut a, &ctx, &mut time, palette_name(palette));
+            let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));
             click(&mut a, &ctx, &mut time, center);
             assert_eq!(a.palette, palette);
             let reopened = App::new(Some(path.clone()), false).unwrap();
@@ -4776,18 +4962,18 @@ mod tests {
         let mut found = [false; Palette::ALL.len()];
         let last = *ELEMENT_PALETTES.last().unwrap();
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
-            visible_label(out, palette_name(palette)).filter(|p| screen.contains(*p))
+            visible_label(out, swatch_label(palette)).filter(|p| screen.contains(*p))
         };
         let tile = |out: &egui::FullOutput, palette: Palette| {
             let at = swatch_pos(out, palette)?;
+            let pos = at - Vec2::new(0., 24.);
             out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.stroke.width > 0.
-                        && (r.rect.height() - 44.).abs() < 1.
-                        && r.rect.contains(at)
-                        && s.clip_rect.contains_rect(r.rect) =>
+                egui::Shape::Circle(c)
+                    if c.radius == 10.
+                        && c.center.distance(pos) < 1.
+                        && s.clip_rect.contains_rect(c.visual_bounding_rect()) =>
                 {
-                    Some((r.rect, r.stroke.color))
+                    Some(c.center)
                 }
                 _ => None,
             })
@@ -4812,8 +4998,7 @@ mod tests {
                 found[j] |= swatch_pos(&output, *palette).is_some();
             }
             if !clicked {
-                if let Some((rect, _)) = tile(&output, last) {
-                    let pos = rect.center();
+                if let Some(pos) = tile(&output, last) {
                     for pressed in [true, false] {
                         frame(vec![
                             egui::Event::PointerMoved(pos),
@@ -4832,8 +5017,9 @@ mod tests {
                 }
             }
             if clicked {
-                selected_border |=
-                    tile(&output, last).is_some_and(|(_, color)| color == theme_accent(last));
+                selected_border |= tile(&output, last).is_some_and(|pos| {
+                    output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 12. && c.center == pos && c.stroke.color == theme_accent(last)))
+                });
             }
             if clicked && selected_border && found.iter().all(|visible| *visible) {
                 break;
@@ -4851,7 +5037,7 @@ mod tests {
         assert_eq!(a.palette, last);
         assert!(
             selected_border,
-            "last material must show its selected tile border"
+            "last material must show its selected radio ring"
         );
     }
     #[test]
@@ -5663,6 +5849,64 @@ mod tests {
         assert!(!has_label(&out, "Measuring frame intervals…"));
     }
     #[test]
+    fn tabbed_menu_fits_content_instead_of_blank_bottom_on_desktop() {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1080.));
+        let b = bottom_layout(screen, None);
+        let mut time = 0.;
+        let mut draw = |a: &mut App| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        // Same area ID must resize when changing tabs, not keep a previous
+        // tab's height and not fill the maximum-height viewport.
+        for settings in [true, false, true] {
+            let last = if settings {
+                a.open_settings_tab();
+                "Donate via PayPal"
+            } else {
+                a.open_collection();
+                "Propose to collection"
+            };
+            let mut out = egui::FullOutput::default();
+            for _ in 0..6 {
+                out = draw(&mut a);
+            }
+            let panel = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == PANEL && r.stroke.color == BORDER && r.rect.width() > 400. =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .max_by(|a, b| a.area().total_cmp(&b.area()))
+                .expect("menu panel");
+            let last_y = visible_label(&out, last).expect("last button is visible").y;
+            let bottom_gap = panel.bottom() - last_y;
+            assert!(
+                (20. ..42.).contains(&bottom_gap),
+                "blank panel bottom after {last}: {bottom_gap}"
+            );
+            assert!(panel.bottom() <= b.menu_bottom + 0.5);
+            assert!(!panel.intersects(b.track) && !panel.intersects(b.fade));
+        }
+    }
+
+    #[test]
     fn settings_small_viewport_scroll_reaches_last_link_without_overflow() {
         let mut a = app();
         a.settings = true;
@@ -6105,7 +6349,7 @@ mod tests {
         let texture_id = a.material_preview.as_ref().unwrap().id();
         assert_eq!(a.draft, draft);
         assert!(a.export_json.is_some());
-        assert!(has_label(&settings, "Match particles to palette"));
+        assert!(!has_label(&settings, "Match particles to palette"));
         // Clicking an overlapping in-panel tile must not change the graph.
         let view = a.camera.view;
         click(&mut a, &ctx, &mut t, label_position(&settings, "Comet"));
@@ -6153,6 +6397,97 @@ mod tests {
             .iter()
             .all(|s| matches!(s.shape, egui::Shape::Noop)));
     }
+    #[test]
+    fn collection_track_and_fade_remain_visible_clickable_and_preserve_draft() {
+        for size in [Vec2::new(1280., 720.), Vec2::new(320., 240.)] {
+            let mut a = app();
+            a.choose_named("Trefoil").unwrap();
+            let ctx = egui::Context::default();
+            App::apply_style(&ctx);
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let b = bottom_layout(screen, None);
+            let mut t = 0.;
+            let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+                t += 0.2;
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(t),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| a.ui(ctx),
+                )
+            };
+            let click_events = |pos, pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]
+            };
+            let menu = Pos2::new(size.x * 0.04 + 15., size.y * 0.02 + 15.);
+            for _ in 0..4 {
+                draw(&mut a, vec![]);
+            }
+            for pressed in [true, false] {
+                draw(&mut a, click_events(menu, pressed));
+            }
+            assert!(a.editor && !a.settings);
+            a.draft.name = "Unsaved collection draft".into();
+            let draft = a.draft.clone();
+            let mut out = egui::FullOutput::default();
+            for _ in 0..4 {
+                out = draw(&mut a, vec![]);
+            }
+            let has_ring = |out: &egui::FullOutput, target: Rect| {
+                out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 9. && target.contains(c.center) && s.clip_rect.contains(c.center)))
+            };
+            assert!(
+                has_ring(&out, b.track),
+                "Track disappeared with Collections at {size:?}"
+            );
+            assert!(
+                has_ring(&out, b.fade),
+                "Fade disappeared with Collections at {size:?}"
+            );
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.track.center(), pressed));
+            }
+            assert_eq!(a.camera.follow, Follow::Center);
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.track.center(), pressed));
+            }
+            assert_eq!(a.camera.follow, Follow::Chase);
+            assert!(a.editor && !a.settings);
+            assert_eq!(a.draft, draft);
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.fade.center(), pressed));
+            }
+            assert!(a.focus && a.editor);
+            for _ in 0..4 {
+                out = draw(&mut a, vec![]);
+            }
+            assert!(!has_ring(&out, b.track));
+            assert!(has_ring(&out, b.fade));
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.fade.center(), pressed));
+            }
+            assert!(!a.focus && a.editor);
+            assert!(a.fade_always);
+            assert_eq!(a.draft, draft);
+            for _ in 0..4 {
+                out = draw(&mut a, vec![]);
+            }
+            assert!(has_ring(&out, b.track) && has_ring(&out, b.fade));
+            assert!(has_label(&out, "Collections"));
+        }
+    }
+
     #[test]
     fn unified_menu_small_viewport_tabs_remain_reachable() {
         let mut a = app();

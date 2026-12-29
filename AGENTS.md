@@ -190,6 +190,10 @@ These inform measurement and optimization; actual application evidence is author
   texture writes, preview scene rendering or extra passes when closed/hidden.
   Verify real menu and tab clicks, first-open texture lifetime, compact scroll,
   and active/hidden rendered parity; preserve existing resource acceptance.
+  Compact material swatches use a precomputed circular RGBA atlas from the
+  recorded native strips; keep the exact generated asset reproducible,
+  the preview diameter aligned with base-color swatches, and full accessible
+  labels. Do not mask, generate or upload previews each frame.
 
 - When a native shader compiler demonstrably fails on an oversized material
   branch, prefer moving exact per-palette constants to already-unused uniform

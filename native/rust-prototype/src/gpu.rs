@@ -1309,7 +1309,7 @@ struct Params {
     transition: [f32; 4],
 }
 type RibbonPipelines = (wgpu::RenderPipeline, wgpu::RenderPipeline);
-// Switching back to a recent palette or camera mode needs no new compilation.
+// Least recently used first. Switching back to a recent palette or camera mode needs no new compilation.
 const SPECIALIZED_RIBBONS: usize = 6;
 // The Windows shader compiler recurses deeply; the default 2 MiB is not enough
 // headroom for a worker.
@@ -1572,7 +1572,7 @@ impl SceneGpu {
             "compact_vs",
         );
         Self {
-            // Trial switch: MATHSAVER_SPECIALIZED=0 draws exactly as before.
+            // MATHSAVER_SPECIALIZED=0 keeps the shared program, for comparisons.
             specialized_enabled: std::env::var_os("MATHSAVER_SPECIALIZED")
                 .map_or(true, |v| v != "0"),
             ribbon_key: None,
@@ -1687,8 +1687,14 @@ impl SceneGpu {
         let Some(key) = self.ribbon_key else {
             return;
         };
-        if self.specialized.iter().any(|(k, _)| *k == key) || self.specialized_failed.contains(&key)
-        {
+        if let Some(at) = self.specialized.iter().position(|(k, _)| *k == key) {
+            if at + 1 < self.specialized.len() {
+                let used = self.specialized.remove(at);
+                self.specialized.push(used);
+            }
+            return;
+        }
+        if self.specialized_failed.contains(&key) {
             return;
         }
         let worker_device = Arc::clone(device);
@@ -2655,8 +2661,8 @@ impl Renderer {
     }
 }
 #[cfg(test)]
-#[path = "ribbon_trial_tests.rs"]
-mod ribbon_trial_tests;
+#[path = "ribbon_picture_tests.rs"]
+mod ribbon_picture_tests;
 #[cfg(test)]
 mod tests {
     #[test]
