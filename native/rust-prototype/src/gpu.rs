@@ -1316,7 +1316,7 @@ const SHADER_WORKER_STACK: usize = 16 * 1024 * 1024;
 fn ribbon_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    [vertex_shader, fragment_shader]: [&wgpu::ShaderModule; 2],
     format: wgpu::TextureFormat,
     label: &str,
     vertex: &str,
@@ -1333,12 +1333,12 @@ fn ribbon_pipeline(
         label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
-            module: shader,
+            module: vertex_shader,
             entry_point: vertex,
             buffers: &[],
         },
         fragment: Some(wgpu::FragmentState {
-            module: shader,
+            module: fragment_shader,
             entry_point: "fs",
             targets: &[Some(wgpu::ColorTargetState {
                 format,
@@ -1372,43 +1372,52 @@ fn build_auto_pipelines(
         source: wgpu::ShaderSource::Wgsl(transition_program::source().into()),
     });
     (
-        ribbon_pipeline(device, layout, &shader, format, "Auto camera ribbon", "vs"),
         ribbon_pipeline(
             device,
             layout,
-            &shader,
+            [&shader; 2],
+            format,
+            "Auto camera ribbon",
+            "vs",
+        ),
+        ribbon_pipeline(
+            device,
+            layout,
+            [&shader; 2],
             format,
             "Auto camera compact ribbon",
             "compact_vs",
         ),
     )
 }
+/// Only the fragment program is specialized. A specialized vertex program also
+/// rounds positions differently, which changed Fire Molten by 2 of 255 on
+/// Intel Iris Xe with Vulkan.
 fn build_specialized_ribbon(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
+    shared: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     key: RibbonKey,
-) -> RibbonPipelines {
+) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Specialized ribbon shader"),
         source: wgpu::ShaderSource::Wgsl(ribbon_program::source(key).into()),
     });
-    (
-        ribbon_pipeline(device, layout, &shader, format, "Specialized ribbon", "vs"),
-        ribbon_pipeline(
-            device,
-            layout,
-            &shader,
-            format,
-            "Specialized compact ribbon",
-            "compact_vs",
-        ),
+    ribbon_pipeline(
+        device,
+        layout,
+        [shared, &shader],
+        format,
+        "Specialized ribbon",
+        if key.compact { "compact_vs" } else { "vs" },
     )
 }
 pub struct SceneGpu {
     specialized_enabled: bool,
     ribbon_key: Option<RibbonKey>,
-    specialized: RibbonCache<RibbonPipelines>,
+    specialized: RibbonCache<wgpu::RenderPipeline>,
+    shared_shader: Arc<wgpu::ShaderModule>,
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
     pipeline_layout: Arc<wgpu::PipelineLayout>,
@@ -1541,7 +1550,7 @@ impl SceneGpu {
         let core = ribbon_pipeline(
             device,
             &pl,
-            &shader,
+            [&shader; 2],
             format,
             "Continuously composited luminous core",
             "vs",
@@ -1562,7 +1571,7 @@ impl SceneGpu {
         let compact_core = ribbon_pipeline(
             device,
             &pl,
-            &shader,
+            [&shader; 2],
             format,
             "Exact compacted ribbon triangle lists",
             "compact_vs",
@@ -1573,6 +1582,7 @@ impl SceneGpu {
                 .map_or(true, |v| v != "0"),
             ribbon_key: None,
             specialized: RibbonCache::new(),
+            shared_shader: Arc::new(shader),
             core,
             compact_core,
             pipeline_layout: pl,
@@ -1661,30 +1671,42 @@ impl SceneGpu {
     /// The shared program keeps drawing until it is ready, and stays the
     /// fallback when the compilation fails.
     pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {
-        let Some(key) = self.ribbon_key.filter(|_| self.specialized_enabled) else {
+        let Some(key) = self.specialized_key() else {
             return;
         };
-        let (layout, format) = (&self.pipeline_layout, self.format);
+        let (layout, shared) = (&self.pipeline_layout, &self.shared_shader);
+        let format = self.format;
         self.specialized
             .poll(key, std::time::Instant::now(), |key| {
                 let device = Arc::clone(device);
                 let layout = Arc::clone(layout);
+                let shared = Arc::clone(shared);
                 let (tx, rx) = mpsc::channel();
                 std::thread::Builder::new()
                     .name("mathsaver-ribbon".into())
                     .stack_size(SHADER_WORKER_STACK)
                     .spawn(move || {
-                        let _ = tx.send(build_specialized_ribbon(&device, &layout, format, key));
+                        let ribbon =
+                            build_specialized_ribbon(&device, &layout, &shared, format, key);
+                        let _ = tx.send(ribbon);
                     })?;
                 Ok(rx)
             });
     }
+    /// A frame draws nearly all of its ribbon with one vertex program.
+    fn specialized_key(&self) -> Option<RibbonKey> {
+        let key = self.ribbon_key.filter(|_| self.specialized_enabled)?;
+        Some(RibbonKey {
+            compact: self.packed_enabled || self.indexed_enabled,
+            ..key
+        })
+    }
     /// The program for exactly this frame, never one for another material.
-    fn specialized_ribbon(&self) -> Option<&RibbonPipelines> {
-        if !self.specialized_enabled || self.transition_active {
+    fn specialized_ribbon(&self) -> Option<&wgpu::RenderPipeline> {
+        if self.transition_active {
             return None;
         }
-        self.specialized.get(self.ribbon_key?)
+        self.specialized.get(self.specialized_key()?)
     }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
@@ -1712,6 +1734,7 @@ impl SceneGpu {
             material: palette.material_id() as u8,
             garland: palette.rgb()[3] > 0.5,
             follow: camera.follow as u8,
+            compact: false,
         });
         // Screen-space chord size also grows with physical resolution and perspective.
         let (screen_scale, perspective_scale) = if let Some(pose) = transition {
@@ -2047,9 +2070,7 @@ impl SceneGpu {
             (&self.core, &self.compact_core)
         };
         // Only the ribbon draws change; background and particles keep `core`.
-        let (ribbon, compact_ribbon) = self
-            .specialized_ribbon()
-            .map_or((core, compact_core), |pair| (&pair.0, &pair.1));
+        let specialized = self.specialized_ribbon();
         pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
         pass.set_bind_group(0, &self.bind, &[]);
         if self.ambient_count > 0 {
@@ -2059,16 +2080,17 @@ impl SceneGpu {
         }
         if self.packed_enabled {
             if self.packed_count > 0 {
-                pass.set_pipeline(compact_ribbon);
+                pass.set_pipeline(specialized.unwrap_or(compact_core));
                 pass.draw(0..self.packed_count * 6, 0..1);
             }
-            pass.set_pipeline(ribbon);
+            // One moving segment is not worth a second compilation.
+            pass.set_pipeline(core);
             pass.draw(
                 (self.cache.segments) * 6..(self.cache.segments + 1) * 6,
                 0..1,
             );
         } else if self.indexed_enabled {
-            pass.set_pipeline(compact_ribbon);
+            pass.set_pipeline(specialized.unwrap_or(compact_core));
             pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
             for range in &self.ranges {
                 let mut start = range.start;
@@ -2085,7 +2107,7 @@ impl SceneGpu {
                 }
             }
         } else {
-            pass.set_pipeline(ribbon);
+            pass.set_pipeline(specialized.unwrap_or(core));
             for range in &self.ranges {
                 pass.draw(range.start * 6..range.end * 6, 0..1);
             }

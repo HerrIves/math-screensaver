@@ -201,6 +201,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
     }
     assert_eq!(keys.len(), 19, "18 materials and Garland");
     let mut changed_too_much = Vec::new();
+    let mut vertex_programs = Vec::new();
     for (palette, (follow, zoom)) in cases {
         for (c, curve) in curves.iter().enumerate() {
             let effect = [PointEffect::Comet, PointEffect::Star][c];
@@ -217,32 +218,34 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             let shared = lab.image(&scene);
             scene.specialized_enabled = true;
             lab.specialize(&mut scene);
+            let compact = scene.specialized_key().unwrap().compact;
+            if !vertex_programs.contains(&compact) {
+                vertex_programs.push(compact);
+            }
             scene.transition_active = true;
             assert!(scene.specialized_ribbon().is_none(), "auto camera flight");
             scene.transition_active = false;
             let special = lab.image(&scene);
             let lit = shared.chunks(4).filter(|p| p[..3] != [0; 3]).count();
             assert!(lit > 1000, "{palette:?} {follow:?} drew nothing");
-            let (mut max, mut count, mut above_one) = (0, 0, 0);
+            let (mut max, mut count) = (0, 0);
             for (a, b) in shared.iter().zip(&special) {
                 let d = a.abs_diff(*b);
                 max = max.max(d);
                 count += usize::from(d > 0);
-                above_one += usize::from(d > 1);
             }
-            let picture = format!(
-                "{palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count} above_one={above_one}"
-            );
+            let picture =
+                format!("{palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count}");
             eprintln!("PIXELS {picture}");
-            // Compilers may round differently once a branch is gone. On Intel
-            // Iris Xe that changed 0.03% of the lit values and at most two
-            // values in one picture by 2 of 255. More than that is a change.
-            if max > 2 || above_one > 10 || count * 1000 > lit * 3 {
+            // Compilers may round differently once a branch is gone: a few
+            // values by the smallest step. More than that is a change.
+            if max > 1 || count * 1000 > lit * 3 {
                 changed_too_much.push(picture);
             }
         }
     }
     assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
+    assert_eq!(vertex_programs.len(), 2, "plain and compact draws");
 }
 
 #[test]
