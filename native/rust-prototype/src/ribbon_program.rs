@@ -26,7 +26,13 @@ const ENTRY: &str = "@fragment\nfn fs(v:VertexOut)->@location(0) vec4<f32>{\n";
 const RIBBON_ENTRY: &str = "@fragment\nfn fs(ribbon:VertexOut)->@location(0) vec4<f32>{\n    var v=ribbon;\n    v.kind=0u;\n";
 
 pub(super) fn source(key: RibbonKey) -> String {
-    source_from(include_str!("trefoil.wgsl"), key)
+    source_from(&lab("LAB_SPECIAL"), key)
+}
+pub(super) fn lab(name: &str) -> String {
+    match std::env::var(name) {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => include_str!("trefoil.wgsl").into(),
+    }
 }
 
 fn source_from(steady: &str, key: RibbonKey) -> String {

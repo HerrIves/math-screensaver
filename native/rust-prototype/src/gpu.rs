@@ -1545,7 +1545,7 @@ impl SceneGpu {
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native ribbon shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(ribbon_program::lab("LAB_SHARED").into()),
         });
         let core = ribbon_pipeline(
             device,
