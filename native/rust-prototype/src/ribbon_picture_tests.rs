@@ -25,7 +25,16 @@ impl Lab {
             power_preference,
             compatible_surface: None,
             force_fallback_adapter: false,
-        }))?;
+        }));
+        let Some(adapter) = adapter else {
+            // CI names the API it has installed: comparing nothing is a failure there.
+            assert!(
+                std::env::var_os("WGPU_BACKEND").is_none(),
+                "no graphics adapter for the requested WGPU_BACKEND"
+            );
+            eprintln!("RIBBON no graphics adapter, nothing compared");
+            return None;
+        };
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         let (device, queue) =
             pollster::block_on(request_device_features(&adapter, features)).unwrap();
@@ -146,16 +155,47 @@ impl Lab {
         camera.set_follow(follow);
         camera.capture_zoom(zoom);
         camera.phase = 20333.7;
+        self.prepare_camera(scene, curve, revision, &mut camera, palette, effect, 12.);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_camera(
+        &self,
+        scene: &mut SceneGpu,
+        curve: &Curve,
+        revision: u64,
+        camera: &mut Camera,
+        palette: Palette,
+        effect: PointEffect,
+        elapsed: f32,
+    ) {
         scene.prepare(
             &self.queue,
             curve,
             revision,
-            &mut camera,
+            camera,
             palette,
             effect,
             self.viewport(),
-            12.,
+            elapsed,
         );
+    }
+    /// Draw the prepared frame with both programs.
+    fn compare(&self, scene: &mut SceneGpu) -> Difference {
+        scene.specialized_enabled = false;
+        let shared = self.image(scene);
+        self.specialize(scene);
+        let special = self.image(scene);
+        let mut difference = Difference {
+            lit: shared.chunks(4).filter(|p| p[..3] != [0; 3]).count(),
+            max: 0,
+            count: 0,
+        };
+        for (a, b) in shared.iter().zip(&special) {
+            let d = a.abs_diff(*b);
+            difference.max = difference.max.max(d);
+            difference.count += usize::from(d > 0);
+        }
+        difference
     }
     /// The path of the running program: poll until the worker has delivered.
     fn specialize(&self, scene: &mut SceneGpu) {
@@ -167,6 +207,33 @@ impl Lab {
             std::thread::sleep(Duration::from_millis(2));
             scene.poll_specialized_ribbon(&self.device);
         }
+    }
+}
+#[derive(Debug)]
+struct Difference {
+    /// Pixels that are not black.
+    lit: usize,
+    max: u8,
+    /// Colour values that differ at all.
+    count: usize,
+}
+impl Difference {
+    /// Compilers may round differently once a branch is gone: a few values by
+    /// the smallest step. More than that is a change.
+    fn too_much(&self) -> bool {
+        self.max > 1 || self.count * 1000 > self.lit * 3
+    }
+}
+/// Which of the three ribbon draws of `SceneGpu::paint` runs, if any.
+fn draw_path(scene: &SceneGpu) -> Option<&'static str> {
+    if scene.packed_enabled {
+        (scene.packed_count > 0).then_some("packed")
+    } else if scene.ranges.iter().all(|r| r.is_empty()) {
+        None
+    } else if scene.indexed_enabled {
+        Some("indexed")
+    } else {
+        Some("direct")
     }
 }
 fn curve(name: &str) -> Curve {
@@ -214,38 +281,124 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 palette,
                 effect,
             );
-            scene.specialized_enabled = false;
-            let shared = lab.image(&scene);
-            scene.specialized_enabled = true;
-            lab.specialize(&mut scene);
+            let difference = lab.compare(&mut scene);
             let compact = scene.specialized_key().unwrap().compact;
             if !vertex_programs.contains(&compact) {
                 vertex_programs.push(compact);
             }
-            scene.transition_active = true;
-            assert!(scene.specialized_ribbon().is_none(), "auto camera flight");
-            scene.transition_active = false;
-            let special = lab.image(&scene);
-            let lit = shared.chunks(4).filter(|p| p[..3] != [0; 3]).count();
-            assert!(lit > 1000, "{palette:?} {follow:?} drew nothing");
-            let (mut max, mut count) = (0, 0);
-            for (a, b) in shared.iter().zip(&special) {
-                let d = a.abs_diff(*b);
-                max = max.max(d);
-                count += usize::from(d > 0);
-            }
-            let picture =
-                format!("{palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count}");
+            assert!(difference.lit > 1000, "{palette:?} {follow:?} drew nothing");
+            let picture = format!("{palette:?} {follow:?} curve={c} {difference:?}");
             eprintln!("PIXELS {picture}");
-            // Compilers may round differently once a branch is gone: a few
-            // values by the smallest step. More than that is a change.
-            if max > 1 || count * 1000 > lit * 3 {
+            if difference.too_much() {
                 changed_too_much.push(picture);
             }
         }
     }
     assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
     assert_eq!(vertex_programs.len(), 2, "plain and compact draws");
+}
+
+#[test]
+fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let mut changed_too_much = Vec::new();
+    let mut paths = std::collections::BTreeSet::new();
+    for (follow, zoom) in [
+        (Follow::Orbit, 1.),
+        (Follow::Center, 32.),
+        (Follow::Chase, 64.),
+    ] {
+        for palette in [Palette::FireMolten, Palette::Garland] {
+            for (c, formula) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
+                let curve = crate::curve::compile(formula).unwrap();
+                let mut camera = Camera::default();
+                camera.set_follow(follow);
+                camera.capture_zoom(zoom);
+                camera.phase = 320.;
+                for frame in 1..=3 {
+                    camera.advance(1. / 60., true);
+                    lab.prepare_camera(
+                        &mut scene,
+                        &curve,
+                        c as u64 + 1,
+                        &mut camera,
+                        palette,
+                        PointEffect::Comet,
+                        frame as f32 / 60.,
+                    );
+                    let path = draw_path(&scene);
+                    paths.extend(path);
+                    let difference = lab.compare(&mut scene);
+                    let picture = format!(
+                        "{} {palette:?} {follow:?} {zoom}x frame={frame} {path:?} {difference:?}",
+                        formula.name
+                    );
+                    eprintln!("PIXELS {picture}");
+                    if difference.too_much() {
+                        changed_too_much.push(picture);
+                    }
+                }
+            }
+        }
+    }
+    assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
+    assert_eq!(
+        paths.into_iter().collect::<Vec<_>>(),
+        ["direct", "indexed", "packed"]
+    );
+}
+
+#[test]
+fn automatic_camera_flights_use_the_shared_program_until_they_land() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    scene.prepare_auto_capture(&lab.device);
+    let curve = curve("Christmas tree");
+    let mut camera = Camera::default();
+    camera.set_auto_interval(5);
+    camera.enable_auto_tracking();
+    let (mut flights, mut landed, mut flying) = (0, Vec::new(), false);
+    for frame in 1..=170 {
+        camera.advance(0.1, true);
+        lab.prepare_camera(
+            &mut scene,
+            &curve,
+            1,
+            &mut camera,
+            Palette::FireMolten,
+            PointEffect::Comet,
+            frame as f32 / 10.,
+        );
+        // The running program also polls during a flight.
+        scene.specialized_enabled = true;
+        scene.poll_specialized_ribbon(&lab.device);
+        if scene.transition_active {
+            flights += usize::from(!flying);
+            assert!(scene.specialized_ribbon().is_none(), "frame {frame}");
+            if frame % 4 == 0 {
+                let special = lab.image(&scene);
+                scene.specialized_enabled = false;
+                assert!(special == lab.image(&scene), "frame {frame} of a flight");
+            }
+        } else if flying || frame == 1 {
+            let difference = lab.compare(&mut scene);
+            let picture = format!("{:?} frame={frame} {difference:?}", camera.follow);
+            eprintln!("PIXELS landed {picture}");
+            assert!(!difference.too_much(), "{picture}");
+            landed.push(camera.follow);
+        }
+        flying = scene.transition_active;
+    }
+    assert_eq!(flights, 3);
+    assert_eq!(
+        landed,
+        [Follow::Orbit, Follow::Center, Follow::Chase, Follow::Orbit]
+    );
 }
 
 #[test]
