@@ -1,0 +1,34 @@
+name: Shadow report on real evidence (diagnosis only)
+on:
+  push:
+    branches: [claude/shadow-report-check]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail +e
+          for f in perf_gate.py perf_gate_harness.rs test_perf_gate.py; do
+            git diff --quiet 8a0c76c HEAD -- ci/$f && echo "CHECK $f identical to main after #140"; done
+          python3 ci/test_perf_gate.py 2>&1 | tail -3 | sed 's/^/CHECK gate tests: /'
+          python3 ci/test_perf_gate_receipt.py 2>&1 | tail -3 | sed 's/^/CHECK report tests: /'
+          grep -nE "import|subprocess|perf_gate" ci/perf_gate_receipt.py | sed 's/^/CHECK uses: /'
+          gh run download 52569404162 -R "$GITHUB_REPOSITORY" -D ev
+          e=$(find ev -name evidence.json); before=$(sha256sum "$e")
+          python3 ci/perf_gate_receipt.py --receipt "$e" --out shadow.json; echo "CHECK report exit $?"
+          [ "$before" = "$(sha256sum "$e")" ] && echo "CHECK receipt unchanged"
+          python3 - "$e" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1])); s = json.load(open("shadow.json"))
+          print("CHECK gate", r["status"], "report", s["color"], s["counts"], s["warnings"], "qualified", s["release_qualified"])
+          PY
