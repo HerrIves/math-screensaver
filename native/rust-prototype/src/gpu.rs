@@ -1640,8 +1640,8 @@ pub struct SceneGpu {
     match_particle_palette: bool,
     head_count: u32,
     ambient_count: u32,
-    holiday_requested: bool,
-    holiday_layout: bool,
+    holiday_requested: (bool, bool),
+    holiday_layout: (bool, bool),
     new_year_age: Option<f32>,
     distant_drift: DistantDrift,
     cache_event: Option<(u32, f32, bool)>,
@@ -1812,8 +1812,8 @@ impl SceneGpu {
             match_particle_palette: false,
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
-            holiday_requested: false,
-            holiday_layout: false,
+            holiday_requested: (false, false),
+            holiday_layout: (false, false),
             new_year_age: None,
             distant_drift: DistantDrift::default(),
             cache_event: None,
@@ -1966,8 +1966,8 @@ impl SceneGpu {
             self.electric = None;
         }
     }
-    pub fn set_new_year(&mut self, active: bool, age: Option<f32>) {
-        self.holiday_requested = active;
+    pub fn set_new_year(&mut self, clock: bool, greeting: bool, age: Option<f32>) {
+        self.holiday_requested = (clock, greeting);
         self.new_year_age = age.filter(|age| (0. ..60.).contains(age));
     }
     pub fn set_particle_palette(&mut self, enabled: bool) {
@@ -2372,8 +2372,12 @@ impl SceneGpu {
         };
         let (mut ambient_field, ambient_count) =
             ambient_field(elapsed, viewport, drift, palette == Palette::Garland);
-        self.holiday_layout = self.holiday_requested && curve.xy_upright && viewport.ambient;
-        if self.holiday_layout {
+        self.holiday_layout = if curve.xy_upright && viewport.ambient {
+            self.holiday_requested
+        } else {
+            (false, false)
+        };
+        if self.holiday_layout.1 {
             if let Some(age) = self.new_year_age {
                 new_year_field(&mut ambient_field, ambient_count, age, viewport);
             }
@@ -2473,9 +2477,14 @@ impl SceneGpu {
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
-        if self.holiday_layout {
-            // Active holiday only; keep sky at full size and ordinary viewport exact.
-            pass.set_viewport(vp.x + vp.w * 0.05, vp.y, vp.w * 0.90, vp.h * 0.90, 0., 1.);
+        if self.holiday_layout.0 || self.holiday_layout.1 {
+            // Reserve bottom only for the clock and top only for a greeting without a clock.
+            let y = if self.holiday_layout.0 {
+                vp.y
+            } else {
+                vp.y + vp.h * 0.10
+            };
+            pass.set_viewport(vp.x + vp.w * 0.05, y, vp.w * 0.90, vp.h * 0.90, 0., 1.);
         }
         if !self.context_ranges.is_empty() {
             if self.trajectory_active {

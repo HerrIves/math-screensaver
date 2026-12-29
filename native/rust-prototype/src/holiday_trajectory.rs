@@ -1,4 +1,4 @@
-//! Approved D: four narrow, slightly separated parametric orbits around an
+//! Approved B: three thin, sharp mathematical branch trajectories around an
 //! authored mathematical outline. No glyph atlas, image, installed font, or
 //! decorative overlay texture. All sampled vertices exist only during an event.
 use crate::gpu::Palette;
@@ -8,141 +8,175 @@ use egui::{
 };
 
 const CHUNK: usize = 8;
-const GARLAND: [[f32; 3]; 7] = [
-    [5., 229., 255.],
-    [10., 115., 255.],
-    [133., 0., 234.],
-    [255., 8., 83.],
-    [255., 200., 0.],
-    [157., 255., 1.],
-    [0., 235., 77.],
-];
 fn p(x: f32, y: f32) -> Vec2 {
     Vec2::new(x, y)
 }
 fn line(points: &[(f32, f32)]) -> Vec<Vec2> {
     points.iter().map(|&(x, y)| p(x, y)).collect()
 }
-fn cubic(points: &mut Vec<Vec2>, a: (f32, f32), b: (f32, f32), c: (f32, f32)) {
-    let start = *points.last().unwrap();
-    for i in 1..=24 {
-        let t = i as f32 / 24.;
-        let u = 1. - t;
-        points.push(
-            start * u * u * u
-                + p(a.0, a.1) * 3. * u * u * t
-                + p(b.0, b.1) * 3. * u * t * t
-                + p(c.0, c.1) * t * t * t,
-        );
-    }
-}
-fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32, start: f32) -> Vec<Vec2> {
-    (0..=96)
-        .map(|i| {
-            let q = start + std::f32::consts::TAU * i as f32 / 96.;
-            p(cx + rx * q.cos(), cy + ry * q.sin())
-        })
-        .collect()
-}
 fn paths(ch: u8) -> Vec<Vec<Vec2>> {
     match ch {
-        b'0' => vec![ellipse(0.5, 0.5, 0.39, 0.47, -std::f32::consts::FRAC_PI_2)],
+        b'0' => vec![line(&[
+            (0.500, 0.020),
+            (0.840, 0.160),
+            (0.940, 0.500),
+            (0.830, 0.840),
+            (0.500, 0.980),
+            (0.160, 0.840),
+            (0.060, 0.500),
+            (0.160, 0.160),
+            (0.500, 0.020),
+        ])],
         b'1' => vec![
-            line(&[(0.22, 0.25), (0.5, 0.03), (0.5, 0.97)]),
-            line(&[(0.2, 0.97), (0.8, 0.97)]),
+            line(&[(0.190, 0.250), (0.500, 0.020), (0.500, 0.980)]),
+            line(&[(0.180, 0.980), (0.820, 0.980)]),
         ],
-        b'2' => {
-            let mut v = vec![p(0.10, 0.22)];
-            cubic(&mut v, (0.14, -0.02), (0.84, -0.05), (0.87, 0.23));
-            cubic(&mut v, (0.93, 0.47), (0.45, 0.57), (0.12, 0.97));
-            v.push(p(0.9, 0.97));
-            vec![v]
-        }
-        b'3' => {
-            let mut v = vec![p(0.13, 0.14)];
-            cubic(&mut v, (0.32, -0.04), (0.89, -0.04), (0.89, 0.23));
-            cubic(&mut v, (0.89, 0.36), (0.63, 0.45), (0.48, 0.46));
-            cubic(&mut v, (0.76, 0.44), (0.93, 0.57), (0.90, 0.76));
-            cubic(&mut v, (0.85, 1.05), (0.32, 1.05), (0.13, 0.86));
-            vec![v]
-        }
+        b'2' => vec![line(&[
+            (0.080, 0.220),
+            (0.240, 0.020),
+            (0.750, 0.020),
+            (0.920, 0.200),
+            (0.880, 0.350),
+            (0.090, 0.980),
+            (0.920, 0.980),
+        ])],
+        b'3' => vec![line(&[
+            (0.100, 0.100),
+            (0.450, 0.020),
+            (0.840, 0.100),
+            (0.930, 0.300),
+            (0.520, 0.460),
+            (0.930, 0.610),
+            (0.890, 0.840),
+            (0.520, 0.980),
+            (0.100, 0.880),
+        ])],
         b'4' => vec![
-            line(&[(0.68, 0.04), (0.10, 0.66), (0.91, 0.66)]),
-            line(&[(0.68, 0.04), (0.68, 0.98)]),
+            line(&[(0.700, 0.030), (0.080, 0.660), (0.910, 0.660)]),
+            line(&[(0.700, 0.030), (0.700, 0.980)]),
         ],
-        b'5' => {
-            let mut v = line(&[(0.89, 0.04), (0.19, 0.04), (0.15, 0.43)]);
-            cubic(&mut v, (0.35, 0.34), (0.86, 0.34), (0.89, 0.64));
-            cubic(&mut v, (0.94, 0.93), (0.58, 1.05), (0.28, 0.97));
-            cubic(&mut v, (0.14, 0.93), (0.10, 0.85), (0.10, 0.84));
-            vec![v]
-        }
-        b'6' => {
-            let mut v = vec![p(0.82, 0.12)];
-            cubic(&mut v, (0.25, -0.11), (0.07, 0.45), (0.11, 0.73));
-            cubic(&mut v, (0.16, 1.07), (0.88, 1.07), (0.90, 0.72));
-            cubic(&mut v, (0.91, 0.42), (0.35, 0.37), (0.11, 0.71));
-            vec![v]
-        }
-        b'7' => vec![line(&[(0.10, 0.05), (0.91, 0.05), (0.38, 0.97)])],
-        b'8' => {
-            let mut v = vec![p(0.50, 0.47)];
-            cubic(&mut v, (0.01, 0.26), (0.08, 0.03), (0.50, 0.03));
-            cubic(&mut v, (0.93, 0.03), (0.99, 0.33), (0.50, 0.47));
-            cubic(&mut v, (0.06, 0.64), (0.04, 0.97), (0.50, 0.97));
-            cubic(&mut v, (0.95, 0.97), (0.96, 0.64), (0.50, 0.47));
-            vec![v]
-        }
-        b'9' => {
-            let mut v = vec![p(0.16, 0.90)];
-            cubic(&mut v, (0.72, 1.12), (0.93, 0.55), (0.88, 0.25));
-            cubic(&mut v, (0.83, -0.06), (0.12, -0.06), (0.10, 0.25));
-            cubic(&mut v, (0.08, 0.55), (0.67, 0.57), (0.88, 0.27));
-            vec![v]
-        }
+        b'5' => vec![line(&[
+            (0.890, 0.020),
+            (0.180, 0.020),
+            (0.130, 0.460),
+            (0.550, 0.380),
+            (0.910, 0.550),
+            (0.920, 0.790),
+            (0.620, 0.980),
+            (0.200, 0.930),
+            (0.080, 0.820),
+        ])],
+        b'6' => vec![line(&[
+            (0.820, 0.050),
+            (0.390, 0.120),
+            (0.120, 0.450),
+            (0.090, 0.780),
+            (0.330, 0.980),
+            (0.720, 0.980),
+            (0.920, 0.780),
+            (0.860, 0.550),
+            (0.530, 0.430),
+            (0.120, 0.570),
+        ])],
+        b'7' => vec![line(&[(0.080, 0.020), (0.940, 0.020), (0.350, 0.980)])],
+        b'8' => vec![line(&[
+            (0.500, 0.460),
+            (0.080, 0.290),
+            (0.170, 0.080),
+            (0.500, 0.020),
+            (0.830, 0.080),
+            (0.920, 0.290),
+            (0.500, 0.460),
+            (0.080, 0.670),
+            (0.170, 0.890),
+            (0.500, 0.980),
+            (0.830, 0.890),
+            (0.920, 0.670),
+            (0.500, 0.460),
+        ])],
+        b'9' => vec![line(&[
+            (0.160, 0.940),
+            (0.580, 0.880),
+            (0.850, 0.550),
+            (0.920, 0.220),
+            (0.680, 0.020),
+            (0.280, 0.020),
+            (0.080, 0.220),
+            (0.140, 0.450),
+            (0.470, 0.570),
+            (0.880, 0.430),
+        ])],
         b':' => vec![
-            ellipse(0.5, 0.31, 0.12, 0.10, 0.),
-            ellipse(0.5, 0.72, 0.12, 0.10, 0.),
+            line(&[
+                (0.500, 0.230),
+                (0.720, 0.310),
+                (0.500, 0.390),
+                (0.280, 0.310),
+                (0.500, 0.230),
+            ]),
+            line(&[
+                (0.500, 0.640),
+                (0.720, 0.720),
+                (0.500, 0.800),
+                (0.280, 0.720),
+                (0.500, 0.640),
+            ]),
         ],
         b'H' => vec![
-            line(&[(0.12, 0.03), (0.12, 0.98)]),
-            line(&[(0.88, 0.03), (0.88, 0.98)]),
-            line(&[(0.12, 0.50), (0.88, 0.50)]),
+            line(&[(0.120, 0.020), (0.120, 0.980)]),
+            line(&[(0.880, 0.020), (0.880, 0.980)]),
+            line(&[(0.120, 0.500), (0.880, 0.500)]),
         ],
         b'A' => vec![
-            line(&[(0.05, 0.98), (0.50, 0.03), (0.95, 0.98)]),
-            line(&[(0.24, 0.60), (0.76, 0.60)]),
+            line(&[(0.050, 0.980), (0.500, 0.020), (0.950, 0.980)]),
+            line(&[(0.240, 0.600), (0.760, 0.600)]),
         ],
-        b'P' | b'R' => {
-            let mut v = line(&[(0.14, 0.98), (0.14, 0.03), (0.56, 0.03)]);
-            cubic(&mut v, (0.96, 0.03), (0.98, 0.46), (0.56, 0.47));
-            v.push(p(0.14, 0.47));
-            let mut out = vec![v];
-            if ch == b'R' {
-                out.push(line(&[(0.50, 0.47), (0.94, 0.98)]));
-            }
-            out
-        }
+        b'P' => vec![line(&[
+            (0.130, 0.980),
+            (0.130, 0.020),
+            (0.630, 0.020),
+            (0.900, 0.170),
+            (0.900, 0.340),
+            (0.630, 0.480),
+            (0.130, 0.480),
+        ])],
+        b'R' => vec![
+            line(&[
+                (0.130, 0.980),
+                (0.130, 0.020),
+                (0.630, 0.020),
+                (0.900, 0.170),
+                (0.900, 0.340),
+                (0.630, 0.480),
+                (0.130, 0.480),
+            ]),
+            line(&[(0.520, 0.480), (0.960, 0.980)]),
+        ],
         b'Y' => vec![
-            line(&[(0.04, 0.03), (0.50, 0.54), (0.96, 0.03)]),
-            line(&[(0.50, 0.54), (0.50, 0.98)]),
+            line(&[(0.040, 0.020), (0.500, 0.540), (0.960, 0.020)]),
+            line(&[(0.500, 0.540), (0.500, 0.980)]),
         ],
         b'N' => vec![line(&[
-            (0.12, 0.98),
-            (0.12, 0.03),
-            (0.88, 0.98),
-            (0.88, 0.03),
+            (0.120, 0.980),
+            (0.120, 0.020),
+            (0.880, 0.980),
+            (0.880, 0.020),
         ])],
         b'E' => vec![
-            line(&[(0.91, 0.03), (0.13, 0.03), (0.13, 0.98), (0.91, 0.98)]),
-            line(&[(0.13, 0.48), (0.75, 0.48)]),
+            line(&[
+                (0.910, 0.020),
+                (0.130, 0.020),
+                (0.130, 0.980),
+                (0.910, 0.980),
+            ]),
+            line(&[(0.130, 0.480), (0.750, 0.480)]),
         ],
         b'W' => vec![line(&[
-            (0.02, 0.03),
-            (0.25, 0.98),
-            (0.50, 0.43),
-            (0.75, 0.98),
-            (0.98, 0.03),
+            (0.020, 0.020),
+            (0.250, 0.980),
+            (0.500, 0.430),
+            (0.750, 0.980),
+            (0.980, 0.020),
         ])],
         _ => Vec::new(),
     }
@@ -155,35 +189,42 @@ fn width(ch: u8) -> f32 {
     }
 }
 fn resample(points: &[Vec2], step: f32) -> (Vec<Vec2>, f32) {
-    let mut arc = vec![0.];
-    for pair in points.windows(2) {
-        arc.push(arc.last().unwrap() + (pair[1] - pair[0]).length());
-    }
-    let total = *arc.last().unwrap();
-    let n = (total / step).ceil().max(2.) as usize;
-    let mut i = 0;
-    let mut result = Vec::with_capacity(n + 1);
-    for j in 0..=n {
-        let d = total * j as f32 / n as f32;
-        while i + 2 < arc.len() && arc[i + 1] < d {
-            i += 1;
+    let mut result = Vec::new();
+    let mut total = 0.;
+    for segment in points.windows(2) {
+        let v = segment[1] - segment[0];
+        let len = v.length();
+        if len <= 1e-6 {
+            continue;
         }
-        let f = ((d - arc[i]) / (arc[i + 1] - arc[i]).max(1e-6)).clamp(0., 1.);
-        result.push(points[i] + (points[i + 1] - points[i]) * f);
+        let count = (len / step).ceil().max(1.) as usize;
+        result.extend((0..count).map(|i| segment[0] + v * (i as f32 / count as f32)));
+        total += len;
     }
+    result.push(*points.last().unwrap());
     (result, total)
 }
 fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 fn color(palette: Palette, u: f32, phase: f32, strand: usize) -> Color32 {
-    let hue = (3.2 * u + strand as f32 * 0.137 - 0.21 * 2.4).rem_euclid(1.) * 7.;
-    let i = hue as usize;
+    let along = (u * 23. + strand as f32 * 0.43).max(0.);
+    let i = along.floor();
+    let d = along.fract() - 0.5;
+    let hue = (i * 0.618 + 0.16).fract() * 6.;
+    let bulb: [f32; 3] =
+        [0., 4., 2.].map(|off| (((hue + off).rem_euclid(6.) - 3.).abs() - 1.).clamp(0., 1.));
+    let light = 0.6 + 0.4 * (0.25 + i * 2.4).sin();
+    let christmas = blend(
+        [0.03 * 255., 0.56 * 255., 0.16 * 255.],
+        bulb.map(|b| b * light * 2.4 * 255.),
+        (-d * d * 12.).exp(),
+    );
     let base = palette.color().to_array();
     let theme = [base[0] as f32, base[1] as f32, base[2] as f32];
     let wave = 0.42 + 0.47 * (0.5 + 0.5 * phase.sin());
     let c = match palette {
-        Palette::Garland => blend(GARLAND[i % 7], GARLAND[(i + 1) % 7], hue.fract()),
+        Palette::Garland => christmas,
         Palette::NeonTube | Palette::NeonArc => {
             blend(theme, [255., 239., 211.], 0.08 + 0.30 * phase.cos().abs())
         }
@@ -198,7 +239,7 @@ fn color(palette: Palette, u: f32, phase: f32, strand: usize) -> Color32 {
     let gain = if matches!(palette, Palette::WindZephyr | Palette::WindSirocco) {
         0.52 + 0.40 * wave
     } else {
-        (wave * 1.35).min(1.0)
+        (0.65 + wave * 0.55).min(1.0)
     };
     let bright = c.map(|v| (v * gain).clamp(0., 255.) as u8);
     Color32::from_rgb(bright[0], bright[1], bright[2])
@@ -213,27 +254,35 @@ fn orbit_point(
     palette: Palette,
 ) -> (Vec2, f32) {
     let normal = p(-tangent.y, tangent.x);
-    let phase =
-        0.13 * q + 1.15 * 2.4 + k as f32 * 0.65 + std::f32::consts::TAU * strand as f32 / 4.;
-    let spread = if matches!(palette, Palette::WindZephyr | Palette::WindSirocco) {
-        0.12
+    let factor = 0.095;
+    let period = 49.0 + strand as f32 * 7.;
+    let phase = (q / period + strand as f32 * 0.28 + k as f32 * 0.11).rem_euclid(1.);
+    let tri = if phase < 0.23 {
+        -1. + 2. * phase / 0.23
     } else {
-        0.091
+        1. - 2. * (phase - 0.23) / 0.77
     };
-    let radius = h * spread * (0.54 + 0.46 * (q * 0.085 + 2.4 * 0.9).cos().powi(2));
-    (
-        pt + normal * (radius * phase.cos()) + tangent * (radius * 0.82 * phase.sin()),
-        phase,
-    )
+    let spread = h
+        * factor
+        * if matches!(palette, Palette::WindZephyr | Palette::WindSirocco) {
+            1.20
+        } else {
+            1.0
+        };
+    // Offset only across the trajectory: long sharp sweeps, never small closed rings.
+    let spread = spread * if strand == 0 { 0.48 } else { 1.0 };
+    let offset = normal * (spread * tri);
+
+    (pt + offset, phase * std::f32::consts::TAU)
 }
 fn strip(mesh: &mut Mesh, points: &[(Vec2, Color32)], height: f32, palette: Palette) {
     let (inner, outer) = match palette {
-        Palette::NeonTube | Palette::NeonArc => (0.010, 0.049),
-        Palette::WindZephyr | Palette::WindSirocco => (0.006, 0.035),
-        _ => (0.008, 0.040),
+        Palette::NeonTube | Palette::NeonArc => (0.005, 0.022),
+        Palette::WindZephyr | Palette::WindSirocco => (0.0035, 0.019),
+        _ => (0.0034, 0.020),
     };
-    let inner = (height * inner).max(0.28);
-    let outer = (height * outer).max(0.8);
+    let inner = (height * inner).max(0.15);
+    let outer = (height * outer).max(0.62);
     let base = mesh.vertices.len() as u32;
     for (i, (pt, c)) in points.iter().enumerate() {
         let t =
@@ -289,7 +338,7 @@ impl Label {
         let y = center.y - h / 2.;
         // Bound native sampling by logical screen height. All mathematical
         // corners are sampled naturally at a compact point spacing.
-        let step = (h / 26.).max(0.75);
+        let step = (h / 18.).max(0.9);
         let mut ordered = Vec::new();
         let mut total = 0.;
         for &ch in text {
@@ -311,7 +360,7 @@ impl Label {
         let mut cursor = 0.;
         for (k, (pts, len)) in ordered.into_iter().enumerate() {
             let n = pts.len();
-            let mut strands: [Vec<(Vec2, Color32)>; 4] =
+            let mut strands: [Vec<(Vec2, Color32)>; 3] =
                 std::array::from_fn(|_| Vec::with_capacity(n));
             // q retains original 720-point scene units as viewport scales.
             let physical_scale = h / 45.36;
@@ -329,7 +378,10 @@ impl Label {
                         j,
                         palette,
                     );
-                    strand.push((pos, color(palette, u, phase, j)));
+                    strand.push((
+                        pos,
+                        color(palette, (cursor + q) / 320. + x * 0.0014, phase, j),
+                    ));
                 }
                 result
                     .head
@@ -402,13 +454,13 @@ impl Label {
                     let fade = (5 - j) as f32 / 5.;
                     painter.circle_filled(
                         pos,
-                        (h * 0.024 * fade).max(0.45),
+                        (h * 0.018 * fade).max(0.35),
                         c.gamma_multiply(fade * 0.65),
                     );
                 }
             }
             let pos = self.head[idx].1;
-            painter.circle_filled(pos, (h * 0.027).max(0.75), Color32::from_rgb(255, 244, 185));
+            painter.circle_filled(pos, (h * 0.022).max(0.60), Color32::from_rgb(255, 244, 185));
         }
     }
 }
@@ -424,7 +476,7 @@ impl Artwork {
         &mut self,
         ctx: &egui::Context,
         palette: Palette,
-        digits: (u8, u8, u8),
+        digits: Option<(u8, u8, u8)>,
         clock_motion: f32,
         greeting_age: Option<f32>,
     ) {
@@ -441,64 +493,54 @@ impl Artwork {
         let clock_h = (h * 0.063).min(w * 0.13);
         let greeting_h = (h * 0.054).min(w * 0.09);
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let (a, b, c) = digits;
-        let text = [
-            b'0' + a / 10,
-            b'0' + a % 10,
-            b':',
-            b'0' + b / 10,
-            b'0' + b % 10,
-            b':',
-            b'0' + c / 10,
-            b'0' + c % 10,
-        ];
-        let clock_width = (w * 0.33).min(h * 0.42);
-        let units = text.iter().map(|&ch| width(ch)).sum::<f32>() + 0.17 * 7.;
-        let factor = clock_width / units;
-        let mut x = rect.center().x - clock_width / 2.;
-        let head_cell = ((clock_motion * 1.1).rem_euclid(8.)) as usize;
-        let mut dirty = false;
-        for (i, &ch) in text.iter().enumerate() {
-            let span = width(ch) * factor;
-            if self.clock[i].as_ref().is_none_or(|(old, _)| *old != ch) {
-                // Only changed digits are resampled. The six other digit/colon
-                // cell paths are retained in the persistent Tree clock.
-                let mut label = Label::new(
-                    &[ch],
-                    Pos2::new(x + span / 2., rect.top() + h * 0.87),
-                    span,
-                    clock_h,
-                    palette,
-                    false,
-                );
-                // Advance hue phase across fixed cells, without ever altering
-                // the geometry or the meaning of the digits.
-                if palette == Palette::Garland {
-                    for v in &mut label.full.vertices {
-                        if v.color.a() > 0 {
-                            let [r, g, b, _] = v.color.to_array();
-                            v.color = match i % 3 {
-                                1 => Color32::from_rgb(g, b, r),
-                                2 => Color32::from_rgb(b, r, g),
-                                _ => v.color,
-                            };
-                        }
-                    }
+        if let Some((a, b, c)) = digits {
+            let text = [
+                b'0' + a / 10,
+                b'0' + a % 10,
+                b':',
+                b'0' + b / 10,
+                b'0' + b % 10,
+                b':',
+                b'0' + c / 10,
+                b'0' + c % 10,
+            ];
+            let clock_width = (w * 0.33).min(h * 0.42);
+            let units = text.iter().map(|&ch| width(ch)).sum::<f32>() + 0.17 * 7.;
+            let factor = clock_width / units;
+            let mut x = rect.center().x - clock_width / 2.;
+            let head_cell = ((clock_motion * 1.1).rem_euclid(8.)) as usize;
+            let mut dirty = false;
+            for (i, &ch) in text.iter().enumerate() {
+                let span = width(ch) * factor;
+                if self.clock[i].as_ref().is_none_or(|(old, _)| *old != ch) {
+                    // Only changed digits are resampled. The six other digit/colon
+                    // cell paths are retained in the persistent Tree clock.
+                    let label = Label::new(
+                        &[ch],
+                        Pos2::new(x + span / 2., rect.top() + h * 0.87),
+                        span,
+                        clock_h,
+                        palette,
+                        false,
+                    );
+                    self.clock[i] = Some((ch, label));
+                    dirty = true;
                 }
-                self.clock[i] = Some((ch, label));
-                dirty = true;
+                x += span + 0.17 * factor;
             }
-            x += span + 0.17 * factor;
-        }
-        if dirty {
-            self.clock_mesh.clear();
-            for (_, label) in self.clock.iter().flatten() {
-                self.clock_mesh.append_ref(&label.full);
+            if dirty {
+                self.clock_mesh.clear();
+                for (_, label) in self.clock.iter().flatten() {
+                    self.clock_mesh.append_ref(&label.full);
+                }
             }
-        }
-        painter.add(Shape::mesh(self.clock_mesh.clone()));
-        if let Some((_, label)) = self.clock[head_cell].as_ref() {
-            label.trace(&painter, 1., clock_motion, palette, clock_h);
+            painter.add(Shape::mesh(self.clock_mesh.clone()));
+            if let Some((_, label)) = self.clock[head_cell].as_ref() {
+                label.trace(&painter, 1., clock_motion, palette, clock_h);
+            }
+        } else if self.clock.iter().any(Option::is_some) {
+            self.clock = Default::default();
+            self.clock_mesh = Mesh::default();
         }
         if let Some(age) = greeting_age {
             if age < 2.1 && self.greeting.as_ref().is_some_and(|g| g.chunks.is_empty()) {
