@@ -10,7 +10,7 @@ base; alternate glass concepts are separate and optional.
   value only for rollback; do not generate extension journals merely for this
   change. Synthetic legacy false/absent/true and normal compatible save
   regression.
-- [ ] R116: compact circular material preview swatches (same size as base
+- [x] R116: compact circular material preview swatches (same size as base
   colors; actual material sample, not a flat hue). Preserve all 26 palette
   identifiers, selection, keyboard focus and compact scrolling. Static atlas,
   lazy upload, no extra per-frame preview work.
