@@ -1,0 +1,62 @@
+name: Ribbon pictures against the original shader (diagnosis only)
+on:
+  push:
+    branches: [claude/ribbon-original-check]
+permissions:
+  contents: read
+concurrency:
+  group: ribbon-original-check
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native/rust-prototype
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+          rustup toolchain install 1.101.0 --profile minimal -c rustfmt -c clippy
+          rustup default 1.101.0
+      - name: Format and lints
+        run: |
+          cargo fmt --check || true
+          cargo clippy --locked --all-targets -- -D warnings || true
+      - run: |
+          set -o pipefail
+          cargo test --release --locked ribbon -- --nocapture --test-threads=1 2>&1 | tee log.txt | grep -E "RIBBON|PIXELS|panicked|^test |test result"
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: native/rust-prototype
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory trial | Out-Null
+          $tests = @(Get-ChildItem target/x86_64-pc-windows-msvc/release -Recurse -Filter math*saver*native-*.exe | Where-Object { (& $_.FullName --list 2>$null | Select-String 'specialized_ribbon_gpu_time') })
+          if ($tests.Count -ne 1) { throw "test program count $($tests.Count)" }
+          Copy-Item $tests[0].FullName trial/trial-tests.exe
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ribbon-original-check
+          path: native/rust-prototype/trial
+          retention-days: 3
+          if-no-files-found: error
