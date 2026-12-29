@@ -11,7 +11,7 @@ wgpu = "=0.19.4"
 winit = "=0.29.15"
 pollster = "=0.3.0"
 bytemuck = { version = "=1.25.0", features = ["derive"] }
-egui = "=0.27.2"
+egui = { version = "=0.27.2", default-features = false }
 egui-winit = { version = "=0.27.2", default-features = false, features = ["clipboard", "x11", "wayland"] }
 egui-wgpu = { version = "=0.27.2", default-features = false }
 glam = "=0.27.0"

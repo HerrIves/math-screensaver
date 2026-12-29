@@ -4475,7 +4475,7 @@ mod tests {
         app.choose_named("Trefoil").unwrap();
         app.palette = Palette::Gold;
         app.camera.phase = 320.;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         crate::app::App::apply_style(&ctx);
         let mut time = 0.;
         let mut ui_frame = |app: &mut crate::app::App, events: Vec<egui::Event>| {
@@ -4657,7 +4657,7 @@ mod tests {
         let device = Arc::new(device);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut scene = SceneGpu::new(&device, format);
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
         let size = [640, 360];
         let texture = device.create_texture(&wgpu::TextureDescriptor {

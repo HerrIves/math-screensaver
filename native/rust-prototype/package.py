@@ -52,7 +52,9 @@ def main():
             add(archive, file, (HERE / file).read_bytes())
         add(archive, "LICENSE.txt", (HERE.parents[1] / "LICENSE").read_bytes())
         add(archive, "BUILD-INFO.json", (json.dumps(manifest, indent=2) + "\n").encode())
-        notices = []
+        notices = ["Bundled UI fonts: Hack Regular (MIT and Bitstream Vera), Ubuntu Light (Ubuntu Font Licence 1.0)"]
+        for file in ("Hack-Regular.txt", "UFL.txt"):
+            add(archive, f"licenses/ui-fonts/{file}", (HERE / "fonts" / file).read_bytes())
         for crate in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
             if not crate["source"]:
                 continue
@@ -67,8 +69,8 @@ def main():
                 p = folder / crate["license_file"]
                 if p.is_file():
                     candidates.add(p)
-            # Egui default fonts are embedded in the binary; include their own licenses.
-            for sub in ("fonts", "licenses"):
+            # App-owned UI font licenses are included above; upstream default fonts are disabled.
+            for sub in (("licenses",) if crate["name"] == "epaint" else ("fonts", "licenses")):
                 if (folder / sub).is_dir():
                     candidates.update(f for f in (folder / sub).rglob("*")
                                       if f.is_file() and (f.suffix.lower() in (".txt", ".md")

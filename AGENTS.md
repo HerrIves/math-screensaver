@@ -202,3 +202,15 @@ These inform measurement and optimization; actual application evidence is author
   adapter validation, reducing quality, or silently changing default behavior.
   Verify the default native executable on the actual failing backend, every
   affected ON/OFF mode, complete Auto transitions and unchanged uniform size.
+
+## Bundled UI fonts
+
+- Keep the two original licensed UI fonts (Ubuntu Light and Hack Regular)
+  embedded from the verified locked source in the native executable. Disable
+  upstream default fonts across the whole Cargo feature graph: no unused
+  bundled emoji face, OS-font lookup, extra runtime dependency or downloading.
+  Initialize the same two-family configuration before the first frame in
+  live UI, native capture and UI tests. Preserve mathematical glyph coverage,
+  Cyrillic, text layout and user-entered Unicode data; retain original font
+  licenses in distributable packages. Verify actual binary font bytes and
+  matched native screenshots, not only configured fallback names.
