@@ -152,6 +152,12 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if formula.name == "Silk Spiral"
+        && serde_json::from_str::<Formula>(include_str!("../collections/r122-silk-spiral.json"))
+            .is_ok_and(|built_in| &built_in == formula)
+    {
+        return Some(1.65);
+    }
     if let Some(r) = &formula.recurrence {
         match r.kind {
             crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
@@ -1452,6 +1458,10 @@ impl App {
                     .show(ctx, |ui| {
                         if opacity < 1. {
                             ui.set_opacity(opacity);
+                        }
+                        if self.curve.ornament.is_some() {
+                            ui.colored_label(overlay, "Silk Spiral · recursive route");
+                            ui.colored_label(overlay, "Root + 2 affine child levels");
                         }
                         let max =
                             Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));

@@ -1,6 +1,8 @@
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
+#[path = "ornament.rs"]
+pub(crate) mod ornament;
 
 pub const STEPS: usize = 720;
 // The phase remains 720 units; render and tracking share a denser arc lookup.
@@ -274,6 +276,7 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
             _ => 0,
         },
         context_levels: Vec::new(),
+        ornament: None,
         trajectory_spans: 1,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -435,6 +438,7 @@ fn compile_recurrence(r: &Recurrence, include_context: bool) -> Result<Curve, St
         fractal: false,
         context_stride: 0,
         context_levels: Vec::new(),
+        ornament: None,
         trajectory_spans: 1,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -649,6 +653,7 @@ fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<C
                     .collect()
             })
             .collect(),
+        ornament: None,
         trajectory_spans: SPATIAL_WINDOWS,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -666,6 +671,7 @@ pub struct Curve {
     pub fractal: bool,
     pub(crate) context_stride: usize,
     pub(crate) context_levels: Vec<Vec<Vec3>>,
+    pub(crate) ornament: Option<Box<ornament::Mesh>>,
     trajectory_spans: usize,
     preview_phases: Vec<f32>,
     mesh_forward: Vec<f32>,
@@ -1157,12 +1163,30 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         fractal: false,
         context_stride: 0,
         context_levels: Vec::new(),
+        ornament: None,
         trajectory_spans: 1,
         preview_phases,
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error,
     };
+    // Match the exact backwards-readable canonical formula, not just its name.
+    if formula.name == "Silk Spiral"
+        && serde_json::from_str::<Formula>(include_str!("../collections/r122-silk-spiral.json"))
+            .is_ok_and(|built_in| &built_in == formula)
+    {
+        let mut mesh = ornament::build(
+            Vec3::from_array(mid.map(|x| x as f32)),
+            (RADIUS / radius) as f32,
+        );
+        curve.points = std::mem::take(&mut mesh.route);
+        curve.arc = Vec::new();
+        curve.preview_phases = Vec::new();
+        curve.recurrence_steps = Some(curve.points.len() - 1);
+        curve.open = true;
+        curve.ornament = Some(Box::new(mesh));
+        return Ok(curve);
+    }
     curve.build_mesh_warp();
     Ok(curve)
 }
@@ -1188,6 +1212,46 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn silk_spiral_mesh_is_bounded_and_only_for_exact_canonical_formula() {
+        let forms = builtin_formulas().unwrap();
+        let silk = forms.iter().find(|f| f.name == "Silk Spiral").unwrap();
+        let curve = compile(silk).unwrap();
+        let mesh = curve.ornament.as_ref().unwrap();
+        assert_eq!(mesh.vertices.len(), 14_929);
+        assert_eq!(mesh.indices.len(), 74_760);
+        assert!(mesh
+            .indices
+            .iter()
+            .all(|&i| (i as usize) < mesh.vertices.len()));
+        assert!(mesh
+            .vertices
+            .iter()
+            .all(|v| Vec3::from_array(v.position).is_finite()
+                && Vec3::from_array(v.normal).is_finite()
+                && Vec3::from_array(v.normal).length() > 0.9));
+        let mut copied = silk.clone();
+        copied.name.push_str(" copy");
+        let old_readable = compile(&copied).unwrap();
+        assert!(old_readable.ornament.is_none());
+        assert_eq!(curve.points.len(), 2049);
+        assert_eq!(mesh.depth_scales.len(), curve.points.len());
+        assert!(curve.points.windows(2).all(|p| p[0].distance(p[1]) < 0.08));
+        assert!(mesh.depth_scales.last().unwrap() < &0.004);
+        assert_ne!(curve.points, old_readable.points); // explicit canonical recursive route, old-compatible root fallback
+        assert!(serde_json::to_value(silk).unwrap().get("fractal").is_none());
+        assert!(serde_json::to_value(silk)
+            .unwrap()
+            .get("recurrence")
+            .is_none());
+        for form in forms.iter().filter(|f| f.name != silk.name) {
+            assert!(compile(form).unwrap().ornament.is_none());
+        }
+        let mut edited = silk.clone();
+        edited.x = "cos(t)".into();
+        assert!(compile(&edited).unwrap().ornament.is_none());
+    }
+
     #[test]
     fn canonical_fractal_context_preserves_saved_definitions_and_exact_motion() {
         let formulas = builtin_formulas().unwrap();
@@ -1523,7 +1587,8 @@ mod tests {
     #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 14);
+        assert_eq!(all.last().unwrap().name, "Silk Spiral");
         assert_eq!(
             all.iter()
                 .take(10)
@@ -1557,7 +1622,7 @@ mod tests {
                         .fractal
                         .as_ref()
                         .map(|f| f.kind.edges(f.depth().unwrap()) + 1))
-                    .unwrap_or(721)
+                    .unwrap_or(if f.name == "Silk Spiral" { 2049 } else { 721 })
             )
         }
     }
