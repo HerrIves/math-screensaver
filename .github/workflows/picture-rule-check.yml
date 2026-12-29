@@ -1,0 +1,39 @@
+name: Picture rule lab, not for merging
+on:
+  push:
+    branches: [claude/picture-rule-check]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, api: vulkan}
+          - {os: macos-15, api: metal}
+          - {os: macos-14, api: metal}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libxkbcommon-dev libasound2-dev
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt
+      - working-directory: native/rust-prototype
+        run: cargo +1.101.0 fmt --check
+      - working-directory: native/rust-prototype
+        env: {WGPU_BACKEND: "${{ matrix.api }}"}
+        run: |
+          cargo +1.101.0 test --release --locked -- ribbon_picture_tests:: --test-threads=1
+          cargo +1.101.0 test --release --locked -- ribbon_picture_tests:: --nocapture --test-threads=1 > log.txt 2>&1
+          grep "RIBBON adapter" log.txt | sort -u
+          python3 - <<'PY'
+          import re
+          v = c = 0
+          for line in open("log.txt", errors="replace"):
+              for lit, top, count, seen in re.findall(r"lit: (\d+), max: (\d+), count: (\d+), visible: (\d+)", line) if line.startswith("PIXELS") else []:
+                  v = max(v, int(seen) / 3 / int(lit)); c = max(c, int(count) / 3 / int(lit))
+          print(f"LARGEST over 8: {v:.4%} of lit values (limit 0.1%), any: {c:.4%} (limit 5%)")
+          PY
