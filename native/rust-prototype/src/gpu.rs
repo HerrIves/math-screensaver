@@ -23,6 +23,9 @@ const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
 // bounded discrete meshes. No additional buffer or ordinary-scene allocation.
 const CONTEXT_MAX_EDGES: u32 = 16384;
 const CONTEXT_START: u32 = CACHE_POINTS - CONTEXT_MAX_EDGES * 2;
+// The two approved bounded line presets may have up to 7^5 exact edges.
+const TRAJECTORY_MAX_EDGES: u32 = 16807;
+const TRAJECTORY_START: u32 = CACHE_POINTS - TRAJECTORY_MAX_EDGES * 2;
 fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
     if curve.context_stride == 0 {
         return (Vec::new(), 0);
@@ -40,6 +43,12 @@ fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
         }
     }
     let coarse;
+    if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+        push_layer(&mut result, &curve.points, 1, 0.42);
+        coarse = (result.len() / 2) as u32;
+        assert!(coarse <= TRAJECTORY_MAX_EDGES);
+        return (result, coarse);
+    }
     if curve.context_stride == 8 {
         for (i, points) in curve.context_levels.iter().enumerate() {
             push_layer(
@@ -1479,6 +1488,8 @@ pub struct SceneGpu {
     context_blocks: Vec<ContextBlock>,
     context_ranges: Vec<Range<u32>>,
     context_pipeline: Option<wgpu::RenderPipeline>,
+    trajectory_pipeline: Option<wgpu::RenderPipeline>,
+    trajectory_active: bool,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1644,6 +1655,8 @@ impl SceneGpu {
             context_blocks: Vec::new(),
             context_ranges: Vec::new(),
             context_pipeline: None,
+            trajectory_pipeline: None,
+            trajectory_active: false,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1716,6 +1729,25 @@ impl SceneGpu {
     // relevant collection selection. Ordinary rendering compiles no extra
     // pipeline, binds no additional buffer and submits no context draws.
     pub fn prepare_context_pipeline(&mut self, device: &wgpu::Device, curve: &Curve) {
+        if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+            if self.trajectory_pipeline.is_none() {
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Exact finite trajectory context"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        include_str!("trajectory_context.wgsl").into(),
+                    ),
+                });
+                self.trajectory_pipeline = Some(ribbon_pipeline(
+                    device,
+                    &self.pipeline_layout,
+                    &shader,
+                    self.format,
+                    "Ordered trajectory context",
+                    "vs",
+                ));
+            }
+            return;
+        }
         if curve.context_stride == 0 || self.context_pipeline.is_some() {
             return;
         }
@@ -1780,7 +1812,13 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
-        let has_context = curve.context_stride != 0 && self.context_pipeline.is_some();
+        let trajectory = curve.context_stride == crate::curve::TRAJECTORY_CONTEXT;
+        self.trajectory_active = trajectory && self.trajectory_pipeline.is_some();
+        let has_context = if trajectory {
+            self.trajectory_active
+        } else {
+            curve.context_stride != 0 && self.context_pipeline.is_some()
+        };
         self.context_ranges.clear();
         if has_context {
             if self.context_revision != Some(revision) {
@@ -1797,7 +1835,11 @@ impl SceneGpu {
                 }
                 queue.write_buffer(
                     &self.curve,
-                    u64::from(CONTEXT_START) * 16,
+                    u64::from(if self.trajectory_active {
+                        TRAJECTORY_START
+                    } else {
+                        CONTEXT_START
+                    }) * 16,
                     bytemuck::cast_slice(&context),
                 );
                 self.context_revision = Some(revision);
@@ -1809,19 +1851,27 @@ impl SceneGpu {
             self.context_revision = None;
         }
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let segments = if has_context {
+            let segments = if self.trajectory_active {
+                iterations as u32 // 720-phase history = one exact anchored edge per cell
+            } else if has_context {
                 (iterations / 2) as u32
             } else {
                 recurrence_segments(baseline, iterations)
             };
-            debug_assert!(
+            debug_assert!(if self.trajectory_active {
+                PathCache::capacity(segments) <= TRAJECTORY_START
+            } else {
                 !has_context
                     || (iterations % 2 == 0 && PathCache::capacity(segments) <= CONTEXT_START)
-            );
+            });
             let (grid, step) = phase_grid_with_history(
                 camera.phase,
                 segments,
-                if has_context { 360. } else { 720. },
+                if has_context && !self.trajectory_active {
+                    360.
+                } else {
+                    720.
+                },
             );
             (segments, grid, step)
         } else {
@@ -1867,6 +1917,7 @@ impl SceneGpu {
                     glam::Vec3::ZERO,
                 ))
         };
+        let mut trajectory_rows = None;
         if segments >= 16_384 || has_context {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
@@ -1896,6 +1947,11 @@ impl SceneGpu {
                     target,
                 )
             };
+            if self.trajectory_active && transition.is_none() && camera.follow != Follow::Chase {
+                // The exact same already-computed view rows drive the new
+                // line shader. Core non-Chase material code ignores xyz.
+                trajectory_rows = Some((right, up, forward));
+            }
             let span = viewport.w.min(viewport.h);
             let scale = [
                 span / viewport.w * camera.zoom / 3.65,
@@ -1971,7 +2027,7 @@ impl SceneGpu {
         // The shader discards every fragment when freshness <= .07:
         // the analytic maximum strength*value is < .00138 (threshold .002).
         // Cull only through .065, leaving margin for f32 interpolation.
-        let history = if has_context {
+        let history = if has_context && !self.trajectory_active {
             360.
         } else if curve.recurrence_steps.is_some() {
             720.
@@ -2098,6 +2154,7 @@ impl SceneGpu {
         } else {
             (SPARKS + DUST_COUNT + 1) as u32
         };
+        let (right, vertical, forward) = trajectory_rows.unwrap_or((right, vertical, forward));
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -2110,7 +2167,7 @@ impl SceneGpu {
                 target.x,
                 target.y,
                 target.z,
-                if has_context {
+                if has_context && !self.trajectory_active {
                     3.
                 } else if curve.recurrence_steps.is_some() {
                     2.
@@ -2174,9 +2231,31 @@ impl SceneGpu {
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
         if !self.context_ranges.is_empty() {
-            pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
-            for range in &self.context_ranges {
-                pass.draw(range.start * 6..range.end * 6, 0..1);
+            if self.trajectory_active {
+                pass.set_pipeline(
+                    self.trajectory_pipeline
+                        .as_ref()
+                        .expect("prepared trajectory"),
+                );
+                pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
+                for range in &self.context_ranges {
+                    let mut start = range.start;
+                    while start < range.end {
+                        let origin = start / INDEX_SEGMENTS * INDEX_SEGMENTS;
+                        let end = range.end.min(origin + INDEX_SEGMENTS);
+                        pass.draw_indexed(
+                            (start - origin) * 6..(end - origin) * 6,
+                            (origin * 4) as i32,
+                            0..1,
+                        );
+                        start = end;
+                    }
+                }
+            } else {
+                pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
+                for range in &self.context_ranges {
+                    pass.draw(range.start * 6..range.end * 6, 0..1);
+                }
             }
         }
         if self.packed_enabled {
@@ -4423,10 +4502,19 @@ mod tests {
                 continue;
             }
             assert!(coarse > 0 && points.len() % 2 == 0);
-            assert!(points.len() / 2 <= CONTEXT_MAX_EDGES as usize);
-            assert!(
-                PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32) <= CONTEXT_START
-            );
+            if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+                assert!(points.len() / 2 <= TRAJECTORY_MAX_EDGES as usize);
+                assert_eq!(points.len() / 2, curve.points.len() - 1);
+                assert!(
+                    PathCache::capacity(curve.recurrence_steps.unwrap() as u32) <= TRAJECTORY_START
+                );
+            } else {
+                assert!(points.len() / 2 <= CONTEXT_MAX_EDGES as usize);
+                assert!(
+                    PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32)
+                        <= CONTEXT_START
+                );
+            }
             assert!(points
                 .iter()
                 .all(|p| p.iter().all(|v| v.is_finite()) && p[3] > 0. && p[3] <= 1.));
