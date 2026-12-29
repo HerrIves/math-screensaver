@@ -1801,7 +1801,7 @@ impl App {
                     action = panel_tab_header(ui, w, true);
                     egui::ScrollArea::vertical()
                         .id_source("settings-scroll")
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .max_height((max_height - 52.).max(12.))
                         .show(ui, |ui| {
                             let w = ui.available_width().min(w);
@@ -2262,7 +2262,7 @@ impl App {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing=Vec2::new(8.,8.);
                 action=panel_tab_header(ui,width,false);
-                egui::ScrollArea::vertical().id_source("collection-scroll").auto_shrink([false,false]).max_height((max_height-52.).max(12.)).show(ui,|ui|{
+                egui::ScrollArea::vertical().id_source("collection-scroll").auto_shrink([false,true]).max_height((max_height-52.).max(12.)).show(ui,|ui|{
                     let width=ui.available_width().min(width);
                     ui.set_width(width);
                     let card_w=((width-8.)/2.).max(28.);
@@ -2414,7 +2414,7 @@ fn compact_control_rail(screen: Rect) -> bool {
     screen.height() < 360. && screen.height() >= 200. && screen.width() >= 280.
 }
 
-// The same content rails, position and height belong to both tabs.
+// Both tabs share the rails and maximum height, but fit their own content.
 fn panel_geometry(screen: Rect, menu_bottom: f32) -> (Pos2, f32, f32) {
     let short = screen.height() < 360.;
     let rail = compact_control_rail(screen);
@@ -5848,6 +5848,64 @@ mod tests {
         assert!(a.diagnostics.sampler.is_none());
         assert!(!has_label(&out, "Measuring frame intervals…"));
     }
+    #[test]
+    fn tabbed_menu_fits_content_instead_of_blank_bottom_on_desktop() {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1080.));
+        let b = bottom_layout(screen, None);
+        let mut time = 0.;
+        let mut draw = |a: &mut App| {
+            time += 0.2;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            )
+        };
+        // Same area ID must resize when changing tabs, not keep a previous
+        // tab's height and not fill the maximum-height viewport.
+        for settings in [true, false, true] {
+            let last = if settings {
+                a.open_settings_tab();
+                "Donate via PayPal"
+            } else {
+                a.open_collection();
+                "Propose to collection"
+            };
+            let mut out = egui::FullOutput::default();
+            for _ in 0..6 {
+                out = draw(&mut a);
+            }
+            let panel = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == PANEL && r.stroke.color == BORDER && r.rect.width() > 400. =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .max_by(|a, b| a.area().total_cmp(&b.area()))
+                .expect("menu panel");
+            let last_y = visible_label(&out, last).expect("last button is visible").y;
+            let bottom_gap = panel.bottom() - last_y;
+            assert!(
+                (20. ..42.).contains(&bottom_gap),
+                "blank panel bottom after {last}: {bottom_gap}"
+            );
+            assert!(panel.bottom() <= b.menu_bottom + 0.5);
+            assert!(!panel.intersects(b.track) && !panel.intersects(b.fade));
+        }
+    }
+
     #[test]
     fn settings_small_viewport_scroll_reaches_last_link_without_overflow() {
         let mut a = app();
