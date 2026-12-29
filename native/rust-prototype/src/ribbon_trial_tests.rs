@@ -215,6 +215,9 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         if i % parts != part {
             continue;
         }
+        if std::env::var("MATHSAVER_ONLY").is_ok_and(|only| only != format!("{palette:?}")) {
+            continue;
+        }
         for (c, curve) in curves.iter().enumerate() {
             let effect = [PointEffect::Comet, PointEffect::Star][c];
             lab.prepare(
@@ -234,6 +237,12 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             let special = lab.image(&scene);
             let lit = shared.chunks(4).filter(|p| p[..3] != [0; 3]).count();
             assert!(lit > 1000, "{palette:?} {follow:?} drew nothing");
+            if let Ok(folder) = std::env::var("MATHSAVER_DUMP") {
+                for (name, bytes) in [("shared", &shared), ("special", &special)] {
+                    let file = format!("{palette:?}-{follow:?}-{c}-{name}.bgra");
+                    std::fs::write(std::path::Path::new(&folder).join(file), bytes).unwrap();
+                }
+            }
             let (mut max, mut count) = (0, 0);
             for (a, b) in shared.iter().zip(&special) {
                 let d = a.abs_diff(*b);
