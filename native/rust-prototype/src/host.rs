@@ -37,9 +37,19 @@ pub struct Options {
     pub curve: Option<String>,
     pub chase: bool,
 }
+fn launch_mode_without_explicit_mode(no_arguments: bool, macos: bool) -> Mode {
+    // The sandboxed ScreenSaverView host may not pass NSWorkspace arguments.
+    // Finder/no-argument Mac launches therefore open configuration safely;
+    // Windows/Linux and explicit --fullscreen behavior remain unchanged.
+    if macos && no_arguments {
+        Mode::Configure
+    } else {
+        Mode::Fullscreen
+    }
+}
 pub fn parse_options(args: &[String]) -> Result<Options, String> {
     let mut opt = Options {
-        mode: Mode::Fullscreen,
+        mode: launch_mode_without_explicit_mode(args.is_empty(), cfg!(target_os = "macos")),
         seconds: None,
         profile: None,
         follow: false,
@@ -281,14 +291,57 @@ fn screen_options(displays: &[Display]) -> Vec<(usize, ScreenOption)> {
     result
 }
 fn selected_screen(displays: &[Display], requested: Option<&str>) -> Option<usize> {
-    requested
-        .and_then(|key| {
-            screen_options(displays)
-                .into_iter()
-                .find(|(_, d)| d.key == key)
-                .map(|(i, _)| i)
+    let selected = requested.and_then(|key| {
+        screen_options(displays)
+            .into_iter()
+            .find(|(_, d)| d.key == key)
+            .map(|(i, _)| i)
+    });
+    #[cfg(target_os = "macos")]
+    let selected = selected.or_else(|| requested.and_then(|key| legacy_mac_screen(displays, key)));
+    selected.or_else(|| select_displays(displays))
+}
+#[cfg(any(target_os = "macos", test))]
+fn legacy_mac_screen(displays: &[Display], key: &str) -> Option<usize> {
+    // Older Mac preview builds used monitor model names instead of CoreGraphics
+    // UUIDs. Accept a unique legacy match; never guess between identical names.
+    let mut matches = displays.iter().enumerate().filter(|(_, d)| {
+        d.width > 0
+            && d.height > 0
+            && (key == format!("id:{}", d.name)
+                || key == format!("pos:{}:{}:{}", d.name, d.position.0, d.position.1))
+    });
+    let (i, _) = matches.next()?;
+    if matches.next().is_none() {
+        Some(i)
+    } else {
+        None
+    }
+}
+// The OS-hosted saver and standalone Mac window use the same validated profile
+// key, physical-diagonal preference, display ordering and disconnected fallback.
+#[cfg(all(target_os = "macos", feature = "macos-saver"))]
+pub(crate) fn macos_selected_display(
+    screens: &[crate::macos_display::NativeScreen],
+    requested: Option<&str>,
+) -> Option<u32> {
+    let displays: Vec<_> = screens
+        .iter()
+        .filter_map(|s| crate::macos_display::metadata(*s))
+        .collect();
+    let shared: Vec<_> = displays
+        .iter()
+        .map(|d| Display {
+            width: d.width,
+            height: d.height,
+            primary: d.primary,
+            name: d.name.clone(),
+            physical: d.physical,
+            position: d.position,
+            identity: d.identity.clone(),
         })
-        .or_else(|| select_displays(displays))
+        .collect();
+    selected_screen(&shared, requested).map(|i| displays[i].id)
 }
 fn select_displays(displays: &[Display]) -> Option<usize> {
     let usable: Vec<_> = displays
@@ -409,7 +462,21 @@ fn discover_displays(
     } else {
         vec![None; monitors.len()]
     };
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    let physical = {
+        use winit::platform::macos::MonitorHandleExtMacOS;
+        monitors
+            .iter()
+            .map(|m| {
+                if with_physical {
+                    crate::macos_display::physical(m.native_id())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let physical = {
         let _ = with_physical;
         vec![None; monitors.len()]
@@ -422,7 +489,12 @@ fn discover_displays(
             let name = m.name().unwrap_or_default();
             #[cfg(target_os = "windows")]
             let identity = windows::active_interface(&name).unwrap_or_else(|| name.clone());
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(target_os = "macos")]
+            let identity = {
+                use winit::platform::macos::MonitorHandleExtMacOS;
+                crate::macos_display::identity(m.native_id())
+            };
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             let identity = name.clone();
             Display {
                 width: size.width,
@@ -886,6 +958,37 @@ mod tests {
         assert!(parse(&["--capture", "sample.ppm", "--capture-zoom", "64.1"]).is_err());
     }
     #[test]
+    fn mac_finder_no_args_is_configuration_and_explicit_fullscreen_still_wins() {
+        assert_eq!(
+            launch_mode_without_explicit_mode(true, true),
+            Mode::Configure
+        );
+        assert_eq!(
+            launch_mode_without_explicit_mode(true, false),
+            Mode::Fullscreen
+        );
+        assert_eq!(
+            launch_mode_without_explicit_mode(false, true),
+            Mode::Fullscreen
+        );
+        // An actual XScreenSaver host may explicitly supply a preview window
+        // through its environment; do not make that supported entrypoint a test failure.
+        if !cfg!(target_os = "linux") || std::env::var_os("XSCREENSAVER_WINDOW").is_none() {
+            assert_eq!(
+                parse_options(&[]).unwrap().mode,
+                launch_mode_without_explicit_mode(true, cfg!(target_os = "macos"))
+            );
+        }
+        assert_eq!(
+            parse_options(&["--fullscreen".into()]).unwrap().mode,
+            Mode::Fullscreen
+        );
+        assert_eq!(
+            parse_options(&["--configure".into()]).unwrap().mode,
+            Mode::Configure
+        );
+    }
+    #[test]
     fn args_and_parent_are_validated() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
@@ -899,6 +1002,36 @@ mod tests {
         assert!(parse_options(&args(&["/p", "0"])).is_err());
         assert!(parse_options(&args(&["/p"])).is_err());
         assert_eq!(parse_options(&args(&["/c"])).unwrap().mode, Mode::Configure);
+    }
+    #[test]
+    fn legacy_mac_monitor_key_matches_only_unique_display() {
+        let mut d = vec![
+            Display {
+                width: 2560,
+                height: 1600,
+                primary: true,
+                name: "Monitor #1".into(),
+                identity: "mac-uuid:a".into(),
+                position: (0, 0),
+                physical: Some((28, 18)),
+            },
+            Display {
+                width: 3840,
+                height: 2160,
+                primary: false,
+                name: "Monitor #2".into(),
+                identity: "mac-uuid:b".into(),
+                position: (2560, 0),
+                physical: Some((60, 34)),
+            },
+        ];
+        assert_eq!(legacy_mac_screen(&d, "id:Monitor #1"), Some(0));
+        assert_eq!(selected_screen(&d, Some("id:mac-uuid:b")), Some(1));
+        d[1].name = d[0].name.clone();
+        assert_eq!(legacy_mac_screen(&d, "id:Monitor #1"), None);
+        assert_eq!(legacy_mac_screen(&d, "pos:Monitor #1:2560:0"), Some(1));
+        assert_eq!(legacy_mac_screen(&d, "id:missing"), None);
+        assert_eq!(select_displays(&d), Some(1));
     }
     #[test]
     fn largest_monitor_prefers_valid_physical_or_pixel_fallback() {

@@ -49,3 +49,16 @@ jobs:
       - run: cargo +1.101.0 test --locked -- --test-threads=1
         env:
           WGPU_BACKEND: vulkan
+      # Portable coverage only: not a Cocoa/Metal link or live macOS system-host test.
+      - name: Native macOS bridge shared-scene regression (Vulkan)
+        run: cargo +1.101.0 test --locked --lib --features macos-saver saver_scene::tests -- --test-threads=1
+        env:
+          WGPU_BACKEND: vulkan
+      - name: Portable macOS package checks
+        run: |
+          bash -n Build-Mac.command
+          python3 -B -m unittest discover -s macos -p test_packaging.py
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror macos/test_lifecycle.c -o "$tmp/test_lifecycle"
+          "$tmp/test_lifecycle"

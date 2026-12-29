@@ -5,6 +5,8 @@ mod camera;
 mod curve;
 mod gpu;
 mod host;
+#[cfg(target_os = "macos")]
+mod macos_display;
 mod math_layout;
 mod storage;
 mod tour;

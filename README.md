@@ -42,13 +42,15 @@ cd math-screensaver/native/rust-prototype
 cargo run --release --locked -- --window
 ```
 
-Without `--window` it starts in full screen. To use it as a Windows screensaver, build it with `cargo build --release --locked`, copy `math-saver-native.exe` from `target/release`, rename the copy to `MathSaver.scr`, right-click it and choose **Install**.
+On Windows and Linux, without `--window` it starts in full screen. On macOS, Finder/no arguments opens configuration; use explicit `--fullscreen` for the native full-screen viewer. To use it as a Windows screensaver, build it with `cargo build --release --locked`, copy `math-saver-native.exe` from `target/release`, rename the copy to `MathSaver.scr`, right-click it and choose **Install**.
 
 | System | State |
 |---|---|
 | Windows 10/11 x64 | Active native Rust target. Test builds run; unsigned binaries may be flagged. System-host acceptance remains separate. |
-| macOS | Active native Rust target. Native `.saver` is not present at this revision; build and system integration must be verified on macOS. |
+| macOS | Active native Rust target. [Local `.app` and optional native `.saver` build](native/rust-prototype/macos/README.md) for Apple Silicon / Intel. Actual Cocoa/Metal link and system host acceptance remain open. |
 | Linux x86-64 | Active native Rust target. Builds and passes its tests; native desktop/host acceptance remains separate. |
+
+On a Mac with official Apple Command Line Tools and Rust 1.101.0, use `./Build-Mac.command` from `native/rust-prototype` for a native `.app`, or `./Build-Mac.command --saver` for the additional ScreenSaverView bundle. [Build, verification and signing notes](native/rust-prototype/macos/README.md). Nothing is installed automatically.
 
 Windows, macOS and Linux are first-class targets for one shared Rust renderer and UI, with separate system integration for each platform. This is still a test version. It does not replace the lock screen: keep your system password and lock settings on.
 
