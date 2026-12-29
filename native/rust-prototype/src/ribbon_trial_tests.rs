@@ -56,7 +56,12 @@ impl Lab {
     fn viewport(&self) -> Viewport {
         Viewport::for_scene(self.size[0], self.size[1], false, false, 1.)
     }
-    fn draw(&self, enc: &mut wgpu::CommandEncoder, scene: &SceneGpu, q: Option<(&wgpu::QuerySet, u32)>) {
+    fn draw(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        scene: &SceneGpu,
+        q: Option<(&wgpu::QuerySet, u32)>,
+    ) {
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -212,7 +217,15 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         }
         for (c, curve) in curves.iter().enumerate() {
             let effect = [PointEffect::Comet, PointEffect::Star][c];
-            lab.prepare(&mut scene, curve, c as u64 + 1, follow, zoom, palette, effect);
+            lab.prepare(
+                &mut scene,
+                curve,
+                c as u64 + 1,
+                follow,
+                zoom,
+                palette,
+                effect,
+            );
             scene.specialized_enabled = false;
             let shared = lab.image(&scene);
             scene.specialized_enabled = true;
@@ -228,7 +241,9 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 count += usize::from(d > 0);
             }
             worst = worst.max(max);
-            eprintln!("PIXELS {palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count}");
+            eprintln!(
+                "PIXELS {palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count}"
+            );
         }
     }
     eprintln!("PIXELS WORST max={worst}");
@@ -284,7 +299,15 @@ fn specialized_ribbon_gpu_time() {
         if i % parts != part {
             continue;
         }
-        lab.prepare(&mut scene, &curve, 1, follow, zoom, palette, PointEffect::Comet);
+        lab.prepare(
+            &mut scene,
+            &curve,
+            1,
+            follow,
+            zoom,
+            palette,
+            PointEffect::Comet,
+        );
         let started = std::time::Instant::now();
         lab.specialize(&mut scene);
         let compile = started.elapsed().as_millis();
