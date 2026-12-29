@@ -298,19 +298,21 @@ These inform measurement and optimization; actual application evidence is author
   mathematical map. Run the normal locked tests and mandatory resource gate,
   plus actual native point samples, projections, motion and paired timing.
 
-## Local electric discharge materials (R125)
+## Local electric discharge material (R125; Fork retired by owner)
 
-- Append material IDs; never repurpose existing Lightning or Corona. New
+- Append material IDs; never repurpose existing Lightning or Corona. Fork ID 18
+  is retired; preserve Gap ID 19. Old Fork name or ID selects Gap on load,
+  preserving the profile and all formula data. Do not retain Fork geometry. New
   electrical geometry is a strictly opt-in material, separate from the
   continuous mathematical ribbon. Create the small pipeline and 1 KiB
   endpoint buffer only when selected, release it on deselection; keep the
   existing ribbon shader, buffers, uniform ABI, and ordinary draw path intact.
 - Use deterministic, bounded world-space geometry built once per logical
-  event, not per frame. Actual fork anchors are trajectory points; an arc
-  may connect only two actual, nonadjacent 3D samples from recent visible
+  event, not per frame. A Gap arc may connect only two actual, nonadjacent
+  3D samples from recent visible
   history, never a screen-space crossing. Search at most three anchors ×
   128 candidates per event; skip the gap when no valid pair exists.
-- Keep the 32-edge hard cap (31 Fork / 26 Gap including contact sprites),
+- Keep the 32-edge hard cap (26 Gap including contact sprites),
   one additive draw in the existing scene pass, smooth local 2.8-second
   fade cycle, and zero discharge draws during the idle portion. Do not
   add a bloom pass, full-screen flashes, re-sample on camera motion, or

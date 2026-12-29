@@ -450,11 +450,10 @@ pub enum Palette {
     WindSirocco,
     ElectricLightning,
     ElectricCorona,
-    ElectricFork,
     ElectricGap,
 }
 impl Palette {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 27] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -481,7 +480,6 @@ impl Palette {
         Self::WindSirocco,
         Self::ElectricLightning,
         Self::ElectricCorona,
-        Self::ElectricFork,
         Self::ElectricGap,
     ];
     pub fn label(self) -> &'static str {
@@ -512,7 +510,6 @@ impl Palette {
             Self::WindSirocco => "Wind Sirocco",
             Self::ElectricLightning => "Electric Lightning",
             Self::ElectricCorona => "Electric Corona",
-            Self::ElectricFork => "Electric Fork",
             Self::ElectricGap => "Electric Gap",
         }
     }
@@ -547,7 +544,6 @@ impl Palette {
             Self::WindSirocco => [223, 177, 115],
             Self::ElectricLightning => [180, 219, 255],
             Self::ElectricCorona => [170, 125, 255],
-            Self::ElectricFork => [119, 178, 225],
             Self::ElectricGap => [143, 166, 239],
         };
         egui::Color32::from_rgb(r, g, b)
@@ -572,17 +568,12 @@ impl Palette {
             Self::WindSirocco => 15.,
             Self::ElectricLightning => 16.,
             Self::ElectricCorona => 17.,
-            Self::ElectricFork => 18.,
             Self::ElectricGap => 19.,
             _ => 0.,
         }
     }
-    fn discharge(self) -> Option<electric_discharge::Kind> {
-        match self {
-            Self::ElectricFork => Some(electric_discharge::Kind::Fork),
-            Self::ElectricGap => Some(electric_discharge::Kind::Gap),
-            _ => None,
-        }
+    fn discharge(self) -> bool {
+        self == Self::ElectricGap
     }
     fn rgb(self) -> [f32; 4] {
         let c = self.color();
@@ -975,7 +966,6 @@ fn spark_material_endpoints(palette: Palette, seed: f32) -> Option<([f32; 4], [f
         Palette::WindSirocco => (v(0.72, 0.59, 0.40), v(0.94, 0.85, 0.67)),
         Palette::ElectricLightning => (v(0.12, 0.36, 1.), v(0.77, 0.92, 1.)),
         Palette::ElectricCorona => (v(0.48, 0.24, 1.), v(0.82, 0.70, 1.)),
-        Palette::ElectricFork => (v(0.25, 0.48, 1.), v(0.91, 0.96, 1.)),
         Palette::ElectricGap => (v(0.46, 0.35, 1.), v(0.87, 0.93, 1.)),
         _ => return None,
     })
@@ -1521,7 +1511,7 @@ struct ElectricGpu {
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    event: Option<(electric_discharge::Kind, u64, u64)>,
+    event: Option<(u64, u64)>,
     edges: u32,
     draw_edges: u32,
 }
@@ -1595,7 +1585,6 @@ impl ElectricGpu {
         queue: &wgpu::Queue,
         curve: &Curve,
         revision: u64,
-        kind: electric_discharge::Kind,
         phase: f64,
         elapsed: f32,
     ) {
@@ -1604,9 +1593,9 @@ impl ElectricGpu {
         if age >= electric_discharge::ACTIVE {
             return;
         }
-        let event = (kind, revision, epoch);
+        let event = (revision, epoch);
         if self.event != Some(event) {
-            let points = electric_discharge::segments(kind, curve, phase, epoch);
+            let points = electric_discharge::segments(curve, phase, epoch);
             self.edges = (points.len() / 2) as u32;
             if !points.is_empty() {
                 queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&points));
@@ -1964,7 +1953,7 @@ impl SceneGpu {
         }
     }
     pub fn prepare_electric_pipeline(&mut self, device: &wgpu::Device, palette: Palette) {
-        if palette.discharge().is_some() {
+        if palette.discharge() {
             if self.electric.is_none() {
                 self.electric = Some(Box::new(ElectricGpu::new(
                     device,
@@ -2451,8 +2440,8 @@ impl SceneGpu {
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
         if let Some(discharge) = self.electric.as_mut() {
-            if let Some(kind) = palette.discharge() {
-                discharge.prepare(queue, curve, revision, kind, camera.phase, elapsed);
+            if palette.discharge() {
+                discharge.prepare(queue, curve, revision, camera.phase, elapsed);
             } else {
                 discharge.draw_edges = 0;
             }
@@ -3179,7 +3168,6 @@ mod tests {
                 [180, 219, 255],
             ),
             (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
-            (Palette::ElectricFork, "Electric Fork", [119, 178, 225]),
             (Palette::ElectricGap, "Electric Gap", [143, 166, 239]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
@@ -3188,6 +3176,7 @@ mod tests {
             let id = match palette {
                 Palette::WindZephyr => 14.,
                 Palette::WindSirocco => 15.,
+                Palette::ElectricGap => 19., // Retired material ID 18 is never reassigned.
                 _ => i.saturating_sub(8) as f32,
             };
             assert_eq!(palette.material_id(), id);
@@ -5895,19 +5884,19 @@ mod tests {
         let vp = Viewport::for_scene(1280, 720, false, true, 1.);
         scene.prepare_electric_pipeline(&device, Palette::ElectricLightning);
         assert!(scene.electric.is_none());
-        scene.prepare_electric_pipeline(&device, Palette::ElectricFork);
+        scene.prepare_electric_pipeline(&device, Palette::ElectricGap);
         scene.prepare(
             &queue,
             &curve,
             1,
             &mut camera,
-            Palette::ElectricFork,
+            Palette::ElectricGap,
             PointEffect::Comet,
             vp,
             0.,
         );
         let first = scene.electric.as_ref().unwrap();
-        assert_eq!(first.draw_edges, 31);
+        assert_eq!(first.draw_edges, 26);
         let event = first.event;
         camera.phase += 5.;
         camera.yaw += 0.2;
@@ -5917,20 +5906,20 @@ mod tests {
             &curve,
             1,
             &mut camera,
-            Palette::ElectricFork,
+            Palette::ElectricGap,
             PointEffect::Comet,
             vp,
             0.2,
         );
         let next = scene.electric.as_ref().unwrap();
         assert_eq!(next.event, event);
-        assert_eq!(next.draw_edges, 31);
+        assert_eq!(next.draw_edges, 26);
         scene.prepare(
             &queue,
             &curve,
             1,
             &mut camera,
-            Palette::ElectricFork,
+            Palette::ElectricGap,
             PointEffect::Comet,
             vp,
             1.6,
@@ -5941,13 +5930,15 @@ mod tests {
             &curve,
             1,
             &mut camera,
-            Palette::ElectricFork,
+            Palette::ElectricGap,
             PointEffect::Comet,
             vp,
             3.,
         );
         assert_ne!(scene.electric.as_ref().unwrap().event, event);
         camera.phase = 165.;
+        scene.prepare_electric_pipeline(&device, Palette::ElectricCorona);
+        assert!(scene.electric.is_none());
         scene.prepare_electric_pipeline(&device, Palette::ElectricGap);
         scene.prepare(
             &queue,
