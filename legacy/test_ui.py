@@ -7,7 +7,7 @@ with sync_playwright() as pw:
  page.set_default_timeout(15000)
  errors=[]
  page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto(Path('preview.html').resolve().as_uri()+'#collection')
+ page.goto(Path(__file__).resolve().with_name('preview.html').as_uri()+'#collection')
  assert not errors,errors
  page.evaluate('cancelAnimationFrame(pending)')
  assert page.evaluate('!!paint3D && center.getContext("webgl2").getError()===0'), errors
@@ -66,7 +66,7 @@ with sync_playwright() as pw:
   ({points,phase,follow,chaseState}=saved);
  }""")
  # The chosen curve survives a restart; an unusable stored value falls back to the first curve.
- url=Path('preview.html').resolve().as_uri()
+ url=Path(__file__).resolve().with_name('preview.html').as_uri()
  def start(suffix=''):
   page.goto('about:blank');page.goto(url+suffix)
   return page.evaluate('selected.name')

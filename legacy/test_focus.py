@@ -13,7 +13,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(15000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
-    page.goto(Path('preview.html').resolve().as_uri())
+    page.goto(Path(__file__).resolve().with_name('preview.html').as_uri())
     assert page.evaluate('!!paint3D && center.getContext("webgl2").getError()===0')
     page.locator('aside button').nth(0).click()
     assert page.evaluate('active==="XY"')

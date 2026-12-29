@@ -4,11 +4,13 @@ from pathlib import Path
 root=Path(__file__).resolve().parent
 name='/*EDITOR*/'
 with tempfile.TemporaryDirectory() as tmp:
- copy=Path(tmp)
+ copy=Path(tmp)/'legacy'
+ copy.mkdir()
+ shared=copy.parent/'collections'
  for f in ['build.py','donation-url.txt','scene.html','curves.js','editor.js','engine.js']:shutil.copy(root/f,copy)
- shutil.copytree(root/'collections',copy/'collections')
+ shutil.copytree(root.parent/'collections',shared)
  curve={'name':name,'x':'sin(t)','y':'cos(t)','z':'0','from':'0','to':'2*pi'}
- (copy/'collections'/'marker.json').write_text(json.dumps(curve),encoding='utf8')
+ (shared/'marker.json').write_text(json.dumps(curve),encoding='utf8')
  env={**os.environ,'PYTHONUTF8':'0','PYTHONCOERCECLOCALE':'0','LC_ALL':'C'}
  subprocess.run([sys.executable,'build.py'],cwd=copy,env=env,check=True)
  html=(copy/'preview.html').read_text(encoding='utf8')

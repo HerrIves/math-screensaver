@@ -55,9 +55,9 @@ Windows, macOS and Linux are first-class targets for one shared Rust renderer an
 
 ## Archived Legacy fallback
 
-Legacy development is frozen at [the owner-approved revision](https://github.com/HerrIves/math-screensaver/tree/9d0084b81c607d8f8f366fa85e6fa3487bd26c74). The web renderer, existing hosts and seven original shared shapes remain available as a read-only reference and fallback; they will receive no new features. Existing checks remain enabled.
+Legacy development is frozen at [the owner-approved revision](https://github.com/HerrIves/math-screensaver/tree/9d0084b81c607d8f8f366fa85e6fa3487bd26c74). The web renderer, existing hosts and seven original shared shapes remain available as a read-only reference and fallback; they will receive no new features. Existing checks remain enabled. The archived browser source, hosts, scripts and historical documentation now live in [`legacy/`](legacy/); only their paths changed. The seven canonical shared files remain in root `collections/` because the native Rust build embeds them.
 
-[Open the archived offline web preview](preview.html). Download the HTML and open it in a browser. It supports the seven shared formulas including Christmas tree/Garland, collection and editor, F to hide/show overlays, G to change camera, and the original system hosts. See [install notes](INSTALL.md) and [measurements](TESTS.md). The Rust-only Sin-Cos recurrence remains in the native collection. The preview is not a system lock.
+[Open the archived offline web preview](legacy/preview.html). Download the HTML and open it in a browser. It supports the seven shared formulas including Christmas tree/Garland, collection and editor, F to hide/show overlays, G to change camera, and the original system hosts. See [install notes](legacy/INSTALL.md) and [measurements](legacy/TESTS.md). The Rust-only Sin-Cos recurrence remains in the native collection. The preview is not a system lock.
 
 ## Your data
 
@@ -87,7 +87,7 @@ In the program, **Propose to collection** prepares a public GitHub issue draft. 
 | [`native/rust-prototype/`](native/rust-prototype/) | The program described here, with its [technical notes](native/rust-prototype/README.md) |
 | [`collections/`](collections/) | Frozen original seven shapes, still embedded by both versions |
 | [`native/rust-prototype/collections/`](native/rust-prototype/collections/) | Active Rust-only shape contributions |
-| [`preview.html`](preview.html), old hosts in [`native/`](native/) | Archived Legacy fallback: [historical install notes](INSTALL.md), [verification records](TESTS.md) |
+| [`legacy/`](legacy/) | Archived Legacy fallback: [offline preview](legacy/preview.html), [historical install notes](legacy/INSTALL.md), [verification records](legacy/TESTS.md), archived native hosts and checks |
 | [`requirements.md`](requirements.md) | Requirements |
 
 Some working notes are in Russian.

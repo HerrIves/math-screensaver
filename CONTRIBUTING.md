@@ -1,6 +1,6 @@
 # Contributing
 
-New shapes, bug reports and fixes are welcome for the active Rust product on Windows, macOS and Linux. Legacy is frozen at [`9d0084b8`](https://github.com/HerrIves/math-screensaver/tree/9d0084b81c607d8f8f366fa85e6fa3487bd26c74) and retained as reference/fallback; do not propose new Legacy features or alter its runtime, root collection or tests. What you contribute is published under the [MIT license](LICENSE) of this project.
+New shapes, bug reports and fixes are welcome for the active Rust product on Windows, macOS and Linux. Legacy is frozen at [`9d0084b8`](https://github.com/HerrIves/math-screensaver/tree/9d0084b81c607d8f8f366fa85e6fa3487bd26c74) and retained as reference/fallback; do not propose new Legacy features or alter its runtime, shared root collection or tests. The archived files are grouped under `legacy/`; the seven root collection files are shared with Rust and remain frozen. What you contribute is published under the [MIT license](LICENSE) of this project.
 
 ## Add a shape
 
@@ -17,7 +17,7 @@ Native-only fractals may use the typed definition `"fractal": {"kind":"koch-snow
 From the repository root, keep the frozen Legacy collection check and run the actual Rust parser against both collection directories:
 
 ```text
-node validate.cjs
+node legacy/validate.cjs
 cd native/rust-prototype
 cargo test --locked collection
 ```
