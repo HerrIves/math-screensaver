@@ -2,7 +2,11 @@
 //! program. No window.
 //! `WGPU_BACKEND` selects the API, `WGPU_POWER_PREF` the graphics card.
 use super::*;
+use picture_check::{Film, Picture, Still};
 use std::time::{Duration, Instant};
+
+#[path = "picture_check.rs"]
+mod picture_check;
 
 struct Lab {
     device: Arc<wgpu::Device>,
@@ -12,6 +16,7 @@ struct Lab {
     depth: wgpu::TextureView,
     size: [u32; 2],
     timed: bool,
+    adapter: String,
 }
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 impl Lab {
@@ -39,7 +44,8 @@ impl Lab {
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         let (device, queue) =
             pollster::block_on(request_device_features(&adapter, features)).unwrap();
-        eprintln!("RIBBON adapter={:?}", adapter.get_info());
+        let info = adapter.get_info();
+        eprintln!("RIBBON adapter={info:?}");
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -64,6 +70,7 @@ impl Lab {
             depth,
             size,
             timed: !features.is_empty(),
+            adapter: format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend),
         })
     }
     fn viewport(&self) -> Viewport {
@@ -212,26 +219,14 @@ impl Lab {
         image
     }
     /// Draw the prepared frame with the original, the shared and the specialized program.
-    fn compare(&self, scene: &mut SceneGpu, original: &mut Original) -> Comparison {
+    fn compare(&self, scene: &mut SceneGpu, original: &mut Original) -> [Picture; 3] {
         let original = self.original_image(scene, original);
         let shared = self.image(scene);
         self.specialize(scene);
-        let special = self.image(scene);
-        if let Ok(dir) = std::env::var("LAB_ALL") {
-            for (name, image) in [("original", &original), ("special", &special)] {
-                let mut file = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(format!("{dir}/{name}.raw"))
-                    .unwrap();
-                std::io::Write::write_all(&mut file, image).unwrap();
-            }
-        }
-        Comparison {
-            original_to_shared: Difference::between(&original, &shared),
-            shared_to_specialized: Difference::between(&shared, &special),
-            original_to_specialized: Difference::between(&original, &special),
-        }
+        [original, shared, self.image(scene)].map(|bgra| Picture {
+            width: self.size[0] as usize,
+            bgra,
+        })
     }
     /// The path of the running program: poll until the worker has delivered.
     fn specialize(&self, scene: &mut SceneGpu) {
@@ -247,88 +242,88 @@ impl Lab {
 }
 /// The direct and the compact pipeline of the renderer before specialization.
 type Original = [wgpu::RenderPipeline; 2];
-#[derive(Debug)]
-struct Comparison {
-    original_to_shared: Difference,
-    shared_to_specialized: Difference,
-    original_to_specialized: Difference,
-}
-impl Comparison {
-    fn lit(&self) -> usize {
-        self.original_to_shared.lit
-    }
-    /// The same limits for each step and for the whole change.
-    fn any(&self, limit: fn(&Difference) -> bool) -> bool {
-        limit(&self.original_to_shared)
-            || limit(&self.shared_to_specialized)
-            || limit(&self.original_to_specialized)
-    }
-}
-#[derive(Debug)]
-struct Difference {
-    /// Pixels that are not black.
-    lit: usize,
-    max: u8,
-    /// Colour values that differ at all.
-    count: usize,
-    /// Colour values that differ by more than 8 of 255.
-    visible: usize,
-}
-impl Difference {
-    fn between(before: &[u8], after: &[u8]) -> Self {
-        let mut difference = Self {
-            lit: before.chunks(4).filter(|p| p[..3] != [0; 3]).count(),
-            max: 0,
-            count: 0,
-            visible: 0,
-        };
-        for (a, b) in before.iter().zip(after) {
-            let d = a.abs_diff(*b);
-            difference.max = difference.max.max(d);
-            difference.count += usize::from(d > 0);
-            difference.visible += usize::from(d > 8);
-        }
-        difference
-    }
-    /// Compilers may round differently once a branch is gone: a few values by
-    /// the smallest step. More than that is accepted, but reported.
-    fn notable(&self) -> bool {
-        self.max > 1 || self.count * 1000 > self.lit * 3
-    }
-    /// The limit of "Small picture differences" in `AGENTS.md`.
-    fn too_much(&self) -> bool {
-        self.visible * 1000 > self.lit * 3 || self.count * 20 > self.lit * 3
-    }
-}
-/// Collects the pictures of one test that differ.
+const STEPS: [(&str, [usize; 2]); 3] = [
+    ("original to shared", [0, 1]),
+    ("shared to specialized", [1, 2]),
+    ("original to specialized", [0, 2]),
+];
+/// Compares the pictures of one test in all three steps and reports the worst.
 #[derive(Default)]
-struct Watch {
-    notable: Vec<String>,
-    too_much: Vec<String>,
+struct Check {
+    pictures: usize,
+    notable: usize,
+    films: [Film; 3],
+    worst: [(Still, String); 3],
+    /// Jumping points that touch, frames in a row, additional jumps per frame.
+    motion: [(usize, usize, f64); 3],
+    last: String,
+    failed: Vec<String>,
 }
-impl Watch {
-    fn add(&mut self, picture: String, difference: &Comparison) {
-        eprintln!("PIXELS {picture}");
-        if difference.any(Difference::too_much) {
-            self.too_much.push(picture);
-        } else if difference.any(Difference::notable) {
-            self.notable.push(picture);
+impl Check {
+    /// The next frame of a film. Returns the lit points.
+    fn add(&mut self, picture: String, images: &[Picture; 3]) -> usize {
+        self.pictures += 1;
+        let mut notable = false;
+        let mut lit = 0;
+        for (i, (step, [before, after])) in STEPS.into_iter().enumerate() {
+            let still = self.films[i].add(&images[before], &images[after]);
+            eprintln!("PIXELS {step}: {picture} {still:?}");
+            if still.too_much() {
+                self.failed.push(format!("{step}: {picture} {still:?}"));
+            }
+            notable |= still.notable();
+            lit = still.lit;
+            if still.rank() > self.worst[i].0.rank() {
+                self.worst[i] = (still, picture.clone());
+            }
         }
+        self.notable += usize::from(notable);
+        self.last = picture;
+        lit
     }
-    fn finish(self, test: &str) {
-        if let Some(first) = self.notable.first() {
-            // Not `eprintln`, which stays hidden while the test passes.
-            // GitHub shows a line with this prefix as a warning.
-            let _ = std::io::Write::write_all(
-                &mut std::io::stderr(),
-                format!(
-                    "\n::warning title=Small picture differences::{test}: {} pictures, first {first}\n",
-                    self.notable.len()
-                )
-                .as_bytes(),
+    /// The next picture belongs to another film.
+    fn cut(&mut self) {
+        for (i, film) in std::mem::take(&mut self.films).into_iter().enumerate() {
+            let added = film.added_jumps();
+            if film.too_much() {
+                self.failed.push(format!(
+                    "{}: motion until {}: {} touching points jump, {} frames in a row, {added:.1} more jumps per frame",
+                    STEPS[i].0, self.last, film.jump_group, film.row
+                ));
+            }
+            let most = &mut self.motion[i];
+            *most = (
+                most.0.max(film.jump_group),
+                most.1.max(film.row),
+                most.2.max(added),
             );
         }
-        assert!(self.too_much.is_empty(), "{:#?}", self.too_much);
+    }
+    fn finish(mut self, lab: &Lab, test: &str) {
+        self.cut();
+        let mut report = format!(
+            "{test} on {}: {} pictures, {} with more than a rounding difference.",
+            lab.adapter, self.pictures, self.notable
+        );
+        for (i, (step, _)) in STEPS.iter().enumerate() {
+            let (still, picture) = &self.worst[i];
+            let (group, row, added) = self.motion[i];
+            report += &if picture.is_empty() {
+                format!(" {step}: identical.")
+            } else {
+                format!(
+                    " {step}: worst {picture}, largest colour difference {:.1}, {} touching points at {:?}, mean light {:.1}, {} of {} points clear, RGB values changed {}, by more than 8 {}, at most {}; motion: {group} touching points jump, {row} frames in a row, {added:.1} more jumps per frame.",
+                    still.delta_e, still.group, still.place, still.tile, still.clear, still.lit,
+                    still.rgb[0], still.rgb[1], still.rgb[2]
+                )
+            };
+        }
+        let level = if self.notable > 0 { "warning" } else { "notice" };
+        // Not `eprintln`, which stays hidden while the test passes.
+        // GitHub shows a line with this prefix with the check.
+        let line = format!("\n::{level} title=Picture check::{report}\n");
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+        assert!(self.failed.is_empty(), "{:#?}", self.failed);
     }
 }
 /// Which of the three ribbon draws of `SceneGpu::paint` runs, if any.
@@ -350,24 +345,6 @@ fn curve(name: &str) -> Curve {
         .find(|f| f.name == name)
         .unwrap();
     crate::curve::compile(&formula).unwrap()
-}
-#[test]
-fn small_differences_are_reported_and_larger_ones_fail() {
-    // 1000 lit pixels: 3000 colour values.
-    let before = vec![100u8; 4000];
-    let limits = |values: usize, by: u8| {
-        let mut after = before.clone();
-        after[..values].iter_mut().for_each(|value| *value += by);
-        let difference = Difference::between(&before, &after);
-        (difference.notable(), difference.too_much())
-    };
-    assert_eq!(limits(3, 1), (false, false));
-    assert_eq!(limits(4, 1), (true, false));
-    assert_eq!(limits(1, 2), (true, false));
-    assert_eq!(limits(3, 100), (true, false));
-    assert_eq!(limits(4, 100), (true, true));
-    assert_eq!(limits(150, 8), (true, false));
-    assert_eq!(limits(151, 8), (true, true));
 }
 const VIEWS: [(Follow, f32); 3] = [
     (Follow::Orbit, 1.),
@@ -393,7 +370,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         }
     }
     assert_eq!(keys.len(), 19, "18 materials and Garland");
-    let mut watch = Watch::default();
+    let mut check = Check::default();
     let mut vertex_programs = Vec::new();
     for (palette, (follow, zoom)) in cases {
         for (c, curve) in curves.iter().enumerate() {
@@ -407,20 +384,17 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 palette,
                 effect,
             );
-            let difference = lab.compare(&mut scene, &mut original);
+            let images = lab.compare(&mut scene, &mut original);
             let compact = scene.specialized_key().unwrap().compact;
             if !vertex_programs.contains(&compact) {
                 vertex_programs.push(compact);
             }
-            assert!(
-                difference.lit() > 1000,
-                "{palette:?} {follow:?} drew nothing"
-            );
-            let picture = format!("{palette:?} {follow:?} curve={c} {difference:?}");
-            watch.add(picture, &difference);
+            let picture = format!("{palette:?} {follow:?} curve={c}");
+            assert!(check.add(picture, &images) > 1000, "{palette:?} {follow:?} drew nothing");
+            check.cut();
         }
     }
-    watch.finish("every material");
+    check.finish(&lab, "every material");
     assert_eq!(vertex_programs.len(), 2, "plain and compact draws");
 }
 
@@ -431,7 +405,7 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
     };
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let mut original = lab.original(&scene);
-    let mut watch = Watch::default();
+    let mut check = Check::default();
     let mut paths = std::collections::BTreeSet::new();
     for (follow, zoom) in [
         (Follow::Orbit, 1.),
@@ -458,21 +432,62 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
                     );
                     let path = draw_path(&scene);
                     paths.extend(path);
-                    let difference = lab.compare(&mut scene, &mut original);
+                    let images = lab.compare(&mut scene, &mut original);
                     let picture = format!(
-                        "{} {palette:?} {follow:?} {zoom}x frame={frame} {path:?} {difference:?}",
+                        "{} {palette:?} {follow:?} {zoom}x frame={frame} {path:?}",
                         formula.name
                     );
-                    watch.add(picture, &difference);
+                    check.add(picture, &images);
                 }
+                check.cut();
             }
         }
     }
-    watch.finish("every draw path");
+    check.finish(&lab, "every draw path");
     assert_eq!(
         paths.into_iter().collect::<Vec<_>>(),
         ["direct", "indexed", "packed"]
     );
+}
+
+/// The scenes of the four films that the owner accepted, one second of each.
+#[test]
+fn specialized_ribbon_adds_no_flicker_to_the_accepted_films() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let mut check = Check::default();
+    for (name, palette, follow, zoom, phase) in [
+        ("Heighway dragon", Palette::FireMolten, Follow::Center, 32., 320.),
+        ("Trefoil", Palette::FireMolten, Follow::Chase, 64., 320.),
+        ("Rose", Palette::FireMolten, Follow::Orbit, 1., 20333.7),
+        ("Trefoil", Palette::ElectricLightning, Follow::Center, 6., 20333.7),
+    ] {
+        let mut scene = SceneGpu::new(&lab.device, FORMAT);
+        let mut original = lab.original(&scene);
+        let curve = curve(name);
+        let mut camera = Camera::default();
+        camera.set_follow(follow);
+        camera.capture_zoom(zoom);
+        camera.phase = phase;
+        for frame in 1..=60 {
+            camera.advance(1. / 60., true);
+            lab.prepare_camera(
+                &mut scene,
+                &curve,
+                1,
+                &mut camera,
+                palette,
+                PointEffect::Comet,
+                frame as f32 / 60.,
+            );
+            let images = lab.compare(&mut scene, &mut original);
+            let picture = format!("{name} {palette:?} {follow:?} {zoom}x film frame={frame}");
+            assert!(check.add(picture, &images) > 1000, "{name} drew nothing");
+        }
+        check.cut();
+    }
+    check.finish(&lab, "accepted films");
 }
 
 #[test]
@@ -488,7 +503,7 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
     camera.set_auto_interval(5);
     camera.enable_auto_tracking();
     let (mut flights, mut landed, mut flying) = (0, Vec::new(), false);
-    let mut watch = Watch::default();
+    let mut check = Check::default();
     for frame in 1..=170 {
         camera.advance(0.1, true);
         lab.prepare_camera(
@@ -512,14 +527,14 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
                 assert!(special == lab.image(&scene), "frame {frame} of a flight");
             }
         } else if flying || frame == 1 {
-            let difference = lab.compare(&mut scene, &mut original);
-            let picture = format!("{:?} frame={frame} {difference:?}", camera.follow);
-            watch.add(format!("landed {picture}"), &difference);
+            let images = lab.compare(&mut scene, &mut original);
+            check.add(format!("landed {:?} frame={frame}", camera.follow), &images);
+            check.cut();
             landed.push(camera.follow);
         }
         flying = scene.transition_active;
     }
-    watch.finish("after a flight");
+    check.finish(&lab, "after a flight");
     assert_eq!(flights, 3);
     assert_eq!(
         landed,
@@ -701,45 +716,37 @@ fn specialized_ribbon_gpu_time() {
     }
 }
 
-/// Laboratory only: five seconds of one look, drawn with both programs.
+/// Laboratory only: the frames recorded on another computer, judged by three rules.
 #[test]
-fn lab_clip_frames() {
-    let (Ok(clip), Ok(dir)) = (std::env::var("LAB_CLIP"), std::env::var("LAB_DUMP")) else {
+fn lab_recorded_frames() {
+    let Ok(dir) = std::env::var("LAB_FRAMES") else {
         return;
     };
-    let (name, palette, follow, zoom, phase) = match clip.as_str() {
-        "1" => ("Heighway dragon", Palette::FireMolten, Follow::Center, 32., 320.),
-        "2" => ("Trefoil", Palette::FireMolten, Follow::Chase, 64., 320.),
-        "3" => ("Rose", Palette::FireMolten, Follow::Orbit, 1., 20333.7),
-        "4" => ("Trefoil", Palette::ElectricLightning, Follow::Center, 6., 20333.7),
-        _ => panic!("unknown clip"),
-    };
-    let lab = Lab::new([1280, 720]).unwrap();
-    let mut scene = SceneGpu::new(&lab.device, FORMAT);
-    let mut original = lab.original(&scene);
-    let curve = curve(name);
-    let mut camera = Camera::default();
-    camera.set_follow(follow);
-    camera.capture_zoom(zoom);
-    camera.phase = phase;
-    let mut files =
-        ["original", "special"].map(|s| std::fs::File::create(format!("{dir}/{s}.raw")).unwrap());
-    for frame in 1..=300 {
-        camera.advance(1. / 60., true);
-        lab.prepare_camera(
-            &mut scene,
-            &curve,
-            1,
-            &mut camera,
-            palette,
-            PointEffect::Comet,
-            frame as f32 / 60.,
-        );
-        let before = lab.original_image(&mut scene, &mut original);
-        lab.specialize(&mut scene);
-        let after = lab.image(&scene);
-        for (file, image) in files.iter_mut().zip([before, after]) {
-            std::io::Write::write_all(file, &image).unwrap();
+    let film = std::env::var("LAB_FILM").is_ok();
+    let labels = std::fs::read_to_string(format!("{dir}/labels.txt")).unwrap_or_default();
+    let mut labels = labels.lines();
+    let mut files = ["original", "special"].map(|n| std::fs::File::open(format!("{dir}/{n}.raw")).unwrap());
+    let mut check = Film::default();
+    let (mut n, mut strict, mut share, mut new, mut worst) = (0, 0, 0, 0, (Still::default(), String::new()));
+    loop {
+        let mut pair = [(); 2].map(|()| Picture { width: 1280, bgra: vec![0; 1280 * 720 * 4] });
+        let read = files.iter_mut().zip(&mut pair).map(|(f, p)| std::io::Read::read_exact(f, &mut p.bgra).is_ok()).all(|ok| ok);
+        if !read {
+            break;
+        }
+        n += 1;
+        if !film {
+            check = Film::default();
+        }
+        let still = check.add(&pair[0], &pair[1]);
+        strict += usize::from(still.notable());
+        share += usize::from(still.rgb[1] * 1000 > still.lit * 3 || still.rgb[0] * 20 > still.lit * 3);
+        new += usize::from(still.too_much());
+        if still.rank() > worst.0.rank() {
+            worst = (still, labels.next().map_or(format!("frame {n}"), String::from));
+        } else {
+            labels.next();
         }
     }
+    println!("LAB frames {n}: fails by 1/255 rule {strict}, by RGB share rule {share}, by new rule {new}; worst {worst:?}; film fails {}: touching jumps {} row {} added {:.2} jumps {:?}", film && check.too_much(), check.jump_group, check.row, check.added_jumps(), check.jumps);
 }
