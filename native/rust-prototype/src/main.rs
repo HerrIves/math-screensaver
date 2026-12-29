@@ -3,6 +3,7 @@ mod app;
 mod blackout;
 mod camera;
 mod curve;
+mod fonts;
 mod gpu;
 mod host;
 mod load;
@@ -68,7 +69,7 @@ fn capture(
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let ctx = egui::Context::default();
+    let ctx = crate::fonts::context();
     App::apply_style(&ctx);
     // Give native egui Areas their initial sizing/fade frames while exercising the same GPU path.
     for i in 0..4 {
@@ -640,7 +641,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &renderer.adapter_name,
         load::AdapterKey::from_info(&renderer.adapter.get_info()),
     );
-    let context = egui::Context::default();
+    let context = crate::fonts::context();
     App::apply_style(&context);
     let mut state = egui_winit::State::new(
         context.clone(),
@@ -1164,5 +1165,13 @@ fn main() {
             host::show_error(&message);
         }
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod font_feature_tests {
+    #[test]
+    fn upstream_default_fonts_are_not_compiled_in() {
+        assert!(egui::FontDefinitions::builtin_font_names().is_empty());
     }
 }

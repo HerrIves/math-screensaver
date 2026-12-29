@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn formula_layout_cache_reuses_only_exact_layout_and_live_atlas() {
         let forms = crate::curve::builtin_formulas().unwrap();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let mut cache = FormulaLayoutCache::default();
         let max = Vec2::new(248., 194.);
         let mut previous_atlas: Option<Weak<Atlas>> = None;
@@ -586,7 +586,7 @@ mod tests {
                 assert_eq!(next.formula, forms[1]);
             });
         });
-        let new_ctx = egui::Context::default();
+        let new_ctx = crate::fonts::context();
         let _ = new_ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let next = cache.layout(ui, &forms[1], max, Color32::WHITE);
@@ -599,7 +599,7 @@ mod tests {
     }
     #[test]
     fn equation_columns_and_continuations_are_aligned() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let l = Layout {
@@ -662,7 +662,7 @@ mod tests {
     }
     #[test]
     fn actual_math_box_contains_fraction_line_and_pi_and_fits_builtins() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let l = Layout {

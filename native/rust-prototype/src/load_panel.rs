@@ -910,7 +910,7 @@ mod tests {
     }
     #[test]
     fn exact_extremes_never_overlap_or_leave_the_panel() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         for gpu in [0., 25., 50., 100.] {
             for watts in [None, Some(0.), Some(2.), Some(28.4), Some(180.)] {
                 for cpu in [0., 50., 100.] {
@@ -944,7 +944,7 @@ mod tests {
         r.load.memory_mhz = Some(7500);
         r.load.board_energy_j = Some(42.);
         let mut h = full(r);
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let (panel, shapes) = paint(&ctx, &h, &[], Some(CORNER));
         assert!(has(&shapes, "Board") && has(&shapes, "126.5 W"));
         assert!(h.summary_lines().iter().any(|s| s == "Busiest: engine"));
@@ -968,7 +968,7 @@ mod tests {
         g.saver = 100.;
         g.windows = 0.;
         let h = full(r);
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             for s in h.summary_lines() {
                 let galley =
@@ -989,7 +989,7 @@ mod tests {
         r.load.memory_mhz = Some(7500);
         let h = full(r);
         assert_eq!(h.summary_count(), h.summary_lines().len());
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let (_, stack) = paint(&ctx, &h, &[], None);
         let width = preferred_width(900.);
         let (panel, rest) = paint_width(&ctx, &h, &[], None, width);
@@ -1043,7 +1043,7 @@ mod tests {
     }
     #[test]
     fn side_text_is_centered_when_short_and_keeps_top_padding_when_tall() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let width = preferred_width(900.);
         let h = History::default();
         let (panel, rest) = paint_width(&ctx, &h, &[], None, width);
@@ -1083,7 +1083,7 @@ mod tests {
     }
     #[test]
     fn graph_height_is_the_true_share_of_its_scale() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let y = |v: f32| {
             let h = full(reading(v, Some(32. * v / 100.), v, 60. * v / 100., 60.));
             let mut h = h;
@@ -1102,7 +1102,7 @@ mod tests {
     }
     #[test]
     fn spikes_short_history_and_missing_readings_stay_inside() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         for count in [1, 2, 7, 60, 75] {
             let mut h = History::default();
             for i in 0..count {
@@ -1126,7 +1126,7 @@ mod tests {
     }
     #[test]
     fn scale_and_details_appear_only_under_the_pointer() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let h = full(reading(50., Some(16.), 4., 60., 60.));
         let (panel, shapes) = paint(&ctx, &h, &[], None);
         assert!(has(&shapes, "50%") && !has(&shapes, "100%") && !has(&shapes, "MathSaver share"));
@@ -1149,7 +1149,7 @@ mod tests {
     }
     #[test]
     fn panel_is_narrow_and_clear_until_the_pointer_comes() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let h = full(reading(50., Some(16.), 4., 60., 60.));
         let background = |shapes: &[Shape]| {
             let wide = |s: &&Shape| matches!(s, Shape::Rect(r) if r.rect.height() > 100.);
@@ -1178,7 +1178,7 @@ mod tests {
     }
     #[test]
     fn long_error_is_shortened_and_complete_under_the_pointer() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let h = full(reading(0., None, 0., 60., 60.));
         let long = "Write profile/diagnostics.log: PermissionDenied, OS error Some(5) — live metrics continue; toggle diagnostics to retry.";
         let (panel, shapes) = paint(&ctx, &h, &[long], None);

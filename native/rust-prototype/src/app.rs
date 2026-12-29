@@ -3301,7 +3301,7 @@ mod tests {
                 .unwrap();
         let map = crate::curve::compile(&forms.iter().find(|f| f.name == "Sin-Cos Map").unwrap())
             .unwrap();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let mut cache = ProjectionCache::default();
         let r = Rect::from_min_size(Pos2::new(30., 40.), Vec2::new(135., 98.));
         let mut dpi = 1.;
@@ -3355,7 +3355,7 @@ mod tests {
     fn projection_dots_use_static_nominal_phase_and_do_not_rebuild_cached_paths() {
         let mut a = app();
         a.fade_always = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
@@ -3551,7 +3551,7 @@ mod tests {
         a.experiment_fps = ExperimentFps::Thirty;
         a.settings = true;
         a.editor = false;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = egui::FullOutput::default();
@@ -3586,7 +3586,7 @@ mod tests {
         a.experiment_fps_available = true;
         a.settings = true;
         a.editor = false;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
@@ -3804,7 +3804,7 @@ mod tests {
         a.settings = true;
         a.experiment_fps_available = true;
         a.benchmark.available = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 1600.));
         let mut time = 0.;
@@ -3900,7 +3900,7 @@ mod tests {
             let mut a = App::new(Some(path.clone()), false).unwrap();
             assert_eq!(a.camera.auto_interval(), 10);
             a.settings = true;
-            let ctx = egui::Context::default();
+            let ctx = crate::fonts::context();
             App::apply_style(&ctx);
             let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
             let pointer = if dimensions.x < 400. {
@@ -3989,7 +3989,7 @@ mod tests {
     fn paused_idle_only_schedules_visible_diagnostics_or_real_ui_activity() {
         use std::time::Duration;
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         a.fade_always = true;
@@ -4014,7 +4014,7 @@ mod tests {
     #[test]
     fn space_pause_preserves_fade_editor_and_profile_without_new_controls() {
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let data = a.data();
@@ -4049,7 +4049,7 @@ mod tests {
     fn fade_control_click_and_f_restore_only_dimmed_control() {
         let mut a = app();
         a.toggle_diagnostics(true);
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let b = bottom_layout(
@@ -4090,7 +4090,7 @@ mod tests {
     #[test]
     fn auto_fade_idle_click_cycle_and_f_restore_previous_visible_mode() {
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let fade = bottom_layout(
@@ -4220,7 +4220,7 @@ mod tests {
     fn auto_fade_transitions_to_zero_and_wakes_diagnostics_at_narrow_size() {
         let mut a = app();
         a.toggle_diagnostics(true);
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
         let sample = |a: &mut App, time: f64, events: Vec<egui::Event>| {
@@ -4313,7 +4313,7 @@ mod tests {
     fn actual_track_button_cycles_coalesced_native_clicks_and_rendered_control() {
         let mut a = app();
         a.choose_named("Trefoil").unwrap();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
@@ -4393,7 +4393,7 @@ mod tests {
         let mut a = app();
         a.choose_named("Trefoil").unwrap();
         a.fade_always = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let pos = bottom_layout(
@@ -4475,7 +4475,7 @@ mod tests {
     #[test]
     fn actual_egui_pointer_and_text_workflow() {
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
@@ -4525,7 +4525,7 @@ mod tests {
     fn proposal_review_is_explicit_and_edit_invalidates_snapshot() {
         let mut a = app();
         a.open_collection();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let mut out = frame(&mut a, &ctx, &mut t, vec![]);
@@ -4621,7 +4621,7 @@ mod tests {
             assert_eq!(a.point_effect, PointEffect::SparkFlint);
             assert_eq!(a.camera.speed(), 0.55);
             a.settings = true;
-            let ctx = egui::Context::default();
+            let ctx = crate::fonts::context();
             App::apply_style(&ctx);
             let mut time = 0.;
             let out = settle(&mut a, &ctx, &mut time);
@@ -4693,7 +4693,7 @@ mod tests {
         a.save();
         let chosen = a.current_formula.clone();
         a.close_collection();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let swatch_pos = |out: &egui::FullOutput, color: Palette| {
@@ -4848,7 +4848,7 @@ mod tests {
     fn actual_material_previews_have_same_twenty_point_diameter_as_base_swatch() {
         let mut a = app();
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut output = egui::FullOutput::default();
         for i in 0..5 {
@@ -4886,7 +4886,7 @@ mod tests {
     fn yellow_arrow_and_garland_share_their_own_final_palette_row() {
         let mut a = app();
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut out = egui::FullOutput::default();
         for i in 0..5 {
@@ -4919,7 +4919,7 @@ mod tests {
     fn settings_places_labeled_palettes_on_aligned_rows() {
         let mut a = app();
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut out = egui::FullOutput::default();
         for i in 0..5 {
@@ -4962,7 +4962,7 @@ mod tests {
         let initial_formula = a.current_formula.clone();
         let initial_effect = a.point_effect;
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         assert_eq!(Palette::ALL.len(), 26);
@@ -4988,7 +4988,7 @@ mod tests {
         let formula = a.current_formula.clone();
         let effect = a.point_effect;
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         for palette in [Palette::GoldSatin, Palette::GoldMirror, Palette::Gold] {
@@ -5009,7 +5009,7 @@ mod tests {
         a.benchmark.available = true;
         a.settings = true;
         a.palette = Palette::Gold;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
@@ -5145,7 +5145,7 @@ mod tests {
         assert_eq!(a.current_formula.name, "Christmas tree");
         assert_eq!(a.palette, Palette::Garland);
         a.open_collection();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
@@ -5228,7 +5228,7 @@ mod tests {
             saved_bytes
         );
         a.open_collection();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let out = settle(&mut a, &ctx, &mut time);
@@ -5275,7 +5275,7 @@ mod tests {
         let mut a = app();
         a.toggle_diagnostics(true);
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
@@ -5308,7 +5308,7 @@ mod tests {
             a.diagnostics.sampler.is_none(),
             "test/capture never samples hardware"
         );
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let empty = settle(&mut a, &ctx, &mut time);
@@ -5383,7 +5383,7 @@ mod tests {
             let mut a = app();
             a.toggle_diagnostics(true);
             a.settings = true;
-            let ctx = egui::Context::default();
+            let ctx = crate::fonts::context();
             App::apply_style(&ctx);
             let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
             let b = bottom_layout(screen, WANTED);
@@ -5465,7 +5465,7 @@ mod tests {
         a.can_save_new = true;
         a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let mut out = frame(&mut a, &ctx, &mut t, vec![]);
@@ -5549,7 +5549,7 @@ mod tests {
         a.surface_error("Surface timeout");
         a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
         a.diagnostics.disk_error = "Create diagnostics folder: denied".into();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = egui::FullOutput::default();
@@ -5666,7 +5666,7 @@ mod tests {
                 && !log.contains("private")
         );
         a.shortcut(egui::Key::F);
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let mut time = 0.;
         frame(&mut a, &ctx, &mut time, vec![]);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
@@ -5692,7 +5692,7 @@ mod tests {
         a.choose_point_effect(PointEffect::Star);
         assert!(!a.save_error.is_empty() && a.pending_profile.is_some());
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let mut out = frame(&mut a, &ctx, &mut t, vec![]);
@@ -5719,7 +5719,7 @@ mod tests {
     fn formula_and_menu_icons_follow_the_curve_color() {
         let mut a = app();
         a.fade_always = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         for palette in Palette::ALL {
@@ -5765,7 +5765,7 @@ mod tests {
     fn track_and_fade_follow_all_palette_colors_and_keep_state_cues() {
         let mut a = app();
         a.fade_always = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let b = bottom_layout(
@@ -5858,7 +5858,7 @@ mod tests {
     fn track_point_middle_is_a_filled_dot_in_both_states() {
         let mut a = app();
         a.fade_always = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let track = bottom_layout(
@@ -5884,7 +5884,7 @@ mod tests {
     #[test]
     fn settings_opens_below_its_button_and_keeps_diagnostics_under_advanced() {
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         a.settings = true;
@@ -5918,7 +5918,7 @@ mod tests {
     fn tabbed_menu_fits_content_instead_of_blank_bottom_on_desktop() {
         let mut a = app();
         a.choose_named("Trefoil").unwrap();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1080.));
         let b = bottom_layout(screen, None);
@@ -5976,7 +5976,7 @@ mod tests {
     fn settings_small_viewport_scroll_reaches_last_link_without_overflow() {
         let mut a = app();
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
         let mut out = egui::FullOutput::default();
@@ -6112,7 +6112,7 @@ mod tests {
         let reopened = App::new(Some(path.clone()), false).unwrap();
         assert_eq!(reopened.point_effect, PointEffect::Star);
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let out = settle(&mut a, &ctx, &mut t);
@@ -6215,7 +6215,7 @@ mod tests {
         a.can_save_new = true;
         a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let out = settle(&mut a, &ctx, &mut t);
@@ -6260,7 +6260,7 @@ mod tests {
     #[test]
     fn tour_repeats_until_ticked_and_can_be_shown_again_from_settings() {
         let path = blocked_test_path("tour");
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let mut a = App::new(Some(path.clone()), false).unwrap();
@@ -6306,7 +6306,7 @@ mod tests {
     #[test]
     fn tour_hides_with_the_interface_and_leaves_an_unattended_screen() {
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         a.tour_seen = false;
@@ -6359,7 +6359,7 @@ mod tests {
             },
         ];
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
@@ -6389,7 +6389,7 @@ mod tests {
     #[test]
     fn unified_menu_tabs_preserve_draft_and_visibility_modes() {
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut t = 0.;
         let menu_pos = Pos2::new(66., 29.);
@@ -6468,7 +6468,7 @@ mod tests {
         for size in [Vec2::new(1280., 720.), Vec2::new(320., 240.)] {
             let mut a = app();
             a.choose_named("Trefoil").unwrap();
-            let ctx = egui::Context::default();
+            let ctx = crate::fonts::context();
             App::apply_style(&ctx);
             let screen = Rect::from_min_size(Pos2::ZERO, size);
             let b = bottom_layout(screen, None);
@@ -6557,7 +6557,7 @@ mod tests {
     #[test]
     fn unified_menu_small_viewport_tabs_remain_reachable() {
         let mut a = app();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
         let mut t = 0.;
@@ -6625,7 +6625,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         let mut a = App::new(Some(path.clone()), false).unwrap();
         assert_eq!(a.point_effect, PointEffect::Comet);
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         for _ in 0..4 {
@@ -6683,7 +6683,7 @@ mod tests {
     fn christmas_star_compact_settings_keyboard() {
         let mut a = app();
         a.settings = true;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut draw = |a: &mut App, events: Vec<egui::Event>| {
@@ -6790,7 +6790,7 @@ mod tests {
         a.open_collection();
         let initial = a.draft.clone();
         let revision = a.revision;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
         let mut out = frame(&mut a, &ctx, &mut time, vec![]);
@@ -6846,7 +6846,7 @@ mod tests {
         a.open_collection();
         let initial = a.draft.clone();
         let revision = a.revision;
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let body_size = ctx.style().text_styles[&egui::TextStyle::Body].size;
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 480.));
