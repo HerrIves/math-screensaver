@@ -52,6 +52,14 @@ receipts describe past experiments, not today's acceptance threshold.
 - Scene measurement uses a dedicated ephemeral release binary importing only
   camera, curve and GPU modules with the same fixed harness; no app or libtest
   code layout. Full-app first-image measurements remain separate.
+- A renderer that compiles a ribbon program for the current material and camera
+  in the background is measured with that program, as the application draws after
+  the compilation. The harness waits for it in the frame that needs it, leaves
+  only this wait out of the frame time and records it as `GATE_PROGRAM`; the
+  compilation stays in the process CPU, wall and RSS metrics. The harness counts
+  which program each ribbon draw selects. The gate fails if any frame draws its
+  ribbon with the shared program, if it finds signs of such a program behind an
+  interface it does not know, or if the target has one and the candidate does not.
 - Before grading A/B, measure the exact same baseline executable against itself
   (A/A), using three fixed alternating ABBA/BAAB blocks for **every** required
   workload and metric, including first-image and process measurements. For each
@@ -66,17 +74,31 @@ receipts describe past experiments, not today's acceptance threshold.
   A/A envelope, at least four of five paired-block medians rise, at least three
   blocks have both candidate measurements above both baseline measurements,
   and at least three paired-block median ratios exceed that envelope.
-  One outlier cannot conceal a repeatable increase. Above-resolution but
-  insufficiently supported positive effects are inconclusive and block.
+  One outlier cannot conceal a repeatable increase. One run tests about 100
+  metrics, so a single series confirms a random difference in about every
+  seventh run. The gate therefore measures five fresh blocks automatically
+  whenever a timing or memory metric is confirmed, and the increase counts only
+  if this complete second series confirms it by the same rule. A metric that
+  grew in only one of the two series is `not_reproduced`, a warning with both
+  series in the receipt. Geometry growth needs no second series, and geometry
+  that differs between the two series fails the gate. **Only a confirmed increase
+  fails the gate** (owner decision, 2026-12-27: runner noise turned PRs without
+  any Rust change red). Above-resolution but insufficiently supported positive
+  effects are inconclusive: a visible warning, not a failure.
   Increases indistinguishable from measured A/A variation are reported as
   `not_detectable_with_current_runner`, **not** proof of zero change, and the
   actual resolution must be visible. If measured uncertainty exceeds 10% for
   total CPU/GPU/wall time or 2% for RSS, mark that metric
-  `measurement_unreliable` and block: these are maximum measurement uncertainty
-  targets, **not** authorized increases. Internal prepare timings are retained
+  `measurement_unreliable`, also a warning: these are maximum measurement
+  uncertainty targets, **not** authorized increases. An increase that meets the
+  confirmation rule above fails even when the metric is that noisy. State every
+  warning in the PR; it is neither a pass nor a regression. Internal prepare timings are retained
   as diagnostics rather than separately gated, because preparation may trade
   work for lower total load; total CPU/GPU/wall/RSS and first-image metrics
   remain gated. Physical-machine testing remains necessary.
+  If both measured executables (scene and full application) are byte-identical
+  in target and candidate, nothing is measured: `identical_programs` with both
+  hashes in the receipt.
   Deterministic submitted work counts cannot increase at all. Missing A/A/A/B
   metrics, changed adapter, nondeterministic geometry, unsupported GPU
   timestamps, unavailable baseline, or missing workloads fail closed.

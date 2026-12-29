@@ -38,6 +38,10 @@ RAW = re.compile(
     r"gpu=(\[[^\]]*\]) submitted=(\d+) vertices=(\d+) total=(\d+)$",
     re.MULTILINE,
 )
+# Which ribbon program drew the scene, and every wait for its compilation in ms.
+PROGRAM = re.compile(
+    r"^GATE_PROGRAM (\S+) specialized=(\d+)/(\d+) waits=(\[[^\]]*\])$", re.MULTILINE)
+WARMUP = 8  # the same fixed count as in the harness
 ADAPTER = re.compile(r'(?:^| )GATE_ADAPTER Vulkan "([^"]+)"$', re.MULTILINE)
 EXACT_SUFFIX = ("/submitted_segments", "/submitted_vertices")
 # Fixed full-program first-image workload; timings include init, warmup, readback and file write.
@@ -155,6 +159,55 @@ def capabilities(repo, ref):
     )
 
 
+SPECIALIZED_INTERFACE = (
+    "mod ribbon_program;",
+    "pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {",
+    "fn specialized_ribbon(&self) -> Option<&wgpu::RenderPipeline> {",
+)
+# Every place where the renderer chooses the program of its ribbon, and how often.
+SPECIALIZED_DRAWS = {
+    "pass.set_pipeline(specialized.unwrap_or(compact_core));": 2,
+    "pass.set_pipeline(specialized.unwrap_or(core));": 1,
+}
+
+
+def has_specialized_ribbon(gpu):
+    """Does this renderer compile a ribbon program for the current material and camera?
+
+    Only the exact reviewed interface counts as one. Any other sign of such a
+    program stops the gate, because the shared program would be measured
+    without anyone noticing: a related name in the code, or a program that is
+    chosen with a fallback where it is drawn.
+    """
+    code = re.sub(r"//[^\n]*", "", gpu)
+    known = (all(part in code for part in SPECIALIZED_INTERFACE)
+             and all(code.count(draw) == count for draw, count in SPECIALIZED_DRAWS.items()))
+    sign = (re.search(r"specializ|ribbon_program|RibbonKey", code, re.IGNORECASE)
+            or re.search(r"set_pipeline\([^;]*\b(?:\w*unwrap_or\w*|map_or\w*|if|match)\b", code))
+    if sign and not known:
+        raise ValueError("unknown specialized ribbon interface: update reviewed measurement adapter")
+    return known
+
+
+def require_specialized_ribbon_kept(base, candidate):
+    """A renamed or removed interface must not turn back into the shared program."""
+    if has_specialized_ribbon(base) and not has_specialized_ribbon(candidate):
+        raise ValueError("candidate has no recognized specialized ribbon program, but the target "
+                         "has one; reviewed migration required")
+
+
+SPECIALIZED_READY = '''
+    scene.poll_specialized_ribbon(device);
+    if scene.specialized_ribbon().is_some() { return 0.; }
+    let begin = std::time::Instant::now();
+    while scene.specialized_ribbon().is_none() {
+        assert!(begin.elapsed().as_secs() < 60, "specialized ribbon program did not become ready");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        scene.poll_specialized_ribbon(device);
+    }
+    begin.elapsed().as_secs_f64()*1000.'''
+
+
 def install_harness(tree, fixed):
     src = tree / RUST / "src"
     gpu = src / "gpu.rs"
@@ -184,9 +237,17 @@ def install_harness(tree, fixed):
     christmas = '''"tree-christmas64" => ("Christmas tree", Follow::Chase, 64., 3440,1440,
                      Palette::Garland, PointEffect::ChristmasStar, 320.),''' if re.search(
                          r"\bChristmasStar\b", original) else ""
+    specialized = has_specialized_ribbon(original)
     (src / "perf_gate_harness.rs").write_text(fixed.replace("__GEOMETRY__", geometry)
+                                             .replace("__SPECIALIZED__",
+                                                      SPECIALIZED_READY if specialized else "0.")
                                              .replace("__CHRISTMAS_CASE__", christmas))
-    gpu.write_text(original + '\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n'
+    # The harness counts which program each ribbon draw really selects.
+    counted = original
+    for draw in SPECIALIZED_DRAWS if specialized else ():
+        counted = counted.replace(draw, draw.replace(
+            "specialized.unwrap_or(", "perf_gate_harness::drawn(specialized, "))
+    gpu.write_text(counted + '\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n'
                    'pub(crate) fn resource_gate_entry() { perf_gate_harness::performance_gate_render(); }\n')
     # Cargo auto-discovers this ephemeral binary. No libtest, application,
     # storage, tour, or UI modules are linked into the timed scene process.
@@ -199,6 +260,7 @@ def install_harness(tree, fixed):
                      '#[path = "../curve.rs"]\nmod curve;\n'
                      '#[path = "../gpu.rs"]\nmod gpu;\n'
                      'fn main() { gpu::resource_gate_entry(); }\n')
+    return specialized
 
 
 def finite_positive(value, label):
@@ -213,7 +275,27 @@ def percentile(values, q):
     return ordered[math.ceil((len(ordered) - 1) * q)]
 
 
-def parse_scene(text, cases, frames=FRAMES):
+def parse_programs(text, cases, frames, specialized):
+    """Every frame must be drawn with the program that this renderer uses when running."""
+    programs = {}
+    records = PROGRAM.findall(text)
+    if text.count("GATE_PROGRAM") != len(records):
+        raise ValueError("malformed ribbon program record")
+    for case, used, total, waits in records:
+        if case in programs or case not in cases:
+            raise ValueError(f"unexpected/duplicate ribbon program record {case}")
+        if int(total) != frames + WARMUP or int(used) != (int(total) if specialized else 0):
+            raise ValueError(f"{case}: specialized ribbon program in {used} of {total} frames")
+        waits = [finite_positive(wait, f"{case}/program wait") for wait in json.loads(waits)]
+        if bool(waits) != specialized:
+            raise ValueError(f"{case}: unexpected ribbon program compilations {waits}")
+        programs[case] = {"specialized": specialized, "compilation_waits_ms": waits}
+    if set(programs) != set(cases):
+        raise ValueError(f"missing ribbon program records: {set(cases) - set(programs)}")
+    return programs
+
+
+def parse_scene(text, cases, frames=FRAMES, specialized=False):
     adapters = ADAPTER.findall(text)
     if len(adapters) != 1 or "llvmpipe" not in adapters[0].lower():
         raise ValueError("expected exactly one llvmpipe Vulkan adapter")
@@ -241,7 +323,8 @@ def parse_scene(text, cases, frames=FRAMES):
         raw[case] = data
     if set(raw) != set(cases):
         raise ValueError(f"missing scene results: {set(cases) - set(raw)}")
-    return {"adapter": adapters[0], "cases": raw, "metrics": metrics}
+    return {"adapter": adapters[0], "cases": raw, "metrics": metrics,
+            "programs": parse_programs(text, cases, frames, specialized)}
 
 
 def timed(args, cwd, env, log, timeout=300):
@@ -256,6 +339,8 @@ def timed(args, cwd, env, log, timeout=300):
             log.write_text(result.stdout)
         except subprocess.CalledProcessError as e:
             log.write_text(e.stdout or "")
+            # The reason must be in the job log: the artifact may be missing.
+            print((e.stdout or "")[-2000:], flush=True)
             raise
         fields = timer.read_text().split()
         if len(fields) != 4:
@@ -294,10 +379,17 @@ def build(repo, ref, root, fixed, env):
         return dest
     # Build the untouched full app before injecting the isolated scene harness.
     app = executable(["build", "--bin", "math-saver-native"], "app")
-    install_harness(tree, fixed)
+    specialized = install_harness(tree, fixed)
     scene = executable(["build", "--bin", "math-saver-resource-gate"], "scene")
     return {"tree": tree, "scene": scene, "app": app, "ref": ref,
-            "scene_sha256": hashlib.sha256(scene.read_bytes()).hexdigest()}
+            "specialized_ribbon": specialized,
+            "scene_sha256": hashlib.sha256(scene.read_bytes()).hexdigest(),
+            "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest()}
+
+
+def identical_programs(a, b):
+    """Byte-identical executables cannot use different resources: nothing to measure."""
+    return all(a[key] == b[key] for key in ("scene_sha256", "app_sha256"))
 
 
 def measure(builds, variant, cases, root, env, output, label, with_first=True):
@@ -308,9 +400,9 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
                         b["tree"] / RUST, scene_env, output / f"{label}-scene.log")
     # Raw per-frame timings survive an Actions artifact quota/upload failure.
     for line in text.splitlines():
-        if 'GATE_RAW ' in line or 'GATE_ADAPTER ' in line:
+        if any(tag in line for tag in ("GATE_RAW ", "GATE_ADAPTER ", "GATE_PROGRAM ")):
             print(line, flush=True)
-    record = parse_scene(text, cases)
+    record = parse_scene(text, cases, specialized=b["specialized_ribbon"])
     record["metrics"].update({f"scene_process/{k}": stats[k]
                               for k in ("cpu_seconds", "rss_kib", "wall_seconds")})
     record["scene_process"] = stats
@@ -479,15 +571,17 @@ def compare_calibrated(blocks, calibration):
         # lower total CPU, GPU and frame time. Retain the timing and resolution.
         if metric.endswith(DIAGNOSTIC_SUFFIX):
             verdict = "diagnostic_only"
-        elif resolution > accuracy_limit:
-            verdict = "measurement_unreliable"
         elif len(blocks) < 5 and (upward or pooled > 0):
             verdict = "repeat_required"
         elif pooled > noise and upward >= 4 and disjoint >= 3 and beyond >= 3:
+            # Checked before the accuracy limit: growth beyond even a large
+            # observed noise is confirmed, a noisy runner does not excuse it.
             verdict = "confirmed_regression"
+        elif resolution > accuracy_limit:
+            verdict = "measurement_unreliable"
         elif pooled > noise or beyond >= 3:
             # Positive effect outside observed resolution, but not enough
-            # independent support to confirm. Never silently green.
+            # independent support to confirm. A visible warning, not a failure.
             verdict = "inconclusive_regression"
         elif upward or pooled > 0:
             verdict = "not_detectable_with_current_runner"
@@ -527,21 +621,34 @@ def run_calibration(build, cases, root, env, output, name, first, receipt):
     return calibration
 
 
-def run_comparison(builds, cases, root, env, output, name, first, receipt, calibration):
-    blocks = []
-    for i in range(5):
-        collect_block(builds, cases, root, env, output, name, first, receipt, blocks)
-        summary = compare_calibrated(blocks, calibration)
-        receipt["comparisons"][name]["summary"] = summary
-        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
-        if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):
-            break
-    failed = {
-        "confirmed": [metric for metric, value in summary.items()
-                      if value["verdict"] == "confirmed_regression"],
-        "inconclusive": [metric for metric, value in summary.items()
-                         if value["verdict"] in ("inconclusive_regression", "measurement_unreliable")],
-    }
+def needs_second_series(summary):
+    """Timing and memory metrics confirmed once. Exact geometry needs no repetition."""
+    return [metric for metric, value in summary.items()
+            if value["verdict"] == "confirmed_regression" and not metric.endswith(EXACT_SUFFIX)]
+
+
+def apply_second_series(summary, again):
+    """Growth is confirmed only if a fresh, complete series confirms it by the same rule.
+
+    A run tests about 100 metrics, so one series alone confirms a random
+    difference in roughly every seventh run. The second series is fixed in
+    advance and automatic. Growth in only one of the two is a warning.
+    Geometry is exact: the same program must submit the same work in both.
+    """
+    result = dict(summary)
+    for metric, value in summary.items():
+        if metric.endswith(EXACT_SUFFIX):
+            if any(value[side] != again[metric][side] for side in ("baseline", "candidate")):
+                raise ValueError(f"{metric}: fixed geometry changed between the two series")
+            continue
+        confirmed = [s["verdict"] == "confirmed_regression" for s in (value, again[metric])]
+        if any(confirmed):
+            result[metric] = {**value, "first_series": value, "second_series": again[metric],
+                              "verdict": "confirmed_regression" if all(confirmed) else "not_reproduced"}
+    return result
+
+
+def print_summary(name, summary):
     for metric, value in summary.items():
         resolution = (f", observed A/A resolution={value['aa_resolution_percent']:.4f}%, "
                       f"beyond={value['beyond_resolution_blocks']}" if "aa_resolution_percent" in value
@@ -551,7 +658,51 @@ def run_comparison(builds, cases, root, env, output, name, first, receipt, calib
               f"delta={value['median_delta']:.6g}, robust MAD={value['robust_variation']:.6g}, "
               f"upward={value['upward_blocks']}, disjoint={value['disjoint_higher_blocks']}"
               f"{resolution}", flush=True)
+
+
+def run_comparison(builds, cases, root, env, output, name, first, receipt, calibration):
+    blocks = []
+    for i in range(5):
+        collect_block(builds, cases, root, env, output, name, first, receipt, blocks)
+        summary = compare_calibrated(blocks, calibration)
+        receipt["comparisons"][name]["summary"] = summary
+        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
+        if i >= 1 and not any(s["verdict"] == "repeat_required" for s in summary.values()):
+            break
+    suspected = needs_second_series(summary)
+    if suspected:
+        second = name + "_second_series"
+        print(f"{name}: measuring again before a verdict on {', '.join(suspected)}", flush=True)
+        receipt["comparisons"][second] = {"repeats": name, "metrics": suspected}
+        again_blocks = []
+        for _ in range(5):
+            collect_block(builds, cases, root, env, output, second, first, receipt, again_blocks)
+        again = compare_calibrated(again_blocks, calibration)
+        # Not under "summary": these verdicts are evidence, not results of the run.
+        receipt["comparisons"][second]["second_series_summary"] = again
+        summary = apply_second_series(summary, again)
+        print_summary(second, {metric: again[metric] for metric, value in summary.items()
+                               if "second_series" in value})
+        receipt["comparisons"][name]["summary"] = summary
+        (output / "evidence.json").write_text(json.dumps(receipt, indent=2))
+    failed = {
+        "confirmed": [metric for metric, value in summary.items()
+                      if value["verdict"] == "confirmed_regression"],
+        "inconclusive": [metric for metric, value in summary.items()
+                         if value["verdict"] in ("inconclusive_regression", "measurement_unreliable",
+                                            "not_reproduced")],
+    }
+    print_summary(name, summary)
     return failed
+
+
+def conclude(failures, inconclusive):
+    """Only confirmed growth fails. Unclear and noisy values stay visible as a warning."""
+    if inconclusive:
+        print("::warning title=Resource gate::Not confirmed as growth, but unclear or too noisy to judge: "
+              + ", ".join(inconclusive), flush=True)
+    if failures:
+        raise SystemExit("Confirmed resource increase: " + ", ".join(failures))
 
 
 def main():
@@ -597,6 +748,8 @@ def main():
     candidate_cases = capabilities(repo, head)
     if not set(required).issubset(candidate_cases):
         raise ValueError("candidate removes a required workload capability")
+    require_specialized_ribbon_kept(*(git(repo, "show", f"{ref}:{RUST}/src/gpu.rs")
+                                      for ref in (base, head)))
     comparisons = [("base", base, required, True)]
     extra = [c for c in candidate_cases if c not in required]
     if extra:
@@ -615,7 +768,7 @@ def main():
     os.sched_setaffinity(0, set(affinity))
     receipt = {"target_base": original_base, "base": base, "head": head,
                "bootstrap": bootstrap, "baseline_kind": migration, "toolchain": TOOLCHAIN, "affinity": affinity,
-               "frames": FRAMES, "warmup": 8, "harness_sha256": hashlib.sha256(fixed.encode()).hexdigest(),
+               "frames": FRAMES, "warmup": WARMUP, "harness_sha256": hashlib.sha256(fixed.encode()).hexdigest(),
                "comparisons": {}, "status": "running"}
     try:
         icd = discover_lavapipe_icd()
@@ -642,6 +795,16 @@ def main():
             for ref in dict.fromkeys([head] + [ref for _, ref, _, _ in comparisons]):
                 builds[ref] = build(repo, ref, root, fixed, env)
             for name, ref, cases, first in comparisons:
+                if identical_programs(builds[ref], builds[head]):
+                    receipt["comparisons"][name] = {
+                        "base": ref, "cases": cases, "status": "identical_programs",
+                        "scene_sha256": builds[head]["scene_sha256"],
+                        "app_sha256": builds[head]["app_sha256"],
+                    }
+                    print(f"{name}: both programs are byte-identical, nothing to measure "
+                          f"(scene {builds[head]['scene_sha256']}, app {builds[head]['app_sha256']})",
+                          flush=True)
+                    continue
                 calibration_name = name + "_calibration_aa"
                 receipt["comparisons"][calibration_name] = {
                     "base": ref, "candidate": ref, "cases": cases,
@@ -654,6 +817,10 @@ def main():
                     "calibration": calibration_name,
                     "baseline_scene_sha256": builds[ref]["scene_sha256"],
                     "candidate_scene_sha256": builds[head]["scene_sha256"],
+                    "baseline_app_sha256": builds[ref]["app_sha256"],
+                    "candidate_app_sha256": builds[head]["app_sha256"],
+                    "baseline_specialized_ribbon": builds[ref]["specialized_ribbon"],
+                    "candidate_specialized_ribbon": builds[head]["specialized_ribbon"],
                 }
                 result = run_comparison(
                     {"base": builds[ref], "candidate": builds[head]},
@@ -675,14 +842,7 @@ def main():
                 tree = root / ref[:12]
                 if (tree / '.git').exists():
                     git(repo, "worktree", "remove", "--force", str(tree))
-    if failures or inconclusive:
-        problems = []
-        if failures:
-            problems.append("Confirmed resource increase: " + ", ".join(failures))
-        if inconclusive:
-            problems.append("Inconclusive upward resource signal; rerun before acceptance: "
-                            + ", ".join(inconclusive))
-        raise SystemExit("\n".join(problems))
+    conclude(failures, inconclusive)
 
 
 if __name__ == "__main__":
