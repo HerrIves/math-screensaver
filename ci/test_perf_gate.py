@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, call
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude, needs_second_series, apply_second_series, run_comparison, identical_programs, has_specialized_ribbon, timed
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude, needs_second_series, apply_second_series, run_comparison, identical_programs, has_specialized_ribbon, require_specialized_ribbon_kept, SPECIALIZED_INTERFACE, SPECIALIZED_DRAWS, timed
 
 
 def program(case="x", used=0, total=38, waits="[]"):
@@ -74,7 +74,9 @@ class ParseTests(unittest.TestCase):
                 ([program(used=38)], True),  # ready without a compilation
                 ([program(used=30, total=30, waits="[12.5]")], True),
                 ([program(used=38, waits="[0]")], True),
-                ([ready], False), ([ready, program("y")], True)):
+                ([ready], False), ([ready, program("y")], True),
+                ([ready, program(waits="broken")], True),  # malformed, but not silently
+                ([ready, "GATE_PROGRAM x"], True)):
             with self.subTest(programs=programs, specialized=specialized), \
                     self.assertRaises(ValueError):
                 parse_scene(log(programs=programs), ["x"], frames=30, specialized=specialized)
@@ -188,28 +190,52 @@ class HarnessTests(unittest.TestCase):
         self.assertTrue(out.getvalue().endswith("program never ready\n"))
         self.assertLess(len(out.getvalue()), 2100)
 
-    INTERFACE = ("mod ribbon_program;",
-                 "pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {",
-                 "fn specialized_ribbon(&self) -> Option<&wgpu::RenderPipeline> {")
+    SPECIALIZED = "\n".join(["ranges: Vec<Range<u32>>", *SPECIALIZED_INTERFACE,
+                             *(draw for draw, count in SPECIALIZED_DRAWS.items() for _ in range(count))])
+    SHARED = ("ranges: Vec<Range<u32>>\npass.set_pipeline(core);\npass.set_pipeline(&self.compact_core);\n"
+              'pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));\n')
 
     def test_specialized_ribbon_is_known_completely_or_stops_the_gate(self):
-        self.assertFalse(has_specialized_ribbon("ranges: Vec<Range<u32>>"))
-        self.assertTrue(has_specialized_ribbon("\n".join(self.INTERFACE)))
-        for missing in self.INTERFACE:
-            with self.subTest(missing=missing), self.assertRaises(ValueError):
-                has_specialized_ribbon("\n".join(p for p in self.INTERFACE if p != missing))
+        self.assertFalse(has_specialized_ribbon(self.SHARED + "// a specialized comment"))
+        self.assertTrue(has_specialized_ribbon(self.SPECIALIZED))
+        for part in (*SPECIALIZED_INTERFACE, *SPECIALIZED_DRAWS):
+            with self.subTest(missing=part), self.assertRaises(ValueError):
+                has_specialized_ribbon(self.SPECIALIZED.replace(part, "", 1))
+        draw = "pass.set_pipeline(specialized.unwrap_or(compact_core));"
+        for changed in (
+                # One ribbon draw forgets the specialized program.
+                self.SPECIALIZED.replace(draw, "pass.set_pipeline(compact_core);", 1),
+                self.SPECIALIZED + "\n" + draw,
+                # All known names are gone, the program is still chosen when drawing.
+                self.SHARED + "pass.set_pipeline(material.unwrap_or(core));",
+                self.SHARED + "pass.set_pipeline(material.map_or(core, |m| &m.program));",
+                self.SHARED + "pass.set_pipeline(if ready { &self.material } else { core });"):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                has_specialized_ribbon(changed)
 
-    def test_harness_waits_for_the_specialized_ribbon_only_where_it_exists(self):
+    def test_specialized_ribbon_of_the_target_must_stay_recognizable(self):
+        require_specialized_ribbon_kept(self.SHARED, self.SHARED)
+        require_specialized_ribbon_kept(self.SHARED, self.SPECIALIZED)
+        require_specialized_ribbon_kept(self.SPECIALIZED, self.SPECIALIZED)
+        with self.assertRaisesRegex(ValueError, "reviewed migration required"):
+            require_specialized_ribbon_kept(self.SPECIALIZED, self.SHARED)
+
+    def test_harness_waits_and_counts_draws_only_where_the_program_exists(self):
         fixed = Path(__file__).with_name("perf_gate_harness.rs").read_text()
-        for interface, specialized in (((), False), (self.INTERFACE, True)):
+        for source, specialized in ((self.SHARED, False), (self.SPECIALIZED, True)):
             with self.subTest(specialized=specialized), tempfile.TemporaryDirectory() as tmp:
                 src = Path(tmp) / "native/rust-prototype/src"
                 src.mkdir(parents=True)
-                (src / "gpu.rs").write_text("\n".join(["ranges: Vec<Range<u32>>", *interface]))
+                (src / "gpu.rs").write_text(source)
                 self.assertEqual(install_harness(Path(tmp), fixed), specialized)
                 harness = (src / "perf_gate_harness.rs").read_text()
                 self.assertEqual("scene.poll_specialized_ribbon(device);" in harness, specialized)
                 self.assertNotIn("__", harness)
+                renderer = (src / "gpu.rs").read_text()
+                self.assertEqual(renderer.count("perf_gate_harness::drawn(specialized, compact_core)"),
+                                 2 * specialized)
+                self.assertEqual(renderer.count("perf_gate_harness::drawn(specialized, core)"), specialized)
+                self.assertNotIn("specialized.unwrap_or", renderer)
 
 
 class CompareTests(unittest.TestCase):

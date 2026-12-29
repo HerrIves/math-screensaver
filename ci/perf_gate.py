@@ -159,32 +159,53 @@ def capabilities(repo, ref):
     )
 
 
+SPECIALIZED_INTERFACE = (
+    "mod ribbon_program;",
+    "pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {",
+    "fn specialized_ribbon(&self) -> Option<&wgpu::RenderPipeline> {",
+)
+# Every place where the renderer chooses the program of its ribbon, and how often.
+SPECIALIZED_DRAWS = {
+    "pass.set_pipeline(specialized.unwrap_or(compact_core));": 2,
+    "pass.set_pipeline(specialized.unwrap_or(core));": 1,
+}
+
+
 def has_specialized_ribbon(gpu):
     """Does this renderer compile a ribbon program for the current material and camera?
 
-    The answer comes from its explicit interface. A partly known interface stops
-    the gate, because the shared program would be measured without anyone noticing.
+    Only the exact reviewed interface counts as one. Any other sign of such a
+    program stops the gate, because the shared program would be measured
+    without anyone noticing: a related name in the code, or a program that is
+    chosen with a fallback where it is drawn.
     """
-    parts = [part in gpu for part in (
-        "mod ribbon_program;",
-        "pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {",
-        "fn specialized_ribbon(&self) -> Option<&wgpu::RenderPipeline> {",
-    )]
-    if any(parts) != all(parts):
+    code = re.sub(r"//[^\n]*", "", gpu)
+    known = (all(part in code for part in SPECIALIZED_INTERFACE)
+             and all(code.count(draw) == count for draw, count in SPECIALIZED_DRAWS.items()))
+    sign = (re.search(r"specializ|ribbon_program|RibbonKey", code, re.IGNORECASE)
+            or re.search(r"set_pipeline\([^;]*\b(?:\w*unwrap_or\w*|map_or\w*|if|match)\b", code))
+    if sign and not known:
         raise ValueError("unknown specialized ribbon interface: update reviewed measurement adapter")
-    return all(parts)
+    return known
+
+
+def require_specialized_ribbon_kept(base, candidate):
+    """A renamed or removed interface must not turn back into the shared program."""
+    if has_specialized_ribbon(base) and not has_specialized_ribbon(candidate):
+        raise ValueError("candidate has no recognized specialized ribbon program, but the target "
+                         "has one; reviewed migration required")
 
 
 SPECIALIZED_READY = '''
     scene.poll_specialized_ribbon(device);
-    if scene.specialized_ribbon().is_some() { return Some(0.); }
+    if scene.specialized_ribbon().is_some() { return 0.; }
     let begin = std::time::Instant::now();
     while scene.specialized_ribbon().is_none() {
         assert!(begin.elapsed().as_secs() < 60, "specialized ribbon program did not become ready");
         std::thread::sleep(std::time::Duration::from_millis(1));
         scene.poll_specialized_ribbon(device);
     }
-    Some(begin.elapsed().as_secs_f64()*1000.)'''
+    begin.elapsed().as_secs_f64()*1000.'''
 
 
 def install_harness(tree, fixed):
@@ -219,9 +240,14 @@ def install_harness(tree, fixed):
     specialized = has_specialized_ribbon(original)
     (src / "perf_gate_harness.rs").write_text(fixed.replace("__GEOMETRY__", geometry)
                                              .replace("__SPECIALIZED__",
-                                                      SPECIALIZED_READY if specialized else "None")
+                                                      SPECIALIZED_READY if specialized else "0.")
                                              .replace("__CHRISTMAS_CASE__", christmas))
-    gpu.write_text(original + '\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n'
+    # The harness counts which program each ribbon draw really selects.
+    counted = original
+    for draw in SPECIALIZED_DRAWS if specialized else ():
+        counted = counted.replace(draw, draw.replace(
+            "specialized.unwrap_or(", "perf_gate_harness::drawn(specialized, "))
+    gpu.write_text(counted + '\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n'
                    'pub(crate) fn resource_gate_entry() { perf_gate_harness::performance_gate_render(); }\n')
     # Cargo auto-discovers this ephemeral binary. No libtest, application,
     # storage, tour, or UI modules are linked into the timed scene process.
@@ -252,7 +278,10 @@ def percentile(values, q):
 def parse_programs(text, cases, frames, specialized):
     """Every frame must be drawn with the program that this renderer uses when running."""
     programs = {}
-    for case, used, total, waits in PROGRAM.findall(text):
+    records = PROGRAM.findall(text)
+    if text.count("GATE_PROGRAM") != len(records):
+        raise ValueError("malformed ribbon program record")
+    for case, used, total, waits in records:
         if case in programs or case not in cases:
             raise ValueError(f"unexpected/duplicate ribbon program record {case}")
         if int(total) != frames + WARMUP or int(used) != (int(total) if specialized else 0):
@@ -719,6 +748,8 @@ def main():
     candidate_cases = capabilities(repo, head)
     if not set(required).issubset(candidate_cases):
         raise ValueError("candidate removes a required workload capability")
+    require_specialized_ribbon_kept(*(git(repo, "show", f"{ref}:{RUST}/src/gpu.rs")
+                                      for ref in (base, head)))
     comparisons = [("base", base, required, True)]
     extra = [c for c in candidate_cases if c not in required]
     if extra:
