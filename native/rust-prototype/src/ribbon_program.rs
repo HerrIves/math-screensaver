@@ -1,4 +1,4 @@
-//! The steady ribbon shader with the material and camera mode baked in.
+//! The steady ribbon fragment shader with the material and camera mode baked in.
 //!
 //! These values never change within a draw, but the shared shader reads them at
 //! run time, so every fragment carries the code of all materials. As constants,
