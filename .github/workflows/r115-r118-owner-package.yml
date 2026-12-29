@@ -1,0 +1,262 @@
+name: R115-R118 isolated owner test package and native evidence
+on:
+  push:
+    branches: [lab/r115-r118-owner-package]
+permissions:
+  contents: read
+jobs:
+  package-windows:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b5698d192b0d620f2d2312910e6d2ae4407ffd3e
+          persist-credentials: false
+      - name: Pinned Rust and locked Windows non-GPU tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne 'b5698d192b0d620f2d2312910e6d2ae4407ffd3e') { throw 'Unexpected revision' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          $eol = git ls-files --eol src/trefoil.wgsl src/transition_program.rs
+          $eol | Write-Output
+          if (($eol -join "`n") -notmatch 'w/crlf') { throw 'Expected actual Windows CRLF checkout for shader regression' }
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nvml = cargo test --release --locked --target x86_64-pc-windows-msvc nvml_units_and_unsupported_or_missing_functions_are_handled -- --test-threads=1 2>&1
+          $nvml | Write-Output
+          if ($LASTEXITCODE -ne 0 -or ($nvml -join "`n") -notmatch '1 passed; 0 failed') { throw 'NVML mock did not pass exactly one test' }
+      - name: Locked native build and unsigned test ZIP
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-R115-R118-owner-test-UNSIGNED.zip --revision b5698d192b0d620f2d2312910e6d2ae4407ffd3e
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import hashlib,json,pathlib,struct,zipfile
+          p=pathlib.Path("MathSaver-R115-R118-owner-test-UNSIGNED.zip")
+          with zipfile.ZipFile(p, "a", compression=zipfile.ZIP_DEFLATED) as z:
+              b=z.read("math-saver-native.exe")
+              z.writestr("MathSaver.exe", b)
+              for f in ["Compare-Backend.cmd","Run-DX12-Comparison.cmd","Run-Vulkan-Comparison.cmd","R94-OWNER-TEST.md","R99-R103-OWNER-TEST.md","R105-R114-OWNER-TEST.md","R114-PROFILE-COMPATIBILITY.md","R115-R118-MENU-FEEDBACK.md"]:
+                  z.writestr(f,pathlib.Path(f).read_bytes())
+              for name,palette,effect in [
+                  ("fire-ember","Fire Ember","Comet"),("fire-molten","Fire Molten","Comet"),
+                  ("water-caustic","Water Caustic","Comet"),("water-current","Water Current","Comet"),
+                  ("wind-zephyr","Wind Zephyr","Comet"),("wind-sirocco","Wind Sirocco","Comet"),
+                  ("spark-needle","Gold","Star"),("spark-flint","Gold","Spark Flint"),
+                  ("electric-lightning","Electric Lightning","Comet"),("electric-corona","Electric Corona","Comet"),
+                  ("legacy-match-missing","Neon Arc","Spark Flint"),("legacy-match-true","Neon Arc","Spark Flint"),
+                  ("recursive-nebula","Gold","Comet"),("thomas-flow","Water Caustic","Comet"),("three-body-orbit","Electric Corona","Comet"),
+                  ("dx12-test","Gold","Comet"),("vulkan-test","Gold","Comet")]:
+                  folder=name if name.endswith("-test") else "profiles/"+name
+                  profile={"speed":0.6,"palette":palette,"point_effect":effect}
+                  if name=="legacy-match-true": profile["match_particle_palette"]=True
+                  if name in {"recursive-nebula","thomas-flow","three-body-orbit"}:
+                      profile["selected"]=json.loads(pathlib.Path("collections/r102-"+name+".json").read_text())
+                  z.writestr(folder+"/curves.json",json.dumps(profile))
+                  z.writestr(folder+"/tour-seen",b"")
+              z.writestr("TEST-ONLY-R115-R118.txt","EXPERIMENTAL OWNER TEST ONLY, UNSIGNED. Exact source b5698d192b0d620f2d2312910e6d2ae4407ffd3e. All four owner menu corrections: always matched particles (no toggle; legacy-match profiles both match), compact circular native material previews, shared Track/Fade on Collections, and content-fit menu. Read R115-R118-MENU-FEEDBACK.md; it supersedes the older checkbox instructions. Required resource checks are NOT waived. Test on a separate copied profile, never overwrite your real or stable profile. Physical GPU/Apple/energy acceptance still open. Keep security protection enabled.\n")
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              m=json.loads(z.read("BUILD-INFO.json"))
+              assert m["source_revision"]=="b5698d192b0d620f2d2312910e6d2ae4407ffd3e"
+              assert m["target"]=="x86_64-pc-windows-msvc"
+              for name in ("MathSaver.exe","math-saver-native.exe","MathSaver.scr"):
+                  b=z.read(name); assert b[:2]==b"MZ"
+                  pe=struct.unpack_from("<I",b,0x3c)[0]
+                  assert b[pe:pe+4]==b"PE\0\0" and struct.unpack_from("<H",b,pe+4)[0]==0x8664
+                  assert hashlib.sha256(b).hexdigest()==m["binary_sha256"]
+              for name in ("dx12-test","vulkan-test"):
+                  assert json.loads(z.read(name+"/curves.json"))["palette"]=="Gold"
+              assert json.loads(z.read("profiles/legacy-match-true/curves.json"))["match_particle_palette"] is True
+              assert "match_particle_palette" not in json.loads(z.read("profiles/legacy-match-missing/curves.json"))
+              assert json.loads(z.read("profiles/recursive-nebula/curves.json"))["selected"]["name"]=="Recursive Nebula"
+              print(json.dumps({"revision":m["source_revision"],"binary_sha256":m["binary_sha256"],"zip_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"zip_bytes":p.stat().st_size,"crc":"pass","PE":"AMD64 all three","profiles":17}))
+          '@ | Set-Content -Encoding utf8 verify-combined.py
+          python verify-combined.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-AuthenticodeSignature target/x86_64-pc-windows-msvc/release/math-saver-native.exe | Select-Object Status | Format-List
+          Get-FileHash MathSaver-R115-R118-owner-test-UNSIGNED.zip -Algorithm SHA256
+      - name: Actual DX12 Auto pipeline and rendered-click regression on Windows checkout
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          New-Item -ItemType Directory -Force ../../evidence | Out-Null
+          @'
+          from pathlib import Path
+          p=Path('src/gpu.rs');s=p.read_text()
+          a=s.index('fn auto_pipeline_compiles_while_steady_frames_continue()')
+          b=s.index('fn shader_is_valid_wgsl()',a)
+          t=s[a:b].replace('let instance = wgpu::Instance::default();','let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends:wgpu::Backends::DX12,..Default::default() });',1).replace('let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();','eprintln!("R96_ADAPTER {:?}",adapter.get_info());assert_eq!(adapter.get_info().backend,wgpu::Backend::Dx12);let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();',1)
+          assert t!=s[a:b]
+          p.write_text(s[:a]+t+s[b:])
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'test-only adapter patch failed'}
+          git diff | Out-File ../../evidence/dx12-test-only.patch
+          cargo test --release --locked --target x86_64-pc-windows-msvc auto_pipeline_compiles_while_steady_frames_continue -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath ../../evidence/native-dx12.log
+          if($LASTEXITCODE -ne 0){throw 'Native DX12 Auto regression failed'}
+          cargo test --release --locked --target x86_64-pc-windows-msvc actual_track_button_after_center_changes_rendered_view -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath ../../evidence/native-rendered-click.log
+          if($LASTEXITCODE -ne 0){throw 'Native rendered click failed'}
+          git restore -- src/gpu.rs
+          git diff --exit-code
+      - name: Preserve exact unsigned executable, build a logging-only pointer probe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          Copy-Item native/rust-prototype/target/x86_64-pc-windows-msvc/release/math-saver-native.exe exact.exe
+          Get-FileHash exact.exe -Algorithm SHA256 | Out-File evidence/exact-binary-sha256.txt
+          @'
+          from pathlib import Path
+          p=Path("native/rust-prototype/src/main.rs")
+          s=p.read_text()
+          old="let mut output = context.run(input, |ctx| app.ui(ctx));"
+          assert s.count(old)==1
+          new="""let r118_pointer = input.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. }));
+                        let mut output = context.run(input, |ctx| app.ui(ctx));
+                        if r118_pointer {
+                            use std::io::Write;
+                            if let Ok(path) = std::env::var("R118_PROBE_LOG") {
+                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                                    let _ = writeln!(f, "UI editor={} settings={} focus={} match={} follow={:?}", app.editor, app.settings, app.focus, app.particle_palette_matches(), app.camera.follow);
+                                }
+                            }
+                        }"""
+          p.write_text(s.replace(old,new))
+          '@ | python -
+          if($LASTEXITCODE -ne 0){throw 'Logging-only patch failed'}
+          git diff | Out-File evidence/logging-only.patch
+          Push-Location native/rust-prototype
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE -ne 0){throw 'Logging-only build failed'}
+          Copy-Item target/x86_64-pc-windows-msvc/release/math-saver-native.exe ../../probe.exe
+          Pop-Location
+          git restore -- native/rust-prototype/src/main.rs
+          git diff --exit-code
+      - name: Actual Windows foreground on both exact package and logging-only probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class Probe {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+            [StructLayout(LayoutKind.Sequential)] public struct POINT {public int X,Y;}
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+            [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags,uint dx,uint dy,uint dwData,UIntPtr dwExtraInfo);
+            [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+          }
+          '@
+          [Probe]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+          function Capture($h,$name) {
+            if ([Probe]::GetForegroundWindow() -ne $h) {throw 'App is not actual foreground'}
+            $rect=New-Object 'Probe+RECT'; [Probe]::GetClientRect($h,[ref]$rect) | Out-Null
+            $origin=New-Object 'Probe+POINT'; [Probe]::ClientToScreen($h,[ref]$origin) | Out-Null
+            $w=$rect.Right; $height=$rect.Bottom
+            if ($w -lt 320 -or $height -lt 240) {throw 'Client too small'}
+            $bmp=New-Object System.Drawing.Bitmap($w,$height)
+            $g=[System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($origin.X,$origin.Y,0,0,$bmp.Size); $g.Dispose()
+            $lit=0
+            for($y=15;$y -lt $height;$y+=8){for($x=15;$x -lt $w;$x+=8){$p=$bmp.GetPixel($x,$y);if([Math]::Max($p.R,[Math]::Max($p.G,$p.B)) -gt 40){$lit++}}}
+            if($lit -lt 5 -or $lit -gt ($w*$height/64*.80)){$bmp.Dispose();throw 'No actual visible rendered pixels, or startup white screen'}
+            $bmp.Save((Join-Path $PWD "evidence/$name.png"))
+            $bmp.Dispose()
+            Write-Host "CAPTURE $name client=$w x $height origin=$($origin.X),$($origin.Y) lit=$lit"
+            return @{w=$w;h=$height;x=$origin.X;y=$origin.Y}
+          }
+          function Wait-Match($path,$pattern,$after) {
+            $deadline=(Get-Date).AddSeconds(30)
+            do {
+              if(Test-Path $path) {
+                $hits=@(Get-Content $path -ErrorAction SilentlyContinue | Select-Object -Skip $after | Where-Object {$_ -match $pattern})
+                if($hits.Count -gt 0){Write-Host "OBSERVED $($hits[-1])";return}
+              }
+              Start-Sleep -Milliseconds 150
+            } while((Get-Date) -lt $deadline)
+            throw "Timeout waiting $pattern"
+          }
+          function Run-App($name,$logging) {
+            $profile=New-Item -ItemType Directory -Force "$name-synthetic"
+            @'
+          {"curves":[],"palette":"Neon Arc","point_effect":"Spark Flint","speed":0.55}
+          '@ | Set-Content -Encoding utf8NoBOM (Join-Path $profile.FullName 'curves.json')
+            New-Item -ItemType File -Force (Join-Path $profile.FullName 'tour-seen') | Out-Null
+            $trace=Join-Path $PWD "evidence/$name-trace.log"
+            if($logging){$env:R118_PROBE_LOG=$trace}else{Remove-Item Env:R118_PROBE_LOG -ErrorAction SilentlyContinue}
+            $p=Start-Process -FilePath (Join-Path $PWD "$name.exe") -ArgumentList @('--profile',('"' + $profile.FullName + '"'),'--curve','Trefoil') -PassThru
+            try {
+              $h=[IntPtr]::Zero
+              for($i=0;$i -lt 60;$i++){Start-Sleep -Milliseconds 500;$p.Refresh();if($p.HasExited){throw "app exited $($p.ExitCode)"};$h=$p.MainWindowHandle;if($h -ne [IntPtr]::Zero -and [Probe]::IsWindowVisible($h)){break}}
+              if($h -eq [IntPtr]::Zero){throw 'No visible window'}
+              [Probe]::SetForegroundWindow($h) | Out-Null
+              Start-Sleep -Seconds 6
+              $r=$null
+              for($j=0;$j -lt 24;$j++){try{$r=Capture $h "$name-initial";break}catch{Write-Host "Startup pixels not ready, wait: $_";Start-Sleep -Seconds 1}}
+              if(!$r){throw 'Initial screen did not show actual rendered scene within bound'}
+              $scale=[Probe]::GetDpiForWindow($h)/96.0
+              $w=$r.w/$scale;$v=$r.h/$scale
+              if($v -lt 360){throw 'Hosted fullscreen should have desktop height'}
+              $lower=[Math]::Min(.95*$v+13,$v-15)
+              $ty=[Math]::Max(15,[Math]::Min(.87*$v+15,$lower-60))
+              $fy=($ty+$lower)/2
+              $cx=.04*$w+27
+              $menuX=.04*$w+15;$menuY=.02*$v+15
+              $outer=[Math]::Min(460,[Math]::Max($w-12,60))
+              $inner=$outer-32
+              $tabWidth=($inner-32-16)/2
+              $tabLeft=.02*$w+16
+              $tabY=.02*$v+36+16+18
+              $settingsX=$tabLeft+$tabWidth+8+$tabWidth/2
+              $collectionX=$tabLeft+$tabWidth/2
+              function Click-State($x,$y,$pattern,$shot) {
+                $before=0;if(Test-Path $trace){$before=@(Get-Content $trace).Count}
+                [Probe]::SetCursorPos([int]($r.x+$x*$scale),[int]($r.y+$y*$scale)) | Out-Null
+                Start-Sleep -Milliseconds 500
+                [Probe]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                Start-Sleep -Milliseconds 550
+                [Probe]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                if($logging){Wait-Match $trace $pattern $before}
+                Start-Sleep -Seconds 2
+                $p.Refresh();if($p.HasExited){throw "app exited after $shot"}
+                $null=Capture $h "$name-$shot"
+              }
+              Click-State $menuX $menuY 'UI editor=true settings=false focus=false match=true follow=Orbit' 'collections'
+              Click-State $cx $ty 'UI editor=true settings=false focus=false match=true follow=Center' 'collections-track'
+              Click-State $cx $ty 'UI editor=true settings=false focus=false match=true follow=Chase' 'collections-chase'
+              Click-State $cx $fy 'UI editor=true settings=false focus=true match=true follow=Chase' 'collections-hidden'
+              Click-State $cx $fy 'UI editor=true settings=false focus=false match=true follow=Chase' 'collections-restored'
+              Click-State $settingsX $tabY 'UI editor=false settings=true focus=false match=true follow=Chase' 'settings'
+              Click-State $collectionX $tabY 'UI editor=true settings=false focus=false match=true follow=Chase' 'collections-return'
+              Write-Host "R115_R118_ACTUAL_FOREGROUND_PASS $name"
+            } finally {if(!$p.HasExited){Stop-Process -Id $p.Id -Force};if(Test-Path $trace){Get-Content $trace | Select-Object -Last 80 | ForEach-Object{Write-Host $_}}}
+          }
+          Run-App 'exact' $false
+          Run-App 'probe' $true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: R115-R118-Windows-DX12-and-actual-foreground
+          path: evidence
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: MathSaver-R115-R118-owner-test-UNSIGNED
+          path: native/rust-prototype/MathSaver-R115-R118-owner-test-UNSIGNED.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
