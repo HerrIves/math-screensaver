@@ -1879,12 +1879,20 @@ impl App {
                             };
                             let material_width =
                                 (w - 4. * (material_columns - 1) as f32) / material_columns as f32;
-                            for (label, palettes, offset) in [
-                                ("Materials", MATERIAL_PALETTES, 0),
+                            // The atlas remains in its original material order;
+                            // move only the two final swatches to a separate bottom row.
+                            for (label, palettes, offset, special_row) in [
+                                (
+                                    "Materials",
+                                    &MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1],
+                                    0,
+                                    false,
+                                ),
                                 (
                                     "Elements & celebration",
-                                    ELEMENT_PALETTES,
+                                    &ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1],
                                     MATERIAL_PALETTES.len(),
+                                    true,
                                 ),
                             ] {
                                 ui.scope(|ui| {
@@ -1906,6 +1914,31 @@ impl App {
                                                         texture,
                                                         offset + row_index * material_columns + i,
                                                     )),
+                                                ) {
+                                                    chosen_palette = Some(color);
+                                                }
+                                            }
+                                        });
+                                    }
+                                    if special_row {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.;
+                                            for (color, index) in [
+                                                (Palette::YellowArrow, MATERIAL_PALETTES.len() - 1),
+                                                (
+                                                    Palette::Garland,
+                                                    MATERIAL_PALETTES.len()
+                                                        + ELEMENT_PALETTES.len()
+                                                        - 1,
+                                                ),
+                                            ] {
+                                                if swatch(
+                                                    ui,
+                                                    color,
+                                                    swatch_label(color),
+                                                    self.palette == color,
+                                                    material_width,
+                                                    Some((texture, index)),
                                                 ) {
                                                     chosen_palette = Some(color);
                                                 }
@@ -4850,6 +4883,39 @@ mod tests {
     }
 
     #[test]
+    fn yellow_arrow_and_garland_share_their_own_final_palette_row() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut out = egui::FullOutput::default();
+        for i in 0..5 {
+            out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1080.))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
+        let pos = |p: Palette| visible_label(&out, swatch_label(p)).expect("visible palette");
+        let arrow = pos(Palette::YellowArrow);
+        let garland = pos(Palette::Garland);
+        assert!(
+            (arrow.y - garland.y).abs() < 7.,
+            "special palettes must share one row"
+        );
+        assert!(arrow.x < garland.x);
+        assert!(arrow.y > pos(Palette::ElectricCorona).y + 28.);
+        for palette in Palette::ALL {
+            if !matches!(palette, Palette::YellowArrow | Palette::Garland) {
+                assert!(pos(palette).y < arrow.y - 20.);
+            }
+        }
+    }
+
+    #[test]
     fn settings_places_labeled_palettes_on_aligned_rows() {
         let mut a = app();
         a.settings = true;
@@ -4871,8 +4937,8 @@ mod tests {
         };
         for (group, columns) in [
             (SIMPLE_PALETTES, 8),
-            (MATERIAL_PALETTES, 9),
-            (ELEMENT_PALETTES, 9),
+            (&MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1], 9),
+            (&ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1], 9),
         ] {
             for row in group.chunks(columns) {
                 for pair in row.windows(2) {

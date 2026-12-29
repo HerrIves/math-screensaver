@@ -50,3 +50,13 @@ separate. No modifications to the frozen product or #130 branch.
 Package is experimental and unsigned. Use a separate copied profile, not
 your real profile or frozen stable. Previous R105–R114 functionality is
 unchanged except for the four owner-approved menu corrections above.
+
+## R119 follow-up (separate draft)
+
+Move only Yellow Arrow and Garland together to one new bottom palette row.
+Keep all other ordering, labels, swatch sizes and positions unchanged where
+the existing width permits; don't introduce a new section or texture. The
+original atlas indices are reused. Native 1920×1080 before/after screenshots
+show all other 24 swatch regions pixel-identical and the closed 1280×720 scene
+byte-identical. Real UI layout test fails on the previous row assignment and
+passes on the new one. R115–R118 exact #135 test package remains unchanged.
