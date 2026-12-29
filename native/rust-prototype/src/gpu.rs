@@ -15,7 +15,7 @@ use winit::{dpi::PhysicalSize, window::Window};
 mod ribbon_program;
 #[path = "transition_program.rs"]
 mod transition_program;
-use ribbon_program::RibbonKey;
+use ribbon_program::{RibbonCache, RibbonKey};
 
 const BASE_SEGMENTS: u32 = 4096;
 const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 64;
@@ -1309,8 +1309,6 @@ struct Params {
     transition: [f32; 4],
 }
 type RibbonPipelines = (wgpu::RenderPipeline, wgpu::RenderPipeline);
-// Least recently used first. Switching back to a recent palette or camera mode needs no new compilation.
-const SPECIALIZED_RIBBONS: usize = 6;
 // The Windows shader compiler recurses deeply; the default 2 MiB is not enough
 // headroom for a worker.
 const SHADER_WORKER_STACK: usize = 16 * 1024 * 1024;
@@ -1410,9 +1408,7 @@ fn build_specialized_ribbon(
 pub struct SceneGpu {
     specialized_enabled: bool,
     ribbon_key: Option<RibbonKey>,
-    specialized: Vec<(RibbonKey, RibbonPipelines)>,
-    specialized_loading: Option<(RibbonKey, mpsc::Receiver<RibbonPipelines>)>,
-    specialized_failed: Vec<RibbonKey>,
+    specialized: RibbonCache<RibbonPipelines>,
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
     pipeline_layout: Arc<wgpu::PipelineLayout>,
@@ -1576,9 +1572,7 @@ impl SceneGpu {
             specialized_enabled: std::env::var_os("MATHSAVER_SPECIALIZED")
                 .map_or(true, |v| v != "0"),
             ribbon_key: None,
-            specialized: Vec::new(),
-            specialized_loading: None,
-            specialized_failed: Vec::new(),
+            specialized: RibbonCache::new(),
             core,
             compact_core,
             pipeline_layout: pl,
@@ -1667,71 +1661,29 @@ impl SceneGpu {
     /// The shared program keeps drawing until it is ready, and stays the
     /// fallback when the compilation fails.
     pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {
-        if !self.specialized_enabled {
-            return;
-        }
-        if let Some((key, rx)) = &self.specialized_loading {
-            match rx.try_recv() {
-                Ok(pair) => {
-                    let key = *key;
-                    self.specialized_loading = None;
-                    self.store_specialized(key, pair);
-                }
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.specialized_failed.push(*key);
-                    self.specialized_loading = None;
-                }
-            }
-        }
-        let Some(key) = self.ribbon_key else {
+        let Some(key) = self.ribbon_key.filter(|_| self.specialized_enabled) else {
             return;
         };
-        if let Some(at) = self.specialized.iter().position(|(k, _)| *k == key) {
-            if at + 1 < self.specialized.len() {
-                let used = self.specialized.remove(at);
-                self.specialized.push(used);
-            }
-            return;
-        }
-        if self.specialized_failed.contains(&key) {
-            return;
-        }
-        let worker_device = Arc::clone(device);
-        let layout = Arc::clone(&self.pipeline_layout);
-        let format = self.format;
-        let (tx, rx) = mpsc::channel();
-        match std::thread::Builder::new()
-            .name("mathsaver-ribbon".into())
-            .stack_size(SHADER_WORKER_STACK)
-            .spawn(move || {
-                let _ = tx.send(build_specialized_ribbon(
-                    &worker_device,
-                    &layout,
-                    format,
-                    key,
-                ));
-            }) {
-            Ok(_) => self.specialized_loading = Some((key, rx)),
-            Err(_) => self.specialized_failed.push(key),
-        }
-    }
-    fn store_specialized(&mut self, key: RibbonKey, pair: RibbonPipelines) {
-        if self.specialized.len() == SPECIALIZED_RIBBONS {
-            self.specialized.remove(0);
-        }
-        self.specialized.push((key, pair));
+        let (layout, format) = (&self.pipeline_layout, self.format);
+        self.specialized.poll(key, std::time::Instant::now(), |key| {
+            let device = Arc::clone(device);
+            let layout = Arc::clone(layout);
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("mathsaver-ribbon".into())
+                .stack_size(SHADER_WORKER_STACK)
+                .spawn(move || {
+                    let _ = tx.send(build_specialized_ribbon(&device, &layout, format, key));
+                })?;
+            Ok(rx)
+        });
     }
     /// The program for exactly this frame, never one for another material.
     fn specialized_ribbon(&self) -> Option<&RibbonPipelines> {
         if !self.specialized_enabled || self.transition_active {
             return None;
         }
-        let key = self.ribbon_key?;
-        self.specialized
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, pair)| pair)
+        self.specialized.get(self.ribbon_key?)
     }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
