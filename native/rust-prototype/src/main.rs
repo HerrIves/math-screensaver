@@ -50,7 +50,7 @@ fn capture(
     let (device, queue) = pollster::block_on(gpu::request_device(&adapter))?;
     let mut scene = gpu::SceneGpu::new(&device, format);
     scene.prepare_context_pipeline(&device, &app.curve);
-    if app.camera.auto_tracking() {
+    if app.camera.auto_tracking() && !app.curve.is_changing_attractor() {
         scene.prepare_auto_capture(&device);
     }
     let mut ui = egui_wgpu::Renderer::new(&device, format, None, 1);
@@ -74,6 +74,14 @@ fn capture(
     App::apply_style(&ctx);
     // Give native egui Areas their initial sizing/fade frames while exercising the same GPU path.
     for i in 0..4 {
+        scene.prepare_attractor_preview(
+            &device,
+            &queue,
+            &app.curve,
+            app.revision,
+            app.camera.speed(),
+            0.,
+        );
         let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -118,6 +126,14 @@ fn capture(
             } else {
                 advance_experiment(&mut app.camera, dt, false);
             }
+            scene.prepare_attractor_preview(
+                &device,
+                &queue,
+                &app.curve,
+                app.revision,
+                app.camera.speed(),
+                frame_index as f32 / capture_hz as f32,
+            );
             let output = ctx.run(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -855,7 +871,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             &mut app.camera,
                             app.experiment_fps,
                             now.duration_since(last).as_secs_f32(),
-                            !drag && !app.editor,
+                            !drag && !app.editor && !app.curve.is_changing_attractor(),
                             app.paused,
                         );
                         last = now;
@@ -891,6 +907,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         if shortcuts.contains(&egui::Key::Space) && !app.editor && !app.typing {
                             app.wake_ui();
+                        }
+                        if app.curve.is_changing_attractor() {
+                            renderer.scene.prepare_attractor_preview(
+                                &renderer.device,
+                                &renderer.queue,
+                                &app.curve,
+                                app.revision,
+                                app.camera.speed(),
+                                playback_clock.elapsed(start, now).as_secs_f32(),
+                            );
                         }
                         let mut output = context.run(input, |ctx| app.ui(ctx));
                         // UI first: a text field clicked in this same frame must protect typed F/G.
@@ -958,10 +984,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.focus,
                             window.scale_factor() as f32,
                         );
-                        match renderer
-                            .scene
-                            .poll_auto_pipeline(&renderer.device, app.camera.auto_tracking())
-                        {
+                        match renderer.scene.poll_auto_pipeline(
+                            &renderer.device,
+                            app.camera.auto_tracking() && !app.curve.is_changing_attractor(),
+                        ) {
                             Ok(ready) => app.camera.set_auto_pipeline_ready(ready),
                             Err(()) => {
                                 app.camera.cancel_auto_pipeline();
@@ -976,7 +1002,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .set_particle_palette(app.particle_palette_matches());
                         let scene_elapsed = playback_clock.elapsed(
                             start,
-                            if playback_changed {
+                            if playback_changed || app.curve.is_changing_attractor() {
                                 now
                             } else {
                                 Instant::now()
