@@ -79,7 +79,9 @@ fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
     return (v.xy-head.xy)*scale()/pixel();
 }
 struct VertexOut {
-    @builtin(position) pos:vec4<f32>,
+    // Drivers compile the vertex code again for every fragment program. The same
+    // ribbon must not move when one that reads fewer inputs takes over.
+    @builtin(position) @invariant pos:vec4<f32>,
     @location(0) @interpolate(linear) uv:vec2<f32>,
     @location(1) freshness:f32,
     @location(2) depth:f32,
