@@ -706,8 +706,8 @@ const fn distant_stars() -> [DistantStar; AMBIENT_MAX] {
                 rand01(seed ^ 0x91c3) * 1.88 - 0.94,
                 rand01(seed ^ 0x5e21) * 1.88 - 0.94,
             ],
-            peak: 0.17 + 0.26 * rand01(seed ^ 0x7a35),
-            size: 2.6 + 2.6 * rand01(seed ^ 0x9d1c),
+            peak: 0.20 + 0.275 * rand01(seed ^ 0x7a35),
+            size: 3.0 + 2.9 * rand01(seed ^ 0x9d1c),
             inverse_period: 1. / (8. + 9. * rand01(seed ^ 0x2c37)) as f64,
             phase: rand01(seed ^ 0x52bc) as f64,
             flare_center: 0.30 + 0.40 * rand01(seed ^ 0x64cd),
@@ -791,27 +791,29 @@ fn ambient_field(
         let fraction = cycle.fract();
         let age = (fraction / 0.75) as f32;
         // A faint resting glint with a perceptible, independently timed
-        // bright pulse. Smooth rise and fall, unchanged duty cycle and
-        // footprint; the sky's average light is not increased.
+        // bright pulse. The slightly brighter and larger glow keeps its
+        // existing smooth timing and duty cycle.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
         let flare = smooth01(1. - (age - star.flare_center).abs() / 0.10);
         let mut light = star.peak * envelope * (0.40 + 1.85 * flare);
+        let mut size = star.size;
         // A rare Garland burst occupies the end of the existing dark interval.
         // Encode signed progress in the otherwise-zero light slot: same
-        // four-float ABI, anchors, count and quad size, no new particle state.
+        // four-float ABI, anchors and count; only the intended radius grows.
         if festive && age >= 1. {
             let start = 0.79 + 0.10 * f64::from(star.flare_center);
             let progress = (fraction - start) / 0.10;
             let turn = (cycle.floor() as u64) % 11;
             if progress > 0. && progress < 1. && (turn + index as u64 * 7) % 11 == 0 {
                 light = -(progress as f32);
+                size = 7.2;
             }
         }
         *p = [
             star.xy[0] + drift.x * star.parallax,
             star.xy[1] + drift.y * star.parallax,
             light,
-            star.size,
+            size,
         ];
     }
     (field, n as u32)
@@ -4668,7 +4670,7 @@ mod tests {
             let mut active = 0;
             for k in 0..n as usize {
                 assert_eq!(field[k][..2], ordinary[k][..2]);
-                if field[k][3] > 6. {
+                if field[k][3] > 10. {
                     assert!(field[k][2] < 0. && field[k][2] > -1.);
                     active += 1;
                     if time <= 4. {
@@ -4698,7 +4700,7 @@ mod tests {
         assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
-            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.98));
+            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 1.10));
         let mut previous = ambient_field(0., vp, Vec2::ZERO, false).0;
         let mut flare_counts = [0; AMBIENT_MAX];
         let mut light_sum = 0_f64;
@@ -4714,7 +4716,8 @@ mod tests {
             {
                 // No random teleport, even at the exact cycle wrap.
                 assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
-                assert!((a[2] - b[2]).abs() < 0.035);
+                assert!((a[2] - b[2]).abs() < 0.045);
+                assert!((3.0..=5.9).contains(&a[3]));
                 let star = DISTANT_STARS[j];
                 let age = ((f64::from(i as f32 / 60.) * star.inverse_period + star.phase).fract()
                     / 0.75) as f32;
@@ -4738,7 +4741,7 @@ mod tests {
                 .count()
                 > 25
         );
-        // Brighter isolated peaks, but less average sky light than before.
+        // Preserve the pulse duty fraction relative to the envelope.
         assert!((0.58..=0.75).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
         assert_eq!(ambient_field(3., clean, Vec2::ZERO, false).1, 0);
@@ -4761,8 +4764,9 @@ mod tests {
             let mut active = 0;
             for k in 0..n as usize {
                 let (a, b) = (regular[k], festive[k]);
-                assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
+                assert_eq!((a[0], a[1]), (b[0], b[1]));
                 if b[2] < 0. {
+                    assert_eq!(b[3], 7.2);
                     assert_eq!(a[2], 0.);
                     let age = -b[2];
                     assert!((0. ..=1.).contains(&age));
@@ -4774,7 +4778,7 @@ mod tests {
                     }
                     active += 1;
                 } else {
-                    assert_eq!(a[2], b[2]);
+                    assert_eq!((a[2], a[3]), (b[2], b[3]));
                     if last[k] < 0. {
                         assert!(smooth01((1. + last[k]) / 0.52) < 0.04);
                     }
