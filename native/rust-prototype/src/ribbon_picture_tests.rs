@@ -217,6 +217,10 @@ impl Lab {
         let shared = self.image(scene);
         self.specialize(scene);
         let special = self.image(scene);
+        if let Ok(dir) = std::env::var("LAB_DUMP") {
+            std::fs::write(format!("{dir}/last-original"), &original).unwrap();
+            std::fs::write(format!("{dir}/last-special"), &special).unwrap();
+        }
         Comparison {
             original_to_shared: Difference::between(&original, &shared),
             shared_to_specialized: Difference::between(&shared, &special),
@@ -280,6 +284,21 @@ impl Difference {
     /// the smallest step. More than that is a change.
     fn too_much(&self) -> bool {
         self.max > 1 || self.count * 1000 > self.lit * 3
+    }
+}
+fn keep_dump(picture: &str) {
+    let Ok(dir) = std::env::var("LAB_DUMP") else {
+        return;
+    };
+    let name: String = picture
+        .split(" Comparison")
+        .next()
+        .unwrap()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    for side in ["original", "special"] {
+        std::fs::rename(format!("{dir}/last-{side}"), format!("{dir}/{name}.{side}")).unwrap();
     }
 }
 /// Which of the three ribbon draws of `SceneGpu::paint` runs, if any.
@@ -352,6 +371,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             let picture = format!("{palette:?} {follow:?} curve={c} {difference:?}");
             eprintln!("PIXELS {picture}");
             if difference.too_much() {
+                keep_dump(&picture);
                 changed_too_much.push(picture);
             }
         }
@@ -401,6 +421,7 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
                     );
                     eprintln!("PIXELS {picture}");
                     if difference.too_much() {
+                        keep_dump(&picture);
                         changed_too_much.push(picture);
                     }
                 }
