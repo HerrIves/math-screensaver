@@ -268,6 +268,12 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
         xy_upright: false,
         recurrence_steps: Some(definition.kind.edges(depth)),
         fractal: true,
+        context_stride: match (f.name.as_str(), definition.kind) {
+            ("Koch snowflake", FractalKind::SpatialKoch) => 4,
+            ("Heighway dragon", FractalKind::SpatialDragon) => 2,
+            _ => 0,
+        },
+        context_levels: Vec::new(),
         trajectory_spans: 1,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -386,9 +392,9 @@ fn map_points(p: &MapParameters) -> Vec<[f64; 3]> {
     }
     result
 }
-fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
+fn compile_recurrence(r: &Recurrence, include_context: bool) -> Result<Curve, String> {
     if r.kind.spatial() {
-        return compile_spatial_trajectory(r);
+        return compile_spatial_trajectory(r, include_context);
     }
     let p = r.parameters()?;
     let raw = map_points(&p);
@@ -427,6 +433,8 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
         xy_upright: false,
         recurrence_steps: Some(p.iterations),
         fractal: false,
+        context_stride: 0,
+        context_levels: Vec::new(),
         trajectory_spans: 1,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -439,7 +447,7 @@ fn compile_recurrence(r: &Recurrence) -> Result<Curve, String> {
 // reversible numerical atlas, not a claim of infinite geometry.
 const SPATIAL_STEPS: usize = 16384;
 const SPATIAL_WINDOWS: usize = 8;
-fn recursive_nebula() -> Vec<glam::DVec3> {
+fn recursive_nebula(include_context: bool) -> (Vec<glam::DVec3>, Vec<Vec<glam::DVec3>>) {
     use glam::DVec3;
     let radius = |t: f64| 0.35 + 0.65 * (2. * (t - 1.)).exp();
     let mut path = (0..=SPATIAL_STEPS)
@@ -449,6 +457,10 @@ fn recursive_nebula() -> Vec<glam::DVec3> {
             DVec3::new(radius(t) * cos, radius(t) * sin, 2.4 * (t - 0.5))
         })
         .collect::<Vec<_>>();
+    let mut context = Vec::new();
+    if include_context {
+        context.push(path.iter().step_by(4).copied().collect());
+    }
     let mut next = Vec::with_capacity(path.len());
     let mut turns = 24.;
     let mut amplitude = 0.29;
@@ -479,10 +491,13 @@ fn recursive_nebula() -> Vec<glam::DVec3> {
             next.push(path[i] + amplitude * radius(t) * (normal * cos + binormal * sin));
         }
         std::mem::swap(&mut path, &mut next);
+        if level == 0 && include_context {
+            context.push(path.iter().step_by(4).copied().collect());
+        }
         next.clear();
         amplitude *= 0.44;
     }
-    path
+    (path, context)
 }
 fn thomas_step(p: glam::DVec3, dt: f64) -> glam::DVec3 {
     use glam::DVec3;
@@ -549,13 +564,14 @@ fn three_body_step(p: &mut Bodies, v: &mut Bodies, dt: f64) -> Result<(), String
     }
     Ok(())
 }
-fn compile_spatial_trajectory(r: &Recurrence) -> Result<Curve, String> {
+fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<Curve, String> {
     r.validate_spatial()?;
     use glam::DVec3;
     let mut raw = Vec::with_capacity(SPATIAL_STEPS + 1);
+    let mut context_raw = Vec::new();
     match r.kind {
         RecurrenceKind::RecursiveNebula => {
-            raw = recursive_nebula();
+            (raw, context_raw) = recursive_nebula(include_context);
         }
         RecurrenceKind::ThomasFlow => {
             let mut p = DVec3::new(0.1, 0.02, 0.03);
@@ -623,6 +639,16 @@ fn compile_spatial_trajectory(r: &Recurrence) -> Result<Curve, String> {
         xy_upright: false,
         recurrence_steps: Some(SPATIAL_STEPS / SPATIAL_WINDOWS),
         fractal: r.kind == RecurrenceKind::RecursiveNebula,
+        context_stride: if include_context { 8 } else { 0 },
+        context_levels: context_raw
+            .into_iter()
+            .map(|level: Vec<DVec3>| {
+                level
+                    .into_iter()
+                    .map(|p| ((p - center) * (RADIUS / radius)).as_vec3())
+                    .collect()
+            })
+            .collect(),
         trajectory_spans: SPATIAL_WINDOWS,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -638,6 +664,8 @@ pub struct Curve {
     pub xy_upright: bool,
     pub recurrence_steps: Option<usize>,
     pub fractal: bool,
+    pub(crate) context_stride: usize,
+    pub(crate) context_levels: Vec<Vec<Vec3>>,
     trajectory_spans: usize,
     preview_phases: Vec<f32>,
     mesh_forward: Vec<f32>,
@@ -1026,7 +1054,9 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         {
             return Err("Choose either a parametric formula or a recurrence, not both.".into());
         }
-        return compile_recurrence(recurrence);
+        let include_context = formula.name == "Recursive Nebula"
+            && recurrence.kind == RecurrenceKind::RecursiveNebula;
+        return compile_recurrence(recurrence, include_context);
     }
     let from = expression(&formula.from, false)?.eval(0.);
     let to = expression(&formula.to, false)?.eval(0.);
@@ -1125,6 +1155,8 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         xy_upright,
         recurrence_steps: None,
         fractal: false,
+        context_stride: 0,
+        context_levels: Vec::new(),
         trajectory_spans: 1,
         preview_phases,
         mesh_forward: Vec::new(),
@@ -1156,6 +1188,49 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn canonical_fractal_context_preserves_saved_definitions_and_exact_motion() {
+        let formulas = builtin_formulas().unwrap();
+        let mut count = 0;
+        for original in &formulas {
+            let curve = compile(original).unwrap();
+            let expected = matches!(
+                original.name.as_str(),
+                "Koch snowflake" | "Heighway dragon" | "Recursive Nebula"
+            );
+            assert_eq!(curve.context_stride != 0, expected);
+            if !expected {
+                continue;
+            }
+            count += 1;
+            let mut custom = original.clone();
+            custom.name.push_str(" copy");
+            let reference = compile(&custom).unwrap();
+            assert_eq!(reference.context_stride, 0);
+            assert!(reference.context_levels.is_empty());
+            assert_eq!(curve.points, reference.points);
+            assert_eq!(curve.arc, reference.arc);
+            assert_eq!(curve.phase_period(), reference.phase_period());
+            for i in -5..=1500 {
+                let t = curve.phase_period() * f64::from(i) / 1500.;
+                assert_eq!(curve.track(t), reference.track(t));
+            }
+            assert_eq!(
+                serde_json::from_slice::<Formula>(&serde_json::to_vec(original).unwrap()).unwrap(),
+                *original
+            );
+            if original.name == "Recursive Nebula" {
+                assert_eq!(curve.context_levels.len(), 2);
+                for level in &curve.context_levels {
+                    assert_eq!(level.len(), 4097);
+                    assert!(level.iter().all(|p| p.is_finite()));
+                }
+            } else {
+                assert!(curve.context_levels.is_empty());
+            }
+        }
+        assert_eq!(count, 3);
+    }
     #[test]
     fn miniature_phase_is_on_the_displayed_polyline_for_every_formula() {
         for formula in builtin_formulas().unwrap() {

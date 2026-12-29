@@ -27,7 +27,7 @@ fn mod_positive(x:f32,y:f32)->f32{return x-floor(x/y)*y;}
 const NEAR:f32=0.15;
 const CLEAR_NEAR:f32=0.20;
 const FADE_NEAR:f32=0.85;
-fn history_span()->f32{return select(HISTORY,720.0,p.focus.w>1.5);}
+fn history_span()->f32{return select(select(HISTORY,720.0,p.focus.w>1.5),360.0,p.focus.w>2.5);}
 fn step_size()->f32{return history_span()/p.eye.w;}
 fn anchor_phase()->f32{return p.scene.x-p.forward.w;}
 fn sample_value(index:i32)->vec4<f32>{
