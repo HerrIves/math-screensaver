@@ -310,6 +310,8 @@ def timed(args, cwd, env, log, timeout=300):
             log.write_text(result.stdout)
         except subprocess.CalledProcessError as e:
             log.write_text(e.stdout or "")
+            # The reason must be in the job log: the artifact may be missing.
+            print((e.stdout or "")[-2000:], flush=True)
             raise
         fields = timer.read_text().split()
         if len(fields) != 4:

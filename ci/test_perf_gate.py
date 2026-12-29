@@ -2,11 +2,12 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch, call
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude, needs_second_series, apply_second_series, run_comparison, identical_programs, has_specialized_ribbon
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude, needs_second_series, apply_second_series, run_comparison, identical_programs, has_specialized_ribbon, timed
 
 
 def program(case="x", used=0, total=38, waits="[]"):
@@ -177,6 +178,15 @@ class HarnessTests(unittest.TestCase):
             for module in ("camera", "curve", "gpu"):
                 self.assertIn(f'mod {module};', entry)
             self.assertNotIn("mod app", entry)
+
+    def test_output_of_a_failed_program_is_in_the_job_log(self):
+        failure = subprocess.CalledProcessError(101, ["scene"], output="x" * 3000 + "program never ready")
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch("perf_gate.command", side_effect=failure), \
+                contextlib.redirect_stdout(out), self.assertRaises(subprocess.CalledProcessError):
+            timed(["scene"], tmp, {}, Path(tmp) / "scene.log")
+        self.assertTrue(out.getvalue().endswith("program never ready\n"))
+        self.assertLess(len(out.getvalue()), 2100)
 
     INTERFACE = ("mod ribbon_program;",
                  "pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {",
