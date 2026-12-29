@@ -23,6 +23,37 @@ const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
 // bounded discrete meshes. No additional buffer or ordinary-scene allocation.
 const CONTEXT_MAX_EDGES: u32 = 16384;
 const CONTEXT_START: u32 = CACHE_POINTS - CONTEXT_MAX_EDGES * 2;
+const BODY_HEAD_START: u32 = CACHE_POINTS - 2;
+const BODY_CHORD_ERROR: f32 = 0.004;
+/// Once-per-selection error-bounded polyline, always using actual integrated
+/// samples. The fixed stride alternative visibly cut corners in the dense
+/// orbital loops. Split at the worst world-space chord deviation instead.
+fn body_polyline(path: &[Vec3], error_limit: f32) -> Vec<usize> {
+    let mut result = vec![0];
+    let mut stack = vec![(0, path.len() - 1)];
+    while let Some((a, b)) = stack.pop() {
+        let d = path[b] - path[a];
+        let dd = d.length_squared().max(1e-12);
+        let mut worst = 0.;
+        let mut split = a;
+        for (i, p) in path.iter().enumerate().take(b).skip(a + 1) {
+            let t = ((*p - path[a]).dot(d) / dd).clamp(0., 1.);
+            let error = p.distance(path[a] + d * t);
+            if error > worst {
+                worst = error;
+                split = i;
+            }
+        }
+        if worst > error_limit {
+            stack.push((split, b));
+            stack.push((a, split));
+        } else {
+            result.push(b);
+        }
+    }
+    result
+}
+
 fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
     if curve.context_stride == 0 {
         return (Vec::new(), 0);
@@ -40,7 +71,24 @@ fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
         }
     }
     let coarse;
-    if curve.context_stride == 8 {
+    if curve.context_stride == 16 {
+        // Independent, exact integrated orbital polyline samples. One fine
+        // calibrated chord-error mesh avoids visibly angular overview LOD.
+        for (i, path) in std::iter::once(&curve.points)
+            .chain(curve.context_levels.iter())
+            .enumerate()
+        {
+            let samples = body_polyline(path, BODY_CHORD_ERROR);
+            let strength = i as f32 + if i == 2 { 0.14 } else { 0.16 };
+            for pair in samples.windows(2) {
+                for v in [path[pair[0]], path[pair[1]]] {
+                    result.push([v.x, v.y, v.z, strength]);
+                }
+            }
+        }
+        coarse = (result.len() / 2) as u32;
+        assert!(CONTEXT_START + result.len() as u32 <= BODY_HEAD_START);
+    } else if curve.context_stride == 8 {
         for (i, points) in curve.context_levels.iter().enumerate() {
             push_layer(
                 &mut result,
@@ -1479,6 +1527,9 @@ pub struct SceneGpu {
     context_blocks: Vec<ContextBlock>,
     context_ranges: Vec<Range<u32>>,
     context_pipeline: Option<wgpu::RenderPipeline>,
+    body_context_pipeline: Option<wgpu::RenderPipeline>,
+    body_head_pipeline: Option<wgpu::RenderPipeline>,
+    body_active: bool,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1644,6 +1695,9 @@ impl SceneGpu {
             context_blocks: Vec::new(),
             context_ranges: Vec::new(),
             context_pipeline: None,
+            body_context_pipeline: None,
+            body_head_pipeline: None,
+            body_active: false,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1716,6 +1770,37 @@ impl SceneGpu {
     // relevant collection selection. Ordinary rendering compiles no extra
     // pipeline, binds no additional buffer and submits no context draws.
     pub fn prepare_context_pipeline(&mut self, device: &wgpu::Device, curve: &Curve) {
+        if curve.context_stride == 16 {
+            if self.body_context_pipeline.is_none() {
+                let lines = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Three genuine orbital trajectories"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        include_str!("three_body_context.wgsl").into(),
+                    ),
+                });
+                let heads = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Two synchronized companion bodies"),
+                    source: wgpu::ShaderSource::Wgsl(include_str!("three_body_heads.wgsl").into()),
+                });
+                self.body_context_pipeline = Some(ribbon_pipeline(
+                    device,
+                    &self.pipeline_layout,
+                    &lines,
+                    self.format,
+                    "Three body context",
+                    "vs",
+                ));
+                self.body_head_pipeline = Some(ribbon_pipeline(
+                    device,
+                    &self.pipeline_layout,
+                    &heads,
+                    self.format,
+                    "Three body heads",
+                    "vs",
+                ));
+            }
+            return;
+        }
         if curve.context_stride == 0 || self.context_pipeline.is_some() {
             return;
         }
@@ -1780,7 +1865,26 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
-        let has_context = curve.context_stride != 0 && self.context_pipeline.is_some();
+        self.body_active = curve.context_stride == 16
+            && self.body_context_pipeline.is_some()
+            && self.body_head_pipeline.is_some();
+        let has_context = self.body_active
+            || (curve.context_stride != 0
+                && curve.context_stride != 16
+                && self.context_pipeline.is_some());
+        if self.body_active {
+            let heads = curve
+                .three_body_positions(camera.phase)
+                .expect("physical companion positions");
+            let packed = heads.map(|p| [p.x, p.y, p.z, 1.]);
+            // Exactly 32 bytes, same pre-existing reserved buffer, no new
+            // per-frame allocation or geometry generation, p0 unchanged.
+            queue.write_buffer(
+                &self.curve,
+                u64::from(BODY_HEAD_START) * 16,
+                bytemuck::cast_slice(&packed),
+            );
+        }
         self.context_ranges.clear();
         if has_context {
             if self.context_revision != Some(revision) {
@@ -1867,6 +1971,7 @@ impl SceneGpu {
                     glam::Vec3::ZERO,
                 ))
         };
+        let mut body_rows = None;
         if segments >= 16_384 || has_context {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
@@ -1896,6 +2001,13 @@ impl SceneGpu {
                     target,
                 )
             };
+            if self.body_active && transition.is_none() && camera.follow != Follow::Chase {
+                // The normal body-context shader receives the exact same rows
+                // computed once for conservative culling. Old ribbon uniforms
+                // keep their original values except this new scene's unused
+                // ordinary xyz basis, avoiding repeated per-vertex sin/cos.
+                body_rows = Some((right, up, forward));
+            }
             let span = viewport.w.min(viewport.h);
             let scale = [
                 span / viewport.w * camera.zoom / 3.65,
@@ -2098,6 +2210,8 @@ impl SceneGpu {
         } else {
             (SPARKS + DUST_COUNT + 1) as u32
         };
+        let (shader_right, shader_up, shader_forward) =
+            body_rows.unwrap_or((right, vertical, forward));
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -2121,14 +2235,19 @@ impl SceneGpu {
                 },
             ],
             tint: palette.rgb(),
-            right: [right.x, right.y, right.z, elapsed],
+            right: [shader_right.x, shader_right.y, shader_right.z, elapsed],
             vertical: [
-                vertical.x,
-                vertical.y,
-                vertical.z,
+                shader_up.x,
+                shader_up.y,
+                shader_up.z,
                 point_effect.shader_mode(self.match_particle_palette),
             ],
-            forward: [forward.x, forward.y, forward.z, fraction],
+            forward: [
+                shader_forward.x,
+                shader_forward.y,
+                shader_forward.z,
+                fraction,
+            ],
             eye: [eye.x, eye.y, eye.z, segments as f32],
             head: [head.x, head.y, head.z, offset as f32],
             sparks,
@@ -2174,9 +2293,33 @@ impl SceneGpu {
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
         if !self.context_ranges.is_empty() {
-            pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
-            for range in &self.context_ranges {
-                pass.draw(range.start * 6..range.end * 6, 0..1);
+            let pipeline = if self.body_active {
+                self.body_context_pipeline.as_ref()
+            } else {
+                self.context_pipeline.as_ref()
+            };
+            pass.set_pipeline(pipeline.expect("prepared context"));
+            if self.body_active {
+                // Same two triangles and corner order as the direct path,
+                // reusing the existing quad index template (no new allocation).
+                pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
+                for range in &self.context_ranges {
+                    let mut start = range.start;
+                    while start < range.end {
+                        let origin = (start / INDEX_SEGMENTS) * INDEX_SEGMENTS;
+                        let end = range.end.min(origin + INDEX_SEGMENTS);
+                        pass.draw_indexed(
+                            (start - origin) * 6..(end - origin) * 6,
+                            (origin * 4) as i32,
+                            0..1,
+                        );
+                        start = end;
+                    }
+                }
+            } else {
+                for range in &self.context_ranges {
+                    pass.draw(range.start * 6..range.end * 6, 0..1);
+                }
             }
         }
         if self.packed_enabled {
@@ -2214,6 +2357,14 @@ impl SceneGpu {
         }
         pass.set_pipeline(core);
         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
+        if self.body_active {
+            pass.set_pipeline(
+                self.body_head_pipeline
+                    .as_ref()
+                    .expect("prepared companions"),
+            );
+            pass.draw(0..12, 0..1);
+        }
     }
 }
 pub fn depth_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
@@ -4427,10 +4578,42 @@ mod tests {
             assert!(
                 PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32) <= CONTEXT_START
             );
-            assert!(points
-                .iter()
-                .all(|p| p.iter().all(|v| v.is_finite()) && p[3] > 0. && p[3] <= 1.));
-            if curve.context_stride != 8 {
+            assert!(points.iter().all(|p| p.iter().all(|v| v.is_finite())
+                && p[3] > 0.
+                && p[3] <= if curve.context_stride == 16 { 3. } else { 1. }));
+            if curve.context_stride == 16 {
+                assert_eq!(coarse as usize, points.len() / 2);
+                assert!(CONTEXT_START + points.len() as u32 <= BODY_HEAD_START);
+                assert!(
+                    PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32)
+                        < CONTEXT_START
+                );
+                let mut offset = 0;
+                for error_limit in [BODY_CHORD_ERROR] {
+                    for (i, path) in std::iter::once(&curve.points)
+                        .chain(curve.context_levels.iter())
+                        .enumerate()
+                    {
+                        let samples = body_polyline(path, error_limit);
+                        assert_eq!(samples[0], 0);
+                        assert_eq!(*samples.last().unwrap(), path.len() - 1);
+                        for pair in samples.windows(2) {
+                            let (a, b) = (pair[0], pair[1]);
+                            let d = path[b] - path[a];
+                            let dd = d.length_squared().max(1e-12);
+                            assert_eq!(&points[offset][..3], &path[a].to_array());
+                            assert_eq!(&points[offset + 1][..3], &path[b].to_array());
+                            assert_eq!(points[offset][3].floor(), i as f32);
+                            offset += 2;
+                            assert!(path[a..=b].iter().all(|p| {
+                                let t = ((*p - path[a]).dot(d) / dd).clamp(0., 1.);
+                                p.distance(path[a] + d * t) <= error_limit + 1e-5
+                            }));
+                        }
+                    }
+                }
+                assert_eq!(offset, points.len());
+            } else if curve.context_stride != 8 {
                 // Full original exact path comes first, before ancestor chords.
                 for (i, p) in curve.points.windows(2).enumerate() {
                     for (j, v) in p.iter().enumerate() {
@@ -4446,14 +4629,20 @@ mod tests {
             }
         }
         assert_eq!(CONTEXT_START, 230404);
-        let source = include_str!("fractal_context.wgsl");
-        let module = naga::front::wgsl::parse_str(source).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap();
+        assert_eq!(BODY_HEAD_START, 263170);
+        for source in [
+            include_str!("fractal_context.wgsl"),
+            include_str!("three_body_context.wgsl"),
+            include_str!("three_body_heads.wgsl"),
+        ] {
+            let module = naga::front::wgsl::parse_str(source).unwrap();
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+        }
     }
     #[test]
     fn actual_fractal_context_culling_preserves_rendered_pixels() {
