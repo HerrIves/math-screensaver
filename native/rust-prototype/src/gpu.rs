@@ -1313,6 +1313,22 @@ type RibbonPipelines = (wgpu::RenderPipeline, wgpu::RenderPipeline);
 // headroom for a worker.
 const SHADER_WORKER_STACK: usize = 16 * 1024 * 1024;
 
+/// Hand the memory that a finished compilation has freed back to the system.
+///
+/// glibc keeps it for the thread that allocated it, and the worker thread ends.
+/// Other systems have no such call, and their allocators are left alone.
+fn return_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: glibc allows this call at any time and from any thread. It
+        // releases only free memory.
+        unsafe { malloc_trim(0) };
+    }
+}
+
 fn ribbon_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -1700,6 +1716,8 @@ impl SceneGpu {
                         let ribbon =
                             build_specialized_ribbon(&device, &layout, &shared, format, key);
                         let _ = tx.send(ribbon);
+                        // After the result, so that the program is not delayed.
+                        return_freed_memory();
                     })?;
                 Ok(rx)
             });
