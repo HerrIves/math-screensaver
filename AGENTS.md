@@ -147,6 +147,17 @@ receipts describe past experiments, not today's acceptance threshold.
   checks that the head is the PR merge result. The driver uses detached
   temporary worktrees, locked release builds, and does not change your checkout.
 
+## Resource evidence: shadow reporting (not an acceptance rule)
+
+- The optional [shadow status](ci/RESOURCE-GATE-SHADOW.md) describes the existing
+  measured evidence as red, yellow or green. It does not change the required
+  gate verdict, limits, calibration, branch protection, or release acceptance.
+- A green software-proxy result is limited to the tested workloads and measured
+  resolution. It does not qualify a release; preserve independent visual
+  checks and matched physical CPU/GPU/power measurements.
+- The memory exception discussed in the proposal is disabled. Never treat its
+  preview as permission to accept a confirmed regression.
+
 ## Graphics changes: method, evidence, and visual fidelity
 
 1. Measure first. Identify if frame time is dominated by CPU submission, shader
