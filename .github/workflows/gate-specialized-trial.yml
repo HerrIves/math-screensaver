@@ -7,7 +7,7 @@ permissions:
 env:
   PYTHONDONTWRITEBYTECODE: "1"
   OLD: b5698d192b0d620f2d2312910e6d2ae4407ffd3e
-  NEW: 0e7040422f396dd75244f313e440579f9e4af8ad
+  NEW: 885b584bc040f7ffdde27c675bb821790162a7b1
 jobs:
   trial:
     name: ${{ matrix.name }}
