@@ -5,7 +5,6 @@
 //! they let the compiler drop the unused branches. The formulas stay the same.
 
 use std::{
-    borrow::Cow,
     io,
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
@@ -26,41 +25,30 @@ const ENTRY: &str = "@fragment\nfn fs(v:VertexOut)->@location(0) vec4<f32>{\n";
 // Ribbon geometry always has kind 0; particles keep the shared program.
 const RIBBON_ENTRY: &str = "@fragment\nfn fs(ribbon:VertexOut)->@location(0) vec4<f32>{\n    var v=ribbon;\n    v.kind=0u;\n";
 
-const POSITION: &str = "@builtin(position) pos:";
-
-/// The shared shader, which also supplies the vertex program of every ribbon.
+/// Reads every input of the fragment program behind a condition that never holds:
+/// `p.scene.y` is the width of the picture.
 ///
 /// A Vulkan driver compiles the vertex code again for each fragment program.
 /// Intel's rounds positions differently for one that reads fewer inputs, which
-/// changed a few colour values by 2 of 255. `@invariant` forbids that. DirectX
-/// compiles the two separately, so it needs no mark and keeps its programs.
-pub(super) fn shared_source(vulkan: bool) -> Cow<'static, str> {
-    let steady = include_str!("trefoil.wgsl");
-    if !vulkan {
-        return steady.into();
-    }
-    assert_eq!(
-        steady.matches(POSITION).count(),
-        1,
-        "ribbon position anchor"
-    );
-    steady
-        .replace(POSITION, "@builtin(position) @invariant pos:")
-        .into()
+/// changed a few colour values by 2 of 255. With the same inputs the positions
+/// stay those of the shared program. Marking them `@invariant` would also change
+/// the shared program, visibly so for the fire materials. DirectX compiles the two
+/// separately, so it needs no such line.
+const KEEP_INPUTS: &str = "    if p.scene.y<0.0 {return vec4<f32>(ribbon.uv,ribbon.freshness,ribbon.depth)+vec4<f32>(ribbon.spot,f32(ribbon.kind),ribbon.radius,ribbon.camera_z);}\n";
+
+pub(super) fn source(key: RibbonKey, vulkan: bool) -> String {
+    source_from(include_str!("trefoil.wgsl"), key, vulkan)
 }
 
-pub(super) fn source(key: RibbonKey) -> String {
-    source_from(include_str!("trefoil.wgsl"), key)
-}
-
-fn source_from(steady: &str, key: RibbonKey) -> String {
+fn source_from(steady: &str, key: RibbonKey, vulkan: bool) -> String {
     let steady = steady.replace("\r\n", "\n");
     assert_eq!(
         steady.matches(ENTRY).count(),
         1,
         "ribbon shader entry anchor"
     );
-    let mut shader = steady.replace(ENTRY, RIBBON_ENTRY);
+    let keep = if vulkan { KEEP_INPUTS } else { "" };
+    let mut shader = steady.replace(ENTRY, &format!("{RIBBON_ENTRY}{keep}"));
     for (runtime, constant) in [
         ("p.geometry.w", "RIBBON_MATERIAL"),
         ("p.tint.w", "RIBBON_GARLAND"),
@@ -174,40 +162,43 @@ mod tests {
         for material in 0..=17 {
             for follow in 0..=2 {
                 for garland in [false, true] {
-                    let source = source(RibbonKey {
+                    let key = RibbonKey {
                         material,
                         garland,
                         follow,
                         compact: false,
-                    });
-                    let module = naga::front::wgsl::parse_str(&source).unwrap();
-                    naga::valid::Validator::new(
-                        naga::valid::ValidationFlags::all(),
-                        naga::valid::Capabilities::all(),
-                    )
-                    .validate(&module)
-                    .unwrap();
+                    };
+                    for vulkan in [false, true] {
+                        let module = naga::front::wgsl::parse_str(&source(key, vulkan)).unwrap();
+                        naga::valid::Validator::new(
+                            naga::valid::ValidationFlags::all(),
+                            naga::valid::Capabilities::all(),
+                        )
+                        .validate(&module)
+                        .unwrap();
+                    }
                 }
             }
         }
     }
 
     #[test]
-    fn only_vulkan_marks_the_position_as_invariant() {
-        assert_eq!(shared_source(false), include_str!("trefoil.wgsl"));
-        let module = naga::front::wgsl::parse_str(&shared_source(true)).unwrap();
-        for entry in ["vs", "compact_vs"] {
-            let entry = module.entry_points.iter().find(|e| e.name == entry);
-            let output = entry.unwrap().function.result.as_ref().unwrap().ty;
-            let naga::TypeInner::Struct { members, .. } = &module.types[output].inner else {
-                panic!("vertex output is a struct")
-            };
-            assert_eq!(
-                members[0].binding,
-                Some(naga::Binding::BuiltIn(naga::BuiltIn::Position {
-                    invariant: true
-                }))
-            );
+    fn only_vulkan_keeps_every_input_of_the_fragment_program() {
+        assert!(!source(key(1), false).contains(KEEP_INPUTS));
+        let source = source(key(1), true);
+        assert!(source.contains(&format!("{RIBBON_ENTRY}{KEEP_INPUTS}")));
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let entry = module.entry_points.iter().find(|e| e.name == "fs").unwrap();
+        let naga::TypeInner::Struct { members, .. } =
+            &module.types[entry.function.arguments[0].ty].inner
+        else {
+            panic!("the fragment input is a struct")
+        };
+        for member in members {
+            if matches!(member.binding, Some(naga::Binding::Location { .. })) {
+                let name = member.name.as_ref().unwrap();
+                assert!(KEEP_INPUTS.contains(&format!("ribbon.{name}")), "{name}");
+            }
         }
     }
 
@@ -321,8 +312,8 @@ mod tests {
         };
         let lf = include_str!("trefoil.wgsl").replace("\r\n", "\n");
         assert_eq!(
-            source_from(&lf, key),
-            source_from(&lf.replace('\n', "\r\n"), key)
+            source_from(&lf, key, true),
+            source_from(&lf.replace('\n', "\r\n"), key, true)
         );
     }
 }
