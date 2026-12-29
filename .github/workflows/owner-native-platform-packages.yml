@@ -1,0 +1,221 @@
+name: Owner native platform TEST packages
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  packages:
+    if: github.head_ref == 'release/r130-owner-candidate' && github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
+      REVISION: ${{ github.event.pull_request.head.sha }}
+    defaults:
+      run:
+        working-directory: native/rust-prototype
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Pinned toolchain and exact checkout
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustup target add "$TARGET" --toolchain 1.101.0
+          rustc --version
+      - name: Linux graphics build and test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libx11-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1
+      - name: Locked build and tests
+        run: |
+          set -euo pipefail
+          mkdir -p owner-package
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=11.0
+          fi
+          python3 -B -m unittest discover -s macos -p 'test_package_app.py'
+          cargo +1.101.0 build --release --locked --target "$TARGET"
+          # Keep native GPU-dependent tests separate from compile/unit-test evidence.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cargo +1.101.0 test --release --locked --target "$TARGET" -- --test-threads=1
+          else
+            cargo +1.101.0 test --release --locked --target "$TARGET" -- --skip gpu::tests --skip blackout::tests --test-threads=1
+            echo 'GPU-specific tests filtered; Metal offscreen smoke is separately reported.'
+          fi
+      - name: Mac app and dependency verification
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          python3 macos/package_app.py --target "$TARGET" --revision "$REVISION" --binary "target/$TARGET/release/math-saver-native" --output "owner-package/MathSaver-TEST-$TARGET.zip" | tee owner-package/platform-receipt.txt
+      - name: Linux executable and dependency verification
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          binary="target/$TARGET/release/math-saver-native"
+          { file "$binary"; readelf -h "$binary"; readelf --version-info "$binary"; ldd "$binary"; } | tee owner-package/platform-receipt.txt
+          readelf -h "$binary" | grep -q 'Advanced Micro Devices X86-64'
+          ! grep -q 'not found' owner-package/platform-receipt.txt
+          python3 package.py --target "$TARGET" --revision "$REVISION" --binary "$binary" --output "owner-package/MathSaver-TEST-$TARGET.zip"
+      - name: Offscreen smoke (not physical display acceptance)
+        id: smoke
+        run: |
+          set -u
+          binary="target/$TARGET/release/math-saver-native"
+          mkdir -p "$RUNNER_TEMP/mathsaver-smoke"
+          # No window, install, host activation, credentials, or profile changes.
+          code=0
+          "$binary" --profile "$RUNNER_TEMP/mathsaver-smoke" --curve 'Christmas tree' --garland --capture-size 1920x1080 --capture owner-package/tree.ppm > owner-package/smoke.log 2>&1 || code=$?
+          cat owner-package/smoke.log
+          if [[ "$code" -ne 0 || ! -s owner-package/tree.ppm ]]; then
+            echo "FAILED ($code); no successful offscreen GPU smoke" | tee owner-package/SMOKE-STATUS.txt
+            exit 1
+          fi
+          if [[ "$RUNNER_OS" == macOS ]] && ! grep -qi 'Metal' owner-package/smoke.log; then
+            echo 'FAILED; Metal adapter not established' | tee owner-package/SMOKE-STATUS.txt
+            exit 1
+          fi
+          echo 'PASS: offscreen only; no physical GPU/desktop acceptance' | tee owner-package/SMOKE-STATUS.txt
+      - name: Artifact hashes
+        if: always()
+        run: |
+          if [[ -d owner-package ]]; then
+            cd owner-package
+            if compgen -G '*.zip' >/dev/null; then
+              shasum -a 256 ./*.zip > SHA256SUMS.txt
+              cat SHA256SUMS.txt
+            fi
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: MathSaver-TEST-${{ matrix.target }}
+          path: native/rust-prototype/owner-package/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+  windows-package:
+    if: github.head_ref == 'release/r130-owner-candidate' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      REVISION: ${{ github.event.pull_request.head.sha }}
+    defaults:
+      run:
+        working-directory: native/rust-prototype
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Pinned Rust, exact checkout and locked tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:REVISION) { throw 'Wrong checkout' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build exact Windows TEST package and inspect imports
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = 'target/x86_64-pc-windows-msvc/release/math-saver-native.exe'
+          New-Item -ItemType Directory -Force owner-package | Out-Null
+          python package.py --target x86_64-pc-windows-msvc --binary $bin --output owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip --revision $env:REVISION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import zipfile; assert zipfile.ZipFile('owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip').testzip() is None"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$dumpbin) { throw 'dumpbin not found' }
+          & $dumpbin.FullName /DEPENDENTS /IMPORTS $bin | Out-File owner-package/windows-imports.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Import inspection failed' }
+          Get-AuthenticodeSignature $bin | Select-Object Status | Format-List | Tee-Object owner-package/signature.txt
+          Get-FileHash owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip -Algorithm SHA256 | Format-List | Tee-Object owner-package/package-sha.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: MathSaver-TEST-x86_64-pc-windows-msvc
+          path: native/rust-prototype/owner-package/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+  windows-crt-diagnostic:
+    if: github.head_ref == 'release/r130-owner-candidate' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      REVISION: ${{ github.event.pull_request.head.sha }}
+    defaults:
+      run:
+        working-directory: native/rust-prototype
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compare dynamic and test-only static MSVC CRT
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:REVISION) { throw 'Wrong checkout' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustup target add x86_64-pc-windows-msvc --toolchain 1.101.0
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$dumpbin) { throw 'dumpbin not found' }
+          New-Item -ItemType Directory -Force crt-diagnostic | Out-Null
+          foreach ($variant in @('dynamic','static')) {
+            $env:CARGO_TARGET_DIR = Join-Path (Get-Location) "target-$variant"
+            if ($variant -eq 'static') { $env:RUSTFLAGS = '-C target-feature=+crt-static' } else { Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue }
+            cargo +1.101.0 build --release --locked --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { throw "$variant build failed" }
+            $bin = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/math-saver-native.exe'
+            & $dumpbin.FullName /DEPENDENTS /IMPORTS $bin | Out-File "crt-diagnostic/$variant-imports.txt"
+            if ($LASTEXITCODE -ne 0) { throw "$variant import inspection failed" }
+            Get-FileHash $bin -Algorithm SHA256 | Format-List | Out-File "crt-diagnostic/$variant-binary-sha.txt"
+            $profile = Join-Path $env:RUNNER_TEMP "crt-$variant-profile"
+            & $bin --profile $profile --curve 'Christmas tree' --garland --capture-size 960x540 --capture-local-time '2026-12-29T14:30:07' --capture "crt-diagnostic/$variant.ppm" 2>&1 | Out-File "crt-diagnostic/$variant-smoke.txt"
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path "crt-diagnostic/$variant.ppm")) { throw "$variant offscreen capture failed" }
+          }
+          $dynamic = (Get-FileHash crt-diagnostic/dynamic.ppm -Algorithm SHA256).Hash
+          $static = (Get-FileHash crt-diagnostic/static.ppm -Algorithm SHA256).Hash
+          "Dynamic: $dynamic`nStatic: $static" | Out-File crt-diagnostic/capture-sha.txt
+          if ($dynamic -ne $static) { throw 'Static CRT image differs' }
+          if (Select-String -Quiet -Path crt-diagnostic/static-imports.txt -Pattern '(?i)VCRUNTIME\d+[^.]*\.DLL|MSVCP\d+[^.]*\.DLL') { throw 'Static variant retains Visual C++ runtime DLL import' }
+          'Virtual hosted capture and import test only; no binary proposed for release; no clean physical Windows installation or energymeter verification.' | Out-File crt-diagnostic/README.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: MathSaver-TEST-Windows-CRT-diagnostic
+          path: native/rust-prototype/crt-diagnostic/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: warn
