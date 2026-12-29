@@ -20,6 +20,7 @@ fn main() {
         (
             match p.file_stem().and_then(|s| s.to_str()) {
                 Some("r128-levy-c") => 2,
+                Some("r128-gosper") => 3,
                 Some("r102-recursive-nebula" | "r102-thomas-flow" | "r102-three-body-orbit") => 1,
                 _ => 0,
             },
