@@ -12,6 +12,7 @@ struct Lab {
     depth: wgpu::TextureView,
     size: [u32; 2],
     timed: bool,
+    metal: bool,
 }
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 impl Lab {
@@ -39,7 +40,16 @@ impl Lab {
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         let (device, queue) =
             pollster::block_on(request_device_features(&adapter, features)).unwrap();
-        eprintln!("RIBBON adapter={:?}", adapter.get_info());
+        let info = adapter.get_info();
+        let metal = info.backend == wgpu::Backend::Metal;
+        eprintln!(
+            "RIBBON adapter={info:?} policy={}",
+            if metal {
+                "shared-only Metal fallback"
+            } else {
+                "specialize eligible ribbons"
+            }
+        );
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -64,6 +74,7 @@ impl Lab {
             depth,
             size,
             timed: !features.is_empty(),
+            metal,
         })
     }
     fn viewport(&self) -> Viewport {
@@ -218,16 +229,37 @@ impl Lab {
         let original = self.original_image(scene, original);
         let shared = self.image(scene);
         self.specialize(scene);
-        let special = self.image(scene);
+        let selected = self.image(scene);
+        let specialized_drawn = scene.specialized_ribbon().is_some();
+        assert_eq!(scene.shared_shader.is_some(), !self.metal, "backend policy");
+        if self.metal {
+            assert!(!specialized_drawn, "Metal must retain the shared program");
+            assert!(original == shared, "Metal original vs shared");
+            assert!(shared == selected, "Metal shared fallback vs selected");
+        } else {
+            assert_eq!(
+                specialized_drawn,
+                scene.specialized_key().is_some(),
+                "eligible specialist must actually draw"
+            );
+        }
         Comparison {
+            specialized_drawn,
             original_to_shared: Difference::between(&original, &shared),
-            shared_to_specialized: Difference::between(&shared, &special),
-            original_to_specialized: Difference::between(&original, &special),
+            shared_to_selected: Difference::between(&shared, &selected),
+            original_to_selected: Difference::between(&original, &selected),
         }
     }
     /// The path of the running program: poll until the worker has delivered.
     fn specialize(&self, scene: &mut SceneGpu) {
         scene.specialized_enabled = true;
+        if self.metal {
+            assert!(scene.shared_shader.is_none());
+            assert!(scene.specialized_key().is_none());
+            scene.poll_specialized_ribbon(&self.device);
+            assert!(scene.specialized_ribbon().is_none());
+            return;
+        }
         let deadline = Instant::now() + Duration::from_secs(60);
         if scene.specialized_key().is_none() {
             assert!(scene.specialized_ribbon().is_none());
@@ -245,9 +277,10 @@ impl Lab {
 type Original = [wgpu::RenderPipeline; 2];
 #[derive(Debug)]
 struct Comparison {
+    specialized_drawn: bool,
     original_to_shared: Difference,
-    shared_to_specialized: Difference,
-    original_to_specialized: Difference,
+    shared_to_selected: Difference,
+    original_to_selected: Difference,
 }
 impl Comparison {
     fn lit(&self) -> usize {
@@ -256,8 +289,8 @@ impl Comparison {
     /// The same limit for each step and for the whole change.
     fn too_much(&self) -> bool {
         self.original_to_shared.too_much()
-            || self.shared_to_specialized.too_much()
-            || self.original_to_specialized.too_much()
+            || self.shared_to_selected.too_much()
+            || self.original_to_selected.too_much()
     }
 }
 #[derive(Debug)]
@@ -356,11 +389,13 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             let difference = lab.compare(&mut scene, &mut original);
             if let Some(key) = scene.specialized_key() {
                 assert_ne!(palette, Palette::ElectricGap);
+                assert!(difference.specialized_drawn);
                 if !vertex_programs.contains(&key.compact) {
                     vertex_programs.push(key.compact);
                 }
             } else {
-                assert_eq!(palette, Palette::ElectricGap);
+                assert!(lab.metal || palette == Palette::ElectricGap);
+                assert!(!difference.specialized_drawn);
                 assert!(scene.specialized_ribbon().is_none());
             }
             assert!(
@@ -375,7 +410,11 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         }
     }
     assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
-    assert_eq!(vertex_programs.len(), 2, "plain and compact draws");
+    assert_eq!(
+        vertex_programs.len(),
+        if lab.metal { 0 } else { 2 },
+        "policy-enabled plain and compact draws"
+    );
 }
 
 #[test]
@@ -451,7 +490,7 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
         PointEffect::Comet,
     );
     lab.specialize(&mut scene);
-    assert!(scene.specialized_ribbon().is_some());
+    assert_eq!(scene.specialized_ribbon().is_some(), !lab.metal);
     let d = lab.compare(&mut scene, &mut original);
     assert!(!d.too_much());
     lab.prepare(
@@ -466,7 +505,7 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
     assert!(scene.electric.is_some());
     assert!(scene.specialized_key().is_none());
     let d = lab.compare(&mut scene, &mut original);
-    assert_eq!(d.original_to_specialized.count, 0);
+    assert_eq!(d.original_to_selected.count, 0);
     lab.prepare(
         &mut scene,
         &cloud,
@@ -479,7 +518,7 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
     assert!(scene.attractor.is_some());
     assert!(scene.specialized_key().is_none());
     let d = lab.compare(&mut scene, &mut original);
-    assert_eq!(d.original_to_specialized.count, 0);
+    assert_eq!(d.original_to_selected.count, 0);
     lab.prepare(
         &mut scene,
         &trefoil,
@@ -491,7 +530,7 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
     );
     assert!(scene.attractor.is_none());
     assert!(scene.electric.is_none());
-    assert!(scene.specialized_ribbon().is_some());
+    assert_eq!(scene.specialized_ribbon().is_some(), !lab.metal);
     assert!(!lab.compare(&mut scene, &mut original).too_much());
 }
 
@@ -552,6 +591,10 @@ fn frames_continue_while_a_ribbon_program_compiles() {
     let Some(lab) = Lab::new([1920, 1080]) else {
         return;
     };
+    if lab.metal {
+        eprintln!("Metal shared-only policy: specialization timing not applicable");
+        return;
+    }
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let curve = curve("Trefoil");
     let frame = |scene: &mut SceneGpu, palette| {
@@ -614,6 +657,10 @@ fn specialized_ribbon_gpu_time() {
     let Some(lab) = Lab::new([1920, 1080]) else {
         return;
     };
+    if lab.metal {
+        eprintln!("Metal shared-only policy: specialization timing not applicable");
+        return;
+    }
     let started = Instant::now();
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     eprintln!("RIBBON shared_compile_ms={}", started.elapsed().as_millis());
