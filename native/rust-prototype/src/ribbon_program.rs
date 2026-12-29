@@ -47,7 +47,11 @@ fn source_from(steady: &str, key: RibbonKey, vulkan: bool) -> String {
         1,
         "ribbon shader entry anchor"
     );
-    let keep = if vulkan { KEEP_INPUTS } else { "" };
+    let lab = std::env::var("MATHSAVER_LAB").unwrap_or_default();
+    if lab == "plain" {
+        return steady;
+    }
+    let keep = if vulkan || lab.contains("keep") { KEEP_INPUTS } else { "" };
     let mut shader = steady.replace(ENTRY, &format!("{RIBBON_ENTRY}{keep}"));
     for (runtime, constant) in [
         ("p.geometry.w", "RIBBON_MATERIAL"),
@@ -55,6 +59,9 @@ fn source_from(steady: &str, key: RibbonKey, vulkan: bool) -> String {
         ("p.camera.z", "RIBBON_FOLLOW"),
     ] {
         assert!(shader.contains(runtime), "ribbon shader value {runtime}");
+        if lab.contains("runtime") {
+            continue;
+        }
         shader = shader.replace(runtime, constant);
     }
     format!(

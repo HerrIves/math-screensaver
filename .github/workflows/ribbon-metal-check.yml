@@ -1,0 +1,42 @@
+name: Ribbon Metal picture lab, not for merging
+on:
+  push:
+    branches: [claude/ribbon-metal-check]
+permissions:
+  contents: read
+concurrency:
+  group: ribbon-metal-check
+  cancel-in-progress: true
+jobs:
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - working-directory: native/rust-prototype
+        run: cargo +1.101.0 test --release --locked --no-run
+      - name: Pictures of each variant against the original
+        working-directory: native/rust-prototype
+        env: {WGPU_BACKEND: metal}
+        run: |
+          grep -rn "fast_math\|set_preserve_invariance" ~/.cargo/registry/src/*/wgpu-hal-*/src/metal/*.rs | head || true
+          for lab in none plain runtime runtime-keep keep; do
+            MATHSAVER_LAB=$lab cargo +1.101.0 test --release --locked -- ribbon_picture_tests:: --nocapture --test-threads=1 > "$RUNNER_TEMP/$lab.txt" 2>&1 || true
+            python3 - "$lab" "$RUNNER_TEMP/$lab.txt" <<'PY'
+          import re, sys, collections
+          bad = collections.Counter(); total = collections.Counter(); worst = {}
+          for line in open(sys.argv[2], errors="replace"):
+              if not line.startswith("PIXELS "): continue
+              m = re.search(r"original_to_specialized: Difference \{ lit: (\d+), max: (\d+), count: (\d+)", line)
+              lit, top, count = map(int, m.groups())
+              look = re.sub(r" curve=.*| \d+x frame.*|frame=.*", "", line[7:].split(" original")[0].split(" Comparison")[0])
+              look = " ".join(look.split()[-2:])
+              total[look] += 1
+              if top > 1 or count * 1000 > lit * 3:
+                  bad[look] += 1; worst[look] = max(worst.get(look, (0, 0)), (top, round(100 * count / (3 * lit), 4)))
+          print(f"LAB {sys.argv[1]}: {sum(bad.values())} of {sum(total.values())} outside the limit")
+          for look, n in bad.most_common(60): print(f"LAB   {look}: {n} of {total[look]}, largest and share {worst[look]}")
+          PY
+          done
