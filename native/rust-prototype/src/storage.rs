@@ -559,10 +559,14 @@ fn spatial_builtin_alias(f: &Formula) -> Option<Formula> {
         ("Heighway dragon", FractalKind::SpatialDragon, "11") => FractalKind::HeighwayDragon,
         _ => return None,
     };
-    if !crate::curve::builtin_formulas()
-        .ok()?
-        .iter()
-        .any(|b| b == f)
+    // Keep the retired canonical Koch alias for historical extension journals.
+    // Recomputing a different projection after retirement would invalidate an
+    // old read/write witness and could make unrelated saved formulas unreadable.
+    if !f.is_retired_builtin()
+        && !crate::curve::builtin_formulas()
+            .ok()?
+            .iter()
+            .any(|b| b == f)
     {
         return None;
     }
@@ -1941,12 +1945,14 @@ mod tests {
     #[test]
     fn canonical_spatial_builtin_alias_does_not_require_extension() {
         let (root, store) = compat_root();
-        for name in ["Koch snowflake", "Heighway dragon"] {
+        let dragon = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Heighway dragon")
+            .unwrap();
+        for formula in [crate::curve::retired_formula_fixtures()[1].clone(), dragon] {
             let full = LocalData {
-                selected: builtin_formulas()
-                    .unwrap()
-                    .into_iter()
-                    .find(|f| f.name == name),
+                selected: Some(formula),
                 palette: Some("Gold".into()),
                 point_effect: Some("Comet".into()),
                 ..Default::default()
@@ -1963,10 +1969,7 @@ mod tests {
         // A local planar formula with the exact alias would make the simple
         // selection ambiguous in App; keep the exact spatial choice in journal.
         let mut full = LocalData {
-            selected: builtin_formulas()
-                .unwrap()
-                .into_iter()
-                .find(|f| f.name == "Koch snowflake"),
+            selected: Some(crate::curve::retired_formula_fixtures()[1].clone()),
             palette: Some("Gold".into()),
             ..Default::default()
         };
@@ -2219,6 +2222,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .filter(|f| f.trajectory_preset().is_some())
+            .chain([crate::curve::retired_formula_fixtures()[2].clone()])
         {
             let (root, store) = compat_root();
             let mut custom = builtin_formulas().unwrap()[0].clone();
