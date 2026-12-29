@@ -29,6 +29,8 @@ pub(super) fn performance_gate_render() {
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
         }, None,
     )).unwrap();
+    // The renderer hands its device to the background shader compilation.
+    let device = std::sync::Arc::new(device);
     let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
         label: None, ty: wgpu::QueryType::Timestamp, count: 2,
     });
@@ -81,6 +83,8 @@ pub(super) fn performance_gate_render() {
         let mut wall = Vec::new();
         let mut gpu = Vec::new();
         let mut prep = Vec::new();
+        let mut specialized_frames = 0u32;
+        let mut waits = Vec::new();
         for i in 0..frames+8 {
             // Fixed movement/phase, not the candidate's frame pacing or zoom-dependent initial rate.
             let elapsed = f64::from(i)/60.;
@@ -90,6 +94,11 @@ pub(super) fn performance_gate_render() {
             scene.prepare(&queue,&curve,1,&mut cam,palette,effect,vp,elapsed as f32);
             let prepare = begin.elapsed().as_secs_f64()*1000.;
             if i==0 { cold_ms=prepare; }
+            // Draw as the running application does once its background compilation
+            // has finished. Only the wait for it is left out of the frame time; its
+            // CPU work stays in the process metrics.
+            let waited = specialized_ribbon_wait(&mut scene,&device);
+            if waited>0. { waits.push(waited); }
             let mut enc = device.create_command_encoder(&Default::default());
             {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -107,13 +116,16 @@ pub(super) fn performance_gate_render() {
                         query_set:&queries,beginning_of_pass_write_index:Some(0),end_of_pass_write_index:Some(1),
                     }), occlusion_query_set:None,
                 });
+                take_draws();
                 scene.paint(&mut pass,vp);
             }
+            let (with_specialized,with_shared) = take_draws();
+            if with_specialized>0 && with_shared==0 { specialized_frames+=1; }
             enc.resolve_query_set(&queries,0..2,&resolved,0);
             enc.copy_buffer_to_buffer(&resolved,0,&read,0,16);
             queue.submit(Some(enc.finish()));
             device.poll(wgpu::Maintain::Wait);
-            let wall_ms=begin.elapsed().as_secs_f64()*1000.;
+            let wall_ms=begin.elapsed().as_secs_f64()*1000.-waited;
             let (tx,rx)=std::sync::mpsc::channel();
             read.slice(..).map_async(wgpu::MapMode::Read,move |r|{let _=tx.send(r);});
             device.poll(wgpu::Maintain::Wait);
@@ -131,9 +143,31 @@ pub(super) fn performance_gate_render() {
                 total_segments+=u64::from(scene.cache.segments)+1;
             }
         }
+        eprintln!("GATE_PROGRAM {id} specialized={specialized_frames}/{} waits={waits:?}",frames+8);
         // Raw timings, absolute geometry (never percentages alone), and first prepare.
         eprintln!("GATE_RAW {id} cold={cold_ms} prepare={prep:?} wall={wall:?} gpu={gpu:?} submitted={submitted} vertices={vertices} total={total_segments}");
     }
+}
+static SPECIALIZED_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static SHARED_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Stands in for `specialized.unwrap_or(shared)` where the renderer selects the
+/// program of a ribbon draw. The same choice, but counted.
+pub(super) fn drawn<'a>(
+    specialized: Option<&'a wgpu::RenderPipeline>, shared: &'a wgpu::RenderPipeline,
+) -> &'a wgpu::RenderPipeline {
+    let count = if specialized.is_some() { &SPECIALIZED_DRAWS } else { &SHARED_DRAWS };
+    count.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    specialized.unwrap_or(shared)
+}
+fn take_draws() -> (u32,u32) {
+    let take = |count: &std::sync::atomic::AtomicU32| count.swap(0,std::sync::atomic::Ordering::Relaxed);
+    (take(&SPECIALIZED_DRAWS),take(&SHARED_DRAWS))
+}
+/// Milliseconds spent waiting for the specialized ribbon program of this frame:
+/// 0 if it was ready, or if this renderer has only the shared program.
+#[allow(unused_variables)]
+fn specialized_ribbon_wait(scene: &mut SceneGpu, device: &std::sync::Arc<wgpu::Device>) -> f64 {
+    __SPECIALIZED__
 }
 fn submitted_geometry(scene: &SceneGpu) -> (u64,u64) {
     __GEOMETRY__
