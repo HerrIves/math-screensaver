@@ -310,7 +310,7 @@ fn cpu_percent(busy: f64, elapsed: Duration, cores: usize) -> Option<f32> {
 mod windows_gpu;
 
 #[cfg(windows)]
-mod system {
+pub mod system {
     use super::*;
     use std::{ffi::c_void, mem::size_of, ptr::null_mut};
     type Handle = *mut c_void;

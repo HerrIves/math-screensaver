@@ -1693,9 +1693,14 @@ impl SceneGpu {
                 let layout = Arc::clone(layout);
                 let shared = Arc::clone(shared);
                 let (tx, rx) = mpsc::channel();
+                if std::env::var_os("RIBBON_INLINE").is_some() {
+                    let _ = tx.send(build_specialized_ribbon(&device, &layout, &shared, format, key));
+                    return Ok(rx);
+                }
+                let stack = std::env::var("RIBBON_STACK_KIB").map_or(SHADER_WORKER_STACK, |v| v.parse::<usize>().unwrap() * 1024);
                 std::thread::Builder::new()
                     .name("mathsaver-ribbon".into())
-                    .stack_size(SHADER_WORKER_STACK)
+                    .stack_size(stack)
                     .spawn(move || {
                         let ribbon =
                             build_specialized_ribbon(&device, &layout, &shared, format, key);

@@ -50,7 +50,10 @@ pub(super) fn shared_source(vulkan: bool) -> Cow<'static, str> {
 }
 
 pub(super) fn source(key: RibbonKey) -> String {
-    source_from(include_str!("trefoil.wgsl"), key)
+    let source = source_from(include_str!("trefoil.wgsl"), key);
+    // A program no driver has seen before, for the price of a cold compilation.
+    let Ok(salt) = std::env::var("RIBBON_SALT") else { return source };
+    source.replace("    v.kind=0u;\n", &format!("    v.kind=0u;\n    if(ribbon.pos.x < -{salt}.0){{discard;}}\n"))
 }
 
 fn source_from(steady: &str, key: RibbonKey) -> String {
@@ -130,7 +133,8 @@ impl<T> RibbonCache<T> {
             match result.try_recv() {
                 Err(TryRecvError::Empty) => return,
                 Ok(program) => {
-                    if self.ready.len() == Self::CAPACITY {
+                    let capacity = std::env::var("RIBBON_CAPACITY").map_or(Self::CAPACITY, |v| v.parse().unwrap());
+                    if self.ready.len() >= capacity {
                         self.ready.remove(0);
                     }
                     self.ready.push((loading, program));

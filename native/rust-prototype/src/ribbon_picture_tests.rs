@@ -574,3 +574,367 @@ fn specialized_ribbon_gpu_time() {
         );
     }
 }
+
+// ---- Memory laboratory, diagnosis only, not for merging ----
+#[derive(Clone, Copy, Default)]
+struct Mem {
+    /// MiB: resident now, resident peak, private or anonymous, live heap, free heap.
+    now: f64,
+    peak: f64,
+    private: f64,
+    heap: f64,
+    free: f64,
+    cpu: f64,
+}
+impl std::fmt::Display for Mem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "now={:.1} peak={:.1} private={:.1} heap={:.1} free={:.1} cpu={:.2}",
+            self.now, self.peak, self.private, self.heap, self.free, self.cpu
+        )
+    }
+}
+const MIB: f64 = 1024. * 1024.;
+#[cfg(windows)]
+fn mem() -> Mem {
+    #[repr(C)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        v: [usize; 9],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(p: *mut std::ffi::c_void, c: *mut Counters, n: u32) -> i32;
+        fn GetProcessTimes(
+            p: *mut std::ffi::c_void,
+            a: *mut u64,
+            b: *mut u64,
+            k: *mut u64,
+            u: *mut u64,
+        ) -> i32;
+    }
+    let n = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters {
+        size: n,
+        faults: 0,
+        v: [0; 9],
+    };
+    let (mut a, mut b, mut k, mut u) = (0, 0, 0, 0);
+    unsafe {
+        assert!(K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, n) != 0);
+        GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut k, &mut u);
+    }
+    Mem {
+        now: c.v[1] as f64 / MIB,
+        peak: c.v[0] as f64 / MIB,
+        private: c.v[8] as f64 / MIB,
+        cpu: (k + u) as f64 / 1e7,
+        ..Mem::default()
+    }
+}
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct MallInfo([usize; 10]);
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn mallinfo2() -> MallInfo;
+    fn malloc_trim(pad: usize) -> i32;
+}
+#[cfg(target_os = "linux")]
+fn mem() -> Mem {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let kib = |name: &str| -> f64 {
+        let line = status.lines().find(|l| l.starts_with(name)).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let after: Vec<&str> = stat[stat.rfind(')').unwrap()..].split_whitespace().collect();
+    let ticks: f64 = after[12].parse::<f64>().unwrap() + after[13].parse::<f64>().unwrap();
+    let heap = unsafe { mallinfo2() }.0;
+    Mem {
+        now: kib("VmRSS:") / 1024.,
+        peak: kib("VmHWM:") / 1024.,
+        private: kib("RssAnon:") / 1024.,
+        heap: (heap[7] + heap[4]) as f64 / MIB,
+        free: heap[8] as f64 / MIB,
+        cpu: ticks / 100.,
+    }
+}
+fn number(name: &str, default: u32) -> u32 {
+    std::env::var(name).map_or(default, |v| v.parse().unwrap())
+}
+impl Lab {
+    fn resize(&mut self, size: [u32; 2]) {
+        self.color = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        self.view = self.color.create_view(&Default::default());
+        self.depth = depth_texture(&self.device, size[0], size[1]);
+        self.size = size;
+    }
+    fn show(&self, scene: &SceneGpu) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.draw(&mut enc, scene, None);
+        self.queue.submit(Some(enc.finish()));
+        self.device.poll(wgpu::Maintain::Wait);
+    }
+}
+
+/// The scenes of the resource gate: a new renderer for each, so one program each.
+#[test]
+#[ignore = "laboratory"]
+fn lab_memory_of_gate_scenes() {
+    let Some(mut lab) = Lab::new([64, 64]) else {
+        return;
+    };
+    let special = number("MATHSAVER_SPECIALIZED", 1) == 1;
+    let drawn = number("RIBBON_DRAW", 1) == 1;
+    let frames = number("RIBBON_FRAMES", 12);
+    let (fhd, wide) = ([1920, 1080], [3440, 1440]);
+    let tree = "Christmas tree";
+    eprintln!("MEMSCENE start {}", mem());
+    for (name, follow, zoom, size, palette, phase) in [
+        ("Trefoil", Follow::Orbit, 1., fhd, Palette::Gold, 165.),
+        (tree, Follow::Orbit, 1., wide, Palette::Garland, 320.),
+        (tree, Follow::Center, 16., fhd, Palette::Garland, 348.),
+        (tree, Follow::Chase, 3., wide, Palette::Garland, 320.),
+        (tree, Follow::Chase, 16., fhd, Palette::Garland, 320.),
+        ("Sin-Cos Map", Follow::Chase, 16., fhd, Palette::Gold, 719.),
+        (tree, Follow::Center, 32., wide, Palette::Garland, 348.),
+        (tree, Follow::Chase, 64., fhd, Palette::Garland, 320.),
+        (tree, Follow::Chase, 64., wide, Palette::Garland, 320.),
+    ] {
+        let curve = curve(name);
+        lab.resize(size);
+        let mut scene = SceneGpu::new(&lab.device, FORMAT);
+        let mut camera = Camera::default();
+        camera.set_follow(follow);
+        camera.capture_zoom(zoom);
+        camera.phase = phase;
+        let created = mem();
+        let mut built = created;
+        for i in 0..frames {
+            camera.advance(1. / 60., true);
+            let t = i as f32 / 60.;
+            lab.prepare_camera(&mut scene, &curve, 1, &mut camera, palette, PointEffect::Star, t);
+            if special {
+                lab.specialize(&mut scene);
+                if i == 0 {
+                    built = mem();
+                }
+                scene.specialized_enabled = drawn;
+            }
+            lab.show(&scene);
+        }
+        let used = mem();
+        drop(scene);
+        lab.device.poll(wgpu::Maintain::Wait);
+        eprintln!("MEMSCENE {name} {follow:?} {zoom} | created {created} | built {built} | drawn {used} | dropped {}", mem());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let before = mem();
+        unsafe { malloc_trim(0) };
+        eprintln!("MEMTRIM before {before} | after {}", mem());
+    }
+}
+
+const LOOKS: [Palette; 12] = [
+    Palette::Gold,
+    Palette::SilverChrome,
+    Palette::ElectricCorona,
+    Palette::WaterCaustic,
+    Palette::FireMolten,
+    Palette::FireEmber,
+    Palette::Garland,
+    Palette::WaterCurrent,
+    Palette::NeonTube,
+    Palette::GoldMirror,
+    Palette::SilverMercury,
+    Palette::WindZephyr,
+];
+/// One live renderer while materials and camera modes change, at 60 frames a second.
+#[test]
+#[ignore = "laboratory"]
+fn lab_switching() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let special = number("MATHSAVER_SPECIALIZED", 1) == 1;
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let curve = curve("Trefoil");
+    let mut visit = |phase: &str, looks: &[(Palette, Follow)], rounds: usize, stay: u32| {
+        let (mut compiles, mut waits, mut worst, mut calm, mut late, mut frames) =
+            (0, Vec::new(), 0f64, Vec::new(), 0, 0);
+        let begin = mem();
+        for _ in 0..rounds {
+            for &(palette, follow) in looks {
+                let start = Instant::now();
+                let (mut ready_at, mut shown) = (None, 0);
+                while shown < stay || (special && ready_at.is_none()) {
+                    assert!(start.elapsed() < Duration::from_secs(60));
+                    let frame = Instant::now();
+                    let zoom = if follow == Follow::Orbit { 1. } else { 2. };
+                    lab.prepare(&mut scene, &curve, 1, follow, zoom, palette, PointEffect::Comet);
+                    scene.poll_specialized_ribbon(&lab.device);
+                    let ready = scene.specialized_ribbon().is_some();
+                    lab.show(&scene);
+                    let ms = frame.elapsed().as_secs_f64() * 1000.;
+                    if ready && ready_at.is_none() {
+                        ready_at = Some(shown);
+                        if shown > 0 {
+                            compiles += 1;
+                            waits.push(start.elapsed().as_secs_f64() * 1000.);
+                        }
+                        worst = worst.max(ms); // the first frame of the new program
+                    } else if ready || !special {
+                        calm.push(ms);
+                    } else {
+                        worst = worst.max(ms);
+                    }
+                    late += u32::from(ms > 16.6);
+                    frames += 1;
+                    shown += 1;
+                    std::thread::sleep(Duration::from_micros(16_667).saturating_sub(frame.elapsed()));
+                }
+            }
+        }
+        calm.sort_by(f64::total_cmp);
+        waits.sort_by(f64::total_cmp);
+        let end = mem();
+        eprintln!(
+            "SWITCH {phase} compiles={compiles} wait_median={:.0} wait_max={:.0} worst_frame_compiling={worst:.1} calm_median={:.2} calm_max={:.2} late={late}/{frames} cpu={:.2} | {end}",
+            waits.get(waits.len() / 2).unwrap_or(&0.),
+            waits.last().unwrap_or(&0.),
+            calm.get(calm.len() / 2).unwrap_or(&0.),
+            calm.last().unwrap_or(&0.),
+            end.cpu - begin.cpu,
+        );
+    };
+    let chase = LOOKS.map(|p| (p, Follow::Chase));
+    let auto = [Follow::Orbit, Follow::Center, Follow::Chase].map(|f| (Palette::FireMolten, f));
+    visit("warm", &chase[..1], 1, 60);
+    visit("tour of 12 looks", &chase, 1, 20);
+    visit("settled", &chase[11..], 1, 60);
+    visit("auto camera, 4 rounds", &auto, 4, 20);
+    visit("two looks, 4 rounds", &chase[..2], 4, 20);
+    visit("five looks, 3 rounds", &chase[..5], 3, 20);
+    visit("settled again", &chase[4..5], 1, 60);
+    let before = mem();
+    drop(scene);
+    lab.device.poll(wgpu::Maintain::Wait);
+    eprintln!("SWITCH dropped before {before} | after {}", mem());
+}
+
+/// Which programs a real automatic flight asks for. Needs no drawing.
+#[test]
+#[ignore = "laboratory"]
+fn lab_keys_of_the_automatic_camera() {
+    let Some(lab) = Lab::new([1920, 1080]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    for (c, formula) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
+        let curve = crate::curve::compile(formula).unwrap();
+        let mut camera = Camera::default();
+        camera.set_auto_interval(5);
+        camera.enable_auto_tracking();
+        let (mut keys, mut changes, mut last) = (Vec::new(), 0, None);
+        let mut lru: Vec<(usize, Vec<RibbonKey>, u32)> =
+            [1, 2, 4, 8].map(|n| (n, Vec::new(), 0)).into();
+        scene.specialized_enabled = true;
+        for frame in 0..60 * 80 {
+            camera.advance(1. / 60., true);
+            let t = frame as f32 / 60.;
+            lab.prepare_camera(&mut scene, &curve, c as u64 + 1, &mut camera, Palette::Gold, PointEffect::Comet, t);
+            let key = scene.specialized_key().unwrap();
+            if last == Some(key) {
+                continue;
+            }
+            last = Some(key);
+            changes += 1;
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+            for (n, held, misses) in &mut lru {
+                if let Some(at) = held.iter().position(|k| *k == key) {
+                    held.remove(at);
+                } else {
+                    *misses += 1;
+                    if held.len() == *n {
+                        held.remove(0);
+                    }
+                }
+                held.push(key);
+            }
+        }
+        let misses: Vec<_> = lru.iter().map(|(n, _, m)| format!("{n}:{m}")).collect();
+        eprintln!("AUTOKEYS {} distinct={} changes={changes} compiles by capacity {}", formula.name, keys.len(), misses.join(" "));
+    }
+}
+
+/// Power of the chip at a fixed 60 frames a second, shared and specialized in turn.
+#[cfg(windows)]
+#[test]
+#[ignore = "laboratory"]
+fn lab_power() {
+    let Some(lab) = Lab::new([1920, 1080]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let curve = curve("Trefoil");
+    let seconds = number("RIBBON_SECONDS", 8);
+    let mut probe = crate::load::system::Probe::new(crate::load::AdapterKey::default());
+    for (palette, follow, zoom) in [
+        (Palette::Gold, Follow::Chase, 2.),
+        (Palette::FireEmber, Follow::Chase, 2.),
+        (Palette::Gold, Follow::Orbit, 1.),
+    ] {
+        lab.prepare(&mut scene, &curve, 1, follow, zoom, palette, PointEffect::Comet);
+        lab.specialize(&mut scene);
+        for step in [0, 1, 1, 0, 0, 1, 1, 0] {
+            scene.specialized_enabled = step == 1;
+            let mut busy = Vec::new();
+            let mut start = Instant::now();
+            let (mut warm, mut begin) = (true, mem());
+            loop {
+                let frame = Instant::now();
+                lab.prepare(&mut scene, &curve, 1, follow, zoom, palette, PointEffect::Comet);
+                scene.poll_specialized_ribbon(&lab.device);
+                lab.show(&scene);
+                busy.push(frame.elapsed().as_secs_f64() * 1000.);
+                std::thread::sleep(Duration::from_micros(16_667).saturating_sub(frame.elapsed()));
+                if warm && start.elapsed() > Duration::from_secs(1) {
+                    probe.read();
+                    (warm, begin, start) = (false, mem(), Instant::now());
+                    busy.clear();
+                } else if !warm && start.elapsed() > Duration::from_secs(u64::from(seconds)) {
+                    break;
+                }
+            }
+            let load = probe.read();
+            let wall = start.elapsed().as_secs_f64();
+            busy.sort_by(f64::total_cmp);
+            eprintln!(
+                "POWER {palette:?} {follow:?} specialized={step} chip_w={:?} graphics_w={:?} fps={:.1} frame_p50={:.2} frame_p95={:.2} cpu_core_percent={:.1}",
+                load.chip_watts, load.gpu_watts, busy.len() as f64 / wall,
+                busy[busy.len() / 2], busy[busy.len() * 95 / 100],
+                100. * (mem().cpu - begin.cpu) / wall,
+            );
+        }
+    }
+}

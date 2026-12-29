@@ -1,0 +1,92 @@
+name: Ribbon memory laboratory (diagnosis only)
+on:
+  push:
+    branches: [claude/ribbon-memory-lab]
+permissions:
+  contents: read
+concurrency:
+  group: ribbon-memory-lab
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: native/rust-prototype
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Pinned Rust
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+      - name: Build the program and its tests
+        run: |
+          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory trial | Out-Null
+          $tests = @(Get-ChildItem target/x86_64-pc-windows-msvc/release -Recurse -Filter math*saver*native-*.exe | Where-Object { (& $_.FullName --list 2>$null | Select-String 'specialized_ribbon_gpu_time') })
+          if ($tests.Count -ne 1) { throw "test program count $($tests.Count)" }
+          Copy-Item $tests[0].FullName trial/trial-tests.exe
+          Get-FileHash trial/* -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ribbon-memory-lab
+          path: native/rust-prototype/trial
+          retention-days: 3
+          if-no-files-found: error
+  linux:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [gate scenes 1, gate scenes 2, switching, keys]
+    defaults:
+      run:
+        working-directory: native/rust-prototype
+        shell: bash
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Graphics dependencies and pinned Rust
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+      - name: Measure
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --no-run --message-format=json > build.json
+          exe=$(python3 -c 'import json; print([d["executable"] for d in map(json.loads, open("build.json")) if d.get("executable") and d["profile"]["test"]][-1])')
+          lab() { label=$1; name=$2; shift 2; echo "== $label"; env "$@" "$exe" "$name" --ignored --nocapture --test-threads=1 2>&1 | grep -E "^(MEM|SWITCH|AUTO|RIBBON|thread)|panicked|test result"; }
+          case "$PART" in
+            gate*)
+              for round in 1 2 3; do
+                lab "shared $round" lab_memory MATHSAVER_SPECIALIZED=0
+                lab "specialized $round" lab_memory A=1
+                lab "built, not drawn $round" lab_memory RIBBON_DRAW=0
+                lab "no worker $round" lab_memory RIBBON_INLINE=1
+                lab "worker stack 2 MiB $round" lab_memory RIBBON_STACK_KIB=2048
+                lab "shared, one arena $round" lab_memory MATHSAVER_SPECIALIZED=0 MALLOC_ARENA_MAX=1
+                lab "specialized, one arena $round" lab_memory MALLOC_ARENA_MAX=1
+              done;;
+            switching)
+              for round in 1 2; do
+                lab "shared $round" lab_switching MATHSAVER_SPECIALIZED=0
+                for n in 1 2 4 8; do lab "capacity $n $round" lab_switching RIBBON_CAPACITY=$n; done
+              done;;
+            keys) lab "keys" lab_keys A=1;;
+          esac
