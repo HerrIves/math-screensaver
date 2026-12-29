@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [parts]
+        part: [trim-1, trim-2, trim-parts, trim-time]
     defaults:
       run:
         working-directory: native/rust-prototype
@@ -87,6 +87,14 @@ jobs:
               for round in 1 2; do
                 lab "shared $round" lab_switching MATHSAVER_SPECIALIZED=0
                 for n in 1 2 4 8; do lab "capacity $n $round" lab_switching RIBBON_CAPACITY=$n; done
+              done;;
+            trim-parts) for r in 1 2; do for m in 0 1 2 3; do lab "trim $m $r" lab_parts RIBBON_TRIM=$m; done; done;;
+            trim-time) for r in 1 2; do for m in 0 1 2 3; do lab "trim $m $r" lab_switching RIBBON_TRIM=$m; done; done;;
+            trim-*)
+              for r in 1 2 3 4; do
+                lab "shared $r" lab_memory MATHSAVER_SPECIALIZED=0
+                for m in 0 1 2 3; do lab "trim $m $r" lab_memory RIBBON_TRIM=$m; done
+                lab "shared, trim 3 $r" lab_memory MATHSAVER_SPECIALIZED=0 RIBBON_TRIM=3
               done;;
             parts) for r in 1 2; do lab "parts $r" lab_parts A=1; done;;
             keys) lab "keys" lab_keys A=1;;

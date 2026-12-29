@@ -1554,14 +1554,26 @@ impl SceneGpu {
                 push_constant_ranges: &[],
             }),
         );
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Native ribbon shader"),
-            source: wgpu::ShaderSource::Wgsl(ribbon_program::shared_source(is_vulkan(device))),
-        });
+        let whole = ribbon_program::shared_source(is_vulkan(device));
+        let mode = ribbon_program::trim_mode();
+        let module = |label: &str, source: String| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        };
+        let vertex_only = (mode >= 2)
+            .then(|| module("vertex", ribbon_program::only(&whole, &["vs", "compact_vs"])));
+        let fragment_only = (mode == 3).then(|| module("fragment", ribbon_program::only(&whole, &["fs"])));
+        let shared = (mode < 3).then(|| module("Native ribbon shader", whole.to_string()));
+        let shared_pair = [
+            shared.as_ref().or(vertex_only.as_ref()).unwrap(),
+            shared.as_ref().or(fragment_only.as_ref()).unwrap(),
+        ];
         let core = ribbon_pipeline(
             device,
             &pl,
-            [&shader; 2],
+            shared_pair,
             format,
             "Continuously composited luminous core",
             "vs",
@@ -1582,7 +1594,7 @@ impl SceneGpu {
         let compact_core = ribbon_pipeline(
             device,
             &pl,
-            [&shader; 2],
+            shared_pair,
             format,
             "Exact compacted ribbon triangle lists",
             "compact_vs",
@@ -1593,7 +1605,7 @@ impl SceneGpu {
                 .map_or(true, |v| v != "0"),
             ribbon_key: None,
             specialized: RibbonCache::new(),
-            shared_shader: Arc::new(shader),
+            shared_shader: Arc::new(vertex_only.or(shared).unwrap()),
             core,
             compact_core,
             pipeline_layout: pl,

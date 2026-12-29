@@ -50,7 +50,10 @@ pub(super) fn shared_source(vulkan: bool) -> Cow<'static, str> {
 }
 
 pub(super) fn source(key: RibbonKey) -> String {
-    let source = source_from(include_str!("trefoil.wgsl"), key);
+    let mut source = source_from(include_str!("trefoil.wgsl"), key);
+    if trim_mode() > 0 {
+        source = only(&source, &["fs"]);
+    }
     // A program no driver has seen before, for the price of a cold compilation.
     let Ok(salt) = std::env::var("RIBBON_SALT") else { return source };
     source.replace("    v.kind=0u;\n", &format!("    v.kind=0u;\n    if(ribbon.pos.x < -{salt}.0){{discard;}}\n"))
@@ -78,6 +81,54 @@ fn source_from(steady: &str, key: RibbonKey) -> String {
         u8::from(key.garland),
         key.follow,
     )
+}
+
+/// Only the functions that `entries` use. Everything else stays as it is.
+pub(super) fn only(source: &str, entries: &[&str]) -> String {
+    let source = source.replace("\r\n", "\n");
+    let mut items: Vec<(&str, String)> = Vec::new();
+    let mut lines = source.lines();
+    let mut attribute = String::new();
+    while let Some(line) = lines.next() {
+        if matches!(line.trim_end(), "@vertex" | "@fragment") {
+            attribute = format!("{line}\n");
+            continue;
+        }
+        let mut text = std::mem::take(&mut attribute) + line + "\n";
+        let mut name = "";
+        if let Some(rest) = line.strip_prefix("fn ") {
+            name = rest.split('(').next().unwrap();
+            let one_line = line.matches('{').count() == line.matches('}').count()
+                && line.trim_end().ends_with('}');
+            while !one_line {
+                let line = lines.next().expect("end of a shader function");
+                text += line;
+                text.push('\n');
+                if line == "}" {
+                    break;
+                }
+            }
+        }
+        items.push((name, text));
+    }
+    let mut used: Vec<&str> = entries.to_vec();
+    let mut next = 0;
+    while next < used.len() {
+        let (_, text) = items.iter().find(|i| i.0 == used[next]).expect("shader function");
+        next += 1;
+        for word in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
+            if !used.contains(&word) {
+                if let Some(item) = items.iter().find(|i| !i.0.is_empty() && i.0 == word) {
+                    used.push(item.0);
+                }
+            }
+        }
+    }
+    let kept = items.iter().filter(|i| i.0.is_empty() || used.contains(&i.0));
+    kept.map(|i| i.1.as_str()).collect()
+}
+pub(super) fn trim_mode() -> u32 {
+    std::env::var("RIBBON_TRIM").map_or(0, |v| v.parse().unwrap())
 }
 
 /// Finished programs, and at most one in the making.
