@@ -11,6 +11,8 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_CURVES: usize = 256;
 const TOUR_FILE: &str = "tour-seen";
 const AUTO_INTERVAL_FILE: &str = "auto-camera-interval.txt";
+const CLOCK_FILE: &str = "tree-clock-preferences.json";
+pub type ClockPreferences = std::collections::BTreeMap<String, bool>;
 pub const PROJECT_URL: &str = "https://github.com/HerrIves/math-screensaver";
 const ISSUE_FORM: &str = "https://github.com/HerrIves/math-screensaver/issues/new";
 // Conservative URL budget for browser/OS launch compatibility; never truncate.
@@ -1452,6 +1454,95 @@ impl Store {
             )
         })
     }
+    /// Optional per-material preference outside the strict compatible collection.
+    pub fn clock_preferences(&self) -> Result<ClockPreferences, String> {
+        let path = self.dir.join(CLOCK_FILE);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ClockPreferences::new())
+            }
+            Err(e) => return Err(format!("Read clock preference: {:?}", e.kind())),
+        };
+        if !meta.file_type().is_file() || meta.len() > 4096 {
+            return Err("Invalid clock preference; existing file kept.".into());
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&path)
+            .and_then(|f| f.take(4097).read_to_end(&mut bytes))
+            .map_err(|e| format!("Read clock preference: {:?}", e.kind()))?;
+        if bytes.len() > 4096 {
+            return Err("Invalid clock preference; existing file kept.".into());
+        }
+        let values: ClockPreferences = serde_json::from_slice(&bytes)
+            .map_err(|_| "Invalid clock preference; existing file kept.")?;
+        if values.len() > 64
+            || values
+                .keys()
+                .any(|k| k.is_empty() || k.len() > 64 || k.chars().any(char::is_control))
+        {
+            return Err("Invalid clock preference; existing file kept.".into());
+        }
+        Ok(values)
+    }
+    pub fn set_clock_preference(
+        &self,
+        palette: &str,
+        visible: bool,
+    ) -> Result<ClockPreferences, String> {
+        fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("Create clock preference folder: {:?}", e.kind()))?;
+        let _lock = self.lock().map_err(|e| e.to_string())?;
+        let mut values = self.clock_preferences()?;
+        values.insert(palette.into(), visible);
+        if values.len() > 64
+            || palette.is_empty()
+            || palette.len() > 64
+            || palette.chars().any(char::is_control)
+        {
+            return Err("Invalid clock preference; existing file kept.".into());
+        }
+        let data = serde_json::to_vec(&values).map_err(|_| "Could not encode clock preference.")?;
+        if data.len() > 4096 {
+            return Err("Clock preference too large; existing file kept.".into());
+        }
+        let path = self.dir.join(CLOCK_FILE);
+        let temp = self.dir.join(format!(
+            ".tree-clock-{}-{}.tmp",
+            std::process::id(),
+            stamp()
+        ));
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)
+            .map_err(|e| format!("Create temporary clock preference: {:?}", e.kind()))?;
+        let result = file.write_all(&data).and_then(|_| file.sync_all());
+        drop(file);
+        let result = result.and_then(|_| {
+            retry_replace(
+                || replace_extension(&temp, &path),
+                cfg!(windows),
+                |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+            )
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result.map_err(|e| {
+            format!(
+                "Save clock preference: {:?}; existing preference kept.",
+                e.kind()
+            )
+        })?;
+        sync_profile_dir(&self.dir).map_err(|e| {
+            format!(
+                "Clock preference published; directory sync failed: {:?}",
+                e.kind()
+            )
+        })?;
+        Ok(values)
+    }
     pub fn tour_seen(&self) -> bool {
         self.dir.join(TOUR_FILE).is_file()
     }
@@ -1647,6 +1738,30 @@ mod tests {
         ));
         let store = Store::with_stable_path(root.join("stable"), Some(root.join("copy"))).unwrap();
         (root, store)
+    }
+    #[test]
+    fn clock_preferences_are_atomic_bounded_and_do_not_change_compatible_profile() {
+        let (root, store) = compat_root();
+        let data = compat_fixture();
+        store.save(&data).unwrap();
+        let before = fs::read(store.profile_path()).unwrap();
+        assert!(store.clock_preferences().unwrap().is_empty());
+        store.set_clock_preference("Garland", false).unwrap();
+        store.set_clock_preference("Neon Tube", true).unwrap();
+        assert_eq!(fs::read(store.profile_path()).unwrap(), before);
+        let reopened =
+            Store::with_stable_path(root.join("stable"), Some(root.join("copy"))).unwrap();
+        let values = reopened.clock_preferences().unwrap();
+        assert_eq!(values.get("Garland"), Some(&false));
+        assert_eq!(values.get("Neon Tube"), Some(&true));
+        let disk = reopened.load().unwrap();
+        reopened.save(&disk).unwrap();
+        assert_eq!(reopened.clock_preferences().unwrap(), values);
+        let bad = reopened.dir.join(CLOCK_FILE);
+        fs::write(&bad, b"{incomplete").unwrap();
+        assert!(reopened.set_clock_preference("Garland", true).is_err());
+        assert_eq!(fs::read(&bad).unwrap(), b"{incomplete");
+        fs::remove_dir_all(root).unwrap();
     }
     fn compat_fixture() -> LocalData {
         let forms = builtin_formulas().unwrap();

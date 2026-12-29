@@ -493,6 +493,8 @@ pub struct App {
     pub revision: u64,
     pub camera: Camera,
     auto_interval_error: Option<String>,
+    clock_preferences: crate::storage::ClockPreferences,
+    clock_preference_error: Option<String>,
     pub palette: Palette,
     pub point_effect: PointEffect,
     // Kept only in old profile storage; never controls this app's rendering.
@@ -564,6 +566,10 @@ impl App {
                 None
             }
             Err(error) => Some(error),
+        };
+        let (clock_preferences, clock_preference_error) = match store.clock_preferences() {
+            Ok(values) => (values, None),
+            Err(error) => (Default::default(), Some(error)),
         };
         let palette = palette_from_profile(data.palette.as_deref()).unwrap_or(if fresh {
             Palette::Garland
@@ -652,6 +658,8 @@ impl App {
             revision: 1,
             camera,
             auto_interval_error,
+            clock_preferences,
+            clock_preference_error,
             palette,
             point_effect,
             legacy_match_particle_palette: data.match_particle_palette,
@@ -1411,12 +1419,36 @@ impl App {
         let progress = ((now - *last - AUTO_FADE_DELAY) / AUTO_FADE_DURATION).clamp(0., 1.);
         (1. - progress) as f32
     }
+    fn clock_enabled(&self) -> bool {
+        self.curve.xy_upright
+            && self
+                .clock_preferences
+                .get(self.palette.label())
+                .copied()
+                .unwrap_or(self.palette == Palette::Garland)
+    }
+    fn choose_clock(&mut self, palette: Palette, visible: bool) {
+        self.clock_preferences
+            .insert(palette.label().into(), visible);
+        self.clock_preference_error = if self.persistence_ok {
+            match self.store.set_clock_preference(palette.label(), visible) {
+                Ok(values) => {
+                    self.clock_preferences = values;
+                    None
+                }
+                Err(error) => Some(format!("Clock choice not saved: {error}")),
+            }
+        } else {
+            Some("Clock choice not saved: profile unavailable; session only.".into())
+        };
+    }
     pub fn holiday_eligible(&self) -> bool {
         self.curve.xy_upright && self.palette == Palette::Garland
     }
     pub fn update_holiday_live(&mut self, now: std::time::Instant) -> bool {
-        self.holiday
-            .update_live(now, self.curve.xy_upright && !self.focus)
+        let clock = self.clock_enabled();
+        let watch = !self.focus && (clock || self.holiday_eligible());
+        self.holiday.update_live(now, watch, clock && !self.focus)
     }
     pub fn update_holiday_capture(&mut self, time: LocalTime, preview: bool) {
         self.holiday.update_capture(
@@ -1427,14 +1459,16 @@ impl App {
     }
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.ui_controls(ctx);
+        let show_clock = self.clock_enabled();
         self.holiday.update_presentation(
             ctx.input(|i| i.time),
             self.curve.xy_upright,
             self.holiday_eligible(),
+            show_clock,
             !self.focus,
             self.paused,
         );
-        if self.holiday.active() {
+        if self.holiday.active() || self.holiday.greeting_age().is_some() {
             self.holiday.paint(ctx, self.palette);
         }
     }
@@ -1834,6 +1868,9 @@ impl App {
         let mut speed_commit = false;
         let mut auto_interval = self.camera.auto_interval();
         let mut auto_interval_commit = false;
+        let clock_palette = self.palette;
+        let mut show_clock = self.clock_enabled();
+        let mut clock_commit = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
         let mut experiment_fps = self.experiment_fps;
         let mut display = self.display.clone();
@@ -2093,6 +2130,14 @@ impl App {
                             if let Some(error) = &self.auto_interval_error {
                                 ui.label(RichText::new(error).size(11.5).color(ui_accent(ui)));
                             }
+                            if self.curve.xy_upright {
+                                ui.separator();
+                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, MUTED);
+                                clock_commit = ui.checkbox(&mut show_clock, "Show clock").changed();
+                                if let Some(error) = &self.clock_preference_error {
+                                    ui.label(RichText::new(error).size(11.5).color(ui_accent(ui)));
+                                }
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
@@ -2214,6 +2259,9 @@ impl App {
             } else {
                 Some("Auto camera interval not saved: profile unavailable; session only.".into())
             };
+        }
+        if clock_commit {
+            self.choose_clock(clock_palette, show_clock);
         }
         if display != self.display {
             self.choose_display(display);
@@ -3375,6 +3423,65 @@ mod tests {
         App::new(Some(path), false).unwrap()
     }
     #[test]
+    fn tree_show_clock_checkbox_persists_per_material_and_never_reserves_other_scenes() {
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-clock-settings-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.choose_named("Christmas tree").unwrap();
+        a.choose_palette(Palette::Garland);
+        a.settings = true;
+        let local = LocalTime::parse("2026-12-29T14:30:07").unwrap();
+        a.update_holiday_capture(local, false);
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        settle(&mut a, &ctx, &mut t);
+        assert!(a.clock_enabled() && a.holiday.active());
+        reveal_label(&mut a, &ctx, &mut t, "Advanced");
+        let first = settle(&mut a, &ctx, &mut t);
+        assert!(
+            label_position(&first, "Auto camera interval").y
+                < label_position(&first, "Show clock").y
+        );
+        assert!(label_position(&first, "Show clock").y < label_position(&first, "Advanced").y);
+        let compatible_before = std::fs::read(a.store.profile_path()).ok();
+        click_label(&mut a, &ctx, &mut t, "Show clock");
+        assert!(!a.clock_enabled() && !a.holiday.active());
+        assert_eq!(
+            std::fs::read(a.store.profile_path()).ok(),
+            compatible_before
+        );
+        assert!(!a.holiday.greeting_age().is_some());
+        a.choose_palette(Palette::NeonTube);
+        assert!(!a.clock_enabled());
+        settle(&mut a, &ctx, &mut t);
+        click_label(&mut a, &ctx, &mut t, "Show clock");
+        assert!(a.clock_enabled() && a.holiday.active());
+        a.choose_palette(Palette::Garland);
+        assert!(!a.clock_enabled());
+        a.choose_palette(Palette::NeonTube);
+        assert!(a.clock_enabled());
+        a.choose_named("Trefoil").unwrap();
+        let other = settle(&mut a, &ctx, &mut t);
+        assert!(visible_label(&other, "Show clock").is_none());
+        assert!(!a.holiday.active());
+        drop(a);
+        let mut reopened = App::new(Some(path), false).unwrap();
+        reopened.choose_named("Christmas tree").unwrap();
+        reopened.choose_palette(Palette::Garland);
+        assert!(!reopened.clock_enabled());
+        reopened.choose_palette(Palette::NeonTube);
+        assert!(reopened.clock_enabled());
+        reopened.choose_palette(Palette::WindZephyr);
+        assert!(!reopened.clock_enabled());
+    }
+    #[test]
     fn permanent_tree_clock_and_advanced_preview_real_button() {
         let mut a = app();
         a.choose_named("Christmas tree").unwrap();
@@ -3385,7 +3492,7 @@ mod tests {
         App::apply_style(&ctx);
         let mut time = 0.;
         let first = settle(&mut a, &ctx, &mut time);
-        assert!(a.holiday.active());
+        assert!(!a.holiday.active());
         assert!(a.holiday.greeting_age().is_none());
         assert!(
             visible_label(&first, "14:30:07").is_none(),
@@ -3415,7 +3522,7 @@ mod tests {
         click_label(&mut a, &ctx, &mut time, "Stop New Year preview");
         assert!(!a.holiday.preview_active(time));
         settle(&mut a, &ctx, &mut time);
-        assert!(a.holiday.active() && a.holiday.greeting_age().is_none());
+        assert!(!a.holiday.active() && a.holiday.greeting_age().is_none());
         a.palette = Palette::Garland;
         a.settings = false;
         a.update_holiday_capture(LocalTime::parse("2027-01-01T00:01:00").unwrap(), false);

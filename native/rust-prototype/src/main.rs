@@ -107,7 +107,11 @@ fn capture(
         );
         let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
         scene.set_particle_palette(app.particle_palette_matches());
-        scene.set_new_year(app.holiday.active(), app.holiday.age());
+        scene.set_new_year(
+            app.holiday.active(),
+            app.holiday.greeting_age().is_some(),
+            app.holiday.age(),
+        );
         scene.prepare(
             &queue,
             &app.curve,
@@ -166,7 +170,11 @@ fn capture(
             );
             let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
             scene.set_particle_palette(app.particle_palette_matches());
-            scene.set_new_year(app.holiday.active(), app.holiday.age());
+            scene.set_new_year(
+                app.holiday.active(),
+                app.holiday.greeting_age().is_some(),
+                app.holiday.age(),
+            );
             scene.prepare(
                 &queue,
                 &app.curve,
@@ -1023,9 +1031,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         renderer
                             .scene
                             .set_particle_palette(app.particle_palette_matches());
-                        renderer
-                            .scene
-                            .set_new_year(app.holiday.active() && !app.focus, app.holiday.age());
+                        renderer.scene.set_new_year(
+                            app.holiday.active() && !app.focus,
+                            app.holiday.greeting_age().is_some() && !app.focus,
+                            app.holiday.age(),
+                        );
                         let scene_elapsed = playback_clock.elapsed(
                             start,
                             if playback_changed || app.curve.is_changing_attractor() {

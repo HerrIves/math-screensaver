@@ -148,9 +148,12 @@ pub struct HolidayClock {
 impl HolidayClock {
     // Clock samples the native civil clock only once per second while Tree
     // is visible. Non-tree scenes never sample or allocate seasonal state.
-    pub fn update_live(&mut self, now: Instant, tree: bool) -> bool {
+    pub fn update_live(&mut self, now: Instant, watch: bool, show_clock: bool) -> bool {
         let old = self.local.map(LocalTime::digits);
-        if !tree {
+        let stage =
+            |local: Option<LocalTime>| local.and_then(LocalTime::event_age).map(|age| age < 60.);
+        let old_stage = stage(self.local);
+        if !watch {
             self.sample = None;
             self.sample_deadline = None;
             self.local = None;
@@ -168,7 +171,7 @@ impl HolidayClock {
         self.local = self
             .sample
             .map(|(time, at)| time.advance(now.saturating_duration_since(at).as_secs_f64()));
-        old != self.local.map(LocalTime::digits)
+        (show_clock && old != self.local.map(LocalTime::digits)) || old_stage != stage(self.local)
     }
     pub fn update_capture(&mut self, local: LocalTime, tree: bool, preview: bool) {
         self.capture_preview = preview;
@@ -200,6 +203,7 @@ impl HolidayClock {
         now: f64,
         tree: bool,
         automatic: bool,
+        show_clock: bool,
         visible: bool,
         paused: bool,
     ) {
@@ -255,11 +259,13 @@ impl HolidayClock {
                 }
             })
             .or_else(|| self.local.map(LocalTime::digits));
-        self.clock_visible = visible && self.digits.is_some();
+        self.clock_visible = visible
+            && (show_clock || preview.is_some() || self.capture_preview)
+            && self.digits.is_some();
         if !paused {
             self.clock_motion = (now % 600.) as f32;
         }
-        if !self.clock_visible {
+        if !self.clock_visible && self.greeting_age().is_none() {
             self.artwork = None;
         }
     }
@@ -274,13 +280,16 @@ impl HolidayClock {
         self.visual.and_then(|(_, age)| (age >= 0.).then_some(age))
     }
     pub fn paint(&mut self, ctx: &egui::Context, palette: Palette) {
-        if self.clock_visible {
-            if let Some(digits) = self.digits {
-                let greeting = self.greeting_age();
-                self.artwork
-                    .get_or_insert_with(|| Box::new(trajectory::Artwork::default()))
-                    .paint(ctx, palette, digits, self.clock_motion, greeting);
-            }
+        let greeting = self.greeting_age();
+        let digits = if self.clock_visible {
+            self.digits
+        } else {
+            None
+        };
+        if digits.is_some() || greeting.is_some() {
+            self.artwork
+                .get_or_insert_with(|| Box::new(trajectory::Artwork::default()))
+                .paint(ctx, palette, digits, self.clock_motion, greeting);
         }
     }
 }
@@ -290,6 +299,35 @@ mod tests {
     use super::*;
     fn local(v: &str) -> LocalTime {
         LocalTime::parse(v).unwrap()
+    }
+    #[test]
+    fn hidden_clock_does_not_hide_automatic_event_and_preview_restores_preference() {
+        let mut c = HolidayClock::default();
+        for (value, fire, greeting) in [
+            ("2026-12-31T23:59:59", false, false),
+            ("2027-01-01T00:00:00", true, true),
+            ("2027-01-01T00:00:59", true, true),
+            ("2027-01-01T00:01:00", false, true),
+            ("2027-01-01T23:59:59", false, true),
+            ("2027-01-02T00:00:00", false, false),
+        ] {
+            c.update_capture(local(value), true, false);
+            c.update_presentation(0., true, true, false, true, false);
+            assert!(!c.active());
+            assert_eq!(c.age().is_some(), fire);
+            assert_eq!(c.greeting_age().is_some(), greeting);
+            if !greeting {
+                assert!(c.artwork.is_none());
+            }
+        }
+        c.update_capture(local("2026-12-29T14:30:07"), true, false);
+        assert!(c.toggle_preview(10.));
+        c.update_presentation(10., true, false, false, true, false);
+        assert!(c.active() && c.digits == Some((23, 59, 58)));
+        c.update_presentation(12., true, false, false, true, false);
+        assert!(c.active() && c.age().is_some());
+        c.update_presentation(72., true, false, false, true, false);
+        assert!(!c.active() && c.greeting_age().is_none());
     }
     #[test]
     fn exact_real_event_windows() {
@@ -304,7 +342,7 @@ mod tests {
         ];
         for (v, fire, greeting) in cases {
             c.update_capture(local(v), true, false);
-            c.update_presentation(0., true, true, true, false);
+            c.update_presentation(0., true, true, true, true, false);
             assert!(c.active(), "clock {v}");
             assert_eq!(c.age().is_some(), fire, "fire {v}");
             assert_eq!(c.greeting_age().is_some(), greeting, "greeting {v}");
@@ -319,30 +357,30 @@ mod tests {
     fn preview_countdown_one_minute_cancel_pause_and_release_non_tree() {
         let mut c = HolidayClock::default();
         c.update_capture(local("2026-12-29T14:30:07"), true, false);
-        c.update_presentation(0., true, false, true, false);
+        c.update_presentation(0., true, false, true, true, false);
         assert!(
             c.active() && c.age().is_none() && c.greeting_age().is_none() && c.artwork.is_none()
         );
         assert!(c.toggle_preview(10.));
-        c.update_presentation(10., true, false, true, false);
+        c.update_presentation(10., true, false, true, true, false);
         assert_eq!(c.digits, Some((23, 59, 58)));
         assert_eq!(c.age(), None);
-        c.update_presentation(12., true, false, true, false);
+        c.update_presentation(12., true, false, true, true, false);
         assert_eq!(c.age(), Some(0.));
         assert_eq!(c.digits, Some((0, 0, 0)));
-        c.update_presentation(27.25, true, false, true, false);
-        c.update_presentation(30., true, false, true, true);
+        c.update_presentation(27.25, true, false, true, true, false);
+        c.update_presentation(30., true, false, true, true, true);
         assert_eq!(c.age(), Some(15.25));
-        c.update_presentation(72., true, false, true, true);
+        c.update_presentation(72., true, false, true, true, true);
         assert!(
             c.active() && c.age().is_none() && c.greeting_age().is_none() && !c.preview_active(72.)
         );
         assert_eq!(c.digits, Some((14, 30, 7)));
         assert!(c.toggle_preview(80.));
         assert!(!c.toggle_preview(81.));
-        c.update_presentation(81., true, false, true, false);
+        c.update_presentation(81., true, false, true, true, false);
         assert!(c.active() && c.greeting_age().is_none());
-        c.update_presentation(82., false, false, true, false);
+        c.update_presentation(82., false, false, true, true, false);
         assert!(!c.active() && c.artwork.is_none() && c.paused_redraw_delay().is_none());
     }
     #[test]
@@ -350,14 +388,14 @@ mod tests {
         let mut c = HolidayClock::default();
         let midnight = local("2027-01-01T00:00:15");
         c.update_capture(midnight, true, false);
-        c.update_presentation(0., true, false, true, false);
+        c.update_presentation(0., true, false, true, true, false);
         assert!(c.active() && c.age().is_none());
-        c.update_presentation(0., true, true, true, false);
+        c.update_presentation(0., true, true, true, true, false);
         assert_eq!(c.age(), Some(15.));
         c.update_capture(midnight, true, true);
-        c.update_presentation(0., true, false, true, false);
+        c.update_presentation(0., true, false, true, true, false);
         assert_eq!(c.age(), Some(15.));
-        c.update_presentation(0., true, false, false, false);
+        c.update_presentation(0., true, false, true, false, false);
         assert!(!c.active() && c.artwork.is_none());
     }
 }
