@@ -755,7 +755,8 @@ fn new_year_spark_burst(v:VertexOut)->vec3<f32>{
     let rotation=v.spot*0.43;
     let at_center=dot(q,q)<0.000000000001;
     let angle=atan2(select(q.y,0.0,at_center),select(q.x,1.0,at_center));
-    let slot=round((angle+rotation)*2.54647908947);
+    let raw_slot=round((angle+rotation)*2.54647908947);
+    let slot=mod_positive(raw_slot,16.0);
     let phi=slot*0.39269908170-rotation;
     let ray=vec2<f32>(cos(phi),sin(phi));
     let seed=fract((slot+40.0)*0.61803398875+v.spot*0.3721);
