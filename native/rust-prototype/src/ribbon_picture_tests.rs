@@ -201,6 +201,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
     }
     assert_eq!(keys.len(), 19, "18 materials and Garland");
     let mut changed_too_much = Vec::new();
+    let mut vertex_programs = Vec::new();
     for (palette, (follow, zoom)) in cases {
         for (c, curve) in curves.iter().enumerate() {
             let effect = [PointEffect::Comet, PointEffect::Star][c];
@@ -217,6 +218,10 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             let shared = lab.image(&scene);
             scene.specialized_enabled = true;
             lab.specialize(&mut scene);
+            let compact = scene.specialized_key().unwrap().compact;
+            if !vertex_programs.contains(&compact) {
+                vertex_programs.push(compact);
+            }
             scene.transition_active = true;
             assert!(scene.specialized_ribbon().is_none(), "auto camera flight");
             scene.transition_active = false;
@@ -240,6 +245,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         }
     }
     assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
+    assert_eq!(vertex_programs.len(), 2, "plain and compact draws");
 }
 
 #[test]

@@ -17,6 +17,8 @@ pub(super) struct RibbonKey {
     pub garland: bool,
     /// `Follow` as the shader sees it: orbit 0, center 1, chase 2.
     pub follow: u8,
+    /// The vertex program: packed and indexed draws use `compact_vs`.
+    pub compact: bool,
 }
 
 const ENTRY: &str = "@fragment\nfn fs(v:VertexOut)->@location(0) vec4<f32>{\n";
@@ -66,7 +68,7 @@ pub(super) struct RibbonCache<T> {
 
 impl<T> RibbonCache<T> {
     /// Switching back to a recent palette or camera mode needs no compilation.
-    pub const CAPACITY: usize = 6;
+    pub const CAPACITY: usize = 8;
     /// A worker thread that cannot start may be a passing shortage.
     const START_ATTEMPTS: u32 = 3;
     const START_DELAY: Duration = Duration::from_secs(5);
@@ -152,6 +154,7 @@ mod tests {
                         material,
                         garland,
                         follow,
+                        compact: false,
                     });
                     let module = naga::front::wgsl::parse_str(&source).unwrap();
                     naga::valid::Validator::new(
@@ -170,6 +173,7 @@ mod tests {
             material,
             garland: false,
             follow: 0,
+            compact: false,
         }
     }
 
@@ -212,18 +216,18 @@ mod tests {
     #[test]
     fn a_late_result_never_evicts_the_program_in_use() {
         let (mut cache, now) = (RibbonCache::new(), Instant::now());
-        for material in 0..6 {
+        for material in 0..8 {
             load(&mut cache, material, now);
         }
-        // 0 is the oldest. Start 6, return to 0, then 6 arrives.
+        // 0 is the oldest. Start 8, return to 0, then 8 arrives.
         let (tx, rx) = channel();
-        cache.poll(key(6), now, |_| Ok(rx));
+        cache.poll(key(8), now, |_| Ok(rx));
         cache.poll(key(0), now, never);
-        tx.send(6).unwrap();
+        tx.send(8).unwrap();
         cache.poll(key(0), now, never);
         assert_eq!(cache.get(key(0)), Some(&0), "in use");
         assert_eq!(cache.get(key(1)), None, "least recently used");
-        assert_eq!(cache.get(key(6)), Some(&6));
+        assert_eq!(cache.get(key(8)), Some(&8));
         assert_eq!(cache.ready.len(), RibbonCache::<u8>::CAPACITY);
     }
 
@@ -270,6 +274,7 @@ mod tests {
             material: 4,
             garland: false,
             follow: 2,
+            compact: false,
         };
         let lf = include_str!("trefoil.wgsl").replace("\r\n", "\n");
         assert_eq!(
