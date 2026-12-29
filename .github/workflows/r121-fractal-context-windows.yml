@@ -1,0 +1,92 @@
+name: R121 isolated Windows context visual regression
+on:
+  push:
+    branches: [lab/r121-fractal-context-windows]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/mathsaver-context-target
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ad78cabc0f58c72d4df2c5feeec9b880ca795819
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8c5d974f55dee4f36119f0ed8a814eda137b55c9
+          path: candidate
+          persist-credentials: false
+      - name: Exact source baseline build
+        shell: pwsh
+        working-directory: base/native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne 'ad78cabc0f58c72d4df2c5feeec9b880ca795819') { throw 'Unexpected baseline' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" ../../../baseline.exe
+      - name: Exact candidate Windows non-GPU tests and release build
+        shell: pwsh
+        working-directory: candidate/native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne '8c5d974f55dee4f36119f0ed8a814eda137b55c9') { throw 'Unexpected candidate' }
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" ../../../candidate.exe
+          Get-FileHash ../../../candidate.exe, ../../../baseline.exe -Algorithm SHA256
+      - name: Matched actual offscreen baseline and candidate using product default Auto
+        shell: pwsh
+        run: |
+          @'
+          import json,subprocess
+          from pathlib import Path
+          root=Path.cwd()
+          evidence=root/"evidence"
+          evidence.mkdir()
+          cases=[]
+          for slug,name in [("koch","Koch snowflake"),("dragon","Heighway dragon"),("nebula","Recursive Nebula")]:
+              for view,args in [("orbit",[]),("track",["--follow"]),("chase",["--chase"]),("orbit-close",["--capture-zoom","4"]),("track-close",["--follow","--capture-zoom","16"]),("chase-close",["--chase","--capture-zoom","8"])]:
+                  cases.append((slug+"-"+view,name,args,True))
+          for slug,name in [("trefoil","Trefoil"),("tree","Christmas tree"),("lissajous","Lissajous"),("orbit","Orbit"),("rose","Rose"),("star-knot","Star knot"),("wave","Wave"),("map","Sin-Cos Map"),("thomas","Thomas attractor"),("three-body","Three-body orbit")]:
+              for mode,args in [("orbit",[]),("close",["--chase","--capture-zoom","16"])]:
+                  cases.append(("ordinary-"+slug+"-"+mode,name,args,False))
+          for mode in ("baseline","candidate"):
+              for case,name,args,changed in cases:
+                  p=root/"profiles"/mode/case;p.mkdir(parents=True)
+                  (p/"curves.json").write_text(json.dumps({"palette":"Stardust Nebula","point_effect":"Comet","speed":0.6}),encoding="utf-8")
+                  (p/"tour-seen").write_text("1")
+                  dst=evidence/(mode+"-"+case+".ppm")
+                  result=subprocess.run([str(root/(mode+".exe")),"--backend","auto","--profile",str(p),"--curve",name,"--capture",str(dst),"--capture-size","1280x720","--capture-phase","1370","--capture-frames","2",*args],timeout=90)
+                  if result.returncode:
+                      error=p/"last-error.txt"
+                      if error.exists():print(error.read_text())
+                      raise RuntimeError(f"{mode}/{case}: {result.returncode}")
+          report={}
+          for case,name,args,changed in cases:
+              a=(evidence/("baseline-"+case+"-001.ppm")).read_bytes();b=(evidence/("candidate-"+case+"-001.ppm")).read_bytes()
+              assert len(a)==len(b)
+              report[case]={"equal":a==b,"different_bytes":sum(x!=y for x,y in zip(a,b)),"intended_visual_change":changed}
+          (evidence/"comparison.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
+          assert all(v["equal"] for v in report.values() if not v["intended_visual_change"])
+          assert all(not v["equal"] for v in report.values() if v["intended_visual_change"])
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: R121-native-Windows-evidence
+          path: |
+            evidence/*-001.ppm
+            evidence/comparison.json
+          if-no-files-found: warn
+          retention-days: 3
