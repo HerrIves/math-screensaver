@@ -52,6 +52,13 @@ receipts describe past experiments, not today's acceptance threshold.
 - Scene measurement uses a dedicated ephemeral release binary importing only
   camera, curve and GPU modules with the same fixed harness; no app or libtest
   code layout. Full-app first-image measurements remain separate.
+- A renderer that compiles a ribbon program for the current material and camera
+  in the background is measured with that program, as the application draws after
+  the compilation. The harness waits for it in the frame that needs it, leaves
+  only this wait out of the frame time and records it as `GATE_PROGRAM`; the
+  compilation stays in the process CPU, wall and RSS metrics. If any frame falls
+  back to the shared program, or the interface is only partly recognized, the
+  gate fails.
 - Before grading A/B, measure the exact same baseline executable against itself
   (A/A), using three fixed alternating ABBA/BAAB blocks for **every** required
   workload and metric, including first-image and process measurements. For each

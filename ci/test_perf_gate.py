@@ -6,15 +6,21 @@ import tempfile
 import unittest
 from unittest.mock import patch, call
 
-from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude, needs_second_series, apply_second_series, run_comparison, identical_programs
+from perf_gate import parse_scene, compare_blocks, baseline_kind, PILOT_REF, PILOT_SHA, PARITY_REF, PARITY_SHA, BOOTSTRAP, discover_lavapipe_icd, verify_bootstrap_lineage, block_order, calibrate_blocks, compare_calibrated, install_harness, conclude, needs_second_series, apply_second_series, run_comparison, identical_programs, has_specialized_ribbon
 
 
-def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360):
+def program(case="x", used=0, total=38, waits="[]"):
+    return f"GATE_PROGRAM {case} specialized={used}/{total} waits={waits}"
+
+
+def log(cases=("x",), frames=30, gpu=1.0, submitted=60, vertices=360, programs=None):
     values = json.dumps([gpu] * frames)
     rows = [f"GATE_RAW {case} cold=2 prepare={values} wall={values} gpu={values} "
             f"submitted={submitted} vertices={vertices} total=100"
             for case in cases]
-    return '\n'.join(['GATE_ADAPTER Vulkan "llvmpipe (test)"', *rows])
+    if programs is None:
+        programs = [program(case) for case in cases]
+    return '\n'.join(['GATE_ADAPTER Vulkan "llvmpipe (test)"', *programs, *rows])
 
 
 def block(base, candidate, submitted=100, candidate_submitted=None):
@@ -53,6 +59,24 @@ class ParseTests(unittest.TestCase):
     def test_missing_timestamp_not_silently_passed(self):
         with self.assertRaises(ValueError):
             parse_scene('GATE_ADAPTER Vulkan "llvmpipe"\n', ["x"], frames=30)
+
+    def test_every_frame_must_use_the_program_of_this_renderer(self):
+        ready = program(used=38, waits="[12.5]")
+        r = parse_scene(log(programs=[ready]), ["x"], frames=30, specialized=True)
+        self.assertEqual(r["programs"], {"x": {"specialized": True, "compilation_waits_ms": [12.5]}})
+        r = parse_scene(log(), ["x"], frames=30)
+        self.assertEqual(r["programs"], {"x": {"specialized": False, "compilation_waits_ms": []}})
+        for programs, specialized in (
+                ([], True), ([], False), ([ready, ready], True),
+                ([program()], True),  # only the shared program was measured
+                ([program(used=37, waits="[12.5]")], True),
+                ([program(used=38)], True),  # ready without a compilation
+                ([program(used=30, total=30, waits="[12.5]")], True),
+                ([program(used=38, waits="[0]")], True),
+                ([ready], False), ([ready, program("y")], True)):
+            with self.subTest(programs=programs, specialized=specialized), \
+                    self.assertRaises(ValueError):
+                parse_scene(log(programs=programs), ["x"], frames=30, specialized=specialized)
 
 
 class BaselineSelectionTests(unittest.TestCase):
@@ -153,6 +177,29 @@ class HarnessTests(unittest.TestCase):
             for module in ("camera", "curve", "gpu"):
                 self.assertIn(f'mod {module};', entry)
             self.assertNotIn("mod app", entry)
+
+    INTERFACE = ("mod ribbon_program;",
+                 "pub fn poll_specialized_ribbon(&mut self, device: &Arc<wgpu::Device>) {",
+                 "fn specialized_ribbon(&self) -> Option<&wgpu::RenderPipeline> {")
+
+    def test_specialized_ribbon_is_known_completely_or_stops_the_gate(self):
+        self.assertFalse(has_specialized_ribbon("ranges: Vec<Range<u32>>"))
+        self.assertTrue(has_specialized_ribbon("\n".join(self.INTERFACE)))
+        for missing in self.INTERFACE:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                has_specialized_ribbon("\n".join(p for p in self.INTERFACE if p != missing))
+
+    def test_harness_waits_for_the_specialized_ribbon_only_where_it_exists(self):
+        fixed = Path(__file__).with_name("perf_gate_harness.rs").read_text()
+        for interface, specialized in (((), False), (self.INTERFACE, True)):
+            with self.subTest(specialized=specialized), tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "native/rust-prototype/src"
+                src.mkdir(parents=True)
+                (src / "gpu.rs").write_text("\n".join(["ranges: Vec<Range<u32>>", *interface]))
+                self.assertEqual(install_harness(Path(tmp), fixed), specialized)
+                harness = (src / "perf_gate_harness.rs").read_text()
+                self.assertEqual("scene.poll_specialized_ribbon(device);" in harness, specialized)
+                self.assertNotIn("__", harness)
 
 
 class CompareTests(unittest.TestCase):
