@@ -1,0 +1,77 @@
+name: R125 WARP high-zoom failure isolation (exact binaries)
+on:
+  push:
+    branches: [lab/r125-warp-high-zoom]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/warp-target
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 405106b100b473cd4c15c527a528cef35f3f9e3e
+          persist-credentials: false
+      - name: Build exact integrated, #142 and #139 binaries
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          $refs=@{combined='405106b100b473cd4c15c527a528cef35f3f9e3e';electric='d0d73b6d55387708705e801e5e85857267fd05e9';base='8c5d974f55dee4f36119f0ed8a814eda137b55c9'}
+          foreach ($kind in @('combined','electric','base')) {
+            $ref=$refs[$kind]
+            git fetch --no-tags --depth=1 origin $ref
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git checkout --detach $ref
+            if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD).Trim() -ne $ref) {throw 'Exact revision mismatch'}
+            Push-Location native/rust-prototype
+            cargo build --release --locked --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+            Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" "$kind.exe"
+            Get-FileHash "$kind.exe" -Algorithm SHA256
+          }
+      - name: Original failed WARP high-zoom cases and same-phase control palette
+        shell: pwsh
+        run: |
+          @'
+          import json,subprocess
+          from pathlib import Path
+          root=Path.cwd()
+          evidence=root/"evidence"
+          evidence.mkdir()
+          cases=[]
+          for kind in ("base","electric","combined"):
+              for name,phase,zoom,mode,new in [("center64",165,64,"--follow","Electric Fork"),("chase16",348,16,"--chase","Electric Gap")]:
+                  for palette in (("Blue","Gold Satin") if kind=="base" else ("Blue","Gold Satin",new)):
+                      cases.append((kind,name,phase,zoom,mode,palette))
+          report={}
+          for kind,name,phase,zoom,mode,palette in cases:
+              case=kind+"-"+name+"-"+palette.replace(" ","-")
+              p=root/"profiles"/case;p.mkdir(parents=True)
+              (p/"curves.json").write_text(json.dumps({"palette":palette,"point_effect":"Comet","speed":0.6}),encoding="utf-8")
+              (p/"tour-seen").write_text("1")
+              try:
+                  r=subprocess.run([str(root/(kind+".exe")),"--backend","auto","--profile",str(p),"--curve","Trefoil","--capture",str(evidence/(case+".ppm")),"--capture-phase",str(phase),"--capture-size","1280x720","--capture-frames","2",mode,"--capture-zoom",str(zoom)],capture_output=True,text=True,errors="replace",timeout=120)
+                  report[case]={"returncode":r.returncode,"stdout":r.stdout,"stderr":r.stderr,"capture":(evidence/(case+"-001.ppm")).exists()}
+                  e=p/"last-error.txt"
+                  if e.exists():report[case]["category"]=e.read_text()
+              except subprocess.TimeoutExpired as e:
+                  report[case]={"timeout":120,"message":str(e)}
+              print(case,report[case],flush=True)
+          (evidence/"receipt.json").write_text(json.dumps(report,indent=2))
+          assert len(report)==len(cases)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: R125-WARP-high-zoom-isolation
+          path: |
+            evidence/*-001.ppm
+            evidence/receipt.json
+          retention-days: 3
