@@ -1,6 +1,8 @@
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
+#[path = "ornament.rs"]
+pub(crate) mod ornament;
 
 pub const STEPS: usize = 720;
 // The phase remains 720 units; render and tracking share a denser arc lookup.
@@ -74,6 +76,11 @@ impl Fractal {
     }
 }
 impl Formula {
+    pub(crate) fn is_silk_spiral(&self) -> bool {
+        self.name == "Silk Spiral"
+            && serde_json::from_str::<Formula>(include_str!("../collections/r122-silk-spiral.json"))
+                .is_ok_and(|built_in| &built_in == self)
+    }
     pub fn is_discrete(&self) -> bool {
         self.recurrence.is_some() || self.fractal.is_some()
     }
@@ -274,6 +281,7 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
             _ => 0,
         },
         context_levels: Vec::new(),
+        ornament: None,
         trajectory_spans: 1,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -320,7 +328,7 @@ impl RecurrenceKind {
             Self::SinCosMap => "2D discrete map",
             Self::RecursiveNebula => "Four recursive nested helix scales",
             Self::ThomasFlow => "x′ = sin(y) − 0.208186 x (cyclic)",
-            Self::ThreeBodyOrbit => "Newtonian gravity, one of three bodies",
+            Self::ThreeBodyOrbit => "Newtonian gravity, 3 coupled bodies",
         }
     }
 }
@@ -435,6 +443,7 @@ fn compile_recurrence(r: &Recurrence, include_context: bool) -> Result<Curve, St
         fractal: false,
         context_stride: 0,
         context_levels: Vec::new(),
+        ornament: None,
         trajectory_spans: 1,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -587,11 +596,23 @@ fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<C
         RecurrenceKind::ThreeBodyOrbit => {
             let (mut p, mut v) = initial_three_body();
             raw.push(p[0]);
+            if include_context {
+                context_raw = vec![
+                    Vec::with_capacity(SPATIAL_STEPS + 1),
+                    Vec::with_capacity(SPATIAL_STEPS + 1),
+                ];
+                context_raw[0].push(p[1]);
+                context_raw[1].push(p[2]);
+            }
             for _ in 0..SPATIAL_STEPS {
                 for _ in 0..4 {
                     three_body_step(&mut p, &mut v, 0.01)?;
                 }
-                raw.push(p[0]); // physically coupled body 1, same one-head renderer
+                raw.push(p[0]); // original tracked physical body remains exact
+                if include_context {
+                    context_raw[0].push(p[1]);
+                    context_raw[1].push(p[2]);
+                }
             }
         }
         RecurrenceKind::SinCosMap => unreachable!(),
@@ -599,21 +620,32 @@ fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<C
     // Ease playback velocity at the two finite endpoints without changing
     // the rolling geometry grid or inventing a connecting chord. Resample
     // only 256 source edges at each end in-place in the safe direction.
-    const EASE: usize = 256;
-    let ease = |i: usize| {
-        let t = i as f64 / EASE as f64;
-        t * t * (2. - t) * EASE as f64
-    };
-    for i in (1..EASE).rev() {
-        let t = ease(i);
-        let j = t.floor() as usize;
-        raw[i] = raw[j].lerp(raw[j + 1], t - j as f64);
+    fn ease_endpoints(raw: &mut [DVec3]) {
+        const EASE: usize = 256;
+        let ease = |i: usize| {
+            let t = i as f64 / EASE as f64;
+            t * t * (2. - t) * EASE as f64
+        };
+        for i in (1..EASE).rev() {
+            let t = ease(i);
+            let j = t.floor() as usize;
+            raw[i] = raw[j].lerp(raw[j + 1], t - j as f64);
+        }
+        for i in 1..EASE {
+            let index = SPATIAL_STEPS - EASE + i;
+            let t = SPATIAL_STEPS as f64 - ease(SPATIAL_STEPS - index);
+            let j = t.floor() as usize;
+            raw[index] = raw[j].lerp(raw[(j + 1).min(SPATIAL_STEPS)], t - j as f64);
+        }
     }
-    for i in 1..EASE {
-        let index = SPATIAL_STEPS - EASE + i;
-        let t = SPATIAL_STEPS as f64 - ease(SPATIAL_STEPS - index);
-        let j = t.floor() as usize;
-        raw[index] = raw[j].lerp(raw[(j + 1).min(SPATIAL_STEPS)], t - j as f64);
+    ease_endpoints(&mut raw);
+    // All three true trajectories use exactly the same finite endpoint time
+    // mapping, including interpolation, so the two companion bodies never
+    // drift relative to the original tracked body during reversal.
+    if r.kind == RecurrenceKind::ThreeBodyOrbit && include_context {
+        for path in &mut context_raw {
+            ease_endpoints(path);
+        }
     }
     let lo = raw
         .iter()
@@ -639,7 +671,15 @@ fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<C
         xy_upright: false,
         recurrence_steps: Some(SPATIAL_STEPS / SPATIAL_WINDOWS),
         fractal: r.kind == RecurrenceKind::RecursiveNebula,
-        context_stride: if include_context { 8 } else { 0 },
+        context_stride: if include_context {
+            if r.kind == RecurrenceKind::ThreeBodyOrbit {
+                16
+            } else {
+                8
+            }
+        } else {
+            0
+        },
         context_levels: context_raw
             .into_iter()
             .map(|level: Vec<DVec3>| {
@@ -649,6 +689,7 @@ fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<C
                     .collect()
             })
             .collect(),
+        ornament: None,
         trajectory_spans: SPATIAL_WINDOWS,
         preview_phases: Vec::new(),
         mesh_forward: Vec::new(),
@@ -666,6 +707,7 @@ pub struct Curve {
     pub fractal: bool,
     pub(crate) context_stride: usize,
     pub(crate) context_levels: Vec<Vec<Vec3>>,
+    pub(crate) ornament: Option<Box<ornament::Mesh>>,
     trajectory_spans: usize,
     preview_phases: Vec<f32>,
     mesh_forward: Vec<f32>,
@@ -843,6 +885,23 @@ impl Curve {
         let n = n * self.trajectory_spans;
         let i = (index.floor() as usize).min(n - 1);
         self.points[i].lerp(self.points[i + 1], (index - i as f64) as f32)
+    }
+    /// The two companion positions use the same exact numerical-time lookup
+    /// as the unchanged original p0 path. No new persisted field or formula.
+    pub(crate) fn three_body_positions(&self, phase: f64) -> Option<[Vec3; 2]> {
+        if self.context_stride != 16 {
+            return None;
+        }
+        let period = self.phase_period();
+        let u = phase.rem_euclid(period);
+        let n = self.recurrence_steps?;
+        let index = u.min(period - u) * n as f64 / 720.;
+        let count = n * self.trajectory_spans;
+        let i = (index.floor() as usize).min(count - 1);
+        let t = (index - i as f64) as f32;
+        Some(std::array::from_fn(|b| {
+            self.context_levels[b][i].lerp(self.context_levels[b][i + 1], t)
+        }))
     }
     pub fn track(&self, phase: impl Into<f64>) -> Vec3 {
         let q = phase.into();
@@ -1054,8 +1113,10 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         {
             return Err("Choose either a parametric formula or a recurrence, not both.".into());
         }
-        let include_context = formula.name == "Recursive Nebula"
-            && recurrence.kind == RecurrenceKind::RecursiveNebula;
+        let include_context = (formula.name == "Recursive Nebula"
+            && recurrence.kind == RecurrenceKind::RecursiveNebula)
+            || (formula.name == "Three-body orbit"
+                && recurrence.kind == RecurrenceKind::ThreeBodyOrbit);
         return compile_recurrence(recurrence, include_context);
     }
     let from = expression(&formula.from, false)?.eval(0.);
@@ -1157,12 +1218,27 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         fractal: false,
         context_stride: 0,
         context_levels: Vec::new(),
+        ornament: None,
         trajectory_spans: 1,
         preview_phases,
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error,
     };
+    // Match the exact backwards-readable canonical formula, not just its name.
+    if formula.is_silk_spiral() {
+        let mut mesh = ornament::build(
+            Vec3::from_array(mid.map(|x| x as f32)),
+            (RADIUS / radius) as f32,
+        );
+        curve.points = std::mem::take(&mut mesh.route);
+        curve.arc = Vec::new();
+        curve.preview_phases = Vec::new();
+        curve.recurrence_steps = Some(curve.points.len() - 1);
+        curve.open = true;
+        curve.ornament = Some(Box::new(mesh));
+        return Ok(curve);
+    }
     curve.build_mesh_warp();
     Ok(curve)
 }
@@ -1189,6 +1265,105 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 mod tests {
     use super::*;
     #[test]
+    fn silk_spiral_mesh_is_bounded_and_only_for_exact_canonical_formula() {
+        let forms = builtin_formulas().unwrap();
+        let silk = forms.iter().find(|f| f.name == "Silk Spiral").unwrap();
+        let curve = compile(silk).unwrap();
+        let mesh = curve.ornament.as_ref().unwrap();
+        assert_eq!(mesh.vertices.len(), 14_929);
+        assert_eq!(mesh.indices.len(), 74_760);
+        assert!(mesh
+            .indices
+            .iter()
+            .all(|&i| (i as usize) < mesh.vertices.len()));
+        assert!(mesh
+            .vertices
+            .iter()
+            .all(|v| Vec3::from_array(v.position).is_finite()
+                && Vec3::from_array(v.normal).is_finite()
+                && Vec3::from_array(v.normal).length() > 0.9));
+        let mut copied = silk.clone();
+        copied.name.push_str(" copy");
+        let old_readable = compile(&copied).unwrap();
+        assert!(old_readable.ornament.is_none());
+        assert_eq!(curve.points.len(), 2049);
+        assert_eq!(mesh.depth_scales.len(), curve.points.len());
+        assert!(curve.points.windows(2).all(|p| p[0].distance(p[1]) < 0.08));
+        assert!(mesh.depth_scales.last().unwrap() < &0.004);
+        assert_ne!(curve.points, old_readable.points); // explicit canonical recursive route, old-compatible root fallback
+        assert!(serde_json::to_value(silk).unwrap().get("fractal").is_none());
+        assert!(serde_json::to_value(silk)
+            .unwrap()
+            .get("recurrence")
+            .is_none());
+        for form in forms.iter().filter(|f| f.name != silk.name) {
+            assert!(compile(form).unwrap().ornament.is_none());
+        }
+        let mut edited = silk.clone();
+        edited.x = "cos(t)".into();
+        assert!(compile(&edited).unwrap().ornament.is_none());
+    }
+
+    #[test]
+    fn three_body_companions_are_exact_integrated_same_time_and_normalization() {
+        let form = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Three-body orbit")
+            .unwrap();
+        let curve = compile(&form).unwrap();
+        let (mut p, mut v) = initial_three_body();
+        let mut all = Vec::with_capacity(SPATIAL_STEPS + 1);
+        all.push(p);
+        for _ in 0..SPATIAL_STEPS {
+            for _ in 0..4 {
+                three_body_step(&mut p, &mut v, 0.01).unwrap();
+            }
+            all.push(p);
+        }
+        // Independent same-time barycentric identity. Common normalization
+        // leaves mass-weighted position constant over the entire integration,
+        // including both eased endpoints and reverse playback.
+        let weighted = |a: Vec3, b: Vec3, c: Vec3| {
+            (a * MASSES[0] as f32 + b * MASSES[1] as f32 + c * MASSES[2] as f32)
+                / (MASSES.iter().sum::<f64>() as f32)
+        };
+        let origin = weighted(
+            curve.points[0],
+            curve.context_levels[0][0],
+            curve.context_levels[1][0],
+        );
+        for j in (0..=SPATIAL_STEPS).step_by(13) {
+            let phase = j as f64 * 720. / curve.recurrence_steps.unwrap() as f64;
+            let [b, c] = curve.three_body_positions(phase).unwrap();
+            assert!(
+                b.distance(curve.context_levels[0][j]) < 1e-5
+                    && c.distance(curve.context_levels[1][j]) < 1e-5
+            );
+            assert!(weighted(curve.track(phase), b, c).distance(origin) < 0.0001);
+            assert!(
+                curve
+                    .three_body_positions(curve.phase_period() - phase)
+                    .unwrap()[0]
+                    .distance(b)
+                    < 1e-5
+            );
+            if (256..SPATIAL_STEPS - 256).contains(&j) {
+                // The three true integrated pair separations must have the
+                // same common scale, not independently normalized shapes.
+                let a = curve.points[j];
+                let exact = all[j];
+                let scale = a.distance(b) as f64 / exact[0].distance(exact[1]);
+                assert!((a.distance(c) as f64 / exact[0].distance(exact[2]) - scale).abs() < 2e-6);
+            }
+        }
+        let mut copy = form.clone();
+        copy.name.push_str(" copy");
+        let old = compile(&copy).unwrap();
+        assert_eq!(curve.points, old.points);
+        assert!(old.three_body_positions(0.).is_none());
+    }
+    #[test]
     fn canonical_fractal_context_preserves_saved_definitions_and_exact_motion() {
         let formulas = builtin_formulas().unwrap();
         let mut count = 0;
@@ -1196,7 +1371,7 @@ mod tests {
             let curve = compile(original).unwrap();
             let expected = matches!(
                 original.name.as_str(),
-                "Koch snowflake" | "Heighway dragon" | "Recursive Nebula"
+                "Koch snowflake" | "Heighway dragon" | "Recursive Nebula" | "Three-body orbit"
             );
             assert_eq!(curve.context_stride != 0, expected);
             if !expected {
@@ -1225,11 +1400,17 @@ mod tests {
                     assert_eq!(level.len(), 4097);
                     assert!(level.iter().all(|p| p.is_finite()));
                 }
+            } else if original.name == "Three-body orbit" {
+                assert_eq!(curve.context_levels.len(), 2);
+                assert!(curve
+                    .context_levels
+                    .iter()
+                    .all(|l| l.len() == SPATIAL_STEPS + 1 && l.iter().all(|p| p.is_finite())));
             } else {
                 assert!(curve.context_levels.is_empty());
             }
         }
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
     }
     #[test]
     fn miniature_phase_is_on_the_displayed_polyline_for_every_formula() {
@@ -1523,7 +1704,8 @@ mod tests {
     #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 14);
+        assert_eq!(all.last().unwrap().name, "Silk Spiral");
         assert_eq!(
             all.iter()
                 .take(10)
@@ -1557,7 +1739,7 @@ mod tests {
                         .fractal
                         .as_ref()
                         .map(|f| f.kind.edges(f.depth().unwrap()) + 1))
-                    .unwrap_or(721)
+                    .unwrap_or(if f.name == "Silk Spiral" { 2049 } else { 721 })
             )
         }
     }
@@ -1656,9 +1838,16 @@ mod tests {
     #[test]
     fn denser_atlas_against_independently_sampled_formula_reference() {
         let mut worst_improvement = 0.;
-        for f in builtin_formulas().unwrap() {
+        for mut f in builtin_formulas().unwrap() {
             if f.is_discrete() {
                 continue;
+            }
+            // Silk Spiral preserves a parametric root fallback in the stable
+            // profile schema; the named canonical route uses exact discrete
+            // samples instead. Exercise the root expression reference here,
+            // rather than subtracting from that intentionally empty arc table.
+            if f.is_silk_spiral() {
+                f.name.push_str(" root fallback");
             }
             let old = super::compile_resolution(&f, STEPS * 8).unwrap();
             let candidate = compile(&f).unwrap();

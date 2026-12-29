@@ -81,6 +81,7 @@ pub struct Options {
     pub capture_size: Option<[u32; 2]>,
     pub capture_frames: u32,
     pub capture_idle: Option<f64>,
+    pub capture_local_time: Option<crate::holiday::LocalTime>,
     pub garland: bool,
     pub curve: Option<String>,
     pub chase: bool,
@@ -110,6 +111,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_size: None,
         capture_frames: 1,
         capture_idle: None,
+        capture_local_time: None,
         garland: false,
         curve: None,
         chase: false,
@@ -233,6 +235,14 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 }
                 opt.capture_idle = Some(seconds);
             }
+            "--capture-local-time" => {
+                i += 1;
+                opt.capture_local_time = Some(
+                    args.get(i)
+                        .and_then(|v| crate::holiday::LocalTime::parse(v))
+                        .ok_or("Capture local time: YYYY-MM-DDTHH:MM:SS")?,
+                );
+            }
             "--capture-zoom" => {
                 i += 1;
                 let zoom = args
@@ -303,6 +313,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     }
     if opt.capture_idle.is_some() && opt.capture.is_none() {
         return Err("Capture idle seconds requires --capture".into());
+    }
+    if opt.capture_local_time.is_some() && opt.capture.is_none() {
+        return Err("Capture local time requires --capture".into());
     }
     if opt.capture_zoom.is_some() && opt.capture.is_none() {
         return Err("Capture zoom requires --capture".into());

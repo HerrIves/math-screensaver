@@ -2,6 +2,7 @@ use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
     gpu::{Palette, PointEffect},
+    holiday::{HolidayClock, LocalTime},
     host::{ExperimentFps, ScreenOption},
     load::{AdapterKey, Sampler},
     load_panel::{self, History, Reading},
@@ -75,6 +76,8 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WindSirocco,
     Palette::ElectricLightning,
     Palette::ElectricCorona,
+    Palette::ElectricFork,
+    Palette::ElectricGap,
     Palette::Garland,
 ];
 
@@ -124,6 +127,15 @@ impl Entry {
         })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
+        if formula.is_silk_spiral() {
+            return Ok(Self {
+                formula,
+                curve: std::cell::OnceCell::new(),
+                fractal_thumbnail: Some(Box::new(std::cell::RefCell::new(
+                    FractalThumbnail::default(),
+                ))),
+            });
+        }
         if formula.fractal.is_some()
             || formula
                 .recurrence
@@ -152,6 +164,9 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if formula.is_silk_spiral() {
+        return Some(1.65);
+    }
     if let Some(r) = &formula.recurrence {
         match r.kind {
             crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
@@ -489,6 +504,7 @@ pub struct App {
     pub preview: bool,
     pub focus: bool,
     pub paused: bool,
+    pub holiday: HolidayClock,
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
@@ -644,6 +660,7 @@ impl App {
             preview: false,
             focus: false,
             paused: false,
+            holiday: HolidayClock::default(),
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
@@ -1300,7 +1317,13 @@ impl App {
         let panel = self.editor || self.settings || self.tour.is_some();
         let requested = (visible && (recent_input || panel) && ui_delay != Duration::MAX)
             .then_some(ui_delay.max(Duration::from_millis(33)));
-        [fade, diagnostics, requested].into_iter().flatten().min()
+        let holiday = (self.holiday_eligible() && !self.focus)
+            .then(|| self.holiday.paused_redraw_delay())
+            .flatten();
+        [fade, diagnostics, requested, holiday]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     pub fn wake_ui(&mut self) {
@@ -1383,7 +1406,28 @@ impl App {
         let progress = ((now - *last - AUTO_FADE_DELAY) / AUTO_FADE_DURATION).clamp(0., 1.);
         (1. - progress) as f32
     }
+    pub fn holiday_eligible(&self) -> bool {
+        self.curve.xy_upright && self.palette == Palette::Garland
+    }
+    pub fn update_holiday_live(&mut self, now: std::time::Instant) {
+        self.holiday.update_live(now, self.holiday_eligible());
+    }
+    pub fn update_holiday_capture(&mut self, time: LocalTime) {
+        self.holiday.update_capture(time, self.holiday_eligible());
+    }
     pub fn ui(&mut self, ctx: &egui::Context) {
+        self.ui_controls(ctx);
+        self.holiday.update_presentation(
+            ctx.input(|i| i.time),
+            self.holiday_eligible(),
+            !self.focus,
+            self.paused,
+        );
+        if self.holiday_eligible() && !self.focus {
+            self.holiday.paint(ctx);
+        }
+    }
+    fn ui_controls(&mut self, ctx: &egui::Context) {
         self.typing = false;
         // If this frame does not draw the Track control, forget its old press.
         let previous_track_press = self.track_press.take();
@@ -1453,6 +1497,10 @@ impl App {
                         if opacity < 1. {
                             ui.set_opacity(opacity);
                         }
+                        if self.curve.ornament.is_some() {
+                            ui.colored_label(overlay, "Silk Spiral · recursive route");
+                            ui.colored_label(overlay, "Root + 2 affine child levels");
+                        }
                         let max =
                             Vec2::new((width * 0.20).clamp(72., 290.), (height * 0.27).max(70.));
                         if self
@@ -1489,6 +1537,7 @@ impl App {
             self.tour_ui(ctx, &targets);
         }
         let head = self.curve.preview_point(self.camera.phase);
+        let companion_heads = self.curve.three_body_positions(self.camera.phase);
         egui::Area::new(egui::Id::new("projections"))
             .fixed_pos(Pos2::new(width * 0.80, height * 0.04))
             .show(ctx, |ui| {
@@ -1510,6 +1559,7 @@ impl App {
                         &mut self.projection_cache[i],
                         self.revision,
                         head,
+                        companion_heads,
                     ) {
                         self.camera.choose_projection(side);
                     }
@@ -1785,6 +1835,7 @@ impl App {
         let mut donate = false;
         let mut project = false;
         let mut tour = false;
+        let mut new_year = false;
         let mut retry = None;
         let frame = egui::Frame::none()
             .fill(PANEL)
@@ -1898,9 +1949,10 @@ impl App {
                                 ui.scope(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.;
                                     ui.label(RichText::new(label).color(MUTED));
-                                    for (row_index, row) in
-                                        palettes.chunks(material_columns).enumerate()
-                                    {
+                                    // Keep the original eight element swatches together.
+                                    // Two new electrical variants sit side-by-side, not as an orphan.
+                                    let columns = material_columns.min(8);
+                                    for (row_index, row) in palettes.chunks(columns).enumerate() {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 4.;
                                             for (i, &color) in row.iter().enumerate() {
@@ -1912,7 +1964,12 @@ impl App {
                                                     material_width,
                                                     Some((
                                                         texture,
-                                                        offset + row_index * material_columns + i,
+                                                        material_cell_index(
+                                                            color,
+                                                            offset
+                                                                + row_index * material_columns
+                                                                + i,
+                                                        ),
                                                     )),
                                                 ) {
                                                     chosen_palette = Some(color);
@@ -1925,12 +1982,7 @@ impl App {
                                             ui.spacing_mut().item_spacing.x = 4.;
                                             for (color, index) in [
                                                 (Palette::YellowArrow, MATERIAL_PALETTES.len() - 1),
-                                                (
-                                                    Palette::Garland,
-                                                    MATERIAL_PALETTES.len()
-                                                        + ELEMENT_PALETTES.len()
-                                                        - 1,
-                                                ),
+                                                (Palette::Garland, 17),
                                             ] {
                                                 if swatch(
                                                     ui,
@@ -2092,6 +2144,18 @@ impl App {
                                         );
                                     }
                                     max_fps_ui(ui, &mut self.benchmark, self.paused);
+                                    if self.holiday_eligible() {
+                                        let now = ui.input(|i| i.time);
+                                        let label = if self.holiday.preview_active(now) {
+                                            "Stop New Year preview"
+                                        } else {
+                                            "Preview New Year"
+                                        };
+                                        new_year = ui
+                                            .button(label)
+                                            .on_hover_text("One-minute celebration preview; system time is unchanged")
+                                            .clicked();
+                                    }
                                     ui.separator();
                                     ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                 });
@@ -2172,7 +2236,11 @@ impl App {
         if tour {
             self.tour = Some(Tour::new(false, self.tour_seen));
         }
-        if tour {
+        if new_year && self.holiday_eligible() {
+            if self.holiday.toggle_preview(ctx.input(|i| i.time)) {
+                self.close_menu();
+            }
+        } else if tour {
             self.close_menu();
         } else {
             match action {
@@ -2530,7 +2598,7 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
 // decoded lazily; no per-frame masks, thumbnail draws or texture writes.
 const MATERIAL_CELL: usize = 28;
 const MATERIAL_ATLAS_W: usize = MATERIAL_CELL * 3;
-const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 6;
+const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 7;
 fn material_atlas_image() -> egui::ColorImage {
     let encoded = include_str!("material_preview.rgba.hex").trim().as_bytes();
     let digit = |b: u8| match b {
@@ -2544,15 +2612,22 @@ fn material_atlas_image() -> egui::ColorImage {
         .collect();
     egui::ColorImage::from_rgba_unmultiplied([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgba)
 }
+fn material_cell_index(palette: Palette, old_index: usize) -> usize {
+    match palette {
+        Palette::ElectricFork => 18,
+        Palette::ElectricGap => 19,
+        _ => old_index,
+    }
+}
 fn material_preview_uv(index: usize) -> Rect {
     let u = (index % 3) as f32 / 3.;
-    let v = (index / 3) as f32 / 6.;
+    let v = (index / 3) as f32 / 7.;
     // Half-texel inset keeps interpolation from adjacent cells.
     let dx = 0.5 / MATERIAL_ATLAS_W as f32;
     let dy = 0.5 / MATERIAL_ATLAS_H as f32;
     Rect::from_min_max(
         Pos2::new(u + dx, v + dy),
-        Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
+        Pos2::new(u + 1. / 3. - dx, v + 1. / 7. - dy),
     )
 }
 // The full readable name remains on the selection header, tooltip and
@@ -2576,6 +2651,8 @@ fn swatch_label(palette: Palette) -> &'static str {
         Palette::WindSirocco => "Wind\nSirocco",
         Palette::ElectricLightning => "Electric\nLightning",
         Palette::ElectricCorona => "Electric\nCorona",
+        Palette::ElectricFork => "Electric\nFork",
+        Palette::ElectricGap => "Electric\nGap",
         _ => palette_name(palette),
     }
 }
@@ -2864,6 +2941,17 @@ fn simplify_fractal_preview(points: &[Pos2], tolerance: f32) -> Vec<Pos2> {
         .filter_map(|(p, keep)| keep.then_some(*p))
         .collect()
 }
+fn body_thumbnail_color(base: Color32, body: usize) -> Color32 {
+    let target = if body == 1 {
+        [255., 150., 56.]
+    } else {
+        [46., 235., 217.]
+    };
+    let [r, g, b, a] = base.to_srgba_unmultiplied();
+    let mix = |x: u8, y: f32| ((x as f32) * 0.3 + y * 0.7) as u8;
+    Color32::from_rgba_unmultiplied(mix(r, target[0]), mix(g, target[1]), mix(b, target[2]), a)
+        .gamma_multiply(0.75)
+}
 fn miniature_curve_shape(
     r: Rect,
     curve: &Curve,
@@ -2872,11 +2960,38 @@ fn miniature_curve_shape(
     step: usize,
     dpi: f32,
 ) -> egui::Shape {
-    if !curve.spatial_discrete() {
+    if !curve.spatial_discrete() && curve.ornament.is_none() {
         return projected_curve_shape(r, curve, view, color, step);
     }
     let center = r.center();
     let scale = r.width().min(r.height()) / 7.6;
+    if curve.context_stride == 16 {
+        let shapes = std::iter::once(&curve.points)
+            .chain(curve.context_levels.iter())
+            .enumerate()
+            .map(|(i, path)| {
+                let points: Vec<_> = path
+                    .iter()
+                    .map(|p| {
+                        let v = view.project_for_curve(*p, curve);
+                        center + Vec2::new(v.x, -v.y) * scale
+                    })
+                    .collect();
+                egui::Shape::line(
+                    simplify_fractal_preview(&points, 0.25 / dpi.max(0.01)),
+                    Stroke::new(
+                        0.85,
+                        if i == 0 {
+                            color.gamma_multiply(0.30)
+                        } else {
+                            body_thumbnail_color(color, i).gamma_multiply(0.30)
+                        },
+                    ),
+                )
+            })
+            .collect();
+        return egui::Shape::Vec(shapes);
+    }
     let points: Vec<_> = curve
         .points
         .iter()
@@ -2900,7 +3015,69 @@ struct FractalThumbnailKey {
 }
 #[derive(Clone, Default)]
 struct FractalThumbnail(Option<(FractalThumbnailKey, egui::Mesh)>);
+fn silk_thumbnail_shape(r: Rect) -> egui::Shape {
+    let center = r.center();
+    let unit = r.width().min(r.height()) * 0.32;
+    let scroll = |origin: Pos2, s: f32, angle: f32, n: usize| {
+        egui::Shape::line(
+            (0..=n)
+                .map(|i| {
+                    let t = 5.2 * std::f32::consts::PI * i as f32 / n as f32;
+                    let radial = 0.865_f32.powf(t);
+                    origin + Vec2::new((t + angle).cos(), -(t + angle).sin()) * s * radial
+                })
+                .collect(),
+            Stroke::new(1.0, THUMBNAIL),
+        )
+    };
+    let mut shapes = vec![scroll(center, unit, 0., 64)];
+    for i in 0..12 {
+        let t = 0.2 + 15.0 * i as f32 / 12.;
+        let radial = 0.865_f32.powf(t);
+        let origin = center + Vec2::new(t.cos(), -t.sin()) * unit * 1.12 * radial;
+        shapes.push(scroll(origin, unit * 0.19 * radial, t - 1., 20));
+    }
+    egui::Shape::Vec(shapes)
+}
 impl FractalThumbnail {
+    fn paint_silk(&mut self, painter: &egui::Painter, r: Rect) {
+        let key = FractalThumbnailKey {
+            size: r.size(),
+            dpi: painter.ctx().pixels_per_point(),
+            options: painter.ctx().tessellation_options(|o| *o),
+        };
+        if key.options.debug_paint_clip_rects || key.options.debug_ignore_clip_rects {
+            painter.add(silk_thumbnail_shape(r));
+            return;
+        }
+        if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+            let local = Rect::from_min_size(Pos2::ZERO, key.size);
+            let mut tessellator = egui::epaint::tessellator::Tessellator::new(
+                key.dpi,
+                key.options,
+                [1, 1],
+                Vec::new(),
+            );
+            let mut output = Vec::new();
+            tessellator.tessellate_clipped_shape(
+                egui::epaint::ClippedShape {
+                    clip_rect: local,
+                    shape: silk_thumbnail_shape(local),
+                },
+                &mut output,
+            );
+            let mut mesh = egui::Mesh::default();
+            for primitive in output {
+                if let egui::epaint::Primitive::Mesh(part) = primitive.primitive {
+                    mesh.append(part);
+                }
+            }
+            self.0 = Some((key, mesh));
+        }
+        let mut mesh = self.0.as_ref().unwrap().1.clone();
+        mesh.translate(r.min.to_vec2());
+        painter.add(egui::Shape::mesh(mesh));
+    }
     fn paint(&mut self, painter: &egui::Painter, r: Rect, curve: &Curve) {
         let key = FractalThumbnailKey {
             size: r.size(),
@@ -2929,9 +3106,19 @@ impl FractalThumbnail {
                 },
                 &mut output,
             );
-            let mesh = match output.pop().map(|p| p.primitive) {
-                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
-                _ => egui::Mesh::default(),
+            let mesh = if curve.context_stride == 16 {
+                let mut mesh = egui::Mesh::default();
+                for primitive in output {
+                    if let egui::epaint::Primitive::Mesh(part) = primitive.primitive {
+                        mesh.append(part);
+                    }
+                }
+                mesh
+            } else {
+                match output.pop().map(|p| p.primitive) {
+                    Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                    _ => egui::Mesh::default(),
+                }
             };
             self.0 = Some((key, mesh));
         }
@@ -2982,7 +3169,9 @@ impl ProjectionCache {
         let options = ui.ctx().tessellation_options(|o| *o);
         if !ui.is_visible()
             || !ui.is_enabled()
-            || (curve.recurrence_steps.is_some() && !curve.spatial_discrete())
+            || (curve.recurrence_steps.is_some()
+                && !curve.spatial_discrete()
+                && curve.ornament.is_none())
             || options.debug_paint_clip_rects
             || options.debug_ignore_clip_rects
         {
@@ -3026,9 +3215,19 @@ impl ProjectionCache {
                 },
                 &mut output,
             );
-            let mesh = match output.pop().map(|p| p.primitive) {
-                Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
-                _ => egui::Mesh::default(),
+            let mesh = if curve.context_stride == 16 {
+                let mut mesh = egui::Mesh::default();
+                for primitive in output {
+                    if let egui::epaint::Primitive::Mesh(part) = primitive.primitive {
+                        mesh.append(part);
+                    }
+                }
+                mesh
+            } else {
+                match output.pop().map(|p| p.primitive) {
+                    Some(egui::epaint::Primitive::Mesh(mesh)) => mesh,
+                    _ => egui::Mesh::default(),
+                }
             };
             self.0 = Some((key, mesh));
         }
@@ -3050,6 +3249,7 @@ fn projection(
     cache: &mut ProjectionCache,
     revision: u64,
     head: glam::Vec3,
+    companions: Option<[glam::Vec3; 2]>,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let p = ui.painter();
@@ -3072,6 +3272,15 @@ fn projection(
             2.2,
             Color32::WHITE,
         );
+        if let Some(heads) = companions {
+            for (i, head) in heads.into_iter().enumerate() {
+                p.with_clip_rect(r).circle_filled(
+                    projection_dot(r, curve, view, head),
+                    1.8,
+                    body_thumbnail_color(color, i + 1),
+                );
+            }
+        }
     }
     if response.hovered() || response.has_focus() {
         p.rect_stroke(rect, 4., Stroke::new(0.8_f32, TEXT));
@@ -3103,7 +3312,13 @@ fn card(ui: &mut egui::Ui, entry: &Entry, w: f32, selected: bool) -> bool {
         ),
     );
     let plot = Rect::from_min_max(r.min + Vec2::new(4., 4.), r.max - Vec2::new(4., 23.));
-    if let Some(cache) = &entry.fractal_thumbnail {
+    if entry.formula.is_silk_spiral() {
+        if let Some(cache) = &entry.fractal_thumbnail {
+            cache.borrow_mut().paint_silk(&paint, plot);
+        } else {
+            paint.add(silk_thumbnail_shape(plot));
+        }
+    } else if let Some(cache) = &entry.fractal_thumbnail {
         if ui.is_enabled() {
             cache.borrow_mut().paint(&paint, plot, entry.curve());
         } else {
@@ -3223,6 +3438,60 @@ mod tests {
         );
         App::new(Some(path), false).unwrap()
     }
+    #[test]
+    fn new_year_preview_real_advanced_button_and_clock_visibility() {
+        let mut a = app();
+        a.choose_named("Christmas tree").unwrap();
+        a.palette = Palette::Garland;
+        a.settings = true;
+        a.update_holiday_capture(LocalTime::parse("2026-12-29T14:30:07").unwrap());
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let first = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&first, "14:30:07").is_some());
+        click_label(&mut a, &ctx, &mut time, "Advanced");
+        click_label(&mut a, &ctx, &mut time, "Preview New Year");
+        assert!(!a.settings);
+        assert!(a.holiday.preview_active(time));
+        let out = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&out, "Happy New Year").is_some());
+        assert!(a.holiday.age().is_some());
+
+        // Auto Fade hides controls, not this part of the holiday composition.
+        a.last_ui_activity = Some(0.);
+        time += AUTO_FADE_DELAY + AUTO_FADE_DURATION + 1.;
+        let faded = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(visible_label(&faded, "Happy New Year").is_some());
+        a.focus = true;
+        let clean = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(visible_label(&clean, "Happy New Year").is_none());
+        assert_eq!(a.holiday.age(), None);
+        a.focus = false;
+        a.settings = true;
+        // The Advanced expander is keyed and retains its prior state.
+        click_label(&mut a, &ctx, &mut time, "Stop New Year preview");
+        assert!(!a.holiday.preview_active(time));
+        let stopped = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&stopped, "Happy New Year").is_none());
+        assert!(visible_label(&stopped, "14:30:07").is_some());
+
+        // Actual midnight does not depend on clicking the preview button.
+        a.settings = false;
+        a.update_holiday_capture(LocalTime::parse("2027-01-01T00:00:15").unwrap());
+        let midnight = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&midnight, "00:00:15").is_some());
+        assert!(visible_label(&midnight, "Happy New Year").is_some());
+        a.update_holiday_capture(LocalTime::parse("2027-01-01T00:01:00").unwrap());
+        let after = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&after, "Happy New Year").is_none());
+        a.choose_named("Trefoil").unwrap();
+        a.update_holiday_capture(LocalTime::parse("2027-01-01T00:00:15").unwrap());
+        let ordinary = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&ordinary, "Happy New Year").is_none());
+        assert!(visible_label(&ordinary, "00:00:15").is_none());
+    }
+
     #[test]
     fn fractal_miniature_lod_is_bounded_and_keeps_resolvable_corners() {
         let forms = crate::curve::builtin_formulas().unwrap();
@@ -3460,10 +3729,29 @@ mod tests {
         assert_eq!(a.camera.zoom, 3.7);
     }
     #[test]
+    fn silk_surface_startup_and_thumbnail_do_not_compile_mesh_until_selection() {
+        let mut a = app();
+        let index = a
+            .builtins
+            .iter()
+            .position(|f| f.formula.is_silk_spiral())
+            .unwrap();
+        assert!(a.builtins[index].curve.get().is_none());
+        let ctx = crate::fonts::context();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = card(ui, &a.builtins[index], 120., false);
+            });
+        });
+        assert!(a.builtins[index].curve.get().is_none());
+        a.choose_named("Silk Spiral").unwrap();
+        assert!(a.curve.ornament.is_some());
+    }
+    #[test]
     fn fractals_are_lazy_until_selected_and_save_depth_without_change_to_defaults() {
         let mut a = app();
         for e in &a.builtins {
-            if e.formula.fractal.is_some() {
+            if e.formula.fractal.is_some() || e.formula.is_silk_spiral() {
                 assert!(
                     e.curve.get().is_none(),
                     "fractals must not allocate startup geometry"
@@ -4820,11 +5108,11 @@ mod tests {
     }
 
     #[test]
-    fn native_material_atlas_has_eighteen_distinct_nonempty_cells() {
+    fn native_material_atlas_has_twenty_distinct_nonempty_cells() {
         let image = material_atlas_image();
         assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
         let mut cells = Vec::new();
-        for index in 0..18 {
+        for index in 0..20 {
             let x = (index % 3) * MATERIAL_CELL;
             let y = (index / 3) * MATERIAL_CELL;
             let cell: Vec<_> = (y..y + MATERIAL_CELL)
@@ -4870,7 +5158,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(previews.len(), 18);
+        assert_eq!(previews.len(), 20);
         for rect in previews {
             assert_eq!(
                 rect.size(),
@@ -4937,8 +5225,8 @@ mod tests {
         };
         for (group, columns) in [
             (SIMPLE_PALETTES, 8),
-            (&MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1], 9),
-            (&ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1], 9),
+            (&MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1], 8),
+            (&ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1], 8),
         ] {
             for row in group.chunks(columns) {
                 for pair in row.windows(2) {
@@ -4965,7 +5253,7 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 26);
+        assert_eq!(Palette::ALL.len(), 28);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));

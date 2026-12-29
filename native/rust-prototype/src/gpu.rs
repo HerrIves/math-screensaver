@@ -11,6 +11,8 @@ use std::{
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
+#[path = "electric_discharge.rs"]
+mod electric_discharge;
 #[path = "transition_program.rs"]
 mod transition_program;
 
@@ -23,6 +25,37 @@ const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
 // bounded discrete meshes. No additional buffer or ordinary-scene allocation.
 const CONTEXT_MAX_EDGES: u32 = 16384;
 const CONTEXT_START: u32 = CACHE_POINTS - CONTEXT_MAX_EDGES * 2;
+const BODY_HEAD_START: u32 = CACHE_POINTS - 2;
+const BODY_CHORD_ERROR: f32 = 0.004;
+/// Once-per-selection error-bounded polyline, always using actual integrated
+/// samples. The fixed stride alternative visibly cut corners in the dense
+/// orbital loops. Split at the worst world-space chord deviation instead.
+fn body_polyline(path: &[Vec3], error_limit: f32) -> Vec<usize> {
+    let mut result = vec![0];
+    let mut stack = vec![(0, path.len() - 1)];
+    while let Some((a, b)) = stack.pop() {
+        let d = path[b] - path[a];
+        let dd = d.length_squared().max(1e-12);
+        let mut worst = 0.;
+        let mut split = a;
+        for (i, p) in path.iter().enumerate().take(b).skip(a + 1) {
+            let t = ((*p - path[a]).dot(d) / dd).clamp(0., 1.);
+            let error = p.distance(path[a] + d * t);
+            if error > worst {
+                worst = error;
+                split = i;
+            }
+        }
+        if worst > error_limit {
+            stack.push((split, b));
+            stack.push((a, split));
+        } else {
+            result.push(b);
+        }
+    }
+    result
+}
+
 fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
     if curve.context_stride == 0 {
         return (Vec::new(), 0);
@@ -40,7 +73,24 @@ fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
         }
     }
     let coarse;
-    if curve.context_stride == 8 {
+    if curve.context_stride == 16 {
+        // Independent, exact integrated orbital polyline samples. One fine
+        // calibrated chord-error mesh avoids visibly angular overview LOD.
+        for (i, path) in std::iter::once(&curve.points)
+            .chain(curve.context_levels.iter())
+            .enumerate()
+        {
+            let samples = body_polyline(path, BODY_CHORD_ERROR);
+            let strength = i as f32 + if i == 2 { 0.14 } else { 0.16 };
+            for pair in samples.windows(2) {
+                for v in [path[pair[0]], path[pair[1]]] {
+                    result.push([v.x, v.y, v.z, strength]);
+                }
+            }
+        }
+        coarse = (result.len() / 2) as u32;
+        assert!(CONTEXT_START + result.len() as u32 <= BODY_HEAD_START);
+    } else if curve.context_stride == 8 {
         for (i, points) in curve.context_levels.iter().enumerate() {
             push_layer(
                 &mut result,
@@ -437,9 +487,11 @@ pub enum Palette {
     WindSirocco,
     ElectricLightning,
     ElectricCorona,
+    ElectricFork,
+    ElectricGap,
 }
 impl Palette {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -466,6 +518,8 @@ impl Palette {
         Self::WindSirocco,
         Self::ElectricLightning,
         Self::ElectricCorona,
+        Self::ElectricFork,
+        Self::ElectricGap,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -495,6 +549,8 @@ impl Palette {
             Self::WindSirocco => "Wind Sirocco",
             Self::ElectricLightning => "Electric Lightning",
             Self::ElectricCorona => "Electric Corona",
+            Self::ElectricFork => "Electric Fork",
+            Self::ElectricGap => "Electric Gap",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -528,6 +584,8 @@ impl Palette {
             Self::WindSirocco => [223, 177, 115],
             Self::ElectricLightning => [180, 219, 255],
             Self::ElectricCorona => [170, 125, 255],
+            Self::ElectricFork => [119, 178, 225],
+            Self::ElectricGap => [143, 166, 239],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -551,7 +609,16 @@ impl Palette {
             Self::WindSirocco => 15.,
             Self::ElectricLightning => 16.,
             Self::ElectricCorona => 17.,
+            Self::ElectricFork => 18.,
+            Self::ElectricGap => 19.,
             _ => 0.,
+        }
+    }
+    fn discharge(self) -> Option<electric_discharge::Kind> {
+        match self {
+            Self::ElectricFork => Some(electric_discharge::Kind::Fork),
+            Self::ElectricGap => Some(electric_discharge::Kind::Gap),
+            _ => None,
         }
     }
     fn rgb(self) -> [f32; 4] {
@@ -706,8 +773,8 @@ const fn distant_stars() -> [DistantStar; AMBIENT_MAX] {
                 rand01(seed ^ 0x91c3) * 1.88 - 0.94,
                 rand01(seed ^ 0x5e21) * 1.88 - 0.94,
             ],
-            peak: 0.17 + 0.26 * rand01(seed ^ 0x7a35),
-            size: 2.6 + 2.6 * rand01(seed ^ 0x9d1c),
+            peak: 0.20 + 0.275 * rand01(seed ^ 0x7a35),
+            size: 3.0 + 2.9 * rand01(seed ^ 0x9d1c),
             inverse_period: 1. / (8. + 9. * rand01(seed ^ 0x2c37)) as f64,
             phase: rand01(seed ^ 0x52bc) as f64,
             flare_center: 0.30 + 0.40 * rand01(seed ^ 0x64cd),
@@ -791,30 +858,57 @@ fn ambient_field(
         let fraction = cycle.fract();
         let age = (fraction / 0.75) as f32;
         // A faint resting glint with a perceptible, independently timed
-        // bright pulse. Smooth rise and fall, unchanged duty cycle and
-        // footprint; the sky's average light is not increased.
+        // bright pulse. The slightly brighter and larger glow keeps its
+        // existing smooth timing and duty cycle.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
         let flare = smooth01(1. - (age - star.flare_center).abs() / 0.10);
         let mut light = star.peak * envelope * (0.40 + 1.85 * flare);
+        let mut size = star.size;
         // A rare Garland burst occupies the end of the existing dark interval.
         // Encode signed progress in the otherwise-zero light slot: same
-        // four-float ABI, anchors, count and quad size, no new particle state.
+        // four-float ABI, anchors and count; only the intended radius grows.
         if festive && age >= 1. {
             let start = 0.79 + 0.10 * f64::from(star.flare_center);
             let progress = (fraction - start) / 0.10;
             let turn = (cycle.floor() as u64) % 11;
             if progress > 0. && progress < 1. && (turn + index as u64 * 7) % 11 == 0 {
                 light = -(progress as f32);
+                size = 7.2;
             }
         }
         *p = [
             star.xy[0] + drift.x * star.parallax,
             star.xy[1] + drift.y * star.parallax,
             light,
-            star.size,
+            size,
         ];
     }
     (field, n as u32)
+}
+/// Reuse the existing sky quads, no per-frame allocation or particle buffer.
+/// All anchors get their first burst within 3.2 seconds, then independent
+/// repeating bursts, with enough time left at the end for the final fade.
+fn new_year_field(field: &mut [[f32; 4]; AMBIENT_MAX], count: u32, age: f32, viewport: Viewport) {
+    if !(0. ..60.).contains(&age) {
+        return;
+    }
+    let scale = (viewport.w.min(viewport.h) / 720.).clamp(0.5, 1.65);
+    for (index, star) in field.iter_mut().take(count as usize).enumerate() {
+        let seed = &DISTANT_STARS[index];
+        let offset = (seed.phase * 2.8) as f32;
+        let period = 4.5 + 2.8 * seed.flare_center;
+        let since_first = age - offset;
+        if since_first < 0. {
+            continue;
+        }
+        let since_burst = since_first % period;
+        let duration = 2.15 + 0.65 * seed.parallax;
+        let start = age - since_burst;
+        if since_burst > 0. && since_burst < duration && start + duration <= 60. {
+            star[2] = -(since_burst / duration);
+            star[3] = (35. + seed.parallax * 23.) * scale;
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct StarSpark {
@@ -918,6 +1012,8 @@ fn spark_material_endpoints(palette: Palette, seed: f32) -> Option<([f32; 4], [f
         Palette::WindSirocco => (v(0.72, 0.59, 0.40), v(0.94, 0.85, 0.67)),
         Palette::ElectricLightning => (v(0.12, 0.36, 1.), v(0.77, 0.92, 1.)),
         Palette::ElectricCorona => (v(0.48, 0.24, 1.), v(0.82, 0.70, 1.)),
+        Palette::ElectricFork => (v(0.25, 0.48, 1.), v(0.91, 0.96, 1.)),
+        Palette::ElectricGap => (v(0.46, 0.35, 1.), v(0.87, 0.93, 1.)),
         _ => return None,
     })
 }
@@ -1456,6 +1552,184 @@ fn build_auto_pipelines(
         ),
     )
 }
+struct OrnamentGpu {
+    pipeline: wgpu::RenderPipeline,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    parts: Vec<crate::curve::ornament::Part>,
+    visible: Vec<Range<u32>>,
+}
+impl OrnamentGpu {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        format: wgpu::TextureFormat,
+        mesh: &crate::curve::ornament::Mesh,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Silk Spiral shaded recursive surface"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("ornament.wgsl").into()),
+        });
+        const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Silk Spiral indexed surface"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "surface_vs",
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<crate::curve::ornament::Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTRIBUTES,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: "surface_fs",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+        });
+        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Immutable recursive surface vertices"),
+            contents: bytemuck::cast_slice(&mesh.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Immutable recursive surface indices"),
+            contents: bytemuck::cast_slice(&mesh.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        Self {
+            pipeline,
+            vertices,
+            indices,
+            count: mesh.indices.len() as u32,
+            parts: mesh.parts.clone(),
+            visible: Vec::with_capacity(mesh.parts.len()),
+        }
+    }
+}
+// Optional material-only pipeline and tiny endpoint buffer. The original
+// ribbon, auto and context pipelines, uniforms, and buffers remain unchanged.
+struct ElectricGpu {
+    pipeline: wgpu::RenderPipeline,
+    buffer: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    event: Option<(electric_discharge::Kind, u64, u64)>,
+    edges: u32,
+    draw_edges: u32,
+}
+impl ElectricGpu {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, uniforms: &wgpu::Buffer) -> Self {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Cached electric discharge endpoints"),
+            size: (electric_discharge::MAX_EDGES * 2 * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Electric discharge parameters and cached endpoints"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Electric discharge"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Electric discharge pipeline"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Isolated electric discharge shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("electric_discharge.wgsl").into()),
+        });
+        Self {
+            pipeline: ribbon_pipeline(device, &pl, &shader, format, "Electric discharge", "vs"),
+            buffer,
+            bind,
+            event: None,
+            edges: 0,
+            draw_edges: 0,
+        }
+    }
+    fn prepare(
+        &mut self,
+        queue: &wgpu::Queue,
+        curve: &Curve,
+        revision: u64,
+        kind: electric_discharge::Kind,
+        phase: f64,
+        elapsed: f32,
+    ) {
+        let (epoch, age) = electric_discharge::clock(elapsed);
+        self.draw_edges = 0;
+        if age >= electric_discharge::ACTIVE {
+            return;
+        }
+        let event = (kind, revision, epoch);
+        if self.event != Some(event) {
+            let points = electric_discharge::segments(kind, curve, phase, epoch);
+            self.edges = (points.len() / 2) as u32;
+            if !points.is_empty() {
+                queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&points));
+            }
+            self.event = Some(event);
+        }
+        self.draw_edges = self.edges;
+    }
+}
+
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
@@ -1479,6 +1753,11 @@ pub struct SceneGpu {
     context_blocks: Vec<ContextBlock>,
     context_ranges: Vec<Range<u32>>,
     context_pipeline: Option<wgpu::RenderPipeline>,
+    ornament: Option<Box<OrnamentGpu>>,
+    electric: Option<Box<ElectricGpu>>,
+    body_context_pipeline: Option<wgpu::RenderPipeline>,
+    body_head_pipeline: Option<wgpu::RenderPipeline>,
+    body_active: bool,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1486,6 +1765,8 @@ pub struct SceneGpu {
     match_particle_palette: bool,
     head_count: u32,
     ambient_count: u32,
+    holiday_layout: bool,
+    new_year_age: Option<f32>,
     distant_drift: DistantDrift,
     cache_event: Option<(u32, f32, bool)>,
 }
@@ -1644,6 +1925,11 @@ impl SceneGpu {
             context_blocks: Vec::new(),
             context_ranges: Vec::new(),
             context_pipeline: None,
+            ornament: None,
+            electric: None,
+            body_context_pipeline: None,
+            body_head_pipeline: None,
+            body_active: false,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1651,6 +1937,8 @@ impl SceneGpu {
             match_particle_palette: false,
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
+            holiday_layout: false,
+            new_year_age: None,
             distant_drift: DistantDrift::default(),
             cache_event: None,
         }
@@ -1716,6 +2004,52 @@ impl SceneGpu {
     // relevant collection selection. Ordinary rendering compiles no extra
     // pipeline, binds no additional buffer and submits no context draws.
     pub fn prepare_context_pipeline(&mut self, device: &wgpu::Device, curve: &Curve) {
+        // This one canonical immutable mesh is generated and uploaded only
+        // upon selection. No product startup cost for old figures. Release
+        // its two small GPU buffers and pipeline on leaving the collection.
+        if let Some(mesh) = &curve.ornament {
+            if self.ornament.is_none() {
+                self.ornament = Some(Box::new(OrnamentGpu::new(
+                    device,
+                    &self.pipeline_layout,
+                    self.format,
+                    mesh,
+                )));
+            }
+        } else {
+            self.ornament = None;
+        }
+        if curve.context_stride == 16 {
+            if self.body_context_pipeline.is_none() {
+                let lines = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Three genuine orbital trajectories"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        include_str!("three_body_context.wgsl").into(),
+                    ),
+                });
+                let heads = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Two synchronized companion bodies"),
+                    source: wgpu::ShaderSource::Wgsl(include_str!("three_body_heads.wgsl").into()),
+                });
+                self.body_context_pipeline = Some(ribbon_pipeline(
+                    device,
+                    &self.pipeline_layout,
+                    &lines,
+                    self.format,
+                    "Three body context",
+                    "vs",
+                ));
+                self.body_head_pipeline = Some(ribbon_pipeline(
+                    device,
+                    &self.pipeline_layout,
+                    &heads,
+                    self.format,
+                    "Three body heads",
+                    "vs",
+                ));
+            }
+            return;
+        }
         if curve.context_stride == 0 || self.context_pipeline.is_some() {
             return;
         }
@@ -1732,6 +2066,23 @@ impl SceneGpu {
             "vs",
         ));
     }
+    pub fn prepare_electric_pipeline(&mut self, device: &wgpu::Device, palette: Palette) {
+        if palette.discharge().is_some() {
+            if self.electric.is_none() {
+                self.electric = Some(Box::new(ElectricGpu::new(
+                    device,
+                    self.format,
+                    &self.uniforms,
+                )));
+            }
+        } else {
+            // Deselection releases all optional material allocations.
+            self.electric = None;
+        }
+    }
+    pub fn set_new_year_age(&mut self, age: Option<f32>) {
+        self.new_year_age = age.filter(|age| (0. ..60.).contains(age));
+    }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
     }
@@ -1746,6 +2097,8 @@ impl SceneGpu {
         viewport: Viewport,
         elapsed: f32,
     ) {
+        let user_zoom = camera.zoom;
+        camera.zoom = camera.ornament_render_zoom(curve);
         let head = curve.track(camera.phase);
         let basis = if camera.follow == Follow::Chase {
             Some(camera.basis(curve))
@@ -1780,7 +2133,27 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
-        let has_context = curve.context_stride != 0 && self.context_pipeline.is_some();
+        self.body_active = curve.context_stride == 16
+            && self.body_context_pipeline.is_some()
+            && self.body_head_pipeline.is_some();
+        let has_context = self.body_active
+            || (curve.context_stride != 0
+                && curve.context_stride != 16
+                && self.context_pipeline.is_some());
+        if self.body_active {
+            let heads = curve
+                .three_body_positions(camera.phase)
+                .expect("physical companion positions");
+            let packed = heads.map(|p| [p.x, p.y, p.z, 1.]);
+            // Exactly 32 bytes, same pre-existing reserved buffer, no new
+            // per-frame allocation or geometry generation, p0 unchanged.
+            queue.write_buffer(
+                &self.curve,
+                u64::from(BODY_HEAD_START) * 16,
+                bytemuck::cast_slice(&packed),
+            );
+        }
+        let has_surface = self.ornament.is_some();
         self.context_ranges.clear();
         if has_context {
             if self.context_revision != Some(revision) {
@@ -1809,7 +2182,7 @@ impl SceneGpu {
             self.context_revision = None;
         }
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let segments = if has_context {
+            let segments = if has_context || has_surface {
                 (iterations / 2) as u32
             } else {
                 recurrence_segments(baseline, iterations)
@@ -1821,8 +2194,19 @@ impl SceneGpu {
             let (grid, step) = phase_grid_with_history(
                 camera.phase,
                 segments,
-                if has_context { 360. } else { 720. },
+                if has_context || has_surface {
+                    360.
+                } else {
+                    720.
+                },
             );
+            (segments, grid, step)
+        } else if has_surface {
+            // Same source-edge density as the ordinary 10080-unit history,
+            // retaining a short exact trail above the persistent surface.
+            let segments = (continuous_detail / 28).max(128);
+            let (grid, step) =
+                phase_grid_with_history(curve.mesh_coordinate(camera.phase), segments, 360.);
             (segments, grid, step)
         } else {
             let (grid, step) = phase_grid(curve.mesh_coordinate(camera.phase), continuous_detail);
@@ -1867,7 +2251,8 @@ impl SceneGpu {
                     glam::Vec3::ZERO,
                 ))
         };
-        if segments >= 16_384 || has_context {
+        let mut body_rows = None;
+        if segments >= 16_384 || has_context || has_surface {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
             let (sb, cb) = camera.pitch.sin_cos();
@@ -1896,6 +2281,13 @@ impl SceneGpu {
                     target,
                 )
             };
+            if self.body_active && transition.is_none() && camera.follow != Follow::Chase {
+                // The normal body-context shader receives the exact same rows
+                // computed once for conservative culling. Old ribbon uniforms
+                // keep their original values except this new scene's unused
+                // ordinary xyz basis, avoiding repeated per-vertex sin/cos.
+                body_rows = Some((right, up, forward));
+            }
             let span = viewport.w.min(viewport.h);
             let scale = [
                 span / viewport.w * camera.zoom / 3.65,
@@ -1911,6 +2303,53 @@ impl SceneGpu {
                 perspective: transition.is_some() || camera.follow == Follow::Chase,
                 w_offset: transition.map_or(0., |p| 1. + 0.3 * p.perspective),
             };
+            if let Some(mesh) = &mut self.ornament {
+                mesh.visible.clear();
+                // The surface uses ordinary triangle near-plane clipping, not
+                // the ribbon's slightly more conservative CLEAR_NEAR cutoff.
+                // Cull only common screen planes with padded affine bounds.
+                if camera.follow == Follow::Orbit && camera.zoom <= 1.5 && transition.is_none() {
+                    mesh.visible.push(0..mesh.count);
+                } else {
+                    let outside = |lo: Vec3, hi: Vec3| {
+                        let c = (lo + hi) * 0.5 - frustum.origin;
+                        let e = (hi - lo) * 0.5;
+                        let x = frustum.scale[0];
+                        let y = frustum.scale[1];
+                        let mx = frustum.margin[0];
+                        let my = frustum.margin[1];
+                        let w = if frustum.perspective {
+                            frustum.w_offset
+                        } else {
+                            1.
+                        };
+                        let f = if frustum.perspective {
+                            frustum.forward
+                        } else {
+                            Vec3::ZERO
+                        };
+                        [
+                            (frustum.right * x - f * mx, mx),
+                            (-frustum.right * x - f * mx, mx),
+                            (frustum.up * y - f * my, my),
+                            (-frustum.up * y - f * my, my),
+                        ]
+                        .iter()
+                        .any(|&(axis, margin)| axis.dot(c) - axis.abs().dot(e) > w * margin + 0.001)
+                    };
+                    for part in &mesh.parts {
+                        if outside(part.min, part.max) {
+                            continue;
+                        }
+                        if let Some(last) = mesh.visible.last_mut().filter(|r| r.end == part.start)
+                        {
+                            last.end = part.end;
+                        } else {
+                            mesh.visible.push(part.start..part.end);
+                        }
+                    }
+                }
+            }
             if has_context {
                 let fine = self.context_count > self.context_coarse && detail > 4.;
                 let (start, end) = if fine {
@@ -1971,7 +2410,7 @@ impl SceneGpu {
         // The shader discards every fragment when freshness <= .07:
         // the analytic maximum strength*value is < .00138 (threshold .002).
         // Cull only through .065, leaving margin for f32 interpolation.
-        let history = if has_context {
+        let history = if has_context || has_surface {
             360.
         } else if curve.recurrence_steps.is_some() {
             720.
@@ -2090,14 +2529,22 @@ impl SceneGpu {
         } else {
             Vec2::ZERO
         };
-        let (ambient_field, ambient_count) =
+        let (mut ambient_field, ambient_count) =
             ambient_field(elapsed, viewport, drift, palette == Palette::Garland);
+        self.holiday_layout = curve.xy_upright && palette == Palette::Garland && viewport.ambient;
+        if self.holiday_layout {
+            if let Some(age) = self.new_year_age {
+                new_year_field(&mut ambient_field, ambient_count, age, viewport);
+            }
+        }
         self.ambient_count = ambient_count;
         self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
         } else {
             (SPARKS + DUST_COUNT + 1) as u32
         };
+        let (shader_right, shader_up, shader_forward) =
+            body_rows.unwrap_or((right, vertical, forward));
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -2110,7 +2557,7 @@ impl SceneGpu {
                 target.x,
                 target.y,
                 target.z,
-                if has_context {
+                if has_context || has_surface {
                     3.
                 } else if curve.recurrence_steps.is_some() {
                     2.
@@ -2121,14 +2568,19 @@ impl SceneGpu {
                 },
             ],
             tint: palette.rgb(),
-            right: [right.x, right.y, right.z, elapsed],
+            right: [shader_right.x, shader_right.y, shader_right.z, elapsed],
             vertical: [
-                vertical.x,
-                vertical.y,
-                vertical.z,
+                shader_up.x,
+                shader_up.y,
+                shader_up.z,
                 point_effect.shader_mode(self.match_particle_palette),
             ],
-            forward: [forward.x, forward.y, forward.z, fraction],
+            forward: [
+                shader_forward.x,
+                shader_forward.y,
+                shader_forward.z,
+                fraction,
+            ],
             eye: [eye.x, eye.y, eye.z, segments as f32],
             head: [head.x, head.y, head.z, offset as f32],
             sparks,
@@ -2149,9 +2601,24 @@ impl SceneGpu {
             star_positions,
             star_origins,
             ambient_field,
-            transition: transition.map_or([0.; 4], |p| [1., p.perspective, p.tracking, 0.]),
+            transition: transition.map_or([0., 0., 0., camera.ornament_detail_scale(curve)], |p| {
+                [
+                    1.,
+                    p.perspective,
+                    p.tracking,
+                    camera.ornament_detail_scale(curve),
+                ]
+            }),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
+        camera.zoom = user_zoom;
+        if let Some(discharge) = self.electric.as_mut() {
+            if let Some(kind) = palette.discharge() {
+                discharge.prepare(queue, curve, revision, kind, camera.phase, elapsed);
+            } else {
+                discharge.draw_edges = 0;
+            }
+        }
     }
     pub fn take_cache_event(&mut self) -> Option<(u32, f32, bool)> {
         self.cache_event.take()
@@ -2173,10 +2640,47 @@ impl SceneGpu {
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
+        if self.holiday_layout {
+            // Reserve a little space under the tree without changing the
+            // camera trajectory, projection aspect, or full-screen sky.
+            pass.set_viewport(vp.x + vp.w * 0.05, vp.y, vp.w * 0.90, vp.h * 0.90, 0., 1.);
+        }
+        if let Some(mesh) = &self.ornament {
+            pass.set_pipeline(&mesh.pipeline);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+            for range in &mesh.visible {
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
+        }
         if !self.context_ranges.is_empty() {
-            pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
-            for range in &self.context_ranges {
-                pass.draw(range.start * 6..range.end * 6, 0..1);
+            let pipeline = if self.body_active {
+                self.body_context_pipeline.as_ref()
+            } else {
+                self.context_pipeline.as_ref()
+            };
+            pass.set_pipeline(pipeline.expect("prepared context"));
+            if self.body_active {
+                // Same two triangles and corner order as the direct path,
+                // reusing the existing quad index template (no new allocation).
+                pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
+                for range in &self.context_ranges {
+                    let mut start = range.start;
+                    while start < range.end {
+                        let origin = (start / INDEX_SEGMENTS) * INDEX_SEGMENTS;
+                        let end = range.end.min(origin + INDEX_SEGMENTS);
+                        pass.draw_indexed(
+                            (start - origin) * 6..(end - origin) * 6,
+                            (origin * 4) as i32,
+                            0..1,
+                        );
+                        start = end;
+                    }
+                }
+            } else {
+                for range in &self.context_ranges {
+                    pass.draw(range.start * 6..range.end * 6, 0..1);
+                }
             }
         }
         if self.packed_enabled {
@@ -2212,8 +2716,22 @@ impl SceneGpu {
                 pass.draw(range.start * 6..range.end * 6, 0..1);
             }
         }
+        if let Some(discharge) = self.electric.as_ref().filter(|d| d.draw_edges > 0) {
+            pass.set_pipeline(&discharge.pipeline);
+            pass.set_bind_group(0, &discharge.bind, &[]);
+            pass.draw(0..discharge.draw_edges * 6, 0..1);
+            pass.set_bind_group(0, &self.bind, &[]);
+        }
         pass.set_pipeline(core);
         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
+        if self.body_active {
+            pass.set_pipeline(
+                self.body_head_pipeline
+                    .as_ref()
+                    .expect("prepared companions"),
+            );
+            pass.draw(0..12, 0..1);
+        }
     }
 }
 pub fn depth_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
@@ -2836,6 +3354,8 @@ mod tests {
                 [180, 219, 255],
             ),
             (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
+            (Palette::ElectricFork, "Electric Fork", [119, 178, 225]),
+            (Palette::ElectricGap, "Electric Gap", [143, 166, 239]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
@@ -4427,10 +4947,42 @@ mod tests {
             assert!(
                 PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32) <= CONTEXT_START
             );
-            assert!(points
-                .iter()
-                .all(|p| p.iter().all(|v| v.is_finite()) && p[3] > 0. && p[3] <= 1.));
-            if curve.context_stride != 8 {
+            assert!(points.iter().all(|p| p.iter().all(|v| v.is_finite())
+                && p[3] > 0.
+                && p[3] <= if curve.context_stride == 16 { 3. } else { 1. }));
+            if curve.context_stride == 16 {
+                assert_eq!(coarse as usize, points.len() / 2);
+                assert!(CONTEXT_START + points.len() as u32 <= BODY_HEAD_START);
+                assert!(
+                    PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32)
+                        < CONTEXT_START
+                );
+                let mut offset = 0;
+                for error_limit in [BODY_CHORD_ERROR] {
+                    for (i, path) in std::iter::once(&curve.points)
+                        .chain(curve.context_levels.iter())
+                        .enumerate()
+                    {
+                        let samples = body_polyline(path, error_limit);
+                        assert_eq!(samples[0], 0);
+                        assert_eq!(*samples.last().unwrap(), path.len() - 1);
+                        for pair in samples.windows(2) {
+                            let (a, b) = (pair[0], pair[1]);
+                            let d = path[b] - path[a];
+                            let dd = d.length_squared().max(1e-12);
+                            assert_eq!(&points[offset][..3], &path[a].to_array());
+                            assert_eq!(&points[offset + 1][..3], &path[b].to_array());
+                            assert_eq!(points[offset][3].floor(), i as f32);
+                            offset += 2;
+                            assert!(path[a..=b].iter().all(|p| {
+                                let t = ((*p - path[a]).dot(d) / dd).clamp(0., 1.);
+                                p.distance(path[a] + d * t) <= error_limit + 1e-5
+                            }));
+                        }
+                    }
+                }
+                assert_eq!(offset, points.len());
+            } else if curve.context_stride != 8 {
                 // Full original exact path comes first, before ancestor chords.
                 for (i, p) in curve.points.windows(2).enumerate() {
                     for (j, v) in p.iter().enumerate() {
@@ -4446,14 +4998,20 @@ mod tests {
             }
         }
         assert_eq!(CONTEXT_START, 230404);
-        let source = include_str!("fractal_context.wgsl");
-        let module = naga::front::wgsl::parse_str(source).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap();
+        assert_eq!(BODY_HEAD_START, 263170);
+        for source in [
+            include_str!("fractal_context.wgsl"),
+            include_str!("three_body_context.wgsl"),
+            include_str!("three_body_heads.wgsl"),
+        ] {
+            let module = naga::front::wgsl::parse_str(source).unwrap();
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+        }
     }
     #[test]
     fn actual_fractal_context_culling_preserves_rendered_pixels() {
@@ -4610,7 +5168,89 @@ mod tests {
             }
         }
         assert!(visible >= 10);
+        let forms = crate::curve::builtin_formulas().unwrap();
+        let silk =
+            crate::curve::compile(forms.iter().find(|f| f.name == "Silk Spiral").unwrap()).unwrap();
+        scene.prepare_context_pipeline(&device, &silk);
+        let mut any_culled = false;
+        for (follow, view) in [
+            (Follow::Center, crate::camera::View::Iso),
+            (Follow::Center, crate::camera::View::Xy),
+            (Follow::Center, crate::camera::View::Xz),
+            (Follow::Center, crate::camera::View::Yz),
+            (Follow::Chase, crate::camera::View::Iso),
+        ] {
+            for phase in [320., 660.] {
+                let mut cam = Camera::default();
+                cam.set_follow(follow);
+                cam.view = view;
+                cam.capture_zoom(3.);
+                cam.phase = phase;
+                scene.prepare(
+                    &queue,
+                    &silk,
+                    99,
+                    &mut cam,
+                    Palette::StardustNebula,
+                    PointEffect::Comet,
+                    vp,
+                    0.,
+                );
+                scene.ranges.clear();
+                scene.head_count = 0;
+                scene.ambient_count = 0;
+                let bounded = render(&scene);
+                let gpu = scene.ornament.as_mut().unwrap();
+                let submitted = gpu.visible.iter().map(|r| r.len()).sum::<usize>();
+                assert!(submitted <= gpu.count as usize);
+                any_culled |= submitted < gpu.count as usize;
+                gpu.visible = vec![0..gpu.count];
+                assert!(
+                    bounded == render(&scene),
+                    "Silk Spiral {follow:?} {view:?} {phase}"
+                );
+            }
+        }
+        assert!(any_culled);
+        let ordinary =
+            crate::curve::compile(forms.iter().find(|f| f.name == "Trefoil").unwrap()).unwrap();
+        scene.prepare_context_pipeline(&device, &ordinary);
+        assert!(scene.ornament.is_none());
     }
+    #[test]
+    fn minute_fireworks_reuse_anchors_and_finish_in_time() {
+        use super::{ambient_field, new_year_field, Vec2, Viewport, AMBIENT_MAX};
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let (ordinary, n) = ambient_field(0., vp, Vec2::ZERO, true);
+        let mut first_bursts = [false; AMBIENT_MAX];
+        let mut max_active = 0;
+        for i in 1..1800 {
+            let time = i as f32 / 30.;
+            let mut field = ordinary;
+            new_year_field(&mut field, n, time, vp);
+            let mut active = 0;
+            for k in 0..n as usize {
+                assert_eq!(field[k][..2], ordinary[k][..2]);
+                if field[k][3] > 10. {
+                    assert!(field[k][2] < 0. && field[k][2] > -1.);
+                    active += 1;
+                    if time <= 4. {
+                        first_bursts[k] = true;
+                    }
+                }
+            }
+            assert_eq!(field[n as usize..], ordinary[n as usize..]);
+            max_active = max_active.max(active);
+        }
+        assert!(first_bursts[..n as usize].iter().all(|seen| *seen));
+        assert!(max_active < n, "bursts must not all flash together");
+        for age in [-0.01, 60., 61.] {
+            let mut field = ordinary;
+            new_year_field(&mut field, n, age, vp);
+            assert_eq!(field, ordinary);
+        }
+    }
+
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
         use super::{ambient_field, smooth01, Vec2, Viewport, AMBIENT_MAX, DISTANT_STARS};
@@ -4621,7 +5261,7 @@ mod tests {
         assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
-            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.98));
+            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 1.10));
         let mut previous = ambient_field(0., vp, Vec2::ZERO, false).0;
         let mut flare_counts = [0; AMBIENT_MAX];
         let mut light_sum = 0_f64;
@@ -4637,7 +5277,8 @@ mod tests {
             {
                 // No random teleport, even at the exact cycle wrap.
                 assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
-                assert!((a[2] - b[2]).abs() < 0.035);
+                assert!((a[2] - b[2]).abs() < 0.045);
+                assert!((3.0..=5.9).contains(&a[3]));
                 let star = DISTANT_STARS[j];
                 let age = ((f64::from(i as f32 / 60.) * star.inverse_period + star.phase).fract()
                     / 0.75) as f32;
@@ -4661,7 +5302,7 @@ mod tests {
                 .count()
                 > 25
         );
-        // Brighter isolated peaks, but less average sky light than before.
+        // Preserve the pulse duty fraction relative to the envelope.
         assert!((0.58..=0.75).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
         assert_eq!(ambient_field(3., clean, Vec2::ZERO, false).1, 0);
@@ -4684,8 +5325,9 @@ mod tests {
             let mut active = 0;
             for k in 0..n as usize {
                 let (a, b) = (regular[k], festive[k]);
-                assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
+                assert_eq!((a[0], a[1]), (b[0], b[1]));
                 if b[2] < 0. {
+                    assert_eq!(b[3], 7.2);
                     assert_eq!(a[2], 0.);
                     let age = -b[2];
                     assert!((0. ..=1.).contains(&age));
@@ -4697,7 +5339,7 @@ mod tests {
                     }
                     active += 1;
                 } else {
-                    assert_eq!(a[2], b[2]);
+                    assert_eq!((a[2], a[3]), (b[2], b[3]));
                     if last[k] < 0. {
                         assert!(smooth01((1. + last[k]) / 0.52) < 0.04);
                     }
@@ -5147,9 +5789,113 @@ mod tests {
     }
 
     #[test]
+    fn electric_discharge_is_lazy_bounded_and_stable_across_camera_and_time() {
+        use super::*;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
+            ..Default::default()
+        });
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            }))
+        else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let mut scene = SceneGpu::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let curve = crate::curve::compile(
+            &crate::curve::builtin_formulas()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.name == "Trefoil")
+                .unwrap(),
+        )
+        .unwrap();
+        let mut camera = Camera::default();
+        camera.phase = 165.;
+        let vp = Viewport::for_scene(1280, 720, false, true, 1.);
+        scene.prepare_electric_pipeline(&device, Palette::ElectricLightning);
+        assert!(scene.electric.is_none());
+        scene.prepare_electric_pipeline(&device, Palette::ElectricFork);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            0.,
+        );
+        let first = scene.electric.as_ref().unwrap();
+        assert_eq!(first.draw_edges, 31);
+        let event = first.event;
+        camera.phase += 5.;
+        camera.yaw += 0.2;
+        camera.capture_zoom(16.);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            0.2,
+        );
+        let next = scene.electric.as_ref().unwrap();
+        assert_eq!(next.event, event);
+        assert_eq!(next.draw_edges, 31);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            1.6,
+        );
+        assert_eq!(scene.electric.as_ref().unwrap().draw_edges, 0);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            3.,
+        );
+        assert_ne!(scene.electric.as_ref().unwrap().event, event);
+        camera.phase = 165.;
+        scene.prepare_electric_pipeline(&device, Palette::ElectricGap);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricGap,
+            PointEffect::Comet,
+            vp,
+            0.,
+        );
+        assert_eq!(scene.electric.as_ref().unwrap().draw_edges, 26);
+        scene.prepare_electric_pipeline(&device, Palette::ElectricCorona);
+        assert!(scene.electric.is_none());
+    }
+
+    #[test]
     fn shader_is_valid_wgsl() {
         let transition = super::transition_program::source();
-        for src in [include_str!("trefoil.wgsl"), transition.as_str()] {
+        for src in [
+            include_str!("trefoil.wgsl"),
+            transition.as_str(),
+            include_str!("electric_discharge.wgsl"),
+        ] {
             let module = naga::front::wgsl::parse_str(src).unwrap();
             naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),
