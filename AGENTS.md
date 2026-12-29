@@ -239,3 +239,29 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+## Local electric discharge materials (R125)
+
+- Append material IDs; never repurpose existing Lightning or Corona. New
+  electrical geometry is a strictly opt-in material, separate from the
+  continuous mathematical ribbon. Create the small pipeline and 1 KiB
+  endpoint buffer only when selected, release it on deselection; keep the
+  existing ribbon shader, buffers, uniform ABI, and ordinary draw path intact.
+- Use deterministic, bounded world-space geometry built once per logical
+  event, not per frame. Actual fork anchors are trajectory points; an arc
+  may connect only two actual, nonadjacent 3D samples from recent visible
+  history, never a screen-space crossing. Search at most three anchors ×
+  128 candidates per event; skip the gap when no valid pair exists.
+- Keep the 32-edge hard cap (31 Fork / 26 Gap including contact sprites),
+  one additive draw in the existing scene pass, smooth local 2.8-second
+  fade cycle, and zero discharge draws during the idle portion. Do not
+  add a bloom pass, full-screen flashes, re-sample on camera motion, or
+  alter mathematical points. Spend the same geometry budget on detail near
+  contacts; any high-zoom optical micro-detail must remain bounded and
+  independent of frame time. Paused playback freezes the same logical
+  clock and discharge.
+- Measure supplemental overlay-off/on using the same palette and same
+  executable with actual Vulkan GPU timestamps and paired A/A resolution,
+  including high zoom, absolute additional geometry and process CPU.
+  Do not equate this software proxy to physical GPU utilization or watts.
+  The mandatory repository gates and physical-device acceptance remain.
