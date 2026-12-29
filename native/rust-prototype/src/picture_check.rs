@@ -76,10 +76,7 @@ fn delta_e([l1, a1, b1]: Colour, [l2, a2, b2]: Colour) -> f64 {
         (h2 - h1, (h1 + h2) / 2.)
     } else {
         let far = if h1 + h2 < 360. { 360. } else { -360. };
-        (
-            h2 - h1 - 360. * (h2 - h1).signum(),
-            (h1 + h2 + far) / 2.,
-        )
+        (h2 - h1 - 360. * (h2 - h1).signum(), (h1 + h2 + far) / 2.)
     };
     let (light, chroma) = ((l1 + l2) / 2. - 50., (c1 + c2) / 2.);
     let cos = |degrees: f64| degrees.to_radians().cos();
@@ -87,8 +84,7 @@ fn delta_e([l1, a1, b1]: Colour, [l2, a2, b2]: Colour) -> f64 {
         - 0.2 * cos(4. * hue - 63.);
     let dl = (l2 - l1) / (1. + 0.015 * light.powi(2) / (20. + light.powi(2)).sqrt());
     let dc = (c2 - c1) / (1. + 0.045 * chroma);
-    let dh =
-        2. * (c1 * c2).sqrt() * (turn / 2.).to_radians().sin() / (1. + 0.015 * chroma * t);
+    let dh = 2. * (c1 * c2).sqrt() * (turn / 2.).to_radians().sin() / (1. + 0.015 * chroma * t);
     let rotation = 60. * (-((hue - 275.) / 25.).powi(2)).exp();
     let rt = -2. * pow7(chroma) * rotation.to_radians().sin();
     (dl * dl + dc * dc + dh * dh + rt * dc * dh).max(0.).sqrt()
@@ -281,8 +277,7 @@ impl Film {
             let mut jumped = Vec::new();
             // Everywhere else both films change alike.
             for point in changed.iter().chain(old_changed).collect::<HashSet<_>>() {
-                let added =
-                    old_after.between(after, *point) - old_before.between(before, *point);
+                let added = old_after.between(after, *point) - old_before.between(before, *point);
                 if added > SEEN {
                     jumped.push(*point);
                 }
@@ -350,8 +345,16 @@ mod tests {
             ([50., 2.5, 0.], [61., -5., 29.], 22.8977),
             ([50., 2.5, 0.], [56., -27., -3.], 31.9030),
             ([50., 2.5, 0.], [58., 24., 15.], 19.4535),
-            ([60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644),
-            ([6.7747, -0.2908, -2.4247], [5.8714, -0.0985, -2.2286], 0.6377),
+            (
+                [60.2574, -34.0099, 36.2677],
+                [60.4626, -34.1751, 39.4387],
+                1.2644,
+            ),
+            (
+                [6.7747, -0.2908, -2.4247],
+                [5.8714, -0.0985, -2.2286],
+                0.6377,
+            ),
             ([2.0776, 0.0795, -1.135], [0.9033, -0.0636, -0.5514], 0.9082),
         ] {
             assert!((delta_e(a, b) - expected).abs() < 1e-4, "{a:?} {b:?}");
@@ -365,7 +368,10 @@ mod tests {
     fn single_sparks_and_tiny_shifts_pass() {
         assert!(!still(&scene(), &scene()).notable());
         let spark = still(&scene(), &with(sparks(15, 0), [255, 200, 90]));
-        assert!(spark.group == 1 && spark.notable() && !spark.too_much(), "{spark:?}");
+        assert!(
+            spark.group == 1 && spark.notable() && !spark.too_much(),
+            "{spark:?}"
+        );
         let mut shifted = scene();
         for value in shifted.bgra.chunks_mut(4).filter(|p| p[2] > 0) {
             value[2] += 1;
@@ -385,7 +391,10 @@ mod tests {
             assert!(still(&with(marker, colour), &scene()).too_much());
         }
         // No points touch here: the mean light shows it.
-        let dashed = still(&with((20..100).step_by(3).map(|x| [x, 50]), [238, 112, 37]), &scene());
+        let dashed = still(
+            &with((20..100).step_by(3).map(|x| [x, 50]), [238, 112, 37]),
+            &scene(),
+        );
         assert!(dashed.group == 1 && dashed.tile > MAX_TILE, "{dashed:?}");
         // Too many single sparks.
         assert!(still(&scene(), &with(sparks(100, 0), [60, 30, 15])).too_much());

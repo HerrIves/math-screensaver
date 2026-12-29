@@ -318,7 +318,11 @@ impl Check {
                 )
             };
         }
-        let level = if self.notable > 0 { "warning" } else { "notice" };
+        let level = if self.notable > 0 {
+            "warning"
+        } else {
+            "notice"
+        };
         // Not `eprintln`, which stays hidden while the test passes.
         // GitHub shows a line with this prefix with the check.
         let line = format!("\n::{level} title=Picture check::{report}\n");
@@ -390,7 +394,10 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 vertex_programs.push(compact);
             }
             let picture = format!("{palette:?} {follow:?} curve={c}");
-            assert!(check.add(picture, &images) > 1000, "{palette:?} {follow:?} drew nothing");
+            assert!(
+                check.add(picture, &images) > 1000,
+                "{palette:?} {follow:?} drew nothing"
+            );
             check.cut();
         }
     }
@@ -458,10 +465,22 @@ fn specialized_ribbon_adds_no_flicker_to_the_accepted_films() {
     };
     let mut check = Check::default();
     for (name, palette, follow, zoom, phase) in [
-        ("Heighway dragon", Palette::FireMolten, Follow::Center, 32., 320.),
+        (
+            "Heighway dragon",
+            Palette::FireMolten,
+            Follow::Center,
+            32.,
+            320.,
+        ),
         ("Trefoil", Palette::FireMolten, Follow::Chase, 64., 320.),
         ("Rose", Palette::FireMolten, Follow::Orbit, 1., 20333.7),
-        ("Trefoil", Palette::ElectricLightning, Follow::Center, 6., 20333.7),
+        (
+            "Trefoil",
+            Palette::ElectricLightning,
+            Follow::Center,
+            6.,
+            20333.7,
+        ),
     ] {
         let mut scene = SceneGpu::new(&lab.device, FORMAT);
         let mut original = lab.original(&scene);
@@ -725,12 +744,21 @@ fn lab_recorded_frames() {
     let film = std::env::var("LAB_FILM").is_ok();
     let labels = std::fs::read_to_string(format!("{dir}/labels.txt")).unwrap_or_default();
     let mut labels = labels.lines();
-    let mut files = ["original", "special"].map(|n| std::fs::File::open(format!("{dir}/{n}.raw")).unwrap());
+    let mut files =
+        ["original", "special"].map(|n| std::fs::File::open(format!("{dir}/{n}.raw")).unwrap());
     let mut check = Film::default();
-    let (mut n, mut strict, mut share, mut new, mut worst) = (0, 0, 0, 0, (Still::default(), String::new()));
+    let (mut n, mut strict, mut share, mut new, mut worst) =
+        (0, 0, 0, 0, (Still::default(), String::new()));
     loop {
-        let mut pair = [(); 2].map(|()| Picture { width: 1280, bgra: vec![0; 1280 * 720 * 4] });
-        let read = files.iter_mut().zip(&mut pair).map(|(f, p)| std::io::Read::read_exact(f, &mut p.bgra).is_ok()).all(|ok| ok);
+        let mut pair = [(); 2].map(|()| Picture {
+            width: 1280,
+            bgra: vec![0; 1280 * 720 * 4],
+        });
+        let read = files
+            .iter_mut()
+            .zip(&mut pair)
+            .map(|(f, p)| std::io::Read::read_exact(f, &mut p.bgra).is_ok())
+            .all(|ok| ok);
         if !read {
             break;
         }
@@ -740,10 +768,14 @@ fn lab_recorded_frames() {
         }
         let still = check.add(&pair[0], &pair[1]);
         strict += usize::from(still.notable());
-        share += usize::from(still.rgb[1] * 1000 > still.lit * 3 || still.rgb[0] * 20 > still.lit * 3);
+        share +=
+            usize::from(still.rgb[1] * 1000 > still.lit * 3 || still.rgb[0] * 20 > still.lit * 3);
         new += usize::from(still.too_much());
         if still.rank() > worst.0.rank() {
-            worst = (still, labels.next().map_or(format!("frame {n}"), String::from));
+            worst = (
+                still,
+                labels.next().map_or(format!("frame {n}"), String::from),
+            );
         } else {
             labels.next();
         }

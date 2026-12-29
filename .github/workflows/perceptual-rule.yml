@@ -17,10 +17,14 @@ jobs:
         with: {persist-credentials: false}
       - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt
       - working-directory: native/rust-prototype
+        run: cargo +1.101.0 fmt --check
+      - if: always()
+        working-directory: native/rust-prototype
         run: |
           rustfmt +1.101.0 --edition 2021 src/picture_check.rs src/ribbon_picture_tests.rs || true
           git diff > "$RUNNER_TEMP/format.diff"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with: {name: format, path: "${{ runner.temp }}/format.diff", retention-days: 3}
   linux:
     runs-on: ubuntu-24.04
@@ -36,7 +40,7 @@ jobs:
           cargo +1.101.0 test --release --locked --no-run
           cargo +1.101.0 test --release --locked -- picture --test-threads=1
       - working-directory: native/rust-prototype
-        run: mkdir -p "$RUNNER_TEMP/bin" && cp $(ls -t target/release/deps/*- target/release/deps/* 2>/dev/null | xargs -I{} sh -c 'test -x {} && test -f {} && case {} in *.so|*.d) ;; *) echo {};; esac' | head -1) "$RUNNER_TEMP/bin/tests"
+        run: mkdir -p "$RUNNER_TEMP/bin" && cp "$(find target/release/deps -maxdepth 1 -type f -executable ! -name "*.so" -printf "%T@ %p\n" | sort -n | tail -1 | cut -d" " -f2-)" "$RUNNER_TEMP/bin/tests"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with: {name: tests, path: "${{ runner.temp }}/bin", retention-days: 3}
   recorded:
@@ -58,3 +62,27 @@ jobs:
           python3 ci/metal-lab/unpack.py "frames/$NAME.bin" raw
           if [ "$NAME" = tests ]; then cp frames/tests.txt raw/labels.txt; else export LAB_FILM=1; fi
           chmod +x bin/tests; LAB_FRAMES=raw bin/tests lab_recorded_frames --nocapture | grep -E "^LAB|panicked|test result"
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - working-directory: native/rust-prototype
+        shell: bash
+        run: |
+          cargo +1.101.0 test --release --locked --no-run
+          mkdir -p "$RUNNER_TEMP/bin" && cp "$(ls -t target/release/deps/*.exe | head -1)" "$RUNNER_TEMP/bin/picture-tests.exe"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with: {name: windows-tests, path: "${{ runner.temp }}/bin", retention-days: 7}
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - working-directory: native/rust-prototype
+        env: {WGPU_BACKEND: metal}
+        run: cargo +1.101.0 test --release --locked -- picture --test-threads=1
