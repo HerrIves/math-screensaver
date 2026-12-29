@@ -286,10 +286,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             if !vertex_programs.contains(&compact) {
                 vertex_programs.push(compact);
             }
-            assert!(
-                difference.lit > 1000,
-                "{palette:?} {follow:?} drew nothing"
-            );
+            assert!(difference.lit > 1000, "{palette:?} {follow:?} drew nothing");
             let picture = format!("{palette:?} {follow:?} curve={c} {difference:?}");
             eprintln!("PIXELS {picture}");
             if difference.too_much() {
@@ -400,12 +397,7 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
     assert_eq!(flights, 3);
     assert_eq!(
         landed,
-        [
-            Follow::Orbit,
-            Follow::Center,
-            Follow::Chase,
-            Follow::Orbit
-        ]
+        [Follow::Orbit, Follow::Center, Follow::Chase, Follow::Orbit]
     );
 }
 
