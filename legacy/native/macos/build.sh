@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/../.."
-python3 build.py
+cd "$(dirname "$0")/../../.."
+python3 legacy/build.py
 dir=../MathSaver.saver/Contents
 mkdir -p "$dir/MacOS" "$dir/Resources"
-cp preview.html "$dir/Resources/"
+cp legacy/preview.html "$dir/Resources/"
 cat > "$dir/Info.plist" <<META
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -18,6 +18,6 @@ cat > "$dir/Info.plist" <<META
 </dict></plist>
 META
 plutil -lint "$dir/Info.plist"
-xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc -bundle -framework Cocoa -framework ScreenSaver -framework WebKit native/macos/MathSaver.m -o "$dir/MacOS/MathSaver"
+xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc -bundle -framework Cocoa -framework ScreenSaver -framework WebKit legacy/native/macos/MathSaver.m -o "$dir/MacOS/MathSaver"
 codesign --force --sign - ../MathSaver.saver
 codesign --verify ../MathSaver.saver

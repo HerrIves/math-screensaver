@@ -1,7 +1,8 @@
 from math import *
+from pathlib import Path
 import random
 random.seed(4)
-out = open('trefoil.svg','w')
+out = open(Path(__file__).resolve().with_name('trefoil.svg'),'w')
 def add(s): print(s,file=out)
 add('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><rect width="1600" height="900" fill="black"/>')
 def path(p,c,w):
