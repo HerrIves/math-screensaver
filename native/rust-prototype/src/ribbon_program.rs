@@ -36,7 +36,7 @@ const POSITION: &str = "@builtin(position) pos:";
 /// compiles the two separately, so it needs no mark and keeps its programs.
 pub(super) fn shared_source(vulkan: bool) -> Cow<'static, str> {
     let steady = include_str!("trefoil.wgsl");
-    if !vulkan {
+    if !vulkan || std::env::var("RIBBON_MARK").as_deref() == Ok("0") {
         return steady.into();
     }
     assert_eq!(
@@ -61,6 +61,9 @@ fn source_from(steady: &str, key: RibbonKey) -> String {
         "ribbon shader entry anchor"
     );
     let mut shader = steady.replace(ENTRY, RIBBON_ENTRY);
+    if std::env::var("RIBBON_KEEP").as_deref() == Ok("1") {
+        shader = shader.replace(RIBBON_ENTRY, &format!("{RIBBON_ENTRY}    if p.scene.y<0.0 {{return vec4<f32>(ribbon.uv,ribbon.freshness,ribbon.depth)+vec4<f32>(ribbon.spot,f32(ribbon.kind),ribbon.radius,ribbon.camera_z);}}\n"));
+    }
     for (runtime, constant) in [
         ("p.geometry.w", "RIBBON_MATERIAL"),
         ("p.tint.w", "RIBBON_GARLAND"),

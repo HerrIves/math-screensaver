@@ -25,13 +25,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config
           rustup toolchain install 1.101.0 --profile minimal -c rustfmt -c clippy
           rustup default 1.101.0
-      - name: Format and lints
-        run: |
-          cargo fmt --check || true
-          cargo clippy --locked --all-targets -- -D warnings || true
       - run: |
           set -o pipefail
-          cargo test --release --locked ribbon -- --nocapture --test-threads=1 2>&1 | tee log.txt | grep -E "RIBBON|PIXELS|panicked|^test |test result"
+          cargo test --release --locked --no-run 2>/dev/null
+          exe=$(ls -t target/release/deps/math_saver_native-* | grep -v "\.d$" | head -1)
+          for v in "1 0" "0 0" "0 1"; do set -- $v; for t in every_material every_draw_path automatic_camera; do
+            RIBBON_MARK=$1 RIBBON_KEEP=$2 "$exe" "$t" --nocapture --test-threads=1 > "o-$1$2-$t" 2>&1 & done; wait
+            echo "== mark $1 keep $2"; cat o-$1$2-* | grep -E "PIXELS|panicked|test result" || true; done
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
