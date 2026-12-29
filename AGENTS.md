@@ -214,3 +214,28 @@ These inform measurement and optimization; actual application evidence is author
   Cyrillic, text layout and user-entered Unicode data; retain original font
   licenses in distributable packages. Verify actual binary font bytes and
   matched native screenshots, not only configured fallback names.
+
+## Fractal context rendering
+
+- Preserve exact existing formula identifiers, selected depths, serialized
+  definitions, mathematical points, point phase, chase steering and camera
+  transitions. For canonical Spatial Koch, Spatial Dragon and Recursive
+  Nebula, the visible context may show their true ancestor geometry in
+  addition to an exact animated trace. Do not invent branches or silently
+  reinterpret a user's planar or imported formula. Finite cached recursion
+  is not infinite geometry.
+- Draw the context with a dedicated lazy lightweight pipeline in the same
+  render pass; share the reserved unused tail of the existing GPU storage
+  when active, prove live-ring and context intervals do not overlap. Upload
+  context once per curve revision, not per frame. Use a short continuous
+  fading trace at exact source-edge intervals instead of unnecessary
+  subdivisions. Reveal real parent knots/actual nested helix levels at
+  bounded detail; retain the selected curve and head trajectory.
+- Count every added context segment and submitted vertex in the supplemental
+  actual GPU comparison, including the low-zoom case. Use conservative
+  padded common-plane culling of exact context endpoint bounds, and verify
+  the resulting pixels against unculled rendering. Keep ordinary renderer
+  appearance, frame pacing, palette/effect settings, UI, and both required
+  resource gates unchanged. Compare matched camera modes, default and close
+  zooms on the same baseline with A/A resolution; measure both GPU timestamps
+  and whole process CPU. Physical energy acceptance remains separate.

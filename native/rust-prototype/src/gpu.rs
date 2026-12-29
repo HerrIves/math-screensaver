@@ -19,6 +19,82 @@ const MAX_SEGMENTS: u32 = BASE_SEGMENTS * 64;
 const CACHE_EXTRA: u32 = 1024;
 const HISTORY: f64 = 10080.;
 const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
+// Static fractal context shares otherwise unused tail space when rendering
+// bounded discrete meshes. No additional buffer or ordinary-scene allocation.
+const CONTEXT_MAX_EDGES: u32 = 16384;
+const CONTEXT_START: u32 = CACHE_POINTS - CONTEXT_MAX_EDGES * 2;
+fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
+    if curve.context_stride == 0 {
+        return (Vec::new(), 0);
+    }
+    let mut result = Vec::new();
+    fn push_layer(result: &mut Vec<[f32; 4]>, points: &[Vec3], stride: usize, strength: f32) {
+        let n = points.len() - 1;
+        let mut start = 0;
+        while start < n {
+            let end = (start + stride).min(n);
+            for v in [points[start], points[end]] {
+                result.push([v.x, v.y, v.z, strength]);
+            }
+            start = end;
+        }
+    }
+    let coarse;
+    if curve.context_stride == 8 {
+        for (i, points) in curve.context_levels.iter().enumerate() {
+            push_layer(
+                &mut result,
+                points,
+                if i == 0 { 6 } else { 2 },
+                if i == 0 { 0.25 } else { 0.32 },
+            );
+        }
+        coarse = (result.len() / 2) as u32;
+        // Both actual smooth ancestor resolutions are cached at selection.
+        // Fine version is used only when magnification resolves the chords.
+        for (i, points) in curve.context_levels.iter().enumerate() {
+            push_layer(&mut result, points, 1, if i == 0 { 0.25 } else { 0.32 });
+        }
+    } else {
+        // Original finest edges and two ancestral recursion chord layers:
+        // the endpoints at indices divisible by a recursion factor are the
+        // actual ancestor knots of the old Koch/dragon construction.
+        push_layer(&mut result, &curve.points, 1, 0.43);
+        let parent = curve.context_stride.max(4);
+        push_layer(&mut result, &curve.points, parent, 0.19);
+        push_layer(&mut result, &curve.points, parent * 4, 0.11);
+        coarse = (result.len() / 2) as u32;
+    }
+    assert!(result.len() / 2 <= CONTEXT_MAX_EDGES as usize);
+    (result, coarse)
+}
+const CONTEXT_BLOCK: usize = 32;
+#[derive(Clone)]
+struct ContextBlock {
+    edges: Range<u32>,
+    min: Vec3,
+    max: Vec3,
+}
+fn context_blocks(points: &[[f32; 4]], first: u32, last: u32) -> Vec<ContextBlock> {
+    (first..last)
+        .step_by(CONTEXT_BLOCK)
+        .map(|start| {
+            let end = (start + CONTEXT_BLOCK as u32).min(last);
+            let mut lo = Vec3::splat(f32::INFINITY);
+            let mut hi = Vec3::splat(f32::NEG_INFINITY);
+            for p in &points[start as usize * 2..end as usize * 2] {
+                let v = Vec3::new(p[0], p[1], p[2]);
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            ContextBlock {
+                edges: start..end,
+                min: lo,
+                max: hi,
+            }
+        })
+        .collect()
+}
 
 fn phase_grid(phase: f64, segments: u32) -> (i64, f64) {
     phase_grid_with_history(phase, segments, HISTORY)
@@ -84,8 +160,11 @@ impl Frustum {
         if !b.complete(width) {
             return false;
         }
-        let center = (b.min + b.max) * 0.5 - self.origin;
-        let extent = (b.max - b.min) * 0.5;
+        self.outside_box(b.min, b.max)
+    }
+    fn outside_box(self, min: Vec3, max: Vec3) -> bool {
+        let center = (min + max) * 0.5 - self.origin;
+        let extent = (max - min) * 0.5;
         let min_dot = |axis: Vec3| axis.dot(center) - axis.abs().dot(extent);
         // Keep a margin beyond the shader's 12px ribbon width (14px for fire/electric) and
         // float error; reject only blocks strictly outside a common plane.
@@ -1394,6 +1473,12 @@ pub struct SceneGpu {
     curve: wgpu::Buffer,
     bind: wgpu::BindGroup,
     cache: PathCache,
+    context_revision: Option<u64>,
+    context_count: u32,
+    context_coarse: u32,
+    context_blocks: Vec<ContextBlock>,
+    context_ranges: Vec<Range<u32>>,
+    context_pipeline: Option<wgpu::RenderPipeline>,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1553,6 +1638,12 @@ impl SceneGpu {
             curve,
             bind,
             cache: PathCache::default(),
+            context_revision: None,
+            context_count: 0,
+            context_coarse: 0,
+            context_blocks: Vec::new(),
+            context_ranges: Vec::new(),
+            context_pipeline: None,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1621,6 +1712,26 @@ impl SceneGpu {
         }
         Ok(false)
     }
+    // A small isolated cheap context shader is created only on the first
+    // relevant collection selection. Ordinary rendering compiles no extra
+    // pipeline, binds no additional buffer and submits no context draws.
+    pub fn prepare_context_pipeline(&mut self, device: &wgpu::Device, curve: &Curve) {
+        if curve.context_stride == 0 || self.context_pipeline.is_some() {
+            return;
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Fractal ancestor context"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("fractal_context.wgsl").into()),
+        });
+        self.context_pipeline = Some(ribbon_pipeline(
+            device,
+            &self.pipeline_layout,
+            &shader,
+            self.format,
+            "Fractal context",
+            "vs",
+        ));
+    }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
     }
@@ -1669,9 +1780,49 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
+        let has_context = curve.context_stride != 0 && self.context_pipeline.is_some();
+        self.context_ranges.clear();
+        if has_context {
+            if self.context_revision != Some(revision) {
+                let (context, coarse) = context_segments(curve);
+                self.context_count = (context.len() / 2) as u32;
+                self.context_coarse = coarse;
+                self.context_blocks = context_blocks(&context, 0, coarse);
+                if coarse < self.context_count {
+                    self.context_blocks.extend(context_blocks(
+                        &context,
+                        coarse,
+                        self.context_count,
+                    ));
+                }
+                queue.write_buffer(
+                    &self.curve,
+                    u64::from(CONTEXT_START) * 16,
+                    bytemuck::cast_slice(&context),
+                );
+                self.context_revision = Some(revision);
+            }
+        } else {
+            self.context_count = 0;
+            self.context_coarse = 0;
+            self.context_blocks.clear();
+            self.context_revision = None;
+        }
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let segments = recurrence_segments(baseline, iterations);
-            let (grid, step) = phase_grid_with_history(camera.phase, segments, 720.);
+            let segments = if has_context {
+                (iterations / 2) as u32
+            } else {
+                recurrence_segments(baseline, iterations)
+            };
+            debug_assert!(
+                !has_context
+                    || (iterations % 2 == 0 && PathCache::capacity(segments) <= CONTEXT_START)
+            );
+            let (grid, step) = phase_grid_with_history(
+                camera.phase,
+                segments,
+                if has_context { 360. } else { 720. },
+            );
             (segments, grid, step)
         } else {
             let (grid, step) = phase_grid(curve.mesh_coordinate(camera.phase), continuous_detail);
@@ -1716,7 +1867,7 @@ impl SceneGpu {
                     glam::Vec3::ZERO,
                 ))
         };
-        if segments >= 16_384 {
+        if segments >= 16_384 || has_context {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
             let (sb, cb) = camera.pitch.sin_cos();
@@ -1760,7 +1911,42 @@ impl SceneGpu {
                 perspective: transition.is_some() || camera.follow == Follow::Chase,
                 w_offset: transition.map_or(0., |p| 1. + 0.3 * p.perspective),
             };
-            self.ranges = self.cache.visible_ranges(grid, frustum);
+            if has_context {
+                let fine = self.context_count > self.context_coarse && detail > 4.;
+                let (start, end) = if fine {
+                    (self.context_coarse, self.context_count)
+                } else {
+                    (0, self.context_coarse)
+                };
+                if camera.follow == Follow::Orbit && camera.zoom <= 1.5 {
+                    self.context_ranges.push(start..end);
+                } else {
+                    for block in self
+                        .context_blocks
+                        .iter()
+                        .filter(|b| b.edges.start >= start && b.edges.end <= end)
+                    {
+                        if frustum.outside_box(block.min, block.max) {
+                            continue;
+                        }
+                        if let Some(last) = self
+                            .context_ranges
+                            .last_mut()
+                            .filter(|r| r.end == block.edges.start)
+                        {
+                            last.end = block.edges.end;
+                        } else {
+                            self.context_ranges.push(block.edges.clone());
+                        }
+                    }
+                }
+            }
+            if segments >= 16_384 {
+                self.ranges = self.cache.visible_ranges(grid, frustum);
+            } else {
+                self.ranges.clear();
+                self.ranges.push(0..segments + 1);
+            }
             self.packed_enabled = false;
             self.packed_count = 0;
             let old_count = self.ranges.iter().map(|r| r.len()).sum::<usize>();
@@ -1785,7 +1971,9 @@ impl SceneGpu {
         // The shader discards every fragment when freshness <= .07:
         // the analytic maximum strength*value is < .00138 (threshold .002).
         // Cull only through .065, leaving margin for f32 interpolation.
-        let history = if curve.recurrence_steps.is_some() {
+        let history = if has_context {
+            360.
+        } else if curve.recurrence_steps.is_some() {
             720.
         } else {
             HISTORY
@@ -1922,7 +2110,9 @@ impl SceneGpu {
                 target.x,
                 target.y,
                 target.z,
-                if curve.recurrence_steps.is_some() {
+                if has_context {
+                    3.
+                } else if curve.recurrence_steps.is_some() {
                     2.
                 } else if curve.open {
                     1.
@@ -1982,6 +2172,12 @@ impl SceneGpu {
             pass.set_pipeline(core);
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
+        }
+        if !self.context_ranges.is_empty() {
+            pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
+            for range in &self.context_ranges {
+                pass.draw(range.start * 6..range.end * 6, 0..1);
+            }
         }
         if self.packed_enabled {
             if self.packed_count > 0 {
@@ -4215,6 +4411,205 @@ mod tests {
         assert!(occupied <= 20, "Flint is sparse: {occupied}");
         assert!(origins.iter().any(|p| p[3] >= 2.));
         assert!(sparkler.sparks.iter().all(|p| p.acceleration.length() > 0.));
+    }
+    #[test]
+    fn fractal_context_storage_and_recursion_layers_are_bounded() {
+        use super::*;
+        for f in crate::curve::builtin_formulas().unwrap() {
+            let curve = crate::curve::compile(&f).unwrap();
+            let (points, coarse) = context_segments(&curve);
+            if curve.context_stride == 0 {
+                assert!(points.is_empty() && coarse == 0);
+                continue;
+            }
+            assert!(coarse > 0 && points.len() % 2 == 0);
+            assert!(points.len() / 2 <= CONTEXT_MAX_EDGES as usize);
+            assert!(
+                PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32) <= CONTEXT_START
+            );
+            assert!(points
+                .iter()
+                .all(|p| p.iter().all(|v| v.is_finite()) && p[3] > 0. && p[3] <= 1.));
+            if curve.context_stride != 8 {
+                // Full original exact path comes first, before ancestor chords.
+                for (i, p) in curve.points.windows(2).enumerate() {
+                    for (j, v) in p.iter().enumerate() {
+                        assert_eq!(&points[i * 2 + j][..3], &v.to_array());
+                    }
+                }
+            }
+            for b in context_blocks(&points, 0, coarse) {
+                for p in &points[b.edges.start as usize * 2..b.edges.end as usize * 2] {
+                    let v = Vec3::new(p[0], p[1], p[2]);
+                    assert!(v.cmpge(b.min).all() && v.cmple(b.max).all());
+                }
+            }
+        }
+        assert_eq!(CONTEXT_START, 230404);
+        let source = include_str!("fractal_context.wgsl");
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+    #[test]
+    fn actual_fractal_context_culling_preserves_rendered_pixels() {
+        use super::*;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..Default::default()
+        });
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("native Vulkan adapter");
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let size = [256, 144];
+        let vp = Viewport::for_scene(size[0], size[1], false, true, 1.);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let depth = depth_texture(&device, size[0], size[1]);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(size[0] * size[1] * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let render = |scene: &SceneGpu| -> Vec<u8> {
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                scene.paint(&mut pass, vp);
+            }
+            enc.copy_texture_to_buffer(
+                wgpu::ImageCopyTexture {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyBuffer {
+                    buffer: &buffer,
+                    layout: wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: Some(size[1]),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+            device.poll(wgpu::Maintain::Wait);
+            rx.recv().unwrap().unwrap();
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            bytes
+        };
+        let mut scene = SceneGpu::new(&device, format);
+        let mut visible = 0;
+        for (i, f) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
+            let curve = crate::curve::compile(f).unwrap();
+            if curve.context_stride == 0 {
+                if i == 0 {
+                    scene.prepare_context_pipeline(&device, &curve);
+                    assert!(scene.context_pipeline.is_none());
+                }
+                continue;
+            }
+            scene.prepare_context_pipeline(&device, &curve);
+            for (follow, view) in [
+                (Follow::Center, crate::camera::View::Iso),
+                (Follow::Center, crate::camera::View::Xy),
+                (Follow::Center, crate::camera::View::Xz),
+                (Follow::Center, crate::camera::View::Yz),
+                (Follow::Chase, crate::camera::View::Iso),
+            ] {
+                let mut cam = Camera::default();
+                cam.set_follow(follow);
+                cam.view = view;
+                cam.capture_zoom(16.);
+                cam.phase = 1370.;
+                scene.prepare(
+                    &queue,
+                    &curve,
+                    i as u64,
+                    &mut cam,
+                    Palette::StardustNebula,
+                    PointEffect::Comet,
+                    vp,
+                    0.,
+                );
+                scene.ranges.clear();
+                scene.head_count = 0;
+                scene.ambient_count = 0;
+                let compact = render(&scene);
+                let full = if scene.context_coarse < scene.context_count {
+                    scene.context_coarse..scene.context_count
+                } else {
+                    0..scene.context_coarse
+                };
+                let drawn = scene.context_ranges.iter().map(|r| r.len()).sum::<usize>();
+                assert!(drawn <= full.len());
+                visible += usize::from(
+                    compact
+                        .chunks_exact(4)
+                        .any(|p| p[..3].iter().any(|b| *b != 0)),
+                );
+                scene.context_ranges = vec![full];
+                assert!(
+                    compact == render(&scene),
+                    "{} {:?} {:?}",
+                    f.name,
+                    follow,
+                    view
+                );
+            }
+        }
+        assert!(visible >= 10);
     }
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
