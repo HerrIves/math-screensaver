@@ -76,6 +76,11 @@ impl Fractal {
     }
 }
 impl Formula {
+    pub(crate) fn is_silk_spiral(&self) -> bool {
+        self.name == "Silk Spiral"
+            && serde_json::from_str::<Formula>(include_str!("../collections/r122-silk-spiral.json"))
+                .is_ok_and(|built_in| &built_in == self)
+    }
     pub fn is_discrete(&self) -> bool {
         self.recurrence.is_some() || self.fractal.is_some()
     }
@@ -1171,10 +1176,7 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         source_error,
     };
     // Match the exact backwards-readable canonical formula, not just its name.
-    if formula.name == "Silk Spiral"
-        && serde_json::from_str::<Formula>(include_str!("../collections/r122-silk-spiral.json"))
-            .is_ok_and(|built_in| &built_in == formula)
-    {
+    if formula.is_silk_spiral() {
         let mut mesh = ornament::build(
             Vec3::from_array(mid.map(|x| x as f32)),
             (RADIUS / radius) as f32,
