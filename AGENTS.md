@@ -134,6 +134,10 @@ receipts describe past experiments, not today's acceptance threshold.
   exists, stop and establish one through review. Subsequent ordinary PRs compare
   to their actual target. The target's exact baseline and bootstrap choice are
   written in the receipt.
+- The run page shows the evidence as text charts: what grew, by how much, against
+  which noise. `ci/gate_summary.py` only explains `evidence.json`; it decides
+  nothing. Its tests are `python3 ci/test_gate_summary.py`. To read a saved
+  receipt: `python3 ci/gate_summary.py /tmp/mathsaver-perf-receipt/evidence.json`.
 - Tests of the parser/decision rule are `python3 ci/test_perf_gate.py`.
   Run the same real gate locally on comparable Linux with official Mesa and
   Rust installed, from the repository root:
