@@ -44,6 +44,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" ../../../candidate.exe
           Get-FileHash ../../../candidate.exe, ../../../baseline.exe -Algorithm SHA256
+      - name: Package exact candidate (unsigned test only)
+        shell: pwsh
+        working-directory: candidate/native/rust-prototype
+        run: |
+          python package.py --target x86_64-pc-windows-msvc --binary ../../../candidate.exe --output ../../../MathSaver-R121-EXPERIMENTAL-win-x64-8c5d974.zip --revision 8c5d974f55dee4f36119f0ed8a814eda137b55c9
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Matched actual offscreen baseline and candidate using product default Auto
         shell: pwsh
         run: |
@@ -60,25 +66,36 @@ jobs:
           for slug,name in [("trefoil","Trefoil"),("tree","Christmas tree"),("lissajous","Lissajous"),("orbit","Orbit"),("rose","Rose"),("star-knot","Star knot"),("wave","Wave"),("map","Sin-Cos Map"),("thomas","Thomas attractor"),("three-body","Three-body orbit")]:
               for mode,args in [("orbit",[]),("close",["--chase","--capture-zoom","16"])]:
                   cases.append(("ordinary-"+slug+"-"+mode,name,args,False))
-          for mode in ("baseline","candidate"):
+          errors={}
+          for mode in ("candidate","baseline"):
               for case,name,args,changed in cases:
                   p=root/"profiles"/mode/case;p.mkdir(parents=True)
                   (p/"curves.json").write_text(json.dumps({"palette":"Stardust Nebula","point_effect":"Comet","speed":0.6}),encoding="utf-8")
                   (p/"tour-seen").write_text("1")
                   dst=evidence/(mode+"-"+case+".ppm")
-                  result=subprocess.run([str(root/(mode+".exe")),"--backend","auto","--profile",str(p),"--curve",name,"--capture",str(dst),"--capture-size","1280x720","--capture-phase","1370","--capture-frames","2",*args],timeout=90)
-                  if result.returncode:
-                      error=p/"last-error.txt"
-                      if error.exists():print(error.read_text())
-                      raise RuntimeError(f"{mode}/{case}: {result.returncode}")
+                  key=mode+"/"+case
+                  try:
+                      result=subprocess.run([str(root/(mode+".exe")),"--backend","auto","--profile",str(p),"--curve",name,"--capture",str(dst),"--capture-size","1280x720","--capture-phase","1370","--capture-frames","2",*args],timeout=90,capture_output=True,text=True,errors="replace")
+                      output={"returncode":result.returncode,"stdout":result.stdout,"stderr":result.stderr}
+                      if result.returncode or not (evidence/(mode+"-"+case+"-001.ppm")).exists():
+                          error=p/"last-error.txt"
+                          output["category"]=error.read_text() if error.exists() else None
+                          errors[key]=output
+                  except subprocess.TimeoutExpired as exc:
+                      errors[key]={"timeout":90,"message":str(exc)}
+                  print(key, "FAILED" if key in errors else "captured",flush=True)
           report={}
           for case,name,args,changed in cases:
+              if any(mode+"/"+case in errors for mode in ("baseline","candidate")):
+                  report[case]={"equal":None,"intended_visual_change":changed,"errors":{k:v for k,v in errors.items() if k.endswith("/"+case)}}
+                  continue
               a=(evidence/("baseline-"+case+"-001.ppm")).read_bytes();b=(evidence/("candidate-"+case+"-001.ppm")).read_bytes()
               assert len(a)==len(b)
               report[case]={"equal":a==b,"different_bytes":sum(x!=y for x,y in zip(a,b)),"intended_visual_change":changed}
           (evidence/"comparison.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
-          assert all(v["equal"] for v in report.values() if not v["intended_visual_change"])
-          assert all(not v["equal"] for v in report.values() if v["intended_visual_change"])
+          assert all(v["equal"] is True for v in report.values() if v["equal"] is not None and not v["intended_visual_change"])
+          assert all(v["equal"] is False for v in report.values() if v["equal"] is not None and v["intended_visual_change"])
+          assert not errors, "Incomplete visual comparison: inspect errors, no PASS"
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -88,5 +105,6 @@ jobs:
           path: |
             evidence/*-001.ppm
             evidence/comparison.json
+            MathSaver-R121-EXPERIMENTAL-win-x64-8c5d974.zip
           if-no-files-found: warn
           retention-days: 3
