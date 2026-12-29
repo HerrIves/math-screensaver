@@ -11,6 +11,8 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
     defaults:
       run:
         shell: pwsh
