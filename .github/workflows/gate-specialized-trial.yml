@@ -1,13 +1,14 @@
 name: Gate trial for the specialized ribbon (diagnosis only)
 on:
   push:
-    branches: [claude/gate-specialized-trial-4]
+    branches: [claude/gate-specialized-trial-5]
 permissions:
   contents: read
 env:
   PYTHONDONTWRITEBYTECODE: "1"
   OLD: b5698d192b0d620f2d2312910e6d2ae4407ffd3e
   NEW: 885b584bc040f7ffdde27c675bb821790162a7b1
+  UNMARKED: d080d1e6ae3559b425e0ba6cd3814b38711c31fe
 jobs:
   trial:
     name: ${{ matrix.name }}
@@ -17,8 +18,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "PR 137, new gate, runner 1", gate: new, kind: real}
-          - {name: "PR 137, new gate, runner 2", gate: new, kind: real}
+          - {name: "shared program, base to unmarked, 1", gate: shared, kind: unmarked}
+          - {name: "shared program, base to unmarked, 2", gate: shared, kind: unmarked}
+          - {name: "shared program, unmarked to marked, 1", gate: shared, kind: mark}
+          - {name: "shared program, unmarked to marked, 2", gate: shared, kind: mark}
+          - {name: "shared program, base to marked, 1", gate: shared, kind: real}
+          - {name: "shared program, base to marked, 2", gate: shared, kind: real}
+          - {name: "shadow report, renamed", gate: new, kind: renamed}
+          - {name: "shadow report, not drawn", gate: new, kind: notdrawn}
+          - {name: "shadow report, slow shader", gate: new, kind: slow}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -40,7 +48,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir "$RUNNER_TEMP/gate" "$RUNNER_TEMP/out"
-          source=HEAD; [ "${{ matrix.gate }}" = old ] && source=origin/main
+          source=HEAD; [ "${{ matrix.gate }}" = shared ] && source=50f9143; [ "${{ matrix.gate }}" = new ] && source=8a0c76c
           for f in perf_gate.py perf_gate_harness.rs; do git show "$source:ci/$f" > "$RUNNER_TEMP/gate/$f"; done
           base=$OLD; head=$NEW
           case "${{ matrix.kind }}" in
@@ -74,6 +82,8 @@ jobs:
               git -C "$RUNNER_TEMP/changed" add -A
               git -C "$RUNNER_TEMP/changed" -c user.name=trial -c user.email=trial@invalid commit -qm "trial change"
               head=$(git -C "$RUNNER_TEMP/changed" rev-parse HEAD);;
+            unmarked) head=$UNMARKED;;
+            mark) base=$UNMARKED;;
             never) export MATHSAVER_SPECIALIZED=0; base=$NEW; head=$OLD;;
             main) base=$(git rev-parse origin/main); head=$(git rev-parse HEAD);;
           esac
@@ -86,3 +96,10 @@ jobs:
           r = json.load(open(sys.argv[1]))
           print("GATE_STATUS", r["status"], r.get("failures"), r.get("inconclusive"), r.get("error"))
           PY
+          git show origin/ci/resource-gate-shadow-status:ci/perf_gate_receipt.py > "$RUNNER_TEMP/receipt.py"
+          before=$(sha256sum "$RUNNER_TEMP/out/evidence.json")
+          python3 "$RUNNER_TEMP/receipt.py" --receipt "$RUNNER_TEMP/out/evidence.json" --out "$RUNNER_TEMP/shadow.json" \
+            --expected-base "$(git rev-parse "$base")" --expected-head "$(git rev-parse "$head")"
+          echo "SHADOW_EXIT $?"
+          [ "$before" = "$(sha256sum "$RUNNER_TEMP/out/evidence.json")" ] && echo "SHADOW_LEFT_RECEIPT_UNCHANGED"
+          cat "$RUNNER_TEMP/shadow.json"
