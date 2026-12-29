@@ -1419,18 +1419,24 @@ impl App {
         });
         let bottom = bottom_layout(screen, wanted);
         if (self.settings || self.editor) && height < 360. {
-            // Keep the same tab header and scrolling content at short heights,
-            // without projecting hidden controls through the overlay.
+            // Keep the short panel scrollable. When there is enough width,
+            // panel_geometry leaves a separate left rail for the scene controls.
             if self.editor {
                 self.collection_ui(ctx, screen, bottom.menu_bottom);
             } else {
                 self.settings_ui(ctx, screen, bottom.menu_bottom);
+            }
+            if compact_control_rail(screen) {
+                self.track_control(ctx, bottom.track, opacity, previous_track_press);
+                self.fade_control(ctx, bottom.fade, opacity);
             }
             return;
         }
         // The same single button toggles the current tabbed panel.
         let overlay = self.palette.color();
         self.menu_control(ctx, screen, overlay, opacity);
+        let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
+        let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
         if self.editor {
             self.collection_ui(ctx, screen, bottom.menu_bottom);
         } else {
@@ -1439,8 +1445,6 @@ impl App {
             let overlay = self.palette.color();
             // The formula makes room for the menu, and for the tour card that
             // opens in the same place to introduce it.
-            let formula_at = Pos2::new(width * 0.04, height.mul_add(0.06, 0.).max(42.));
-            let mut formula_rect = Rect::from_min_size(formula_at, Vec2::ZERO);
             let tour_at_settings = self.tour.as_ref().is_some_and(|t| t.step == 3);
             if !self.settings && !tour_at_settings {
                 let area = egui::Area::new(egui::Id::new("formula"))
@@ -1464,82 +1468,25 @@ impl App {
             if self.settings && !self.editor {
                 self.settings_ui(ctx, screen, bottom.menu_bottom);
             }
-            egui::Area::new(egui::Id::new("follow"))
-                .fixed_pos(bottom.track.min)
-                .show(ctx, |ui| {
-                    let auto = self.camera.auto_tracking();
-                    let title = if auto {
-                        "Auto track · return to orbit (G)"
-                    } else {
-                        match self.camera.follow {
-                            Follow::Orbit => "Track point (G)",
-                            Follow::Center => "Chase point (G)",
-                            Follow::Chase => "Auto track (G)",
-                        }
-                    };
-                    let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-                    let active = auto || self.camera.follow != Follow::Orbit;
-                    let highlighted = response.hovered() || response.has_focus();
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
-                    });
-                    let color = overlay_tint(
-                        track_control_color(self.palette, self.camera.follow, highlighted),
-                        opacity,
-                    );
-                    let painter = ui.painter();
-                    let c = r.center();
-                    painter.circle_stroke(
-                        c,
-                        9.,
-                        Stroke::new(if active { 2.0_f32 } else { 1.3 }, color),
-                    );
-                    // A tracked point has four reticle marks, not only a stronger color.
-                    // Hover/keyboard focus is an independent rounded-square outline.
-                    if active {
-                        for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
-                            painter.line_segment(
-                                [c + d * 9.5, c + d * 12.5],
-                                Stroke::new(1.5_f32, color),
-                            );
-                        }
-                    }
-                    if highlighted {
-                        painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
-                    }
-                    ui.painter().circle_filled(r.center(), 3., color);
-                    if auto {
-                        painter.text(
-                            c + Vec2::new(9., -9.),
-                            egui::Align2::CENTER_CENTER,
-                            "A",
-                            egui::FontId::proportional(10.),
-                            color,
-                        );
-                    }
-                    let response = response.on_hover_text(title);
-                    let (count, pending) = track_activations(&response, previous_track_press);
-                    self.track_press = pending;
-                    for _ in 0..count {
-                        self.cycle_tracking();
-                    }
-                });
-            self.fade_control(ctx, bottom.fade, opacity);
-            if self.focus {
-                return;
-            }
-            if self.tour.is_some() && !self.editor && !self.settings {
-                let targets = Targets {
-                    formula: formula_rect,
-                    controls: bottom.track.union(bottom.fade),
-                    controls_top: bottom.track.top(),
-                    settings: Rect::from_min_size(
-                        Pos2::new(width * 0.04, height * 0.02),
-                        Vec2::splat(30.),
-                    ),
-                };
-                self.tour_ui(ctx, &targets);
-            }
+        }
+        // Track and Fade are shared scene controls, not children of the
+        // Settings/Formula branch. Collections must not remove them.
+        self.track_control(ctx, bottom.track, opacity, previous_track_press);
+        self.fade_control(ctx, bottom.fade, opacity);
+        if self.focus {
+            return;
+        }
+        if self.tour.is_some() && !self.editor && !self.settings {
+            let targets = Targets {
+                formula: formula_rect,
+                controls: bottom.track.union(bottom.fade),
+                controls_top: bottom.track.top(),
+                settings: Rect::from_min_size(
+                    Pos2::new(width * 0.04, height * 0.02),
+                    Vec2::splat(30.),
+                ),
+            };
+            self.tour_ui(ctx, &targets);
         }
         let head = self.curve.preview_point(self.camera.phase);
         egui::Area::new(egui::Id::new("projections"))
@@ -1672,6 +1619,72 @@ impl App {
                     } else {
                         self.open_collection();
                     }
+                }
+            });
+    }
+    fn track_control(
+        &mut self,
+        ctx: &egui::Context,
+        rect: Rect,
+        opacity: f32,
+        previous_track_press: Option<Pos2>,
+    ) {
+        egui::Area::new(egui::Id::new("follow"))
+            .fixed_pos(rect.min)
+            .show(ctx, |ui| {
+                let auto = self.camera.auto_tracking();
+                let title = if auto {
+                    "Auto track · return to orbit (G)"
+                } else {
+                    match self.camera.follow {
+                        Follow::Orbit => "Track point (G)",
+                        Follow::Center => "Chase point (G)",
+                        Follow::Chase => "Auto track (G)",
+                    }
+                };
+                let (r, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                let active = auto || self.camera.follow != Follow::Orbit;
+                let highlighted = response.hovered() || response.has_focus();
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, active, title)
+                });
+                let color = overlay_tint(
+                    track_control_color(self.palette, self.camera.follow, highlighted),
+                    opacity,
+                );
+                let painter = ui.painter();
+                let c = r.center();
+                painter.circle_stroke(
+                    c,
+                    9.,
+                    Stroke::new(if active { 2.0_f32 } else { 1.3 }, color),
+                );
+                // A tracked point has four reticle marks, not only a stronger color.
+                // Hover/keyboard focus is an independent rounded-square outline.
+                if active {
+                    for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                        painter
+                            .line_segment([c + d * 9.5, c + d * 12.5], Stroke::new(1.5_f32, color));
+                    }
+                }
+                if highlighted {
+                    painter.rect_stroke(r.shrink(1.), 4., Stroke::new(0.9_f32, color));
+                }
+                ui.painter().circle_filled(r.center(), 3., color);
+                if auto {
+                    painter.text(
+                        c + Vec2::new(9., -9.),
+                        egui::Align2::CENTER_CENTER,
+                        "A",
+                        egui::FontId::proportional(10.),
+                        color,
+                    );
+                }
+                let response = response.on_hover_text(title);
+                let (count, pending) = track_activations(&response, previous_track_press);
+                self.track_press = pending;
+                for _ in 0..count {
+                    self.cycle_tracking();
                 }
             });
     }
@@ -2394,10 +2407,27 @@ enum PanelAction {
     Close,
 }
 
+// The compact panel reserves a separate rail at the established Track/Fade
+// position rather than drawing clickable icons through the menu. On extremely
+// tiny host previews keep content scrollable instead of overlapping controls.
+fn compact_control_rail(screen: Rect) -> bool {
+    screen.height() < 360. && screen.height() >= 200. && screen.width() >= 280.
+}
+
 // The same content rails, position and height belong to both tabs.
 fn panel_geometry(screen: Rect, menu_bottom: f32) -> (Pos2, f32, f32) {
-    let outer_width = 460.0_f32.min((screen.width() - 12.).max(60.));
     let short = screen.height() < 360.;
+    let rail = compact_control_rail(screen);
+    let x = if rail {
+        bottom_layout(screen, None).track.right() + 8.
+    } else {
+        screen.left() + screen.width() * 0.02
+    };
+    let outer_width = if rail {
+        460.0_f32.min((screen.right() - x - 6.).max(60.))
+    } else {
+        460.0_f32.min((screen.width() - 12.).max(60.))
+    };
     let bottom = if short {
         screen.bottom() - 4.
     } else {
@@ -2409,7 +2439,7 @@ fn panel_geometry(screen: Rect, menu_bottom: f32) -> (Pos2, f32, f32) {
         (screen.top() + screen.height() * 0.02 + 36.).min(bottom)
     };
     (
-        Pos2::new(screen.left() + screen.width() * 0.02, y),
+        Pos2::new(x, y),
         (outer_width - 32.).max(24.),
         (bottom - y - 32.).max(52.),
     )
@@ -6309,6 +6339,97 @@ mod tests {
             .iter()
             .all(|s| matches!(s.shape, egui::Shape::Noop)));
     }
+    #[test]
+    fn collection_track_and_fade_remain_visible_clickable_and_preserve_draft() {
+        for size in [Vec2::new(1280., 720.), Vec2::new(320., 240.)] {
+            let mut a = app();
+            a.choose_named("Trefoil").unwrap();
+            let ctx = egui::Context::default();
+            App::apply_style(&ctx);
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let b = bottom_layout(screen, None);
+            let mut t = 0.;
+            let mut draw = |a: &mut App, events: Vec<egui::Event>| {
+                t += 0.2;
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(t),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| a.ui(ctx),
+                )
+            };
+            let click_events = |pos, pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]
+            };
+            let menu = Pos2::new(size.x * 0.04 + 15., size.y * 0.02 + 15.);
+            for _ in 0..4 {
+                draw(&mut a, vec![]);
+            }
+            for pressed in [true, false] {
+                draw(&mut a, click_events(menu, pressed));
+            }
+            assert!(a.editor && !a.settings);
+            a.draft.name = "Unsaved collection draft".into();
+            let draft = a.draft.clone();
+            let mut out = egui::FullOutput::default();
+            for _ in 0..4 {
+                out = draw(&mut a, vec![]);
+            }
+            let has_ring = |out: &egui::FullOutput, target: Rect| {
+                out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 9. && target.contains(c.center) && s.clip_rect.contains(c.center)))
+            };
+            assert!(
+                has_ring(&out, b.track),
+                "Track disappeared with Collections at {size:?}"
+            );
+            assert!(
+                has_ring(&out, b.fade),
+                "Fade disappeared with Collections at {size:?}"
+            );
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.track.center(), pressed));
+            }
+            assert_eq!(a.camera.follow, Follow::Center);
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.track.center(), pressed));
+            }
+            assert_eq!(a.camera.follow, Follow::Chase);
+            assert!(a.editor && !a.settings);
+            assert_eq!(a.draft, draft);
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.fade.center(), pressed));
+            }
+            assert!(a.focus && a.editor);
+            for _ in 0..4 {
+                out = draw(&mut a, vec![]);
+            }
+            assert!(!has_ring(&out, b.track));
+            assert!(has_ring(&out, b.fade));
+            for pressed in [true, false] {
+                draw(&mut a, click_events(b.fade.center(), pressed));
+            }
+            assert!(!a.focus && a.editor);
+            assert!(a.fade_always);
+            assert_eq!(a.draft, draft);
+            for _ in 0..4 {
+                out = draw(&mut a, vec![]);
+            }
+            assert!(has_ring(&out, b.track) && has_ring(&out, b.fade));
+            assert!(has_label(&out, "Collections"));
+        }
+    }
+
     #[test]
     fn unified_menu_small_viewport_tabs_remain_reachable() {
         let mut a = app();
