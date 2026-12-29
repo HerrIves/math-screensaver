@@ -9,7 +9,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   metal:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -30,7 +34,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: ribbon-metal-video
+          name: ribbon-metal-video-${{ matrix.os }}
           path: ${{ runner.temp }}/video
           retention-days: 7
           if-no-files-found: error
