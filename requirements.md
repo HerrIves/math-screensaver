@@ -69,6 +69,8 @@ Windows: при полноэкранном запуске `/s` или без а�
 
 Предлагаемый процесс — по одному JSON на формулу и проверка изменений через pull request. Коллекция располагается в папке collections общего репозитория проекта. Адрес проекта, автосмена и состав встроенной галереи ещё не согласованы.
 
+Для активного Rust-приложения: «Propose to collection» сначала показывает проверенную формулу и адрес публичного GitHub Issue в HerrIves/math-screensaver. Отдельная кнопка передаёт заголовок и JSON через экранированный URL формы Issue; пользователь сам входит в GitHub при необходимости, проверяет и публикует Issue. Длинная формула не обрезается: доступно копирование полного текста Issue и экспорт JSON, а форма открывается только с заголовком. Токены GitHub, профиль и диагностика не передаются. Проверка предложения остаётся за сопровождающим; новые формулы вносятся через PR только в native/rust-prototype/collections/.
+
 ## Условия выпуска
 Передать историю Git, инструкции сборки, установки и удаления, пакеты для каждой ОС и отчёт с фактической конфигурацией стендов. Проверить работу при простое, блокировке, пробуждении, выходе по Esc. Измерить нагрузку и память на одинаковых сценах при разных разрешениях, отдельно отметить отсутствие измерительных данных. Не считать браузерный макет подтверждением готовности системных пакетов.
 
@@ -77,3 +79,7 @@ Windows: при полноэкранном запуске `/s` или без а�
 
 ## Редактор и масштабирование коллекции
 Интерфейс на английском. Название редактируется в Name. Поиск по имени, две колонки и вертикальная прокрутка внутри галереи сохраняют место для редактора. Личная коллекция хранится локально. Для общего проекта подготовить JSON, проверить изменения и предложить их через GitHub.
+
+
+## R64 — Native fractal collection
+Retired built-in Koch snowflake (personal saved formulas remain supported) and retained Heighway dragon use two exact mathematical paths: the Koch snowflake (closed polygon, recursively replace every edge with four one-third-length edges and outward 60° peaks); Heighway dragon (open right-angle paperfold polygon, recursively extend turn word with a left turn then reversed opposite turns). Their infinite limits define the fractals, but the application draws finite editable depths only: Koch 1–6, Dragon 1–12; historical Koch default 5 and Dragon default 11. The depth control is in My formula, and the maximum zoom still follows the user-selected camera. All exact polygon vertices and corners remain visible at their mathematical positions; interpolation is linear along each edge. Both traverse then retrace with no invented endpoint chord. Planar z=0 with ordinary XY and isometric presentation. Fractal geometry is generated lazily only when selected or shown in the collection; existing defaults/Legacy are unchanged. Static projection caches retain exact geometry. Maximum depth is bounded (12,288 Koch or 4,096 Dragon edges), using the existing GPU ring and no new dependency. No claim of infinite computation or physical GPU qualification.

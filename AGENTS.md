@@ -189,3 +189,202 @@ Reference: Intel's official
 [Xe-LP API Developer and Optimization Guide](https://www.intel.com/content/www/us/en/developer/articles/guide/lp-api-developer-optimization-guide.html)
 and [Graphics Performance Analyzers shader profiling](https://www.intel.com/content/www/us/en/docs/gpa/user-guide/2025-1/optimize-shaders.html).
 These inform measurement and optimization; actual application evidence is authoritative.
+
+## Event-driven paused playback and static UI assets
+
+- Freeze the logical scene clock, point phase, particles, camera and Auto dwell
+  together when Space pauses playback; resume the exact state without a time
+  jump. Keep the existing editor/preview and keyboard input exceptions. Freeze
+  animation with on-demand redraws, not an ordinary full-rate render loop.
+- Never call request_redraw in response to winit RedrawRequested even when
+  egui-winit reports repaint: that creates a feedback loop. Wake on real input,
+  topology/surface maintenance, pending Fade animation or visible UI needs;
+  visible diagnostics refresh at 1 Hz, hidden or disabled diagnostics do not
+  add paused frame work. Keep controls usable and the normal active render
+  cadence unchanged.
+- Compare equal 8-second windows of active and paused playback with the same
+  scene, actual Space press/release, diagnostics off/on, present counts and
+  process CPU; also exercise Auto dwell freeze/resume and input/Fade/topology.
+  Record synthetic software results honestly; they do not prove physical watts
+  or battery savings.
+- Material preview thumbnails are a static atlas, decoded and uploaded lazily
+  on first Settings open, retained for that application session. No per-frame
+  texture writes, preview scene rendering or extra passes when closed/hidden.
+  Verify real menu and tab clicks, first-open texture lifetime, compact scroll,
+  and active/hidden rendered parity; preserve existing resource acceptance.
+  Compact material swatches use a precomputed circular RGBA atlas from the
+  recorded native strips; keep the exact generated asset reproducible,
+  the preview diameter aligned with base-color swatches, and full accessible
+  labels. Do not mask, generate or upload previews each frame.
+
+- When a native shader compiler demonstrably fails on an oversized material
+  branch, prefer moving exact per-palette constants to already-unused uniform
+  components in the specific effect, retaining real shader interpolation. Do
+  not hide a native crash by increasing stack reserves, relaxing physical
+  adapter validation, reducing quality, or silently changing default behavior.
+  Verify the default native executable on the actual failing backend, every
+  affected ON/OFF mode, complete Auto transitions and unchanged uniform size.
+
+## Bundled UI fonts
+
+- Keep the two original licensed UI fonts (Ubuntu Light and Hack Regular)
+  embedded from the verified locked source in the native executable. Disable
+  upstream default fonts across the whole Cargo feature graph: no unused
+  bundled emoji face, OS-font lookup, extra runtime dependency or downloading.
+  Initialize the same two-family configuration before the first frame in
+  live UI, native capture and UI tests. Preserve mathematical glyph coverage,
+  Cyrillic, text layout and user-entered Unicode data; retain original font
+  licenses in distributable packages. Verify actual binary font bytes and
+  matched native screenshots, not only configured fallback names.
+
+## Fractal context rendering
+
+- Preserve exact existing formula identifiers, selected depths, serialized
+  definitions, mathematical points, point phase, chase steering and camera
+  transitions. For canonical Spatial Koch, Spatial Dragon and Recursive
+  Nebula, the visible context may show their true ancestor geometry in
+  addition to an exact animated trace. Do not invent branches or silently
+  reinterpret a user's planar or imported formula. Finite cached recursion
+  is not infinite geometry.
+- Draw the context with a dedicated lazy lightweight pipeline in the same
+  render pass; share the reserved unused tail of the existing GPU storage
+  when active, prove live-ring and context intervals do not overlap. Upload
+  context once per curve revision, not per frame. Use a short continuous
+  fading trace at exact source-edge intervals instead of unnecessary
+  subdivisions. Reveal real parent knots/actual nested helix levels at
+  bounded detail; retain the selected curve and head trajectory.
+- Count every added context segment and submitted vertex in the supplemental
+  actual GPU comparison, including the low-zoom case. Use conservative
+  padded common-plane culling of exact context endpoint bounds, and verify
+  the resulting pixels against unculled rendering. Keep ordinary renderer
+  appearance, frame pacing, palette/effect settings, UI, and both required
+  resource gates unchanged. Compare matched camera modes, default and close
+  zooms on the same baseline with A/A resolution; measure both GPU timestamps
+  and whole process CPU. Physical energy acceptance remains separate.
+
+## Ordered spatial trajectory presets
+
+- Use actual finite recursively transformed line samples only; no extra shells,
+  attached models, decorative branches, or raster-image approximations. Carry
+  each source segment's local frame and normalize the entire connected path
+  once. Retain every exact corner of the bounded approved recursion; the dot
+  traverses those same ordered vertices at a constant edge interval and
+  reverses at its finite endpoints. Do not promise infinite detail.
+- Preserve old profile readability by using an exact canonical ordinary
+  root-motif formula as the preset identifier, not a new unrecognized JSON
+  enum. Older readers can parse the root; builds lacking the preset may use
+  their ordinary fallback when it is selected. Never reinterpret an altered
+  formula with only the same name. Keep the saved user's text/data intact.
+- Static context is the same full mathematical route, not a second model:
+  indexed existing line quads, lazy pipeline, exact point buffer upload once
+  per revision in bounded reserved idle storage. Retain the existing moving
+  point effects and exact discrete history; cull only conservative complete
+  blocks and compare cull/uncull pixels. No quality/FPS/resolution reduction.
+- In Chase, use oblique local ancestor orientation of these presets rather
+  than following the tangent edge-on. Reuse existing bounded position and
+  angular damping; verify the true point remains visible and old curves are
+  pixel-exact. Record actual new-scene GPU/CPU/work counts separately from the
+  unchanged mandatory paired gate; physical energy requires actual hardware.
+- Reuse the already computed frustum view rows in the trajectory context
+  vertex shader instead of repeating yaw/pitch trig per vertex; existing core
+  and old context shaders are untouched. Verify matched native pixels (all
+  nine trajectory modes/zooms/axes for each approved preset) and measure the
+  actual new-scene cost rather than assuming a physical GPU power saving.
+
+## Discrete changing-attractor presentation (R128 C)
+
+- Discrete simultaneous recurrences are point clouds, never interpolated
+  ribbons. The canonical Changing Attractor uses the actual previous x
+  coordinate as depth; do not connect unrelated iterates, import a texture or
+  attach a surrogate surface. Preserve existing Sin-Cos Map, Dragon, Nebula
+  and all other scene definitions and rendering.
+- Keep a bounded 48,000 actual-sample ring and integrate the parameter clock
+  from logical elapsed time, not frame count. Upload only newly generated
+  consecutive ring ranges (at most two writes); reuse existing curve storage
+  exclusively while the point-cloud renderer is active. Invalidate ordinary
+  path/context caches on deselection; optional pipeline/state must be absent
+  for ordinary figures. Freeze sample history and camera together on pause.
+- Center/Chase follow a smoothed distribution centroid with an independently
+  smoothed orientation/zoom, not instantaneous chaotic jumps; the marker
+  remains a real discrete sample and has no fabricated comet or chord trail.
+  Small projections show actual sampled points, refreshed at a bounded cadence.
+- Prefer one point-list vertex/pixel per actual sample. Fold palette and
+  viewport invariants into per-frame CPU constants. Four-pixel weighted
+  coverage of every sample was rejected after actual GPU-pass/CPU regression;
+  preserve that experiment separately. Do not mask a resource increase by
+  dropping sample density, resolution or animation fidelity.
+- A canonical definition must be identified by the complete existing
+  backward-readable formula. Older profile projections must select a known
+  old built-in and the extension must retain the exact newer selection across
+  older edits. Renaming or editing the definition remains the ordinary
+  mathematical map. Run the normal locked tests and mandatory resource gate,
+  plus actual native point samples, projections, motion and paired timing.
+
+## Local electric discharge material (R125; Fork retired by owner)
+
+- Append material IDs; never repurpose existing Lightning or Corona. Fork ID 18
+  is retired; preserve Gap ID 19. Old Fork name or ID selects Gap on load,
+  preserving the profile and all formula data. Do not retain Fork geometry. New
+  electrical geometry is a strictly opt-in material, separate from the
+  continuous mathematical ribbon. Create the small pipeline and 1 KiB
+  endpoint buffer only when selected, release it on deselection; keep the
+  existing ribbon shader, buffers, uniform ABI, and ordinary draw path intact.
+- Use deterministic, bounded world-space geometry built once per logical
+  event, not per frame. A Gap arc may connect only two actual, nonadjacent
+  3D samples from recent visible
+  history, never a screen-space crossing. Search at most three anchors ×
+  128 candidates per event; skip the gap when no valid pair exists.
+- Keep the 32-edge hard cap (26 Gap including contact sprites),
+  one additive draw in the existing scene pass, smooth local 2.8-second
+  fade cycle, and zero discharge draws during the idle portion. Do not
+  add a bloom pass, full-screen flashes, re-sample on camera motion, or
+  alter mathematical points. Spend the same geometry budget on detail near
+  contacts; any high-zoom optical micro-detail must remain bounded and
+  independent of frame time. Paused playback freezes the same logical
+  clock and discharge.
+- Measure supplemental overlay-off/on using the same palette and same
+  executable with actual Vulkan GPU timestamps and paired A/A resolution,
+  including high zoom, absolute additional geometry and process CPU.
+  Do not equate this software proxy to physical GPU utilization or watts.
+  The mandatory repository gates and physical-device acceptance remain.
+
+## Background star visibility (R124)
+
+- Background-star visibility is an intentional visual change. Increase only
+  the existing deterministic star radii and brightness constants; maintain
+  identical anchor positions/counts, parallax, independent smooth twinkle
+  timing and palette-matched colors. Ordinary Garland bursts are slightly
+  larger and brighter, still rare (at most four simultaneously), and use the
+  same sky slots. Figure-only frames remain exact. No annual clock or event
+  rendering is included in this test integration.
+
+## Optional Tree clock and independent New Year deadlines (owner decision: refined B)
+
+- Only the canonical Christmas tree can show the local clock. Each material's
+  default is off except Garland, which is on. The Show clock checkbox follows
+  Auto camera interval before Advanced on Tree. Persist explicit per-material
+  choices atomically in the bounded separate tree-clock-preferences.json;
+  leave the strict compatible curves.json schema and prior profile extensions
+  unchanged. No clock or reserved clock viewport on other figures or when off.
+  Read native civil time once per second only while the clock is visible or
+  Garland is watching the independent New Year boundary. With the clock off,
+  do not generate digit geometry or request paused redraws for digit changes.
+- Refined B uses three thin geometric trajectories with sharp asymmetric
+  triangular sweeps along explicit polygon strokes; no glyph font, textures,
+  new GPU buffers, or permanent per-frame path resampling. Cache digit geometry
+  and update only changed cells each second; cache the greeting per material
+  and size, release clock/greeting geometry independently when hidden/expired.
+  Auto Fade controls remain distinct from scene content; figure-only hides it;
+  paused motion freezes while civil-time event expiry remains independent.
+- Garland on Tree automatically celebrates local Jan 1 even with clock off.
+  Fireworks expire at 00:01, independently timed greeting at Jan 2 00:00. With
+  clock off and greeting present reserve only its upper space; outside the
+  event a clock-off Tree uses its ordinary viewport. Annual bursts reuse
+  existing sky slots and preserve ordinary mini-burst pixels; no new particle
+  simulation. Advanced Preview simulates a two-second countdown then one minute
+  of the event on the current Tree material, including temporary clock display
+  when disabled; cancellation/expiry restores preference, never writes system
+  time or profile. Deterministic capture injection verifies Jan 2 expiry.
+- Verify native before/after screenshots, actual UI checkbox/preview click,
+  palette switches, pause, restart, old-profile preservation, geometry budget
+  and resource measurements separately; do not weaken gates.

@@ -1,0 +1,44 @@
+name: R75-R81 Windows test package
+on:
+  push:
+    branches: [experiment/r75-r81-owner-test-integrated]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Pinned Rust and locked test executable
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Windows non-GPU tests
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Locked native build and package
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python package.py --target x86_64-pc-windows-msvc --binary target/x86_64-pc-windows-msvc/release/math-saver-native.exe --output MathSaver-owner-test-2026-12-28.zip --revision $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-AuthenticodeSignature target/x86_64-pc-windows-msvc/release/math-saver-native.exe | Select-Object Status | Format-List
+          Get-FileHash MathSaver-owner-test-2026-12-28.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MathSaver-owner-test-2026-12-28
+          path: native/rust-prototype/MathSaver-owner-test-2026-12-28.zip
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error

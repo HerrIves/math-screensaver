@@ -18,7 +18,17 @@ fn main() {
     );
     files.sort_by_key(|p| {
         (
+            match p.file_stem().and_then(|s| s.to_str()) {
+                Some("r128-gosper") => 3,
+                Some("r128-changing-attractor") => 4,
+                Some("r102-recursive-nebula" | "r102-thomas-flow" | "r102-three-body-orbit") => 1,
+                _ => 0,
+            },
             p.file_stem().and_then(|s| s.to_str()) != Some("trefoil"),
+            matches!(
+                p.file_stem().and_then(|s| s.to_str()),
+                Some("heighway-dragon")
+            ),
             p.clone(),
         )
     });
