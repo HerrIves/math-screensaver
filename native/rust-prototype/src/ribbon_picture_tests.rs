@@ -200,6 +200,18 @@ impl Lab {
             difference.max = difference.max.max(d);
             difference.count += usize::from(d > 0);
         }
+        if difference.too_much() {
+            // Which of the two pictures was wrong? Draw both twice more.
+            let special_again = [self.image(scene), self.image(scene)];
+            scene.specialized_enabled = false;
+            let shared_again = [self.image(scene), self.image(scene)];
+            scene.specialized_enabled = true;
+            eprintln!("WHICH shared stable={:?} special stable={:?}",
+                shared_again.map(|i| i == shared), special_again.map(|i| i == special));
+            for i in (0..shared.len()).filter(|i| shared[*i].abs_diff(special[*i]) > 1).take(8) {
+                eprintln!("WHICH at {},{} channel {}: shared {} special {}", i / 4 % 1280, i / 4 / 1280, i % 4, shared[i], special[i]);
+            }
+        }
         difference
     }
     /// The path of the running program: poll until the worker has delivered.
