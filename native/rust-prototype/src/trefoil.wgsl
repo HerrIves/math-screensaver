@@ -768,8 +768,8 @@ fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     // Per-channel maximum prevents overlapping bright rays from blooming
     // into a saturated white dot. The smooth compact profile maintains
     // subpixel continuity as sparks travel outward.
-    let light=max(color*a*a*(3.0-2.0*a)*0.82,alternate*b*b*(3.0-2.0*b)*0.73);
-    let nucleus=vec3<f32>(1.0,0.96,0.83)*core*0.34;
+    let light=max(color*a*a*(3.0-2.0*a)*0.99,alternate*b*b*(3.0-2.0*b)*0.88);
+    let nucleus=vec3<f32>(1.0,0.96,0.83)*core*0.40;
     return max(light,nucleus)*rise*fade*edge;
 }
 // The option changes hue only: hold the strongest original channel constant.

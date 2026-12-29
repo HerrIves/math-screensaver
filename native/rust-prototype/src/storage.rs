@@ -526,15 +526,16 @@ struct ExtensionJournal {
 
 fn legacy_formula(f: &Formula) -> bool {
     use crate::curve::{FractalKind, RecurrenceKind};
-    f.fractal.as_ref().is_none_or(|v| {
-        matches!(
-            v.kind,
-            FractalKind::KochSnowflake | FractalKind::HeighwayDragon
-        )
-    }) && f
-        .recurrence
-        .as_ref()
-        .is_none_or(|v| v.kind == RecurrenceKind::SinCosMap)
+    !f.is_changing_attractor()
+        && f.fractal.as_ref().is_none_or(|v| {
+            matches!(
+                v.kind,
+                FractalKind::KochSnowflake | FractalKind::HeighwayDragon
+            )
+        })
+        && f.recurrence
+            .as_ref()
+            .is_none_or(|v| v.kind == RecurrenceKind::SinCosMap)
 }
 
 fn spatial_builtin_alias(f: &Formula) -> Option<Formula> {
@@ -567,7 +568,8 @@ fn compatible_palette(value: &str) -> &str {
         "Lime" => "Neon",
         "Ice" => "Silver",
         "Lavender" => "Stardust",
-        "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona" => "Blue",
+        "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona"
+        | "Electric Fork" | "Electric Gap" => "Blue",
         "Wind Zephyr" | "Wind Sirocco" => "Silver",
         _ => "Gold",
     }
@@ -596,15 +598,21 @@ fn compatible_projection(data: &LocalData) -> Result<LocalData, String> {
         .map(compatible_effect)
         .map(str::to_owned);
     if let Some(selected) = data.selected.as_ref().filter(|f| !legacy_formula(f)) {
-        projection.selected = spatial_builtin_alias(selected)
-            .or_else(|| {
-                crate::curve::builtin_formulas()
-                    .ok()?
-                    .into_iter()
-                    .find(|f| f.name == "Trefoil")
-            })
-            .ok_or("Compatible built-in fallback is unavailable.")?
-            .into();
+        projection.selected = if selected.is_changing_attractor() {
+            crate::curve::builtin_formulas()
+                .ok()
+                .and_then(|forms| forms.into_iter().find(|f| f.name == "Sin-Cos Map"))
+        } else {
+            spatial_builtin_alias(selected)
+        }
+        .or_else(|| {
+            crate::curve::builtin_formulas()
+                .ok()?
+                .into_iter()
+                .find(|f| f.name == "Trefoil")
+        })
+        .ok_or("Compatible built-in fallback is unavailable.")?
+        .into();
     }
     Ok(projection)
 }
@@ -1666,6 +1674,33 @@ mod tests {
             .unwrap();
     }
     #[test]
+    fn changing_attractor_preserves_exact_selection_through_old_profile_edits() {
+        let (root, store) = compat_root();
+        let full = LocalData {
+            selected: builtin_formulas()
+                .unwrap()
+                .into_iter()
+                .find(Formula::is_changing_attractor),
+            palette: Some("Gold".into()),
+            point_effect: Some("Comet".into()),
+            ..Default::default()
+        };
+        assert!(full.selected.as_ref().unwrap().is_changing_attractor());
+        assert_eq!(store.save(&full).unwrap(), full);
+        let mut old = Store::read_newest_in(&store.dir, true).unwrap().unwrap().0;
+        assert_eq!(old.selected.as_ref().unwrap().name, "Sin-Cos Map");
+        assert!(old.selected.as_ref().is_some_and(legacy_formula));
+        assert!(extension_exists(&store.dir));
+        old.speed = Some(0.9);
+        old_write(&store, &old);
+        let reopened =
+            Store::with_stable_path(root.join("stable"), Some(store.dir.clone())).unwrap();
+        let restored = reopened.load().unwrap();
+        assert_eq!(restored.selected, full.selected);
+        assert_eq!(restored.speed, Some(0.9));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn extended_profile_projection_preserves_hidden_formulas_and_older_edits() {
         let (root, store) = compat_root();
         let full = compat_fixture();
@@ -1761,6 +1796,22 @@ mod tests {
             interval
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn newly_appended_electric_palettes_project_to_blue_for_old_readers() {
+        for palette in ["Electric Fork", "Electric Gap"] {
+            let (root, store) = compat_root();
+            let full = LocalData {
+                palette: Some(palette.into()),
+                ..Default::default()
+            };
+            store.save(&full).unwrap();
+            let old = Store::read_newest_in(&store.dir, true).unwrap().unwrap().0;
+            assert_eq!(old.palette.as_deref(), Some("Blue"));
+            assert_eq!(store.load().unwrap().palette.as_deref(), Some(palette));
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
@@ -2037,6 +2088,41 @@ mod tests {
         fs::write(&journal, original).unwrap();
         assert_eq!(store.load().unwrap(), full);
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn recursive_line_preset_profile_has_old_readable_selection_and_custom_data() {
+        for f in builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.trajectory_preset().is_some())
+        {
+            let (root, store) = compat_root();
+            let mut custom = builtin_formulas().unwrap()[0].clone();
+            custom.name = "Unrelated formula".into();
+            let full = LocalData {
+                curves: vec![custom.clone(), f.clone()],
+                selected: Some(f.clone()),
+                palette: Some("Teal".into()),
+                ..Default::default()
+            };
+            store.save(&full).unwrap();
+            let projected = compatible_projection(&full).unwrap();
+            assert_eq!(projected.selected, Some(f.clone()));
+            assert_eq!(projected.curves, vec![custom, f]);
+            let raw = fs::read(store.profile_path()).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<LocalData>(&raw).unwrap(),
+                projected
+            );
+            let mut old = projected;
+            old.speed = Some(0.8);
+            old_write(&store, &old);
+            let restored = store.load().unwrap();
+            assert_eq!(restored.selected, full.selected);
+            assert_eq!(restored.curves, full.curves);
+            assert_eq!(restored.speed, Some(0.8));
+            fs::remove_dir_all(root).unwrap();
+        }
     }
     #[test]
     fn older_generation_pruning_does_not_drop_committed_extension() {

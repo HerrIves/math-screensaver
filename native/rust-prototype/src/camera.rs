@@ -642,8 +642,17 @@ impl Camera {
         let head = curve.track(self.phase);
         let (position, tangent, confidence, dt) = self.fractal_sample(curve, head);
         let fallback = self.chase.map(|(_, b)| b.forward).unwrap_or(Vec3::Z);
-        let target = unit(tangent, fallback);
-        let weight = self.fractal_steering_weight();
+        let mut target = unit(tangent, fallback);
+        let mut weight = self.fractal_steering_weight();
+        let mut confidence = confidence;
+        if let Some(normal) = curve.trajectory_normal(self.phase, fallback) {
+            // Look obliquely across the actual recursive cell so that the
+            // fine path doesn't collapse to an edge-on strip. Position,
+            // damping and angular rate limits remain the normal Chase ones.
+            target = unit(normal * 0.88 + target * 0.35, fallback);
+            weight = 1.;
+            confidence = confidence.max(0.55);
+        }
         let original_target = if weight < 1. {
             unit(
                 curve.track(self.phase + 5.) - curve.track(self.phase - 5.),
@@ -781,6 +790,44 @@ impl Camera {
 mod tests {
     use super::*;
     use crate::curve::{builtin_formulas, compile};
+    #[test]
+    fn ordered_trajectory_chase_is_oblique_and_damped_across_local_cells() {
+        for f in crate::curve::builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.trajectory_preset().is_some())
+        {
+            let curve = crate::curve::compile(&f).unwrap();
+            for i in 1..64 {
+                let mut cam = Camera::default();
+                cam.set_follow(Follow::Chase);
+                cam.capture_zoom(8.);
+                cam.phase = curve.phase_period() * f64::from(i) / 64.;
+                let first = cam.basis(&curve);
+                let normal = curve.trajectory_normal(cam.phase, first.forward).unwrap();
+                assert!(
+                    normal.dot(first.forward).abs() > 0.50,
+                    "{} phase {}",
+                    f.name,
+                    cam.phase
+                );
+                let mut prev = first.forward;
+                for _ in 0..30 {
+                    cam.advance(1. / 60., false);
+                    let b = cam.basis(&curve);
+                    assert!(
+                        prev.dot(b.forward) > 0.999,
+                        "{} phase {}",
+                        f.name,
+                        cam.phase
+                    );
+                    let v = curve.track(cam.phase) - b.eye;
+                    assert!(v.dot(b.forward) > 0.98);
+                    prev = b.forward;
+                }
+            }
+        }
+    }
     #[test]
     fn fractal_camera_pose_is_bounded_and_does_not_change_phase() {
         for formula in builtin_formulas()

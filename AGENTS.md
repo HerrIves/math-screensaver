@@ -239,3 +239,97 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+## Ordered spatial trajectory presets
+
+- Use actual finite recursively transformed line samples only; no extra shells,
+  attached models, decorative branches, or raster-image approximations. Carry
+  each source segment's local frame and normalize the entire connected path
+  once. Retain every exact corner of the bounded approved recursion; the dot
+  traverses those same ordered vertices at a constant edge interval and
+  reverses at its finite endpoints. Do not promise infinite detail.
+- Preserve old profile readability by using an exact canonical ordinary
+  root-motif formula as the preset identifier, not a new unrecognized JSON
+  enum. Older readers can parse the root; builds lacking the preset may use
+  their ordinary fallback when it is selected. Never reinterpret an altered
+  formula with only the same name. Keep the saved user's text/data intact.
+- Static context is the same full mathematical route, not a second model:
+  indexed existing line quads, lazy pipeline, exact point buffer upload once
+  per revision in bounded reserved idle storage. Retain the existing moving
+  point effects and exact discrete history; cull only conservative complete
+  blocks and compare cull/uncull pixels. No quality/FPS/resolution reduction.
+- In Chase, use oblique local ancestor orientation of these presets rather
+  than following the tangent edge-on. Reuse existing bounded position and
+  angular damping; verify the true point remains visible and old curves are
+  pixel-exact. Record actual new-scene GPU/CPU/work counts separately from the
+  unchanged mandatory paired gate; physical energy requires actual hardware.
+- Reuse the already computed frustum view rows in the trajectory context
+  vertex shader instead of repeating yaw/pitch trig per vertex; existing core
+  and old context shaders are untouched. Verify matched native pixels (all
+  nine trajectory modes/zooms/axes for each approved preset) and measure the
+  actual new-scene cost rather than assuming a physical GPU power saving.
+
+## Discrete changing-attractor presentation (R128 C)
+
+- Discrete simultaneous recurrences are point clouds, never interpolated
+  ribbons. The canonical Changing Attractor uses the actual previous x
+  coordinate as depth; do not connect unrelated iterates, import a texture or
+  attach a surrogate surface. Preserve existing Sin-Cos Map, Dragon, Nebula
+  and all other scene definitions and rendering.
+- Keep a bounded 48,000 actual-sample ring and integrate the parameter clock
+  from logical elapsed time, not frame count. Upload only newly generated
+  consecutive ring ranges (at most two writes); reuse existing curve storage
+  exclusively while the point-cloud renderer is active. Invalidate ordinary
+  path/context caches on deselection; optional pipeline/state must be absent
+  for ordinary figures. Freeze sample history and camera together on pause.
+- Center/Chase follow a smoothed distribution centroid with an independently
+  smoothed orientation/zoom, not instantaneous chaotic jumps; the marker
+  remains a real discrete sample and has no fabricated comet or chord trail.
+  Small projections show actual sampled points, refreshed at a bounded cadence.
+- Prefer one point-list vertex/pixel per actual sample. Fold palette and
+  viewport invariants into per-frame CPU constants. Four-pixel weighted
+  coverage of every sample was rejected after actual GPU-pass/CPU regression;
+  preserve that experiment separately. Do not mask a resource increase by
+  dropping sample density, resolution or animation fidelity.
+- A canonical definition must be identified by the complete existing
+  backward-readable formula. Older profile projections must select a known
+  old built-in and the extension must retain the exact newer selection across
+  older edits. Renaming or editing the definition remains the ordinary
+  mathematical map. Run the normal locked tests and mandatory resource gate,
+  plus actual native point samples, projections, motion and paired timing.
+
+## Local electric discharge materials (R125)
+
+- Append material IDs; never repurpose existing Lightning or Corona. New
+  electrical geometry is a strictly opt-in material, separate from the
+  continuous mathematical ribbon. Create the small pipeline and 1 KiB
+  endpoint buffer only when selected, release it on deselection; keep the
+  existing ribbon shader, buffers, uniform ABI, and ordinary draw path intact.
+- Use deterministic, bounded world-space geometry built once per logical
+  event, not per frame. Actual fork anchors are trajectory points; an arc
+  may connect only two actual, nonadjacent 3D samples from recent visible
+  history, never a screen-space crossing. Search at most three anchors ×
+  128 candidates per event; skip the gap when no valid pair exists.
+- Keep the 32-edge hard cap (31 Fork / 26 Gap including contact sprites),
+  one additive draw in the existing scene pass, smooth local 2.8-second
+  fade cycle, and zero discharge draws during the idle portion. Do not
+  add a bloom pass, full-screen flashes, re-sample on camera motion, or
+  alter mathematical points. Spend the same geometry budget on detail near
+  contacts; any high-zoom optical micro-detail must remain bounded and
+  independent of frame time. Paused playback freezes the same logical
+  clock and discharge.
+- Measure supplemental overlay-off/on using the same palette and same
+  executable with actual Vulkan GPU timestamps and paired A/A resolution,
+  including high zoom, absolute additional geometry and process CPU.
+  Do not equate this software proxy to physical GPU utilization or watts.
+  The mandatory repository gates and physical-device acceptance remain.
+
+## Background star visibility (R124)
+
+- Background-star visibility is an intentional visual change. Increase only
+  the existing deterministic star radii and brightness constants; maintain
+  identical anchor positions/counts, parallax, independent smooth twinkle
+  timing and palette-matched colors. Ordinary Garland bursts are slightly
+  larger and brighter, still rare (at most four simultaneously), and use the
+  same sky slots. Figure-only frames remain exact. No annual clock or event
+  rendering is included in this test integration.

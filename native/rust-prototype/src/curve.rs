@@ -1,4 +1,6 @@
 use glam::Vec3;
+#[path = "changing_attractor.rs"]
+pub(crate) mod changing_attractor;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -74,8 +76,53 @@ impl Fractal {
     }
 }
 impl Formula {
+    /// Backward-readable canonical frozen Sin-Cos Map. Older binaries render
+    /// the static real recurrence; only this exact definition enables motion.
+    pub fn is_changing_attractor(&self) -> bool {
+        self.name == "Changing Attractor"
+            && self.fractal.is_none()
+            && [&self.x, &self.y, &self.z, &self.from, &self.to]
+                .iter()
+                .all(|s| s.is_empty())
+            && self.recurrence.as_ref().is_some_and(|r| {
+                r.kind == RecurrenceKind::SinCosMap
+                    && r.a == "5.888"
+                    && r.b == "3.83"
+                    && r.x0 == "0.127"
+                    && r.y0 == "0.218"
+                    && r.iterations == "2048"
+            })
+    }
     pub fn is_discrete(&self) -> bool {
-        self.recurrence.is_some() || self.fractal.is_some()
+        self.recurrence.is_some() || self.fractal.is_some() || self.trajectory_preset().is_some()
+    }
+    // Canonical old-readable root motif; older builds retain the profile and
+    // can read this root instead of failing on an unknown enum.
+    pub(crate) fn trajectory_preset(&self) -> Option<TrajectoryPreset> {
+        if self.recurrence.is_some() || self.fractal.is_some() {
+            return None;
+        }
+        match (
+            self.name.as_str(),
+            self.x.as_str(),
+            self.y.as_str(),
+            self.z.as_str(),
+            self.from.as_str(),
+            self.to.as_str(),
+        ) {
+            ("Spatial Levy C", "t", "0.5-abs(t-0.5)", "0", "0", "1") => {
+                Some(TrajectoryPreset::Levy)
+            }
+            (
+                "Spatial Gosper",
+                "(6*t+7-abs(t-1)-9*abs(t-2)+4*abs(t-3)+6*abs(t-4)-4*abs(t-6))/28",
+                "(4*t-21-3*abs(t-1)+abs(t-2)-2*abs(t-3)+4*abs(t-4)+2*abs(t-6))*sqrt(3)/28",
+                "0",
+                "0",
+                "7",
+            ) => Some(TrajectoryPreset::Gosper),
+            _ => None,
+        }
     }
     pub fn validate_fractal(&self) -> Result<(&Fractal, usize), String> {
         let f = self.fractal.as_ref().ok_or("Missing fractal")?;
@@ -92,6 +139,163 @@ impl Formula {
         Ok((f, f.depth()?))
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TrajectoryPreset {
+    Levy,
+    Gosper,
+}
+impl TrajectoryPreset {
+    pub(crate) fn count(self) -> usize {
+        match self {
+            Self::Levy => 1 << 14,
+            Self::Gosper => 7usize.pow(5),
+        }
+    }
+    pub(crate) fn depth(self) -> usize {
+        match self {
+            Self::Levy => 14,
+            Self::Gosper => 5,
+        }
+    }
+    pub(crate) fn rule(self) -> &'static str {
+        match self {
+            Self::Levy => "2 child edges, 45° curl",
+            Self::Gosper => "7 child edges, 60° triangular grid",
+        }
+    }
+    pub(crate) fn tracking_zoom(self) -> f32 {
+        match self {
+            Self::Levy => 3.2,
+            Self::Gosper => 3.8,
+        }
+    }
+    fn spans(self) -> usize {
+        match self {
+            Self::Levy => 8,
+            Self::Gosper => 7,
+        }
+    }
+}
+/// Exact connected self-similar line; no additional geometry or surface.
+/// Carry the binormal of each edge, fold each copy about its tangent. f64
+/// generation matches the reference concept, then normalize once to f32.
+fn trajectory_vertices(preset: TrajectoryPreset) -> Vec<glam::DVec3> {
+    use glam::DVec3 as V;
+    if preset == TrajectoryPreset::Gosper {
+        return gosper_vertices();
+    }
+    let mut points = vec![V::ZERO, V::X];
+    let mut frames = vec![V::Z];
+    for level in 0..preset.depth() {
+        let mut next = Vec::with_capacity(frames.len() * 2 + 1);
+        let mut normals = Vec::with_capacity(frames.len() * 2);
+        for (i, (w, &binormal)) in points.windows(2).zip(&frames).enumerate() {
+            let a = w[0];
+            let delta = w[1] - a;
+            let length = delta.length();
+            let u = delta / length;
+            let v = (binormal - u * binormal.dot(u)).normalize();
+            let n = v.cross(u);
+            let magnitude: f64 = if level <= 2 {
+                0.52
+            } else if level <= 5 {
+                0.14
+            } else {
+                0.016
+            };
+            let angle = if i % 2 == 0 { -magnitude } else { magnitude };
+            let (sin, cos) = angle.sin_cos();
+            let n2 = n * cos + v * sin;
+            let v2 = u.cross(n2);
+            next.extend([a, a + length * (u * 0.5 + n2 * 0.5)]);
+            normals.extend([v2, v2]);
+        }
+        next.push(*points.last().unwrap());
+        points = next;
+        frames = normals;
+    }
+    points
+}
+/// Gosper's two oriented seven-edge replacement motifs, normalized to
+/// identical endpoints. Carry the A/B symbol type and exact local frame down
+/// the recursive tree; the spatial fold does not modify child edge lengths.
+fn gosper_vertices() -> Vec<glam::DVec3> {
+    use glam::DVec3 as V;
+    const A: [(i32, i32); 7] = [(0, 0), (5, 1), (9, -1), (4, -2), (3, -5), (8, -4), (13, -3)];
+    const B: [(i32, i32); 7] = [(0, 0), (1, 3), (6, 4), (11, 5), (10, 2), (5, 1), (9, -1)];
+    const TYPES_A: [bool; 7] = [false, true, true, false, false, false, true];
+    const TYPES_B: [bool; 7] = [false, true, true, true, false, false, true];
+    let mut points = vec![V::ZERO, V::X];
+    let mut frames = vec![V::Z];
+    let mut types = vec![false];
+    for level in 0..5 {
+        let mut next = Vec::with_capacity(frames.len() * 7 + 1);
+        let mut normals = Vec::with_capacity(frames.len() * 7);
+        let mut child_types = Vec::with_capacity(frames.len() * 7);
+        for (i, (w, &binormal)) in points.windows(2).zip(&frames).enumerate() {
+            let a = w[0];
+            let delta = w[1] - a;
+            let length = delta.length();
+            let u = delta / length;
+            let v = (binormal - u * binormal.dot(u)).normalize();
+            let n = v.cross(u);
+            let magnitude: f64 = if level <= 2 { 0.63 } else { 0.26 };
+            let angle = if i % 2 == 0 { -magnitude } else { magnitude };
+            let (sin, cos) = angle.sin_cos();
+            let n2 = n * cos + v * sin;
+            let v2 = u.cross(n2);
+            let motif = if types[i] { B } else { A };
+            let children = if types[i] { TYPES_B } else { TYPES_A };
+            for (j, (x, y)) in motif.into_iter().enumerate() {
+                next.push(
+                    a + length * (u * f64::from(x) / 14. + n2 * f64::from(y) * 3f64.sqrt() / 14.),
+                );
+                normals.push(v2);
+                child_types.push(children[j]);
+            }
+        }
+        next.push(*points.last().unwrap());
+        points = next;
+        frames = normals;
+        types = child_types;
+    }
+    points
+}
+fn compile_trajectory(preset: TrajectoryPreset) -> Curve {
+    use glam::DVec3 as V;
+    let raw = trajectory_vertices(preset);
+    let lo = raw.iter().copied().fold(V::splat(f64::INFINITY), V::min);
+    let hi = raw
+        .iter()
+        .copied()
+        .fold(V::splat(f64::NEG_INFINITY), V::max);
+    let center = (lo + hi) * 0.5;
+    let radius = raw
+        .iter()
+        .map(|p| (*p - center).length())
+        .fold(0., f64::max);
+    let points = raw
+        .into_iter()
+        .map(|p| ((p - center) * (RADIUS / radius)).as_vec3())
+        .collect();
+    Curve {
+        points,
+        arc: Vec::new(),
+        open: true,
+        xy_upright: false,
+        recurrence_steps: Some(preset.count() / preset.spans()),
+        fractal: true,
+        context_stride: TRAJECTORY_CONTEXT,
+        context_levels: Vec::new(),
+        trajectory_spans: preset.spans(),
+        preview_phases: Vec::new(),
+        mesh_forward: Vec::new(),
+        mesh_inverse: Vec::new(),
+        source_error: 0.,
+        attractor_preview: None,
+    }
+}
+pub(crate) const TRAJECTORY_CONTEXT: usize = 16;
 fn fractal_vertices(kind: FractalKind, depth: usize) -> Vec<[f64; 2]> {
     match kind {
         FractalKind::KochSnowflake => {
@@ -279,6 +483,7 @@ fn compile_fractal(f: &Formula) -> Result<Curve, String> {
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error: 0.,
+        attractor_preview: None,
     })
 }
 /// Only the explicitly supported iterative map; no evaluated user expressions.
@@ -440,6 +645,7 @@ fn compile_recurrence(r: &Recurrence, include_context: bool) -> Result<Curve, St
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error: 0.,
+        attractor_preview: None,
     })
 }
 // Eight history windows of 2048 exact source edges; the GPU always sees
@@ -654,6 +860,7 @@ fn compile_spatial_trajectory(r: &Recurrence, include_context: bool) -> Result<C
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error: 0.,
+        attractor_preview: None,
     })
 }
 #[derive(Clone, Debug)]
@@ -671,8 +878,13 @@ pub struct Curve {
     mesh_forward: Vec<f32>,
     mesh_inverse: Vec<f32>,
     source_error: f32,
+    pub(crate) attractor_preview:
+        Option<std::sync::Arc<std::sync::Mutex<changing_attractor::Preview>>>,
 }
 impl Curve {
+    pub fn is_changing_attractor(&self) -> bool {
+        self.attractor_preview.is_some()
+    }
     pub fn spatial_discrete(&self) -> bool {
         self.fractal || self.trajectory_spans > 1
     }
@@ -790,6 +1002,15 @@ impl Curve {
     /// decimated polyline drawn in the miniature previews. No scene wobble;
     /// each phase maps to one of the displayed segments in O(log n).
     pub fn preview_point(&self, phase: f64) -> Vec3 {
+        if let Some(p) = &self.attractor_preview {
+            let p = p.lock().unwrap();
+            return if p.generation == 0 {
+                *self.points.last().unwrap()
+            } else {
+                p.head
+            };
+        }
+
         if self.recurrence_steps.is_some() {
             return self.map_display_point(phase);
         }
@@ -844,8 +1065,49 @@ impl Curve {
         let i = (index.floor() as usize).min(n - 1);
         self.points[i].lerp(self.points[i + 1], (index - i as f64) as f32)
     }
+    /// Local ancestor orientation for the new densely recursive curves.
+    /// A fixed number of exact source vertices, smoothed across adjacent
+    /// parent cells; keeps Chase oblique rather than looking down a fine line.
+    pub(crate) fn trajectory_normal(&self, phase: f64, fallback: Vec3) -> Option<Vec3> {
+        if self.context_stride != TRAJECTORY_CONTEXT {
+            return None;
+        }
+        let count = self.points.len() - 1;
+        let (stride, children) = if count.is_power_of_two() {
+            (64, 2)
+        } else {
+            (49, 7)
+        };
+        let n = self.recurrence_steps?;
+        let period = self.phase_period();
+        let t = phase.rem_euclid(period);
+        let index = t.min(period - t) * n as f64 / 720.;
+        let blocks = count.div_ceil(stride);
+        let u = (index / stride as f64 - 0.5).clamp(0., (blocks - 1) as f64);
+        let block = u.floor() as usize;
+        let frac = (u - block as f64) as f32;
+        let normal = |b: usize| {
+            let a = b * stride;
+            let e = (a + stride).min(count);
+            let m = (a + (e - a) / children).max(a + 1);
+            let mut v = (self.points[m] - self.points[a])
+                .cross(self.points[e] - self.points[a])
+                .normalize_or_zero();
+            if v.dot(fallback) < 0. {
+                v = -v;
+            }
+            v
+        };
+        let a = normal(block);
+        let b = normal((block + 1).min(blocks - 1));
+        let w = frac * frac * (3. - 2. * frac);
+        Some(a.lerp(b, w).normalize_or_zero())
+    }
     pub fn track(&self, phase: impl Into<f64>) -> Vec3 {
         let q = phase.into();
+        if self.is_changing_attractor() {
+            return self.preview_point(q);
+        }
         if self.recurrence_steps.is_some() {
             return self.map_display_point(q);
         }
@@ -1038,6 +1300,9 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
     if formula.name.trim().is_empty() || formula.name.chars().count() > 42 {
         return Err("Enter a name (1–42 characters).".into());
     }
+    if let Some(preset) = formula.trajectory_preset() {
+        return Ok(compile_trajectory(preset));
+    }
     if formula.fractal.is_some() {
         return compile_fractal(formula);
     }
@@ -1056,7 +1321,15 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         }
         let include_context = formula.name == "Recursive Nebula"
             && recurrence.kind == RecurrenceKind::RecursiveNebula;
-        return compile_recurrence(recurrence, include_context);
+        let mut curve = compile_recurrence(recurrence, include_context)?;
+        if formula.is_changing_attractor() {
+            curve.points = changing_attractor::initial_preview();
+            curve.arc = curve.points.clone();
+            curve.attractor_preview = Some(std::sync::Arc::new(std::sync::Mutex::new(
+                changing_attractor::Preview::default(),
+            )));
+        }
+        return Ok(curve);
     }
     let from = expression(&formula.from, false)?.eval(0.);
     let to = expression(&formula.to, false)?.eval(0.);
@@ -1162,6 +1435,7 @@ pub(crate) fn compile_resolution(formula: &Formula, arc_steps: usize) -> Result<
         mesh_forward: Vec::new(),
         mesh_inverse: Vec::new(),
         source_error,
+        attractor_preview: None,
     };
     curve.build_mesh_warp();
     Ok(curve)
@@ -1189,11 +1463,171 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
 mod tests {
     use super::*;
     #[test]
+    fn approved_levy_preset_has_exact_ordered_edges_and_old_readable_root() {
+        let f = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Spatial Levy C")
+            .unwrap();
+        let preset = f.trajectory_preset().unwrap();
+        let raw = trajectory_vertices(preset);
+        assert_eq!(raw.len(), 16385);
+        assert_eq!(raw[0], glam::DVec3::ZERO);
+        assert_eq!(*raw.last().unwrap(), glam::DVec3::X);
+        let length = raw[0].distance(raw[1]);
+        assert!((length - 2f64.sqrt().powi(-14)).abs() < 1e-12);
+        assert!(raw
+            .windows(2)
+            .all(|p| (p[0].distance(p[1]) - length).abs() < 1e-12));
+        let c = compile(&f).unwrap();
+        let lo = c
+            .points
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+        let hi = c
+            .points
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+        let span = hi - lo;
+        assert!(span.min_element() / span.max_element() > 0.60, "{span:?}");
+        // Fixture coordinates from the approved offline f64 concept, with native radius normalization.
+        for (i, p) in [
+            (0, [-1.4481732, -0.8422148, 0.4070242]),
+            (2048, [-1.8607554, -0.7923581, -0.5288674]),
+            (4096, [-1.3524629, 0.0786599, -0.7065443]),
+            (8192, [0., 0.4145377, -0.3125443]),
+            (12288, [1.3524629, 0.5842968, 0.1765689]),
+            (16384, [1.4481732, -0.8422148, 0.4070242]),
+        ] {
+            assert!(c.points[i].distance(Vec3::from_array(p)) < 2e-6);
+        }
+        assert_eq!(c.points.len(), preset.count() + 1);
+        assert_eq!(c.phase_period(), 1440. * 8.);
+        let step = 720. / c.recurrence_steps.unwrap() as f64;
+        for (i, p) in c.points.iter().enumerate() {
+            let phase = i as f64 * step;
+            assert!(c.track(phase).distance(*p) < 1e-6);
+            assert!(c.track(c.phase_period() - phase).distance(*p) < 1e-6);
+            if i + 1 < c.points.len() {
+                assert!(
+                    c.track(phase + step * 0.5)
+                        .distance(p.lerp(c.points[i + 1], 0.5))
+                        < 1e-6
+                );
+            }
+        }
+        assert!(c.arc.is_empty());
+        // Old strict schema can deserialize exactly these ordinary fields;
+        // rename to exercise the exact plain root fallback rather than the preset.
+        let text = serde_json::to_string(&f).unwrap();
+        assert!(!text.contains("fractal") && !text.contains("recurrence"));
+        assert_eq!(serde_json::from_str::<Formula>(&text).unwrap(), f);
+        let mut root = f.clone();
+        root.name = "Root reference".into();
+        let root = compile(&root).unwrap();
+        assert!(root.recurrence_steps.is_none() && !root.fractal);
+    }
+    #[test]
+    fn approved_gosper_is_connected_equal_edge_spatial_and_exactly_traversed() {
+        let f = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Spatial Gosper")
+            .unwrap();
+        let p = f.trajectory_preset().unwrap();
+        let raw = trajectory_vertices(p);
+        assert_eq!(raw.len(), 16808);
+        assert_eq!(raw[0], glam::DVec3::ZERO);
+        assert_eq!(*raw.last().unwrap(), glam::DVec3::X);
+        let length = raw[0].distance(raw[1]);
+        assert!((length - 7f64.sqrt().powi(-5)).abs() < 1e-12);
+        assert!(raw
+            .windows(2)
+            .all(|p| (p[0].distance(p[1]) - length).abs() < 1e-12));
+        let c = compile(&f).unwrap();
+        let lo = c
+            .points
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+        let hi = c
+            .points
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+        let span = hi - lo;
+        assert!(span.min_element() / span.max_element() > 0.68, "{span:?}");
+        for (i, p) in [
+            (0, [-2.440896, 0.8790789, -1.1825058]),
+            (2101, [-0.868581, 1.0484416, -1.0328811]),
+            (4202, [-0.1340508, 0.8851007, -1.1819992]),
+            (8404, [-1.6477555, -0.3915156, -0.5448933]),
+            (12606, [1.0322912, -0.754628, 0.0135512]),
+            (16807, [2.206544, 0.8790789, -1.1825058]),
+        ] {
+            assert!(c.points[i].distance(Vec3::from_array(p)) < 2e-6);
+        }
+        assert_eq!(c.points.len(), 16808);
+        assert_eq!(c.phase_period(), 1440. * 7.);
+        let step = 720. / c.recurrence_steps.unwrap() as f64;
+        for (i, p) in c.points.iter().enumerate() {
+            let phase = i as f64 * step;
+            assert!(c.track(phase).distance(*p) < 1e-6);
+            assert!(c.track(c.phase_period() - phase).distance(*p) < 1e-6);
+            if i + 1 < c.points.len() {
+                assert!(
+                    c.track(phase + step * 0.5)
+                        .distance(p.lerp(c.points[i + 1], 0.5))
+                        < 1e-6
+                );
+            }
+        }
+        let mut root = f.clone();
+        root.name = "Gosper root reference".into();
+        let root = compile(&root).unwrap();
+        assert_eq!(root.points.len(), 721);
+        assert!(root.recurrence_steps.is_none());
+        let text = serde_json::to_string(&f).unwrap();
+        assert!(!text.contains("fractal") && !text.contains("recurrence"));
+        assert_eq!(serde_json::from_str::<Formula>(&text).unwrap(), f);
+    }
+    #[test]
+    fn changing_map_exact_signature_and_old_readable_fallback() {
+        let f = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(Formula::is_changing_attractor)
+            .unwrap();
+        let c = compile(&f).unwrap();
+        assert!(c.is_changing_attractor());
+        assert_eq!(c.points.len(), 2049);
+        assert!(c.points.windows(2).all(|p| p[0].x == p[1].z));
+        assert!(c.points.iter().any(|p| p.z.abs() > 0.5));
+        assert_eq!(
+            serde_json::from_slice::<Formula>(&serde_json::to_vec(&f).unwrap()).unwrap(),
+            f
+        );
+        let mut copy = f.clone();
+        copy.name.push_str(" copy");
+        let fallback = compile(&copy).unwrap();
+        assert!(!fallback.is_changing_attractor());
+        assert!(fallback.points.iter().all(|p| p.z == 0.));
+        let mut modified = f.clone();
+        modified.recurrence.as_mut().unwrap().a = "5.86".into();
+        assert!(!compile(&modified).unwrap().is_changing_attractor());
+    }
+    #[test]
     fn canonical_fractal_context_preserves_saved_definitions_and_exact_motion() {
         let formulas = builtin_formulas().unwrap();
         let mut count = 0;
         for original in &formulas {
             let curve = compile(original).unwrap();
+            if original.trajectory_preset().is_some() {
+                assert_eq!(curve.context_stride, TRAJECTORY_CONTEXT);
+                continue; // independently checked below; old readable root is intentionally simpler
+            }
             let expected = matches!(
                 original.name.as_str(),
                 "Koch snowflake" | "Heighway dragon" | "Recursive Nebula"
@@ -1261,7 +1695,9 @@ mod tests {
                 if curve.recurrence_steps.is_some() {
                     assert_eq!(p, curve.track(phase));
                 }
-                assert!(p.distance(curve.preview_point(phase + 1440. * 10000.)) < 1e-4);
+                assert!(
+                    p.distance(curve.preview_point(phase + curve.phase_period() * 10000.)) < 1e-4
+                );
             }
         }
     }
@@ -1523,7 +1959,7 @@ mod tests {
     #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 16);
         assert_eq!(
             all.iter()
                 .take(10)
@@ -1557,6 +1993,7 @@ mod tests {
                         .fractal
                         .as_ref()
                         .map(|f| f.kind.edges(f.depth().unwrap()) + 1))
+                    .or_else(|| f.trajectory_preset().map(|p| p.count() + 1))
                     .unwrap_or(721)
             )
         }
