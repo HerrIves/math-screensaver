@@ -1,7 +1,7 @@
 name: Gate trial for the specialized ribbon (diagnosis only)
 on:
   push:
-    branches: [claude/gate-specialized-trial-5]
+    branches: [claude/gate-specialized-trial-6]
 permissions:
   contents: read
 env:
@@ -18,12 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "shared program, base to unmarked, 1", gate: shared, kind: unmarked}
-          - {name: "shared program, base to unmarked, 2", gate: shared, kind: unmarked}
-          - {name: "shared program, unmarked to marked, 1", gate: shared, kind: mark}
-          - {name: "shared program, unmarked to marked, 2", gate: shared, kind: mark}
-          - {name: "shared program, base to marked, 1", gate: shared, kind: real}
-          - {name: "shared program, base to marked, 2", gate: shared, kind: real}
           - {name: "shadow report, renamed", gate: new, kind: renamed}
           - {name: "shadow report, not drawn", gate: new, kind: notdrawn}
           - {name: "shadow report, slow shader", gate: new, kind: slow}
@@ -46,7 +40,7 @@ jobs:
         env:
           KIND: ${{ matrix.kind }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           mkdir "$RUNNER_TEMP/gate" "$RUNNER_TEMP/out"
           source=HEAD; [ "${{ matrix.gate }}" = shared ] && source=50f9143; [ "${{ matrix.gate }}" = new ] && source=8a0c76c
           for f in perf_gate.py perf_gate_harness.rs; do git show "$source:ci/$f" > "$RUNNER_TEMP/gate/$f"; done
@@ -103,3 +97,4 @@ jobs:
           echo "SHADOW_EXIT $?"
           [ "$before" = "$(sha256sum "$RUNNER_TEMP/out/evidence.json")" ] && echo "SHADOW_LEFT_RECEIPT_UNCHANGED"
           cat "$RUNNER_TEMP/shadow.json"
+          exit 0
