@@ -1,0 +1,42 @@
+name: Perceptual picture lab, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: [ci/metal-lab/record.py]
+permissions:
+  contents: read
+jobs:
+  record:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - working-directory: native/rust-prototype
+        run: cargo +1.101.0 test --release --locked --no-run
+      - name: Record uncompressed frames of both programs
+        working-directory: native/rust-prototype
+        env: {WGPU_BACKEND: metal}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/v"; "$RUNNER_TEMP/v/bin/pip" install -q --only-binary :all: numpy
+          export LAB_DUMP="$RUNNER_TEMP/dump"; mkdir -p "$LAB_DUMP" "$RUNNER_TEMP/frames"
+          for clip in 1 2 3 4; do
+            LAB_CLIP=$clip cargo +1.101.0 test --release --locked -- lab_clip_frames --nocapture 2>&1 | grep -E "RIBBON|test result: .* 1 passed|panicked"
+            "$RUNNER_TEMP/v/bin/python" ../../ci/metal-lab/record.py "clip$clip" "$LAB_DUMP" "$RUNNER_TEMP/frames"
+            rm "$LAB_DUMP"/*.raw
+          done
+          LAB_ALL="$LAB_DUMP" cargo +1.101.0 test --release --locked -- ribbon_picture_tests:: --nocapture --test-threads=1 > "$RUNNER_TEMP/log.txt" 2>&1
+          grep "^PIXELS" "$RUNNER_TEMP/log.txt" > "$RUNNER_TEMP/frames/tests.txt"; wc -l "$RUNNER_TEMP/frames/tests.txt"
+          "$RUNNER_TEMP/v/bin/python" ../../ci/metal-lab/record.py tests "$LAB_DUMP" "$RUNNER_TEMP/frames"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: metal-frames-${{ matrix.os }}
+          path: ${{ runner.temp }}/frames
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
