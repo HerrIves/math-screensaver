@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [gate scenes 1, gate scenes 2, switching, keys]
+        part: [parts]
     defaults:
       run:
         working-directory: native/rust-prototype
@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           cargo test --release --locked --no-run --message-format=json > build.json
           exe=$(python3 -c 'import json; print([d["executable"] for d in map(json.loads, open("build.json")) if d.get("executable") and d["profile"]["test"]][-1])')
-          lab() { label=$1; name=$2; shift 2; echo "== $label"; env "$@" "$exe" "$name" --ignored --nocapture --test-threads=1 2>&1 | grep -E "^(MEM|SWITCH|AUTO|RIBBON|thread)|panicked|test result"; }
+          lab() { label=$1; name=$2; shift 2; echo "== $label"; env "$@" "$exe" "$name" --ignored --nocapture --test-threads=1 2>&1 | grep -E "^(MEM|PART|SWITCH|AUTO|RIBBON|thread)|panicked|test result"; }
           case "$PART" in
             gate*)
               for round in 1 2 3; do
@@ -88,5 +88,6 @@ jobs:
                 lab "shared $round" lab_switching MATHSAVER_SPECIALIZED=0
                 for n in 1 2 4 8; do lab "capacity $n $round" lab_switching RIBBON_CAPACITY=$n; done
               done;;
+            parts) for r in 1 2; do lab "parts $r" lab_parts A=1; done;;
             keys) lab "keys" lab_keys A=1;;
           esac

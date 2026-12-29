@@ -938,3 +938,82 @@ fn lab_power() {
         }
     }
 }
+
+/// What one specialized program is made of: eight of each part, held together.
+#[test]
+#[ignore = "laboratory"]
+fn lab_parts() {
+    let Some(lab) = Lab::new([640, 360]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let curve = curve("Trefoil");
+    let look = |scene: &mut SceneGpu, palette| {
+        lab.prepare(scene, &curve, 1, Follow::Chase, 2., palette, PointEffect::Comet)
+    };
+    for palette in LOOKS {
+        look(&mut scene, palette);
+        lab.show(&scene);
+    }
+    let keys = [0, 1, 2, 3, 4, 5, 6, 7].map(|i| {
+        look(&mut scene, LOOKS[i]);
+        scene.specialized_enabled = true;
+        scene.specialized_key().unwrap()
+    });
+    let mut last = mem();
+    let mut step = |name: &str| {
+        let m = mem();
+        eprintln!(
+            "PART {name}: per program heap {:+.2} private {:+.2} resident {:+.2} | {m}",
+            (m.heap - last.heap) / 8.,
+            (m.private - last.private) / 8.,
+            (m.now - last.now) / 8.
+        );
+        last = m;
+    };
+    let sources = keys.map(ribbon_program::source);
+    step("source text");
+    let parsed: Vec<_> = sources.iter().map(|s| naga::front::wgsl::parse_str(s).unwrap()).collect();
+    step("parsed by naga, for comparison");
+    drop(parsed);
+    step("parsed dropped");
+    let modules = sources.each_ref().map(|s| {
+        lab.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(s.as_str().into()),
+        })
+    });
+    step("shader modules");
+    let vertex = if keys[0].compact { "compact_vs" } else { "vs" };
+    let programs: Vec<_> = modules
+        .iter()
+        .map(|m| ribbon_pipeline(&lab.device, &scene.pipeline_layout, [&scene.shared_shader, m], FORMAT, "lab", vertex))
+        .collect();
+    step("pipelines");
+    drop(modules);
+    lab.device.poll(wgpu::Maintain::Wait);
+    step("module handles dropped");
+    for (i, program) in programs.into_iter().enumerate() {
+        look(&mut scene, LOOKS[i]);
+        let (tx, rx) = mpsc::channel();
+        tx.send(program).unwrap();
+        let mut rx = Some(rx);
+        for _ in 0..2 {
+            scene.specialized.poll(keys[i], Instant::now(), |_| Ok(rx.take().unwrap()));
+        }
+        assert!(scene.specialized_ribbon().is_some());
+        for _ in 0..3 {
+            lab.show(&scene);
+        }
+    }
+    step("each drawn three times");
+    scene.specialized = RibbonCache::new();
+    lab.device.poll(wgpu::Maintain::Wait);
+    step("pipelines dropped");
+    look(&mut scene, LOOKS[0]);
+    scene.specialized_enabled = false;
+    for _ in 0..10 {
+        lab.show(&scene);
+    }
+    step("ten more frames");
+}
