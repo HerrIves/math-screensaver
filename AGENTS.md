@@ -333,3 +333,26 @@ These inform measurement and optimization; actual application evidence is author
   larger and brighter, still rare (at most four simultaneously), and use the
   same sky slots. Figure-only frames remain exact. No annual clock or event
   rendering is included in this test integration.
+
+## Permanent Tree clock and independent New Year deadlines (owner decision: D)
+
+- Only the canonical Christmas tree has a persistent local clock, rendered
+  with the current material. All other figures preserve their original viewport
+  and allocate no time, artwork or holiday geometry. Read native civil time
+  once per second only while the clock is visible, including paused Tree;
+  never access the network, write system time, or persist the preview.
+- D uses authored lines, cubic curves and ellipses, four independently offset
+  orbital strands, cached geometry, a moving trace point, and progressive
+  midnight greeting. No glyph font, textures or new GPU buffers. Rebuild
+  changing digits once per second, static greeting at most once per size/material,
+  release when hidden or expired. Auto Fade controls remain distinct from scene
+  content; figure-only hides it, and motion freezes when paused but the clock
+  and event expiry continue to follow local civil time.
+- Garland on Tree automatically celebrates local Jan 1: fireworks end at
+  00:01, independently timed greeting ends at Jan 2 00:00. Annual bursts reuse
+  existing sky slots and preserve ordinary mini-burst pixels; no new particle
+  simulation. Advanced Preview simulates a two-second countdown then one minute
+  of the event on the current Tree material, cancellable without OS/profile
+  writes. Deterministic capture injection verifies actual Jan 2 expiry without
+  waiting. Verify native screenshots, actual UI click, pause, profile safety,
+  and resource measurements separately; do not weaken gates.

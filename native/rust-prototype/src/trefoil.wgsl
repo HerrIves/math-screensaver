@@ -125,11 +125,11 @@ fn vertex(i:u32)->VertexOut{
         // to the curve or subjected to camera culling.
         if spark>=47u {
             let k=spark-47u;let star=p.ambient_field[k];
-            // Only a rare Garland burst uses the existing maximum star
-            // radius (5.2 px), so even the smallest anchor has room for
-            // distinct miniature rays. Ordinary stars keep exact size.
+            // Miniature bursts use at least 5.2 px; the explicit New Year
+            // minute supplies a larger extent in the same ambient slot.
+            // Ordinary stars keep their original size.
             let burst=star.z<0.0;
-            let size=select(star.w,5.2,burst);
+            let size=select(star.w,select(5.2,star.w,star.w>10.0),burst);
             out.pos=vec4<f32>(star.xy+uv*size*pixel(),0.5,1.0);
             if star.z==0.0 {out.pos=vec4<f32>(2.0,2.0,2.0,1.0);}
             out.uv=uv;out.freshness=abs(star.z);out.depth=f32(k%3u)/2.0;
@@ -743,6 +743,50 @@ fn festive_glint_color(k:u32)->vec3<f32>{
 // signed ambient quad. Fold eight rays into two coordinate pairs. Compact
 // quadratic kernels replace three exponentials without extra geometry,
 // anchors, textures, draw passes or uniform data.
+// Only the explicitly timed annual burst has a large quad. Each pixel
+// addresses its nearest one of sixteen radial molten particles. The
+// rotation, velocity and trail length vary per particle; gravity bends
+// the burst down as the hot tips dim into warm trails. No extra vertices.
+fn new_year_spark_burst(v:VertexOut)->vec3<f32>{
+    let age=v.freshness;
+    let rise=smoothstep(0.0,0.10,age);
+    let fade=1.0-smoothstep(0.49,1.0,age);
+    let q=v.uv+vec2<f32>(0.0,0.18*age*age);
+    let rotation=v.spot*0.43;
+    let at_center=dot(q,q)<0.000000000001;
+    let angle=atan2(select(q.y,0.0,at_center),select(q.x,1.0,at_center));
+    let raw_slot=round((angle+rotation)*2.54647908947);
+    let slot=mod_positive(raw_slot,16.0);
+    let phi=slot*0.39269908170-rotation;
+    let ray=vec2<f32>(cos(phi),sin(phi));
+    let seed=fract((slot+40.0)*0.61803398875+v.spot*0.3721);
+    let seed2=fract((slot+40.0)*0.41421356237+v.spot*0.237);
+    let speed=0.48+0.38*seed;
+    let radius=0.035+speed*age*(2.0-age);
+    let life=1.0-smoothstep(0.58+0.16*seed2,1.0,age);
+    let center=ray*radius;
+    let head=q-center;
+    let preceding=max(0.0,age-(0.09+0.12*seed2));
+    let tail=ray*(0.035+speed*preceding*(2.0-preceding))
+        +vec2<f32>(0.0,0.18*(age*age-preceding*preceding));
+    let delta=center-tail;
+    let t=clamp(dot(q-tail,delta)/max(dot(delta,delta),0.00001),0.0,1.0);
+    let d=q-mix(tail,center,t);
+    let px=1.0/max(v.radius,1.0);
+    let width=max(1.05*px,0.021)*(0.65+0.35*t);
+    let trail=max(0.0,1.0-dot(d,d)/(width*width));
+    let tip=max(0.0,1.0-dot(head,head)/(3.2*px*px));
+    let warm=vec3<f32>(1.0,0.72,0.30);
+    let color=select(p.tint.xyz,festive_glint_color(u32(v.spot+slot+56.0)),p.tint.w>0.5);
+    let tint=mix(color,warm,select(0.08,0.34,p.tint.w>0.5));
+    let core_color=mix(tint,vec3<f32>(1.0,0.96,0.82),0.52);
+    let nucleus_radius=max(2.2*px,0.025);
+    let nucleus=max(0.0,1.0-dot(q,q)/(nucleus_radius*nucleus_radius));
+    let nucleus_fade=1.0-smoothstep(0.11,0.28,age);
+    let sparks=trail*trail*(0.30+0.62*t)*tint+tip*tip*core_color*0.94;
+    let launch=nucleus*nucleus*nucleus_fade*core_color*0.55;
+    return (sparks*life+launch)*rise*fade*(1.0-smoothstep(0.85,1.0,length(v.uv)));
+}
 fn festive_glint_burst(v:VertexOut)->vec3<f32>{
     let age=v.freshness;
     let rise=smoothstep(0.0,0.32,age);
@@ -930,6 +974,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(halo+core,1.0);
     }
     if v.kind==7u {
+        if v.spot>=6.0 && v.radius>10.0 {return vec4<f32>(new_year_spark_burst(v),1.0);}
         if p.tint.w>0.5 && v.spot>=6.0 {
             return vec4<f32>(festive_glint_burst(v),1.0);
         }

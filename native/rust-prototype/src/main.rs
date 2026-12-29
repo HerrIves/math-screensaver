@@ -5,6 +5,7 @@ mod camera;
 mod curve;
 mod fonts;
 mod gpu;
+mod holiday;
 mod host;
 mod load;
 mod load_panel;
@@ -34,6 +35,8 @@ fn capture(
     frames: u32,
     [w, h]: [u32; 2],
     idle: Option<f64>,
+    local_time: holiday::LocalTime,
+    holiday_preview: bool,
     capture_hz: u32,
     backend: gpu::BackendChoice,
     nvidia: bool,
@@ -82,6 +85,7 @@ fn capture(
     App::apply_style(&ctx);
     // Give native egui Areas their initial sizing/fade frames while exercising the same GPU path.
     for i in 0..4 {
+        app.update_holiday_capture(local_time, holiday_preview);
         scene.prepare_attractor_preview(
             &device,
             &queue,
@@ -103,6 +107,7 @@ fn capture(
         );
         let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
         scene.set_particle_palette(app.particle_palette_matches());
+        scene.set_new_year(app.holiday.active(), app.holiday.age());
         scene.prepare(
             &queue,
             &app.curve,
@@ -134,6 +139,10 @@ fn capture(
             } else {
                 advance_experiment(&mut app.camera, dt, false);
             }
+            app.update_holiday_capture(
+                local_time.advance(f64::from(frame_index) / f64::from(capture_hz)),
+                holiday_preview,
+            );
             scene.prepare_attractor_preview(
                 &device,
                 &queue,
@@ -157,6 +166,7 @@ fn capture(
             );
             let vp = Viewport::for_scene(w, h, app.editor, app.focus, 1.);
             scene.set_particle_palette(app.particle_palette_matches());
+            scene.set_new_year(app.holiday.active(), app.holiday.age());
             scene.prepare(
                 &queue,
                 &app.curve,
@@ -533,7 +543,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-menu] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
+        println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-menu] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N] [--capture-local-time YYYY-MM-DDTHH:MM:SS] [--capture-new-year-preview]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -606,6 +616,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             options.capture_frames,
             options.capture_size.unwrap_or([1280, 720]),
             options.capture_idle,
+            options
+                .capture_local_time
+                .unwrap_or_else(|| holiday::LocalTime::parse("2026-12-29T21:45:00").unwrap()),
+            options.capture_new_year_preview,
             capture_hz,
             options.backend,
             options.adapter_nvidia,
@@ -926,6 +940,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 playback_clock.elapsed(start, now).as_secs_f32(),
                             );
                         }
+                        app.update_holiday_live(now);
                         let mut output = context.run(input, |ctx| app.ui(ctx));
                         // UI first: a text field clicked in this same frame must protect typed F/G.
                         for key in shortcuts.drain(..) {
@@ -1008,6 +1023,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         renderer
                             .scene
                             .set_particle_palette(app.particle_palette_matches());
+                        renderer
+                            .scene
+                            .set_new_year(app.holiday.active() && !app.focus, app.holiday.age());
                         let scene_elapsed = playback_clock.elapsed(
                             start,
                             if playback_changed || app.curve.is_changing_attractor() {
@@ -1141,6 +1159,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     target
                         .set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
                 } else if app.paused {
+                    if app.update_holiday_live(now) && !app.focus {
+                        window.request_redraw();
+                    }
                     if paused_repaint_at.is_some_and(|at| now >= at) {
                         paused_repaint_at = None;
                         window.request_redraw();
