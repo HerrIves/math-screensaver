@@ -94,6 +94,14 @@ impl Formula {
             ("Spatial Levy C", "t", "0.5-abs(t-0.5)", "0", "0", "1") => {
                 Some(TrajectoryPreset::Levy)
             }
+            (
+                "Spatial Gosper",
+                "(6*t+7-abs(t-1)-9*abs(t-2)+4*abs(t-3)+6*abs(t-4)-4*abs(t-6))/28",
+                "(4*t-21-3*abs(t-1)+abs(t-2)-2*abs(t-3)+4*abs(t-4)+2*abs(t-6))*sqrt(3)/28",
+                "0",
+                "0",
+                "7",
+            ) => Some(TrajectoryPreset::Gosper),
             _ => None,
         }
     }
@@ -115,31 +123,37 @@ impl Formula {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TrajectoryPreset {
     Levy,
+    Gosper,
 }
 impl TrajectoryPreset {
     pub(crate) fn count(self) -> usize {
         match self {
             Self::Levy => 1 << 14,
+            Self::Gosper => 7usize.pow(5),
         }
     }
     pub(crate) fn depth(self) -> usize {
         match self {
             Self::Levy => 14,
+            Self::Gosper => 5,
         }
     }
     pub(crate) fn rule(self) -> &'static str {
         match self {
             Self::Levy => "2 child edges, 45° curl",
+            Self::Gosper => "7 child edges, 60° triangular grid",
         }
     }
     pub(crate) fn tracking_zoom(self) -> f32 {
         match self {
             Self::Levy => 3.2,
+            Self::Gosper => 3.8,
         }
     }
     fn spans(self) -> usize {
         match self {
             Self::Levy => 8,
+            Self::Gosper => 7,
         }
     }
 }
@@ -148,6 +162,9 @@ impl TrajectoryPreset {
 /// generation matches the reference concept, then normalize once to f32.
 fn trajectory_vertices(preset: TrajectoryPreset) -> Vec<glam::DVec3> {
     use glam::DVec3 as V;
+    if preset == TrajectoryPreset::Gosper {
+        return gosper_vertices();
+    }
     let mut points = vec![V::ZERO, V::X];
     let mut frames = vec![V::Z];
     for level in 0..preset.depth() {
@@ -177,6 +194,51 @@ fn trajectory_vertices(preset: TrajectoryPreset) -> Vec<glam::DVec3> {
         next.push(*points.last().unwrap());
         points = next;
         frames = normals;
+    }
+    points
+}
+/// Gosper's two oriented seven-edge replacement motifs, normalized to
+/// identical endpoints. Carry the A/B symbol type and exact local frame down
+/// the recursive tree; the spatial fold does not modify child edge lengths.
+fn gosper_vertices() -> Vec<glam::DVec3> {
+    use glam::DVec3 as V;
+    const A: [(i32, i32); 7] = [(0, 0), (5, 1), (9, -1), (4, -2), (3, -5), (8, -4), (13, -3)];
+    const B: [(i32, i32); 7] = [(0, 0), (1, 3), (6, 4), (11, 5), (10, 2), (5, 1), (9, -1)];
+    const TYPES_A: [bool; 7] = [false, true, true, false, false, false, true];
+    const TYPES_B: [bool; 7] = [false, true, true, true, false, false, true];
+    let mut points = vec![V::ZERO, V::X];
+    let mut frames = vec![V::Z];
+    let mut types = vec![false];
+    for level in 0..5 {
+        let mut next = Vec::with_capacity(frames.len() * 7 + 1);
+        let mut normals = Vec::with_capacity(frames.len() * 7);
+        let mut child_types = Vec::with_capacity(frames.len() * 7);
+        for (i, (w, &binormal)) in points.windows(2).zip(&frames).enumerate() {
+            let a = w[0];
+            let delta = w[1] - a;
+            let length = delta.length();
+            let u = delta / length;
+            let v = (binormal - u * binormal.dot(u)).normalize();
+            let n = v.cross(u);
+            let magnitude: f64 = if level <= 2 { 0.63 } else { 0.26 };
+            let angle = if i % 2 == 0 { -magnitude } else { magnitude };
+            let (sin, cos) = angle.sin_cos();
+            let n2 = n * cos + v * sin;
+            let v2 = u.cross(n2);
+            let motif = if types[i] { B } else { A };
+            let children = if types[i] { TYPES_B } else { TYPES_A };
+            for (j, (x, y)) in motif.into_iter().enumerate() {
+                next.push(
+                    a + length * (u * f64::from(x) / 14. + n2 * f64::from(y) * 3f64.sqrt() / 14.),
+                );
+                normals.push(v2);
+                child_types.push(children[j]);
+            }
+        }
+        next.push(*points.last().unwrap());
+        points = next;
+        frames = normals;
+        types = child_types;
     }
     points
 }
@@ -1419,6 +1481,70 @@ mod tests {
         assert!(root.recurrence_steps.is_none() && !root.fractal);
     }
     #[test]
+    fn approved_gosper_is_connected_equal_edge_spatial_and_exactly_traversed() {
+        let f = builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Spatial Gosper")
+            .unwrap();
+        let p = f.trajectory_preset().unwrap();
+        let raw = trajectory_vertices(p);
+        assert_eq!(raw.len(), 16808);
+        assert_eq!(raw[0], glam::DVec3::ZERO);
+        assert_eq!(*raw.last().unwrap(), glam::DVec3::X);
+        let length = raw[0].distance(raw[1]);
+        assert!((length - 7f64.sqrt().powi(-5)).abs() < 1e-12);
+        assert!(raw
+            .windows(2)
+            .all(|p| (p[0].distance(p[1]) - length).abs() < 1e-12));
+        let c = compile(&f).unwrap();
+        let lo = c
+            .points
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+        let hi = c
+            .points
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+        let span = hi - lo;
+        assert!(span.min_element() / span.max_element() > 0.68, "{span:?}");
+        for (i, p) in [
+            (0, [-2.440896, 0.8790789, -1.1825058]),
+            (2101, [-0.868581, 1.0484416, -1.0328811]),
+            (4202, [-0.1340508, 0.8851007, -1.1819992]),
+            (8404, [-1.6477555, -0.3915156, -0.5448933]),
+            (12606, [1.0322912, -0.754628, 0.0135512]),
+            (16807, [2.206544, 0.8790789, -1.1825058]),
+        ] {
+            assert!(c.points[i].distance(Vec3::from_array(p)) < 2e-6);
+        }
+        assert_eq!(c.points.len(), 16808);
+        assert_eq!(c.phase_period(), 1440. * 7.);
+        let step = 720. / c.recurrence_steps.unwrap() as f64;
+        for (i, p) in c.points.iter().enumerate() {
+            let phase = i as f64 * step;
+            assert!(c.track(phase).distance(*p) < 1e-6);
+            assert!(c.track(c.phase_period() - phase).distance(*p) < 1e-6);
+            if i + 1 < c.points.len() {
+                assert!(
+                    c.track(phase + step * 0.5)
+                        .distance(p.lerp(c.points[i + 1], 0.5))
+                        < 1e-6
+                );
+            }
+        }
+        let mut root = f.clone();
+        root.name = "Gosper root reference".into();
+        let root = compile(&root).unwrap();
+        assert_eq!(root.points.len(), 721);
+        assert!(root.recurrence_steps.is_none());
+        let text = serde_json::to_string(&f).unwrap();
+        assert!(!text.contains("fractal") && !text.contains("recurrence"));
+        assert_eq!(serde_json::from_str::<Formula>(&text).unwrap(), f);
+    }
+    #[test]
     fn canonical_fractal_context_preserves_saved_definitions_and_exact_motion() {
         let formulas = builtin_formulas().unwrap();
         let mut count = 0;
@@ -1759,7 +1885,7 @@ mod tests {
     #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 14);
+        assert_eq!(all.len(), 15);
         assert_eq!(
             all.iter()
                 .take(10)
