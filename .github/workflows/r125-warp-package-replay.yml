@@ -1,0 +1,62 @@
+name: R125 replay actual packaged Windows binary high-zoom failures
+on:
+  push:
+    branches: [lab/r125-warp-package-replay]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download exact previous owner-only artifact and verify delivered bytes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52543935449 --repo HerrIves/math-screensaver --name R122-R126-exact-Windows-test-evidence --dir exact-package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip='exact-package/MathSaver-R122-R126-TEST-405106b-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b433506a20c7bdb494b35034a1d436f94017114f2fa4573818e9cda7088c1e46') {throw 'Unexpected ZIP digest'}
+          Expand-Archive $zip -DestinationPath exact-binary
+          if ((Get-FileHash 'exact-binary/math-saver-native.exe' -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1419987fc3c95f946795291a7dca32501f5e2c7ac19d8511148c40c6be3626c8') {throw 'Unexpected binary digest'}
+          Get-Content exact-binary/BUILD-INFO.json
+      - name: Replay both original high-zoom failures three times unchanged
+        shell: pwsh
+        run: |
+          @'
+          import json,subprocess
+          from pathlib import Path
+          root=Path.cwd()
+          evidence=root/"evidence"
+          evidence.mkdir()
+          report={}
+          for trial in range(1,4):
+              for name,phase,zoom,mode,palette in [("fork-close",165,64,"--follow","Electric Fork"),("gap-close",348,16,"--chase","Electric Gap")]:
+                  case=f"{name}-{trial}"
+                  p=root/"profiles"/case;p.mkdir(parents=True)
+                  (p/"curves.json").write_text(json.dumps({"palette":palette,"point_effect":"Comet","speed":0.6}),encoding="utf-8")
+                  (p/"tour-seen").write_text("1")
+                  try:
+                      r=subprocess.run([str(root/"exact-binary"/"math-saver-native.exe"),"--backend","auto","--profile",str(p),"--curve","Trefoil","--capture",str(evidence/(case+".ppm")),"--capture-phase",str(phase),"--capture-size","1280x720","--capture-frames","2",mode,"--capture-zoom",str(zoom)],capture_output=True,text=True,errors="replace",timeout=120)
+                      report[case]={"returncode":r.returncode,"stdout":r.stdout,"stderr":r.stderr,"capture":(evidence/(case+"-001.ppm")).exists()}
+                      e=p/"last-error.txt"
+                      if e.exists():report[case]["category"]=e.read_text()
+                  except subprocess.TimeoutExpired as e:
+                      report[case]={"timeout":120,"message":str(e)}
+                  print(case,report[case],flush=True)
+          (evidence/"receipt.json").write_text(json.dumps(report,indent=2))
+          assert len(report)==6
+          assert all(v.get("returncode")==0 and v.get("capture") for v in report.values()),"At least one actual packaged binary replay failed"
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: R125-WARP-exact-packaged-binary-replay
+          path: |
+            evidence/*-001.ppm
+            evidence/receipt.json
+          retention-days: 3
