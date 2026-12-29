@@ -40,7 +40,9 @@ jobs:
           cargo +1.101.0 test --release --locked --no-run
           cargo +1.101.0 test --release --locked -- picture --test-threads=1
       - working-directory: native/rust-prototype
-        run: mkdir -p "$RUNNER_TEMP/bin" && cp "$(find target/release/deps -maxdepth 1 -type f -executable ! -name "*.so" -printf "%T@ %p\n" | sort -n | tail -1 | cut -d" " -f2-)" "$RUNNER_TEMP/bin/tests"
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cp "$(cargo +1.101.0 test --release --locked --no-run --message-format=json 2>/dev/null | jq -r "select(.executable != null and .profile.test) | .executable" | tail -1)" "$RUNNER_TEMP/bin/tests"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with: {name: tests, path: "${{ runner.temp }}/bin", retention-days: 3}
   recorded:
@@ -73,7 +75,7 @@ jobs:
         shell: bash
         run: |
           cargo +1.101.0 test --release --locked --no-run
-          mkdir -p "$RUNNER_TEMP/bin" && cp "$(ls -t target/release/deps/*.exe | head -1)" "$RUNNER_TEMP/bin/picture-tests.exe"
+          mkdir -p "$RUNNER_TEMP/bin" && cp "$(cargo +1.101.0 test --release --locked --no-run --message-format=json 2>/dev/null | jq -r "select(.executable != null and .profile.test) | .executable" | tail -1)" "$RUNNER_TEMP/bin/picture-tests.exe"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with: {name: windows-tests, path: "${{ runner.temp }}/bin", retention-days: 7}
   mac:
