@@ -76,7 +76,6 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WindSirocco,
     Palette::ElectricLightning,
     Palette::ElectricCorona,
-    Palette::ElectricFork,
     Palette::ElectricGap,
     Palette::Garland,
 ];
@@ -93,6 +92,11 @@ fn palette_name(palette: Palette) -> &'static str {
 }
 
 fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
+    // Retired Fork profiles select the remaining discharge material. The old
+    // stored name remains readable; the next normal save writes Electric Gap.
+    if matches!(name, Some("Electric Fork" | "18")) {
+        return Some(Palette::ElectricGap);
+    }
     Palette::ALL
         .into_iter()
         .find(|p| Some(p.label()) == name || Some(palette_name(*p)) == name)
@@ -1951,7 +1955,7 @@ impl App {
                                     ui.spacing_mut().item_spacing.y = 4.;
                                     ui.label(RichText::new(label).color(MUTED));
                                     // Keep the original eight element swatches together.
-                                    // Two new electrical variants sit side-by-side, not as an orphan.
+                                    // Keep the remaining discharge swatch after the original elements.
                                     let columns = material_columns.min(8);
                                     for (row_index, row) in palettes.chunks(columns).enumerate() {
                                         ui.horizontal(|ui| {
@@ -2626,7 +2630,6 @@ fn material_atlas_image() -> egui::ColorImage {
 }
 fn material_cell_index(palette: Palette, old_index: usize) -> usize {
     match palette {
-        Palette::ElectricFork => 18,
         Palette::ElectricGap => 19,
         _ => old_index,
     }
@@ -2663,7 +2666,6 @@ fn swatch_label(palette: Palette) -> &'static str {
         Palette::WindSirocco => "Wind\nSirocco",
         Palette::ElectricLightning => "Electric\nLightning",
         Palette::ElectricCorona => "Electric\nCorona",
-        Palette::ElectricFork => "Electric\nFork",
         Palette::ElectricGap => "Electric\nGap",
         _ => palette_name(palette),
     }
@@ -5060,7 +5062,36 @@ mod tests {
     }
 
     #[test]
-    fn native_material_atlas_has_twenty_distinct_nonempty_cells() {
+    fn retired_fork_profile_loads_as_gap_and_keeps_user_data_on_save() {
+        let path =
+            std::env::temp_dir().join(format!("mathsaver-retired-fork-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let original = a.current_formula.clone();
+        let mut old = a.data();
+        old.palette = Some("Electric Fork".into());
+        old.speed = Some(0.37);
+        old.curves.push(original.clone());
+        a.store.save(&old).unwrap();
+        drop(a);
+        let mut reopened = App::new(Some(path.clone()), false).unwrap();
+        assert_eq!(reopened.palette, Palette::ElectricGap);
+        assert_eq!(reopened.current_formula, original);
+        assert_eq!(reopened.store.load().unwrap(), old);
+        assert_eq!(palette_from_profile(Some("18")), Some(Palette::ElectricGap));
+        assert!(!Palette::ALL.iter().any(|p| p.label() == "Electric Fork"));
+        reopened.remember_settings("palette migration");
+        let saved = reopened.store.load().unwrap();
+        assert_eq!(saved.palette.as_deref(), Some("Electric Gap"));
+        assert_eq!(saved.curves, old.curves);
+        assert_eq!(saved.selected, old.selected);
+        assert_eq!(saved.speed, old.speed);
+        assert_eq!(saved.point_effect, old.point_effect);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn native_material_atlas_has_nineteen_distinct_cells_and_a_retired_slot() {
         let image = material_atlas_image();
         assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
         let mut cells = Vec::new();
@@ -5075,6 +5106,10 @@ mod tests {
                         .copied()
                 })
                 .collect();
+            if index == 18 {
+                assert!(cell.iter().all(|c| *c == Color32::TRANSPARENT));
+                continue;
+            }
             assert_eq!(cell[0].a(), 0);
             assert_eq!(cell[MATERIAL_CELL - 1].a(), 0);
             assert_eq!(cell[(MATERIAL_CELL - 1) * MATERIAL_CELL].a(), 0);
@@ -5110,7 +5145,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(previews.len(), 20);
+        assert_eq!(previews.len(), 19);
         for rect in previews {
             assert_eq!(
                 rect.size(),
@@ -5205,7 +5240,7 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 28);
+        assert_eq!(Palette::ALL.len(), 27);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));

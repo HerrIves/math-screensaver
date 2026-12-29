@@ -6,12 +6,6 @@ pub(super) const PERIOD: f32 = 2.8;
 pub(super) const OFFSET: f32 = 0.65;
 pub(super) const ACTIVE: f32 = 1.8;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Kind {
-    Fork,
-    Gap,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Contact {
     pub a: f64,
@@ -138,89 +132,29 @@ fn add(points: &[Vec3], out: &mut Vec<[f32; 4]>, power: impl Fn(f32) -> f32) {
     }
 }
 
-pub(super) fn segments(kind: Kind, curve: &Curve, phase: f64, epoch: u64) -> Vec<[f32; 4]> {
+pub(super) fn segments(curve: &Curve, phase: f64, epoch: u64) -> Vec<[f32; 4]> {
     let seed = (epoch as u32).wrapping_mul(7919).wrapping_add(73);
     let mut result = Vec::with_capacity(MAX_EDGES * 2);
-    match kind {
-        Kind::Fork => {
-            let q = phase - 1.5;
-            let a = curve.track(q);
-            let tangent = axis(curve, q);
-            let tangent = if tangent == Vec3::ZERO {
-                Vec3::Z
-            } else {
-                tangent
-            };
-            let outward = (a - tangent * a.dot(tangent)).normalize_or_zero();
-            let outward = if outward == Vec3::ZERO {
-                perpendicular(tangent)
-            } else {
-                outward
-            };
-            let cross = tangent.cross(outward).normalize_or_zero();
-            let outward = (outward
-                + tangent * (unit(seed) - 0.5) * 0.45
-                + cross * (unit(seed.wrapping_add(31)) - 0.5) * 0.55)
-                .normalize_or_zero();
-            let span = 0.93 + 0.25 * unit(seed.wrapping_add(93));
-            let trunk = jagged(a, a + outward * span, 4, seed, 0.19);
-            add(&trunk, &mut result, |t| 1.00 * (1. - t * 0.63));
-            let first = 5 + (unit(seed.wrapping_add(711)) * 3.) as usize;
-            let second = 9 + (unit(seed.wrapping_add(813)) * 3.) as usize;
-            for (i, sign, depth, fraction) in [(first, -1., 3, 0.65), (second, 1., 2, 0.48)] {
-                let root = trunk[i];
-                let side =
-                    (outward * 0.55 + tangent * sign * 0.80 + cross * 0.22).normalize_or_zero();
-                let fork = jagged(
-                    root,
-                    root + side * span * fraction,
-                    depth,
-                    seed.wrapping_add(i as u32 * 127),
-                    0.18,
-                );
-                add(&fork, &mut result, |t| 0.64 * (1. - t) + 0.055);
-                if depth == 3 {
-                    // Shorter filament forks again, with low energy and finer taper.
-                    let root = fork[3];
-                    let twig = jagged(
-                        root,
-                        root + (side * 0.35 - cross * 0.85 + outward * 0.25).normalize_or_zero()
-                            * span
-                            * 0.29,
-                        1,
-                        seed.wrapping_add(961),
-                        0.20,
-                    );
-                    add(&twig, &mut result, |t| 0.36 * (1. - t) + 0.015);
-                }
-            }
-            // Small, gently modulated attachment glow; no extra lights or bloom pass.
-            let cap = [a.x, a.y, a.z, 1.8];
-            result.extend([cap, cap]);
-        }
-        Kind::Gap => {
-            let Some(pair) = contact(curve, phase) else {
-                return result;
-            };
-            let trunk = jagged(pair.start, pair.end, 4, seed, 0.13);
-            add(&trunk, &mut result, |t| 0.90 + 0.10 * (2. * t - 1.).abs());
-            let root = trunk[7];
-            let direction = (pair.end - pair.start).normalize_or_zero();
-            let side = (perpendicular(direction) * 0.86 + direction * 0.32).normalize_or_zero();
-            let fork = jagged(
-                root,
-                root + side * pair.start.distance(pair.end) * 0.45,
-                3,
-                seed.wrapping_add(271),
-                0.10,
-            );
-            add(&fork, &mut result, |t| 0.58 * (1. - t) + 0.06);
-            // Two tiny contact glows are centred at the actual endpoints.
-            for point in [pair.start, pair.end] {
-                let cap = [point.x, point.y, point.z, 2.];
-                result.extend([cap, cap]);
-            }
-        }
+    let Some(pair) = contact(curve, phase) else {
+        return result;
+    };
+    let trunk = jagged(pair.start, pair.end, 4, seed, 0.13);
+    add(&trunk, &mut result, |t| 0.90 + 0.10 * (2. * t - 1.).abs());
+    let root = trunk[7];
+    let direction = (pair.end - pair.start).normalize_or_zero();
+    let side = (perpendicular(direction) * 0.86 + direction * 0.32).normalize_or_zero();
+    let fork = jagged(
+        root,
+        root + side * pair.start.distance(pair.end) * 0.45,
+        3,
+        seed.wrapping_add(271),
+        0.10,
+    );
+    add(&fork, &mut result, |t| 0.58 * (1. - t) + 0.06);
+    // Two tiny contact glows are centred at the actual endpoints.
+    for point in [pair.start, pair.end] {
+        let cap = [point.x, point.y, point.z, 2.];
+        result.extend([cap, cap]);
     }
     debug_assert!(result.len() <= MAX_EDGES * 2);
     result
@@ -241,24 +175,6 @@ mod tests {
         Vec3::new(p[0], p[1], p[2])
     }
     #[test]
-    fn bounded_fork_has_exact_anchor_connections_and_taper() {
-        let curve = trefoil();
-        let data = segments(Kind::Fork, &curve, 348., 3);
-        assert_eq!(data.len(), 62);
-        assert_eq!(data, segments(Kind::Fork, &curve, 348., 3));
-        assert_ne!(data, segments(Kind::Fork, &curve, 348., 4));
-        assert_eq!(xyz(data[0]), curve.track(346.5));
-        for pair in data[..32].chunks_exact(2).collect::<Vec<_>>().windows(2) {
-            assert_eq!(pair[0][1], pair[1][0]);
-        }
-        assert!(data[..32].iter().any(|p| xyz(*p) == xyz(data[32])));
-        assert!(data[32..48].iter().any(|p| xyz(*p) == xyz(data[48])));
-        assert!(data[..32].iter().any(|p| xyz(*p) == xyz(data[52])));
-        assert_eq!(xyz(data[60]), xyz(data[0]));
-        assert!(data[31][3] < data[0][3]);
-        assert!(data.iter().flatten().all(|v| v.is_finite()));
-    }
-    #[test]
     fn gap_connects_two_real_nonadjacent_3d_samples() {
         let curve = trefoil();
         let count = (0..720)
@@ -271,13 +187,13 @@ mod tests {
                 assert_eq!(pair.start, curve.track(pair.a));
                 assert_eq!(pair.end, curve.track(pair.b));
                 assert!((0.16..=0.88).contains(&pair.start.distance(pair.end)));
-                let data = segments(Kind::Gap, &curve, *q as f64, 0);
+                let data = segments(&curve, *q as f64, 0);
                 assert_eq!(xyz(data[0]), pair.start);
                 assert_eq!(xyz(data[31]), pair.end);
                 assert_eq!(data.len(), 52);
                 assert_eq!(xyz(data[48]), pair.start);
                 assert_eq!(xyz(data[50]), pair.end);
-                assert_eq!(data, segments(Kind::Gap, &curve, *q as f64, 0));
+                assert_eq!(data, segments(&curve, *q as f64, 0));
                 true
             })
             .count();

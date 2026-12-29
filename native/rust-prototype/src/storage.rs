@@ -106,7 +106,7 @@ pub struct LocalData {
     pub selected: Option<Formula>,
     #[serde(
         default,
-        deserialize_with = "read_palette",
+        deserialize_with = "read_palette_choice",
         skip_serializing_if = "Option::is_none"
     )]
     pub palette: Option<String>,
@@ -146,6 +146,15 @@ fn read_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
         .as_bool()
         .unwrap_or(false))
+}
+// The renderer's retired ID 18 is accepted only as a palette choice. The old
+// schema actually wrote names; leave every other historical conversion alone.
+fn read_palette_choice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    if value.as_u64() == Some(18) {
+        return Ok(Some("Electric Fork".into()));
+    }
+    Ok(value.as_str().map(str::to_owned))
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -569,7 +578,7 @@ fn compatible_palette(value: &str) -> &str {
         "Ice" => "Silver",
         "Lavender" => "Stardust",
         "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona"
-        | "Electric Fork" | "Electric Gap" => "Blue",
+        | "Electric Fork" | "18" | "Electric Gap" => "Blue",
         "Wind Zephyr" | "Wind Sirocco" => "Silver",
         _ => "Gold",
     }

@@ -106,7 +106,7 @@ fn vs(@builtin(vertex_index) i:u32)->Out{
 }
 @fragment
 fn fs(v:Out)->@location(0) vec4<f32>{
-    let ink=select(vec3<f32>(0.29,0.53,1.0),vec3<f32>(0.51,0.32,1.0),p.geometry.w>=19.0);
+    let ink=vec3<f32>(0.51,0.32,1.0);
     if v.contact>0.5 {
         let q=v.side*v.side+v.along*v.along;
         let core=1.15*exp(-q*16.0);

@@ -59,27 +59,6 @@
   "atlas_sha256": "8817e4dab232a33e48fcd105f1bae954dc3212f198a41554bcd5aec4bd0ff6e3",
   "electric_preview_cells": [
     {
-      "palette": "Electric Fork",
-      "native_size": [
-        1920,
-        1080
-      ],
-      "curve": "Trefoil",
-      "effect": "Comet",
-      "phase": 348,
-      "zoom": 1,
-      "focus": true,
-      "crop": [
-        837,
-        58,
-        1005,
-        226
-      ],
-      "resize": "Pillow LANCZOS to 28x28",
-      "native_rgb_sha256": "eaa93984bba3c67bb30d01ef169c44fb8acb8585b62f1024c5539ccde06f4681",
-      "tile_rgb_sha256": "69e890fff76ef8e0f06571ef6ae6b1f492a36e142013d793fcfad624e3b8a990"
-    },
-    {
       "palette": "Electric Gap",
       "native_size": [
         1920,
@@ -101,10 +80,10 @@
       "tile_rgb_sha256": "13b1f9d25271733d029d08241c690152e14491a698faed4d5da8abdbc44e6cf5"
     }
   ],
-  "electric_preview_rgb_sha256": "cdcfcd0d9c9901e8e39100bd0a63f479abf1205687da5629494e6a72fa0fa7ea",
+  "electric_preview_rgb_sha256": "13b1f9d25271733d029d08241c690152e14491a698faed4d5da8abdbc44e6cf5",
   "circle_atlas_size": [
     84,
     196
   ],
-  "circle_atlas_rgba_sha256": "0d95f86cf71d18d67389074d3e90a8151c00717eac64020f23cf3662785c6fb0"
+  "circle_atlas_rgba_sha256": "1e1733b46227f3615f76fbbeb650d65668061d9f61efcae0859337f016b9b70f"
 }
