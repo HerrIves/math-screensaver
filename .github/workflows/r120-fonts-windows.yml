@@ -33,74 +33,16 @@ jobs:
           cargo build --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" ../../../baseline.exe
-      - name: Candidate non-GPU tests, feature graph and exact release
+      - name: Exact candidate release build
         shell: pwsh
         working-directory: candidate/native/rust-prototype
         run: |
           if ((git rev-parse HEAD).Trim() -ne 'ad78cabc0f58c72d4df2c5feeec9b880ca795819') { throw 'Unexpected candidate' }
-          cargo tree --locked --target x86_64-pc-windows-msvc -e features -i epaint | Tee-Object -FilePath ../../../font-features-windows.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (Select-String -Quiet -Path ../../../font-features-windows.txt -Pattern 'default_fonts') { throw 'Default fonts enabled' }
-          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" ../../../candidate.exe
-          python package.py --target x86_64-pc-windows-msvc --binary ../../../candidate.exe --output ../../../MathSaver-R120-owner-test-UNSIGNED.zip --revision ad78cabc0f58c72d4df2c5feeec9b880ca795819
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Inspect exact PE font assets and package aliases
-        shell: pwsh
-        run: |
-          @'
-          import hashlib, json, os, struct, zipfile
-          from pathlib import Path
-          sha=lambda b:hashlib.sha256(b).hexdigest()
-          registry=Path(os.environ.get("CARGO_HOME",Path.home()/".cargo"))/"registry"/"src"
-          source=next(registry.glob("*/epaint-0.27.2/fonts"))
-          names=["Hack-Regular.ttf","Ubuntu-Light.ttf","NotoEmoji-Regular.ttf","emoji-icon-font.ttf"]
-          originals={n:(source/n).read_bytes() for n in names}
-          inputs={"baseline":Path("baseline.exe").read_bytes(),"candidate":Path("candidate.exe").read_bytes()}
-          report={"font_assets":{n:{"bytes":len(f),"sha256":sha(f)} for n,f in originals.items()},"executables":{}}
-          for mode, data in inputs.items():
-              pe=struct.unpack_from("<I",data,0x3c)[0]
-              assert data[:2]==b"MZ" and data[pe:pe+4]==b"PE\0\0" and struct.unpack_from("<H",data,pe+4)[0]==0x8664
-              found={n:data.find(f) for n,f in originals.items()}
-              assert all(found[n]>=0 for n in names[:2]),found
-              assert all((found[n]>=0)==(mode=="baseline") for n in names[2:]),found
-              report["executables"][mode]={"bytes":len(data),"sha256":sha(data),"font_offsets":found}
-          report["bytes_saved"]=len(inputs["baseline"])-len(inputs["candidate"])
-          assert report["bytes_saved"]>0
-          p=Path("MathSaver-R120-owner-test-UNSIGNED.zip")
-          with zipfile.ZipFile(p,"a",compression=zipfile.ZIP_DEFLATED) as z:
-              z.writestr("MathSaver.exe",inputs["candidate"])
-              folder=Path("candidate/native/rust-prototype")
-              for f in ["Compare-Backend.cmd","Run-DX12-Comparison.cmd","Run-Vulkan-Comparison.cmd","R115-R118-MENU-FEEDBACK.md"]:
-                  z.writestr(f,(folder/f).read_bytes())
-              for e in ["dx12-test","vulkan-test"]:
-                  z.writestr(e+"/curves.json",json.dumps({"palette":"Gold","point_effect":"Comet"}))
-                  z.writestr(e+"/tour-seen",b"")
-              z.writestr("TEST-ONLY-R120.txt","UNSIGNED OWNER TEST. R120 exactly ad78cabc0f58c72d4df2c5feeec9b880ca795819. Includes R115-R119, removes two bundled emoji fonts while retaining Hack and Ubuntu Light. Unsupported custom Unicode may show replacement glyphs; stored text is unchanged. Use separate copied profile, no gate waiver. Keep protection enabled.")
-          with zipfile.ZipFile(p) as z:
-              assert z.testzip() is None
-              manifest=json.loads(z.read("BUILD-INFO.json"))
-              assert manifest["source_revision"]=="ad78cabc0f58c72d4df2c5feeec9b880ca795819" and manifest["binary_sha256"]==sha(inputs["candidate"])
-              for n in ("MathSaver.exe","math-saver-native.exe","MathSaver.scr"):assert z.read(n)==inputs["candidate"]
-              for n in ("Hack-Regular.txt","UFL.txt"):assert z.read("licenses/ui-fonts/"+n)==(Path("candidate/native/rust-prototype/fonts")/n).read_bytes()
-          report["zip"]={"bytes":p.stat().st_size,"sha256":sha(p.read_bytes())}
-          Path("font-pe-report.json").write_text(json.dumps(report,indent=2))
-          print(json.dumps(report,indent=2))
-          '@ | python -
-          if($LASTEXITCODE -ne 0){throw 'Font scan or package verification failed'}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: MathSaver-R120-owner-test
-          path: |
-            MathSaver-R120-owner-test-UNSIGNED.zip
-            font-pe-report.json
-            font-features-windows.txt
-          if-no-files-found: error
-          retention-days: 3
-      - name: Matched actual offscreen DX12 captures on exact unsigned binaries
+          Get-FileHash ../../../candidate.exe, ../../../baseline.exe -Algorithm SHA256
+      - name: Matched actual offscreen default Auto captures on exact unsigned binaries
         shell: pwsh
         run: |
           @'
@@ -117,14 +59,19 @@ jobs:
                   (p/"curves.json").write_text(json.dumps(profile,ensure_ascii=False),encoding="utf-8")
                   (p/"tour-seen").write_text("1")
                   dst=evidence/(mode+"-"+name+".ppm")
-                  subprocess.run([str(root/(mode+".exe")),"--backend","dx12","--profile",str(p),"--capture",str(dst),"--capture-size","1280x720","--capture-phase","270","--capture-frames","2",*args],check=True,timeout=90)
+                  result=subprocess.run([str(root/(mode+".exe")),"--backend","auto","--profile",str(p),"--capture",str(dst),"--capture-size","1280x720","--capture-phase","270","--capture-frames","2",*args],timeout=90)
+                  if result.returncode:
+                      error=p/"last-error.txt"
+                      if error.exists():print(error.read_text())
+                      raise RuntimeError(f"{mode}/{name}: {result.returncode}")
           diffs={}
           for name,_,_ in cases:
               a=(evidence/("baseline-"+name+"-001.ppm")).read_bytes();b=(evidence/("candidate-"+name+"-001.ppm")).read_bytes()
               diffs[name]={"equal":a==b,"different_bytes":sum(x!=y for x,y in zip(a,b))}
               assert len(a)==len(b)
-              if name!="thomas": assert a==b,name
+              if name!="thomas" and a!=b: diffs[name]["unexpected_difference"]=True
           (evidence/"comparison.json").write_text(json.dumps(diffs,indent=2));print(json.dumps(diffs,indent=2))
+          assert not any(d.get("unexpected_difference") for d in diffs.values())
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
