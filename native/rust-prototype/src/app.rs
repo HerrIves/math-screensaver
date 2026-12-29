@@ -612,6 +612,15 @@ impl App {
                             .position(|e| previous_fractal_builtin(f, &e.formula))
                             .map(Selection::Builtin)
                     })
+                    .or_else(|| {
+                        if !f.is_retired_builtin() {
+                            return None;
+                        }
+                        builtins
+                            .iter()
+                            .position(|e| e.formula.name == "Heighway dragon")
+                            .map(Selection::Builtin)
+                    })
             })
             .unwrap_or_else(|| {
                 Selection::Builtin(if fresh {
@@ -3539,21 +3548,139 @@ mod tests {
         assert!(!a.holiday.active());
     }
     #[test]
-    fn spatial_levy_preset_is_lazy_and_selected_by_name_without_changing_old_defaults() {
-        let mut a = app();
-        let index = a
-            .builtins
-            .iter()
-            .position(|e| e.formula.name == "Spatial Levy C")
-            .unwrap();
-        assert!(a.builtins[index].curve.get().is_none());
-        assert_ne!(a.current_formula.name, "Spatial Levy C");
-        a.choose_named("Spatial Levy C").unwrap();
-        assert_eq!(a.current_formula.name, "Spatial Levy C");
-        assert_eq!(a.curve.points.len(), 16385);
-        assert_eq!(a.camera.view, View::Iso);
-        a.camera.set_follow(Follow::Center);
-        assert_eq!(a.camera.zoom, 3.2);
+    fn retired_builtins_fall_back_without_rewriting_profile_until_save_and_keep_custom_copies() {
+        let retired = crate::curve::retired_formula_fixtures();
+        for (i, formula) in retired.into_iter().enumerate() {
+            for saved_copy in [false, true] {
+                let path = blocked_test_path(&format!("retired-{i}-{saved_copy}"));
+                let mut unrelated = builtin_formulas().unwrap()[0].clone();
+                unrelated.name = "My retained formula".into();
+                let mut curves = vec![unrelated];
+                if saved_copy {
+                    // A stored exact copy explicitly belongs to the user's collection.
+                    curves.push(formula.clone());
+                }
+                let mut edited = crate::curve::retired_formula_fixtures()[1].clone();
+                edited.name = "My edited Koch".into();
+                edited.fractal.as_mut().unwrap().depth = "4".into();
+                curves.push(edited);
+                let data = LocalData {
+                    curves: curves.clone(),
+                    selected: Some(formula.clone()),
+                    palette: Some("Teal".into()),
+                    speed: Some(0.8),
+                    ..Default::default()
+                };
+                let store = Store::new(Some(path.clone())).unwrap();
+                store.save(&data).unwrap();
+                let active_path = store.profile_path();
+                let bytes = std::fs::read(&active_path).unwrap();
+                let journal_path = path.join("curves-extensions-v1.json");
+                let journal = std::fs::read(&journal_path).unwrap();
+                let mut a = App::new(Some(path.clone()), false).unwrap();
+                assert!(a.persistence_ok);
+                assert_eq!(
+                    a.current_formula.name,
+                    if saved_copy {
+                        formula.name.as_str()
+                    } else {
+                        "Heighway dragon"
+                    }
+                );
+                assert_eq!(
+                    a.local
+                        .iter()
+                        .map(|e| e.formula.clone())
+                        .collect::<Vec<_>>(),
+                    curves
+                );
+                assert_eq!(a.palette, Palette::Teal);
+                assert_eq!(a.camera.speed(), 0.8);
+                assert_eq!(std::fs::read(&active_path).unwrap(), bytes);
+                assert_eq!(std::fs::read(&journal_path).unwrap(), journal);
+                assert!(a
+                    .builtins
+                    .iter()
+                    .all(|e| !["Koch snowflake", "Spatial Levy C"]
+                        .contains(&e.formula.name.as_str())));
+                a.choose_palette(Palette::Blue);
+                let b = App::new(Some(path.clone()), false).unwrap();
+                assert_eq!(b.current_formula, a.current_formula);
+                assert_eq!(
+                    b.local
+                        .iter()
+                        .map(|e| e.formula.clone())
+                        .collect::<Vec<_>>(),
+                    curves
+                );
+                assert_eq!(b.palette, Palette::Blue);
+                std::fs::remove_dir_all(path).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn retired_builtins_in_old_strict_json_are_read_without_data_loss() {
+        for (i, formula) in crate::curve::retired_formula_fixtures()
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 1)
+        {
+            let path = blocked_test_path(&format!("retired-strict-{i}"));
+            std::fs::create_dir_all(&path).unwrap();
+            let mut custom = builtin_formulas().unwrap()[0].clone();
+            custom.name = "Keep this user formula".into();
+            let profile = LocalData {
+                selected: Some(formula),
+                curves: vec![custom.clone()],
+                palette: Some("Teal".into()),
+                ..Default::default()
+            };
+            let old = serde_json::to_vec_pretty(&profile).unwrap();
+            let original = path.join("curves.json");
+            std::fs::write(&original, &old).unwrap();
+            let mut a = App::new(Some(path.clone()), false).unwrap();
+            assert!(a.persistence_ok);
+            assert_eq!(a.current_formula.name, "Heighway dragon");
+            assert_eq!(a.local[0].formula, custom);
+            assert_eq!(std::fs::read(&original).unwrap(), old);
+            a.choose_palette(Palette::Blue);
+            let b = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(b.current_formula.name, "Heighway dragon");
+            assert_eq!(b.local[0].formula, custom);
+            assert_eq!(b.palette, Palette::Blue);
+            std::fs::remove_dir_all(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn retired_presets_are_absent_in_real_gallery_and_retained_click_survives_restart() {
+        let path = blocked_test_path("retired-gallery");
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        settle(&mut a, &ctx, &mut t);
+        click(&mut a, &ctx, &mut t, Pos2::new(66., 29.));
+        let out = settle(&mut a, &ctx, &mut t);
+        assert!(a.editor && has_label(&out, "Collections"));
+        assert!(!has_label(&out, "Koch snowflake") && !has_label(&out, "Spatial Levy C"));
+        let tree = first_label_position(&out, "Christmas tree");
+        let trefoil = first_label_position(&out, "Trefoil");
+        assert!(tree.x < trefoil.x && (tree.y - trefoil.y).abs() < 1.);
+        assert!(a.choose_named("Koch snowflake").is_err());
+        assert!(a.choose_named("Spatial Levy C").is_err());
+        // Retained gallery card is a real interactive selection, not just a parser test.
+        click(&mut a, &ctx, &mut t, trefoil);
+        assert_eq!(a.current_formula.name, "Trefoil");
+        assert_eq!(
+            App::new(Some(path.clone()), false)
+                .unwrap()
+                .current_formula
+                .name,
+            "Trefoil"
+        );
+        std::fs::remove_dir_all(path).unwrap();
     }
     #[test]
     fn fractal_miniature_lod_is_bounded_and_keeps_resolvable_corners() {
@@ -3793,6 +3920,8 @@ mod tests {
     #[test]
     fn spatial_fractal_tracking_starts_at_a_readable_zoom() {
         let mut a = app();
+        a.local
+            .push(Entry::new(crate::curve::retired_formula_fixtures()[1].clone()).unwrap());
         a.choose_named("Koch snowflake").unwrap();
         assert_eq!(a.camera.view, View::Iso);
         a.cycle_tracking();
@@ -3822,6 +3951,8 @@ mod tests {
         let name = a.current_formula.name.clone();
         let palette = a.palette;
         assert_ne!(name, "Koch snowflake");
+        a.local
+            .push(Entry::new(crate::curve::retired_formula_fixtures()[1].clone()).unwrap());
         a.choose_named("Koch snowflake").unwrap();
         assert!(a.curve.fractal);
         assert_eq!(a.palette, palette);

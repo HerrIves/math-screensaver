@@ -93,6 +93,25 @@ impl Formula {
                     && r.iterations == "2048"
             })
     }
+    /// Catalog retirement applies only to exact former canonical definitions.
+    /// Saved custom copies are resolved before this fallback; keep parsers and
+    /// mathematical generators for older profiles and explicit user formulas.
+    pub(crate) fn is_retired_builtin(&self) -> bool {
+        if self.trajectory_preset() == Some(TrajectoryPreset::Levy) {
+            return true;
+        }
+        self.name == "Koch snowflake"
+            && self.recurrence.is_none()
+            && [&self.x, &self.y, &self.z, &self.from, &self.to]
+                .iter()
+                .all(|s| s.is_empty())
+            && self.fractal.as_ref().is_some_and(|f| {
+                matches!(
+                    f.kind,
+                    FractalKind::KochSnowflake | FractalKind::SpatialKoch
+                ) && f.depth == "5"
+            })
+    }
     pub fn is_discrete(&self) -> bool {
         self.recurrence.is_some() || self.fractal.is_some() || self.trajectory_preset().is_some()
     }
@@ -1460,15 +1479,28 @@ pub fn builtin_formulas() -> Result<Vec<Formula>, String> {
         .collect())
 }
 #[cfg(test)]
+pub(crate) fn retired_formula_fixtures() -> [Formula; 3] {
+    [
+        serde_json::from_str(
+            r#"{"name":"Koch snowflake","fractal":{"kind":"koch-snowflake","depth":"5"}}"#,
+        )
+        .unwrap(),
+        serde_json::from_str(
+            r#"{"name":"Koch snowflake","fractal":{"kind":"spatial-koch","depth":"5"}}"#,
+        )
+        .unwrap(),
+        serde_json::from_str(
+            r#"{"name":"Spatial Levy C","x":"t","y":"0.5-abs(t-0.5)","z":"0","from":"0","to":"1"}"#,
+        )
+        .unwrap(),
+    ]
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn approved_levy_preset_has_exact_ordered_edges_and_old_readable_root() {
-        let f = builtin_formulas()
-            .unwrap()
-            .into_iter()
-            .find(|f| f.name == "Spatial Levy C")
-            .unwrap();
+    fn retired_levy_definition_still_has_exact_ordered_edges_and_old_readable_root() {
+        let f = retired_formula_fixtures()[2].clone();
         let preset = f.trajectory_preset().unwrap();
         let raw = trajectory_vertices(preset);
         assert_eq!(raw.len(), 16385);
@@ -1620,7 +1652,8 @@ mod tests {
     }
     #[test]
     fn canonical_fractal_context_preserves_saved_definitions_and_exact_motion() {
-        let formulas = builtin_formulas().unwrap();
+        let mut formulas = builtin_formulas().unwrap();
+        formulas.push(retired_formula_fixtures()[1].clone());
         let mut count = 0;
         for original in &formulas {
             let curve = compile(original).unwrap();
@@ -1917,6 +1950,7 @@ mod tests {
         for f in builtin_formulas()
             .unwrap()
             .into_iter()
+            .chain(retired_formula_fixtures().into_iter().take(2))
             .filter(|f| f.fractal.is_some())
         {
             let kind = f.fractal.as_ref().unwrap().kind;
@@ -1959,12 +1993,8 @@ mod tests {
     #[test]
     fn builtins_compile() {
         let all = builtin_formulas().unwrap();
-        assert_eq!(all.len(), 16);
         assert_eq!(
-            all.iter()
-                .take(10)
-                .map(|f| f.name.as_str())
-                .collect::<Vec<_>>(),
+            all.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             [
                 "Trefoil",
                 "Christmas tree",
@@ -1975,7 +2005,11 @@ mod tests {
                 "Wave",
                 "Sin-Cos Map",
                 "Heighway dragon",
-                "Koch snowflake"
+                "Recursive Nebula",
+                "Thomas attractor",
+                "Three-body orbit",
+                "Spatial Gosper",
+                "Changing Attractor",
             ]
         );
         assert!(all.iter().any(|f| f.name == "Christmas tree"));

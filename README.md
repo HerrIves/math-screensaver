@@ -10,7 +10,7 @@ It is a small native program written in Rust. It needs no browser, account or in
 
 - **Ten built-in shapes**, from a trefoil knot to a Christmas tree, each with its formula and three flat projections.
 - **Your own formulas.** Type x(t), y(t) and z(t) and see the shape at once.
-- **Fractal paths.** Koch snowflake and Heighway dragon use exact self-similar polygonal steps; edit their recursion depth. They are planar mathematical curves shown in the same 3D viewport, not infinitely detailed point clouds.
+- **Fractal paths.** Heighway dragon and retained spatial presets use bounded exact mathematical trajectories in the same 3D viewport. The retired Koch snowflake and Spatial Levy C remain readable in personal saved formulas, but are no longer built-in collection choices.
 - **Seventeen palette choices**, including the nine original colors and eight optional experimental optical materials (Neon Tube, Neon Arc, Gold Satin, Gold Mirror, Silver Mercury, Silver Chrome, Stardust Nebula and Stardust Trail). Garland’s lights change like those on a tree.
 - **A moving point** with a Comet, Star, or Christmas Star effect with gently changing diffraction rays. The camera can follow it or fly along the curve.
 - **A short tour** on the first start. You can show it again from Settings.

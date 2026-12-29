@@ -1328,7 +1328,8 @@ mod tests {
     }
     #[test]
     fn direct_transitions_keep_the_head_safe_through_wraps_and_frame_rates() {
-        let formulas = builtin_formulas().unwrap();
+        let mut formulas = builtin_formulas().unwrap();
+        formulas.push(crate::curve::retired_formula_fixtures()[1].clone());
         for name in ["Trefoil", "Koch snowflake", "Heighway dragon"] {
             let curve = compile(formulas.iter().find(|f| f.name == name).unwrap()).unwrap();
             for hz in [30, 60, 100] {

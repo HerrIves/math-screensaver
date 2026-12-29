@@ -5073,6 +5073,8 @@ mod tests {
         // Integration regression: cloud writes the beginning of shared world
         // storage; the ordered presets use a reserved tail. Switching from
         // cloud to either preset must rebuild the ribbon in the same frame.
+        let mut forms = forms;
+        forms.push(crate::curve::retired_formula_fixtures()[2].clone());
         for (i, name) in [
             "Spatial Levy C",
             "Spatial Gosper",
