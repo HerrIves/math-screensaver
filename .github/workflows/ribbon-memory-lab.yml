@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [stages, heaptrack]
+        part: [ways, trims, trace]
     defaults:
       run:
         working-directory: native/rust-prototype
@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Graphics dependencies and pinned Rust
         run: |
           sudo apt-get update -q
@@ -35,48 +36,17 @@ jobs:
       - name: Measure
         env:
           PART: ${{ matrix.part }}
+        working-directory: .
         run: |
-          set -euo pipefail
-          CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_PROFILE_RELEASE_STRIP=none cargo test --release --locked --no-run --message-format=json > build.json
-          exe=$(python3 -c 'import json; print([d["executable"] for d in map(json.loads, open("build.json")) if d.get("executable") and d["profile"]["test"]][-1])')
-          lab() { label=$1; name=$2; shift 2; echo "== $label"; env "$@" "$exe" "$name" --ignored --nocapture --test-threads=1 2>&1 | grep -E "^(STAGE|MEM|PART|SWITCH|AUTO|RIBBON|thread)|panicked|test result"; }
-          case "$PART" in
-            gate*)
-              for round in 1 2 3; do
-                lab "shared $round" lab_memory MATHSAVER_SPECIALIZED=0
-                lab "specialized $round" lab_memory A=1
-                lab "built, not drawn $round" lab_memory RIBBON_DRAW=0
-                lab "no worker $round" lab_memory RIBBON_INLINE=1
-                lab "worker stack 2 MiB $round" lab_memory RIBBON_STACK_KIB=2048
-                lab "shared, one arena $round" lab_memory MATHSAVER_SPECIALIZED=0 MALLOC_ARENA_MAX=1
-                lab "specialized, one arena $round" lab_memory MALLOC_ARENA_MAX=1
-              done;;
-            switching)
-              for round in 1 2; do
-                lab "shared $round" lab_switching MATHSAVER_SPECIALIZED=0
-                for n in 1 2 4 8; do lab "capacity $n $round" lab_switching RIBBON_CAPACITY=$n; done
-              done;;
-            stages)
-              lab "trivial" lab_trivial A=1
-              for r in 1 2 3; do lab "shared $r" lab_stages MATHSAVER_SPECIALIZED=0; lab "specialized $r" lab_stages A=1; done;;
-            heaptrack)
-              sudo apt-get install -y -q heaptrack ubuntu-dbgsym-keyring >/dev/null
-              echo "deb http://ddebs.ubuntu.com noble main restricted universe multiverse
-              deb http://ddebs.ubuntu.com noble-updates main restricted universe multiverse" | sed "s/^ *//" | sudo tee /etc/apt/sources.list.d/ddebs.list
-              sudo apt-get update -q >/dev/null; sudo apt-get install -y -q mesa-vulkan-drivers-dbgsym >/dev/null || echo "no driver symbols"
-              for s in 0 1; do
-                MATHSAVER_SPECIALIZED=$s heaptrack -o ht$s "$exe" lab_stages --ignored --test-threads=1 >/dev/null 2>&1 || true
-                echo "== heaptrack specialized=$s"
-                heaptrack_print ht$s.* --print-peaks 1 --print-allocators 0 --print-temporary 0 --print-leaks 0 --merge-backtraces 1 --peak-limit 14 --sub-peak-limit 2 2>/dev/null | cut -c1-200 | head -330
-              done;;
-            trim-parts) for r in 1 2; do for m in 0 1 2 3; do lab "trim $m $r" lab_parts RIBBON_TRIM=$m; done; done;;
-            trim-time) for r in 1 2; do for m in 0 1 2 3; do lab "trim $m $r" lab_switching RIBBON_TRIM=$m; done; done;;
-            trim-*)
-              for r in 1 2 3 4; do
-                lab "shared $r" lab_memory MATHSAVER_SPECIALIZED=0
-                for m in 0 1 2 3; do lab "trim $m $r" lab_memory RIBBON_TRIM=$m; done
-                lab "shared, trim 3 $r" lab_memory MATHSAVER_SPECIALIZED=0 RIBBON_TRIM=3
-              done;;
-            parts) for r in 1 2; do lab "parts $r" lab_parts A=1; done;;
-            keys) lab "keys" lab_keys A=1;;
-          esac
+          set -uo pipefail
+          sudo apt-get install -y -q time heaptrack >/dev/null
+          git config --global user.email lab@example.invalid; git config --global user.name lab
+          python3 ci/lab_exact.py "$PART" > out.txt 2> err.txt || { tail -40 err.txt; tail -5 out.txt; exit 1; }
+          grep EXACT out.txt || true
+          if [ "$PART" = trace ]; then
+            for n in base special; do
+              echo "== heaptrack $n"
+              heaptrack_print /tmp/$n* --print-peaks 1 --print-allocators 0 --print-temporary 0 --print-leaks 0 --merge-backtraces 1 --peak-limit 12 --sub-peak-limit 3 > tr.txt 2>/dev/null || true
+              cut -c1-170 tr.txt | grep -vE "libLLVM|^ *0x|^ *in /" | head -260 || true
+            done
+          fi
