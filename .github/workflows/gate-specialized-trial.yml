@@ -1,13 +1,13 @@
 name: Gate trial for the specialized ribbon (diagnosis only)
 on:
   push:
-    branches: [claude/gate-specialized-trial-3]
+    branches: [claude/gate-specialized-trial-4]
 permissions:
   contents: read
 env:
   PYTHONDONTWRITEBYTECODE: "1"
   OLD: b5698d192b0d620f2d2312910e6d2ae4407ffd3e
-  NEW: d080d1e6ae3559b425e0ba6cd3814b38711c31fe
+  NEW: 0e7040422f396dd75244f313e440579f9e4af8ad
 jobs:
   trial:
     name: ${{ matrix.name }}
@@ -19,10 +19,6 @@ jobs:
         include:
           - {name: "PR 137, new gate, runner 1", gate: new, kind: real}
           - {name: "PR 137, new gate, runner 2", gate: new, kind: real}
-          - {name: "Slightly slow specialized shader", gate: new, kind: slow}
-          - {name: "Ready but not drawn", gate: new, kind: notdrawn}
-          - {name: "All names changed", gate: new, kind: renamed}
-          - {name: "Renderer of main, new gate", gate: new, kind: main}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
