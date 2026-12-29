@@ -1,4 +1,5 @@
-//! Offscreen A/B of the shared and the specialized ribbon program. No window.
+//! Offscreen comparison of the original, the shared and the specialized ribbon
+//! program. No window.
 //! `WGPU_BACKEND` selects the API, `WGPU_POWER_PREF` the graphics card.
 use super::*;
 use std::time::{Duration, Instant};
@@ -179,23 +180,48 @@ impl Lab {
             elapsed,
         );
     }
-    /// Draw the prepared frame with both programs.
-    fn compare(&self, scene: &mut SceneGpu) -> Difference {
+    /// The shared program as it was before specialization: the plain shader file.
+    fn original(&self, scene: &SceneGpu) -> Original {
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Original ribbon shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
+            });
+        ["vs", "compact_vs"].map(|vertex| {
+            ribbon_pipeline(
+                &self.device,
+                &scene.pipeline_layout,
+                [&shader; 2],
+                FORMAT,
+                "Original ribbon",
+                vertex,
+            )
+        })
+    }
+    /// The prepared frame, drawn completely with the original program.
+    fn original_image(&self, scene: &mut SceneGpu, original: &mut Original) -> Vec<u8> {
         scene.specialized_enabled = false;
+        let mut swap = |scene: &mut SceneGpu| {
+            std::mem::swap(&mut scene.core, &mut original[0]);
+            std::mem::swap(&mut scene.compact_core, &mut original[1]);
+        };
+        swap(scene);
+        let image = self.image(scene);
+        swap(scene);
+        image
+    }
+    /// Draw the prepared frame with the original, the shared and the specialized program.
+    fn compare(&self, scene: &mut SceneGpu, original: &mut Original) -> Comparison {
+        let original = self.original_image(scene, original);
         let shared = self.image(scene);
         self.specialize(scene);
         let special = self.image(scene);
-        let mut difference = Difference {
-            lit: shared.chunks(4).filter(|p| p[..3] != [0; 3]).count(),
-            max: 0,
-            count: 0,
-        };
-        for (a, b) in shared.iter().zip(&special) {
-            let d = a.abs_diff(*b);
-            difference.max = difference.max.max(d);
-            difference.count += usize::from(d > 0);
+        Comparison {
+            original_to_shared: Difference::between(&original, &shared),
+            shared_to_specialized: Difference::between(&shared, &special),
+            original_to_specialized: Difference::between(&original, &special),
         }
-        difference
     }
     /// The path of the running program: poll until the worker has delivered.
     fn specialize(&self, scene: &mut SceneGpu) {
@@ -209,6 +235,25 @@ impl Lab {
         }
     }
 }
+/// The direct and the compact pipeline of the renderer before specialization.
+type Original = [wgpu::RenderPipeline; 2];
+#[derive(Debug)]
+struct Comparison {
+    original_to_shared: Difference,
+    shared_to_specialized: Difference,
+    original_to_specialized: Difference,
+}
+impl Comparison {
+    fn lit(&self) -> usize {
+        self.original_to_shared.lit
+    }
+    /// The same limit for each step and for the whole change.
+    fn too_much(&self) -> bool {
+        self.original_to_shared.too_much()
+            || self.shared_to_specialized.too_much()
+            || self.original_to_specialized.too_much()
+    }
+}
 #[derive(Debug)]
 struct Difference {
     /// Pixels that are not black.
@@ -218,6 +263,19 @@ struct Difference {
     count: usize,
 }
 impl Difference {
+    fn between(before: &[u8], after: &[u8]) -> Self {
+        let mut difference = Self {
+            lit: before.chunks(4).filter(|p| p[..3] != [0; 3]).count(),
+            max: 0,
+            count: 0,
+        };
+        for (a, b) in before.iter().zip(after) {
+            let d = a.abs_diff(*b);
+            difference.max = difference.max.max(d);
+            difference.count += usize::from(d > 0);
+        }
+        difference
+    }
     /// Compilers may round differently once a branch is gone: a few values by
     /// the smallest step. More than that is a change.
     fn too_much(&self) -> bool {
@@ -256,6 +314,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         return;
     };
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let mut original = lab.original(&scene);
     let curves = [curve("Trefoil"), curve("Rose")];
     let mut keys = Vec::new();
     let mut cases = Vec::new();
@@ -281,12 +340,15 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 palette,
                 effect,
             );
-            let difference = lab.compare(&mut scene);
+            let difference = lab.compare(&mut scene, &mut original);
             let compact = scene.specialized_key().unwrap().compact;
             if !vertex_programs.contains(&compact) {
                 vertex_programs.push(compact);
             }
-            assert!(difference.lit > 1000, "{palette:?} {follow:?} drew nothing");
+            assert!(
+                difference.lit() > 1000,
+                "{palette:?} {follow:?} drew nothing"
+            );
             let picture = format!("{palette:?} {follow:?} curve={c} {difference:?}");
             eprintln!("PIXELS {picture}");
             if difference.too_much() {
@@ -304,6 +366,7 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
         return;
     };
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let mut original = lab.original(&scene);
     let mut changed_too_much = Vec::new();
     let mut paths = std::collections::BTreeSet::new();
     for (follow, zoom) in [
@@ -331,7 +394,7 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
                     );
                     let path = draw_path(&scene);
                     paths.extend(path);
-                    let difference = lab.compare(&mut scene);
+                    let difference = lab.compare(&mut scene, &mut original);
                     let picture = format!(
                         "{} {palette:?} {follow:?} {zoom}x frame={frame} {path:?} {difference:?}",
                         formula.name
@@ -357,6 +420,7 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
         return;
     };
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let mut original = lab.original(&scene);
     scene.prepare_auto_capture(&lab.device);
     let curve = curve("Christmas tree");
     let mut camera = Camera::default();
@@ -386,7 +450,7 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
                 assert!(special == lab.image(&scene), "frame {frame} of a flight");
             }
         } else if flying || frame == 1 {
-            let difference = lab.compare(&mut scene);
+            let difference = lab.compare(&mut scene, &mut original);
             let picture = format!("{:?} frame={frame} {difference:?}", camera.follow);
             eprintln!("PIXELS landed {picture}");
             assert!(!difference.too_much(), "{picture}");

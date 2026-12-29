@@ -1403,7 +1403,7 @@ fn is_vulkan(device: &wgpu::Device) -> bool {
 }
 /// Only the fragment program is specialized. A specialized vertex program also
 /// rounds positions differently, which changed Fire Molten by 2 of 255 on
-/// Intel Iris Xe with Vulkan. See also `ribbon_program::shared_source`.
+/// Intel Iris Xe with Vulkan. See also `ribbon_program::KEEP_INPUTS`.
 fn build_specialized_ribbon(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -1413,7 +1413,7 @@ fn build_specialized_ribbon(
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Specialized ribbon shader"),
-        source: wgpu::ShaderSource::Wgsl(ribbon_program::source(key).into()),
+        source: wgpu::ShaderSource::Wgsl(ribbon_program::source(key, is_vulkan(device)).into()),
     });
     ribbon_pipeline(
         device,
@@ -1556,7 +1556,7 @@ impl SceneGpu {
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native ribbon shader"),
-            source: wgpu::ShaderSource::Wgsl(ribbon_program::shared_source(is_vulkan(device))),
+            source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
         });
         let core = ribbon_pipeline(
             device,
