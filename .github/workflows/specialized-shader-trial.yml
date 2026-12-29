@@ -42,7 +42,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
       - name: Non-GPU tests
-        run: cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::
+        run: 'cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::'
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
