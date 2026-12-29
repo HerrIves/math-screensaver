@@ -10,7 +10,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 50
     env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}/mathsaver-font-target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/mathsaver-font-target
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
