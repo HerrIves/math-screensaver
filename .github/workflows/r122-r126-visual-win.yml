@@ -1,0 +1,93 @@
+name: R122-R126 combined owner-only Windows test package
+on:
+  push:
+    branches: [lab/r122-r126-visual-win]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/visual-target
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 405106b100b473cd4c15c527a528cef35f3f9e3e
+          persist-credentials: false
+      - name: Build exact candidate and non-GPU Windows suite
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne '405106b100b473cd4c15c527a528cef35f3f9e3e') { throw 'Unexpected revision' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" ../../candidate.exe
+      - name: Exact unsigned owner-test package (no install)
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          python package.py --target x86_64-pc-windows-msvc --binary ../../candidate.exe --output ../../MathSaver-R122-R126-TEST-405106b-win-x64.zip --revision 405106b100b473cd4c15c527a528cef35f3f9e3e
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual default Auto offscreen captures on hosted Windows
+        shell: pwsh
+        run: |
+          @'
+          import json,subprocess
+          from pathlib import Path
+          root=Path.cwd()
+          evidence=root/"evidence"
+          evidence.mkdir()
+          cases=[
+              ("silk-orbit","Silk Spiral","Stardust Nebula",170,[]),
+              ("silk-track","Silk Spiral","Stardust Nebula",360,["--follow"]),
+              ("silk-chase","Silk Spiral","Stardust Nebula",575,["--chase"]),
+              ("three-body-orbit","Three-body orbit","Gold Satin",165,[]),
+              ("three-body-track","Three-body orbit","Gold Satin",165,["--follow"]),
+              ("three-body-chase","Three-body orbit","Gold Satin",165,["--chase"]),
+              ("fork","Trefoil","Electric Fork",165,[]),
+              ("gap","Trefoil","Electric Gap",348,[]),
+              ("fork-close","Trefoil","Electric Fork",165,["--follow","--capture-zoom","64"]),
+              ("gap-close","Trefoil","Electric Gap",348,["--chase","--capture-zoom","16"]),
+              ("settings","Trefoil","Electric Fork",165,["--capture-settings"]),
+              ("collection","Silk Spiral","Stardust Nebula",170,["--capture-menu"]),
+              ("dragon","Heighway dragon","Stardust Nebula",1370,["--chase","--capture-zoom","16"]),
+              ("nebula","Recursive Nebula","Stardust Nebula",1370,["--chase","--capture-zoom","16"]),
+              ("clock","Christmas tree","Garland",165,["--capture-local-time","2026-12-29T18:35:12"]),
+              ("midnight","Christmas tree","Garland",165,["--capture-local-time","2027-01-01T00:00:15"]),
+              ("one-minute","Christmas tree","Garland",165,["--capture-local-time","2027-01-01T00:01:00"]),
+              ("sky","Trefoil","Gold Satin",165,[])
+          ]
+          report={}
+          for case,name,palette,phase,args in cases:
+              p=root/"profiles"/case;p.mkdir(parents=True)
+              (p/"curves.json").write_text(json.dumps({"palette":palette,"point_effect":"Comet","speed":0.6}),encoding="utf-8")
+              (p/"tour-seen").write_text("1")
+              try:
+                  r=subprocess.run([str(root/"candidate.exe"),"--backend","auto","--profile",str(p),"--curve",name,"--capture",str(evidence/(case+".ppm")),"--capture-phase",str(phase),"--capture-size","1280x720","--capture-frames","2",*args],capture_output=True,text=True,errors="replace",timeout=120)
+                  report[case]={"returncode":r.returncode,"stdout":r.stdout,"stderr":r.stderr,"capture":(evidence/(case+"-001.ppm")).exists()}
+                  e=p/"last-error.txt"
+                  if e.exists():report[case]["category"]=e.read_text()
+              except subprocess.TimeoutExpired as e:
+                  report[case]={"timeout":120,"message":str(e)}
+              print(case,report[case],flush=True)
+          (evidence/"receipt.json").write_text(json.dumps(report,indent=2))
+          assert all(v.get("returncode")==0 and v.get("capture") for v in report.values()),"Incomplete native Windows visual result; inspect receipt"
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: R122-R126-exact-Windows-test-evidence
+          path: |
+            evidence/*-001.ppm
+            evidence/receipt.json
+            MathSaver-R122-R126-TEST-405106b-win-x64.zip
+          if-no-files-found: warn
+          retention-days: 3
