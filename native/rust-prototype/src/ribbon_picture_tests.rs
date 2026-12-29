@@ -636,3 +636,54 @@ fn rounding_lab() {
         }
     }
 }
+
+/// The same frame again and again: any difference is a glitch, not rounding.
+#[test]
+#[ignore = "diagnosis"]
+fn glitch_lab() {
+    let number = |name: &str, default: u32| {
+        std::env::var(name).map_or(default, |v| v.parse().unwrap())
+    };
+    let rounds = number("LAB_ROUNDS", 300);
+    let lab = Lab::new([1280, 720]).unwrap();
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    for (c, name, palette, follow, zoom) in [
+        (1, "Rose", Palette::WaterCurrent, Follow::Orbit, 1.),
+        (0, "Trefoil", Palette::ElectricCorona, Follow::Center, 6.),
+        (1, "Rose", Palette::FireEmber, Follow::Center, 6.),
+    ] {
+        let curve = curve(name);
+        for special in [false, true] {
+            for prepare_again in [false, true] {
+                let prepare = |scene: &mut SceneGpu| {
+                    lab.prepare(scene, &curve, c + 1, follow, zoom, palette, PointEffect::Comet)
+                };
+                prepare(&mut scene);
+                scene.specialized_enabled = special;
+                if special {
+                    lab.specialize(&mut scene);
+                }
+                let first = lab.image(&scene);
+                let mut glitches = 0;
+                for round in 0..rounds {
+                    if prepare_again {
+                        prepare(&mut scene);
+                    }
+                    let next = lab.image(&scene);
+                    if next != first {
+                        glitches += 1;
+                        let changed: Vec<_> = (0..first.len())
+                            .filter(|i| first[*i] != next[*i])
+                            .take(6)
+                            .map(|i| (i / 4 % 1280, i / 4 / 1280, i % 4, first[i], next[i]))
+                            .collect();
+                        if glitches <= 4 {
+                            eprintln!("GLITCH {palette:?} round={round} {changed:?}");
+                        }
+                    }
+                }
+                eprintln!("GLITCHES {palette:?} special={special} prepare_again={prepare_again} {glitches} of {rounds}");
+            }
+        }
+    }
+}
