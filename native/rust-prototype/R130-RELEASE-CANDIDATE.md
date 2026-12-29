@@ -1,0 +1,65 @@
+# R130 — consolidated owner release candidate (TEST)
+
+This is the bounded release candidate requested by the owner, not a released
+version or a merge authorization. Its product baseline is the exact owner-tested
+#157 `921d03ca86e2522958efc05bf20fb42b232ce95a`; target is main
+`8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1` with reviewed #140 resource gate.
+They diverged at `8cf96eea261fd32f6e99601c833870150a7d3144`; the core merge
+was conflict-free and its tree `c7e1a877816a79428d73725deb665f34b23ec9c6`
+preserved every product source, built-in collection, font, Cargo/build and
+package input from #157, and every authoritative gate file from main.
+
+## Closure matrix from the read-only audit of 117 open PRs
+
+Classifications describe source ancestry/equivalence and decisions, not the
+GitHub open/closed state. Preserve historical branches, evidence and reviews;
+do not merge or close every historical PR merely because this candidate exists.
+
+| Group (at audit) | Count | PR numbers | Decision |
+|---|---:|---|---|
+| Exact ancestor of #157 | 46 | 38–45, 48, 50–52, 57–61, 93, 95–101, 103, 111, 119, 130–136, 138, 139, 142, 148–152, 155–157 | Exact approved product baseline retained. |
+| Equivalent / superseded sibling | 35 | 34, 49, 82–88, 102, 104–110, 112–118, 120–127, 129, 143, 144 | Effective implementation already present; do not cherry-pick duplicates. |
+| Missing at baseline | 7 | 32, 36, 47, 53, 54, 55, 145 | #53 reviewed move-only Legacy relocation and #54 reviewed performance rules integrated; #32 standalone native package work added, system macOS .saver still deferred. #47 historical worklist remains at the pinned link below, not duplicated into product. #36 optional profiling/reporting and #55 wholesale documentation reorganization deferred; current README fixes only. #145 higher-cost synchronized three-body rendering not accepted into this product; existing three-body preset retained. |
+| Deferred / qualification | 4 | 137, 147, 153, 154 | Specialized renderer #137/#154 is a separate trial (owner accepts bounded memory tradeoff only with evidence); #153/#154 old integration chain is not a product feature. #147 deferred P3. Core remains exact #157 renderer with trusted gate. |
+| Experiment/lab, not product | 23 | 62–78, 81, 89–92, 94 | Preserve experiment evidence; do not merge unsupported optimization, bitness/downscale or rejected variants. No lowering quality, resolution, FPS, gate policy or sensor claim. |
+| Rejected visual/test prototype | 2 | 141, 146 | Exclude Silk Spiral attached surface and provisional test prototype. |
+
+Historical owner worklist: [PR #47](https://github.com/HerrIves/math-screensaver/pull/47),
+[`docs/r58-r61-owner-feedback` at exact 1f8770a](https://github.com/HerrIves/math-screensaver/tree/1f8770aaaa56b545cd4e9ff293f8b566a77eea0b).
+Do not repurpose that large historical worklist or erase prior rejection
+evidence. The accepted 14-preset catalog excludes retired built-ins Koch
+snowflake, Spatial Levy C and retired material Electric Fork; personal saved
+formulas and compatibility aliases remain valid.
+
+## Evidence and outstanding qualification
+
+- Pinned Rust 1.101.0, full release locked tests: 257 passed, one intentional
+  explicit performance benchmark ignored. Formatting clean. Core Linux binary
+  SHA256 `13955bd9ab44fb8569e2179cb2bedbec4ef0a851924af5d6dd2e55201d748500`
+  is identical to the exact prior #157 software-Vulkan build. Actual new native
+  captures of all 14 retained scenes at matched Orbit 1.25× / Chase 16×, Gold,
+  phase 1370, 960×540 and same fixed civil time: all 28/28 RGB hashes matched
+  the #157 receipt. Real UI click/reopen and old/strict profile tests included.
+- #53 relocation: exact reviewed Legacy tree and path-adjusted collection/manual
+  archive workflow were retained, independent of active Rust product. Seven
+  canonical root JSONs shared by both engines remain frozen. Node validator:
+  7 curves; Python build regression PASS; actual regenerated archival preview
+  hash `0c84c9b8d681873402fde5ccefcab0de09e78d16c29194ecfc488f3dde6ffca8`
+  unchanged; archived host shell syntax validates. Hosted browser suites remain
+  required; local offscreen native tests do not establish browser/desktop lock behavior.
+- #54 performance design patterns/checklist appended in full without modifying
+  the main #140 resource gate policy. RSS tradeoff must be explicit, measured
+  and reviewed; no gate threshold changes or interpretation of software Vulkan
+  as physical energy.
+- One branch-scoped exact-head package workflow produces Windows x64 TEST
+  EXE/SCR (MSVC runtime imports inspected), Linux x64 and standalone macOS
+  Apple Silicon/Intel viewer packages. Windows static CRT comparison is a
+  separate diagnostic only. The six historical branch-specific package
+  workflows remain in Git history, not in this candidate's main-target diff.
+  No system macOS .saver or physical desktop/lock/AV acceptance promised.
+- Actual hosted Check collection (including legacy browser tests), main-target
+  paired resource gate using its trusted target driver, exact package
+  receipts and owner/independent review remain necessary. Gate warnings
+  are retained, not proof of energy or resource improvement. No merge,
+  release/tag, installation, security bypass, owner PC run or physical watt
+  claim implied by this record.

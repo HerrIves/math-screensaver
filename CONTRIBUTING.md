@@ -35,4 +35,4 @@ Follow [development rules and the mandatory paired resource gate](AGENTS.md). Th
 
 ## Report a problem
 
-Open an issue with your system, graphics card and the steps that lead to the problem. Error details are in **Settings → Details**. Remove your user name from file paths before you post them.
+Open an issue with your system, graphics card and the steps that lead to the problem. Enable local diagnostics under **Settings → Advanced → Show diagnostics** and use the exact build revision. Save-error details appear under Details when a save fails. Remove your user name from file paths before you post them.
