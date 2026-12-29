@@ -239,3 +239,27 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+
+## Seasonal scene and native clock
+
+- Limit the Christmas clock and New Year celebration to the canonical
+  Christmas tree with Garland. Use the existing canonical curve marker, not a
+  name comparison. Keep the sky full-sized and reserve a proportional region
+  underneath the tree for the clock without changing its mathematical
+  trajectory, camera, inputs, profiles or the rendering of other scenes.
+- Read local civil time from the native operating system, once per second only
+  while eligible; do not query the network, change system time or save the
+  preview state. The first minute of local January 1 is the real event. The
+  Advanced preview is an independent, cancellable 60-second session trigger.
+  The clock remains visible during ordinary Auto Fade as seasonal scene
+  content, and manual figure-only mode hides it; the clock may wake a paused
+  holiday scene at 1 Hz but movement and firework animation remain paused.
+- Reuse the fixed 64 existing sky quads for staggered, smoothly expanding
+  colored bursts, not a new particle simulation or buffer. Keep render
+  passes and geometry counts of other scenes unchanged. Verify true native
+  captures before, during and after midnight with deterministic capture
+  local-time injection, actual settings-button interaction, Auto Fade,
+  figure-only, pause and ordinary scene pixel parity. Check both the fixed
+  resource gate and targeted full-app measurements; the scene-only gate
+  cannot establish the overlay or one-minute celebration cost.
