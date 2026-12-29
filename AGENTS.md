@@ -263,3 +263,12 @@ These inform measurement and optimization; actual application evidence is author
   figure-only, pause and ordinary scene pixel parity. Check both the fixed
   resource gate and targeted full-app measurements; the scene-only gate
   cannot establish the overlay or one-minute celebration cost.
+
+
+- Background-star visibility is an intentional visual change. Increase
+  only the existing deterministic star radii and brightness constants;
+  maintain identical anchor positions/counts, parallax, independent
+  smooth twinkle timing and palette-matched colors. Ordinary Garland
+  bursts are slightly larger and brighter, still rare (at most four
+  simultaneously), use the same sky slots, and remain distinct from the
+  separately timed annual celebration. Figure-only frames remain exact.
