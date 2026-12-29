@@ -1,45 +1,13 @@
 name: Ribbon memory laboratory (diagnosis only)
 on:
   push:
-    branches: [claude/ribbon-memory-lab]
+    branches: [claude/ribbon-memory-lab-2]
 permissions:
   contents: read
 concurrency:
-  group: ribbon-memory-lab
+  group: ribbon-memory-lab-2
   cancel-in-progress: true
 jobs:
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 45
-    env:
-      RUSTFLAGS: -C target-feature=+crt-static
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: native/rust-prototype
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Pinned Rust
-        run: |
-          rustup toolchain install 1.101.0 --profile minimal
-          rustup default 1.101.0
-      - name: Build the program and its tests
-        run: |
-          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory trial | Out-Null
-          $tests = @(Get-ChildItem target/x86_64-pc-windows-msvc/release -Recurse -Filter math*saver*native-*.exe | Where-Object { (& $_.FullName --list 2>$null | Select-String 'specialized_ribbon_gpu_time') })
-          if ($tests.Count -ne 1) { throw "test program count $($tests.Count)" }
-          Copy-Item $tests[0].FullName trial/trial-tests.exe
-          Get-FileHash trial/* -Algorithm SHA256 | Format-List
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ribbon-memory-lab
-          path: native/rust-prototype/trial
-          retention-days: 3
-          if-no-files-found: error
   linux:
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
@@ -47,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [trim-1, trim-2, trim-parts, trim-time]
+        part: [stages, heaptrack]
     defaults:
       run:
         working-directory: native/rust-prototype
@@ -69,9 +37,9 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          cargo test --release --locked --no-run --message-format=json > build.json
+          CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_PROFILE_RELEASE_STRIP=none cargo test --release --locked --no-run --message-format=json > build.json
           exe=$(python3 -c 'import json; print([d["executable"] for d in map(json.loads, open("build.json")) if d.get("executable") and d["profile"]["test"]][-1])')
-          lab() { label=$1; name=$2; shift 2; echo "== $label"; env "$@" "$exe" "$name" --ignored --nocapture --test-threads=1 2>&1 | grep -E "^(MEM|PART|SWITCH|AUTO|RIBBON|thread)|panicked|test result"; }
+          lab() { label=$1; name=$2; shift 2; echo "== $label"; env "$@" "$exe" "$name" --ignored --nocapture --test-threads=1 2>&1 | grep -E "^(STAGE|MEM|PART|SWITCH|AUTO|RIBBON|thread)|panicked|test result"; }
           case "$PART" in
             gate*)
               for round in 1 2 3; do
@@ -87,6 +55,19 @@ jobs:
               for round in 1 2; do
                 lab "shared $round" lab_switching MATHSAVER_SPECIALIZED=0
                 for n in 1 2 4 8; do lab "capacity $n $round" lab_switching RIBBON_CAPACITY=$n; done
+              done;;
+            stages)
+              lab "trivial" lab_trivial A=1
+              for r in 1 2 3; do lab "shared $r" lab_stages MATHSAVER_SPECIALIZED=0; lab "specialized $r" lab_stages A=1; done;;
+            heaptrack)
+              sudo apt-get install -y -q heaptrack ubuntu-dbgsym-keyring >/dev/null
+              echo "deb http://ddebs.ubuntu.com noble main restricted universe multiverse
+              deb http://ddebs.ubuntu.com noble-updates main restricted universe multiverse" | sed "s/^ *//" | sudo tee /etc/apt/sources.list.d/ddebs.list
+              sudo apt-get update -q >/dev/null; sudo apt-get install -y -q mesa-vulkan-drivers-dbgsym >/dev/null || echo "no driver symbols"
+              for s in 0 1; do
+                MATHSAVER_SPECIALIZED=$s heaptrack -o ht$s "$exe" lab_stages --ignored --test-threads=1 >/dev/null 2>&1 || true
+                echo "== heaptrack specialized=$s"
+                heaptrack_print ht$s.* --print-peaks 1 --print-allocators 0 --print-temporary 0 --print-leaks 0 --merge-backtraces 1 --peak-limit 14 --sub-peak-limit 2 2>/dev/null | cut -c1-200 | head -330
               done;;
             trim-parts) for r in 1 2; do for m in 0 1 2 3; do lab "trim $m $r" lab_parts RIBBON_TRIM=$m; done; done;;
             trim-time) for r in 1 2; do for m in 0 1 2 3; do lab "trim $m $r" lab_switching RIBBON_TRIM=$m; done; done;;

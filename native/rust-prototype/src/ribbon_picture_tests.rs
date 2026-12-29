@@ -1017,3 +1017,91 @@ fn lab_parts() {
     }
     step("ten more frames");
 }
+
+/// Which step of a gate scene sets the peak. The kernel's peak is reset before each step.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "laboratory"]
+fn lab_stages() {
+    let Some(mut lab) = Lab::new([64, 64]) else {
+        return;
+    };
+    let special = number("MATHSAVER_SPECIALIZED", 1) == 1;
+    let (fhd, wide) = ([1920, 1080], [3440, 1440]);
+    let tree = "Christmas tree";
+    let mut before = mem();
+    let mut stage = |scene: &str, name: &str| {
+        let m = mem();
+        eprintln!(
+            "STAGE {scene} | {name}: peak {:.1} (+{:.1} over its start) now {:.1} heap {:.1} free {:.1}",
+            m.peak, m.peak - before.now, m.now, m.heap, m.free
+        );
+        std::fs::write("/proc/self/clear_refs", "5").unwrap();
+        before = mem();
+    };
+    stage("-", "device");
+    for (name, follow, zoom, size, palette, phase) in [
+        ("Trefoil", Follow::Orbit, 1., fhd, Palette::Gold, 165.),
+        (tree, Follow::Orbit, 1., wide, Palette::Garland, 320.),
+        (tree, Follow::Center, 16., fhd, Palette::Garland, 348.),
+        (tree, Follow::Chase, 3., wide, Palette::Garland, 320.),
+        (tree, Follow::Chase, 16., fhd, Palette::Garland, 320.),
+        ("Sin-Cos Map", Follow::Chase, 16., fhd, Palette::Gold, 719.),
+        (tree, Follow::Center, 32., wide, Palette::Garland, 348.),
+    ] {
+        let curve = curve(name);
+        lab.resize(size);
+        let label = format!("{name} {follow:?} {zoom}");
+        stage(&label, "targets");
+        let mut scene = SceneGpu::new(&lab.device, FORMAT);
+        stage(&label, "renderer");
+        let mut camera = Camera::default();
+        camera.set_follow(follow);
+        camera.capture_zoom(zoom);
+        camera.phase = phase;
+        for i in 0..4 {
+            camera.advance(1. / 60., true);
+            lab.prepare_camera(&mut scene, &curve, 1, &mut camera, palette, PointEffect::Star, i as f32 / 60.);
+            if special {
+                lab.specialize(&mut scene);
+                if i == 0 {
+                    stage(&label, "specialized program built");
+                }
+            }
+            lab.show(&scene);
+            if i < 2 {
+                stage(&label, ["first frame", "second frame"][i]);
+            }
+        }
+        drop(scene);
+        lab.device.poll(wgpu::Maintain::Wait);
+        stage(&label, "dropped");
+    }
+}
+
+/// Does a pipeline cost the same without any of our code?
+#[test]
+#[ignore = "laboratory"]
+fn lab_trivial_pipelines() {
+    let Some(lab) = Lab::new([64, 64]) else {
+        return;
+    };
+    let scene = SceneGpu::new(&lab.device, FORMAT);
+    let mut held = Vec::new();
+    let mut last = mem();
+    for round in 0..3 {
+        for i in 0..8 {
+            let module = lab.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(
+                    format!("@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4<f32>{{return vec4<f32>(f32(i),{}.0,0.0,1.0);}}\n@fragment fn fs()->@location(0) vec4<f32>{{return vec4<f32>({}.0);}}", i + 1, round + 2).into(),
+                ),
+            });
+            held.push(ribbon_pipeline(&lab.device, &scene.pipeline_layout, [&module; 2], FORMAT, "lab", "vs"));
+        }
+        let m = mem();
+        eprintln!("PART trivial pipelines, round {round}: per pipeline heap {:+.2} private {:+.2} | {m}", (m.heap - last.heap) / 8., (m.private - last.private) / 8.);
+        last = m;
+    }
+    drop(held);
+}
