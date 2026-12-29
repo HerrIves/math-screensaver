@@ -2,6 +2,7 @@ use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
     gpu::{Palette, PointEffect},
+    holiday::{HolidayClock, LocalTime},
     host::{ExperimentFps, ScreenOption},
     load::{AdapterKey, Sampler},
     load_panel::{self, History, Reading},
@@ -489,6 +490,7 @@ pub struct App {
     pub preview: bool,
     pub focus: bool,
     pub paused: bool,
+    pub holiday: HolidayClock,
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
@@ -644,6 +646,7 @@ impl App {
             preview: false,
             focus: false,
             paused: false,
+            holiday: HolidayClock::default(),
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
@@ -1300,7 +1303,13 @@ impl App {
         let panel = self.editor || self.settings || self.tour.is_some();
         let requested = (visible && (recent_input || panel) && ui_delay != Duration::MAX)
             .then_some(ui_delay.max(Duration::from_millis(33)));
-        [fade, diagnostics, requested].into_iter().flatten().min()
+        let holiday = (self.holiday_eligible() && !self.focus)
+            .then(|| self.holiday.paused_redraw_delay())
+            .flatten();
+        [fade, diagnostics, requested, holiday]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     pub fn wake_ui(&mut self) {
@@ -1383,7 +1392,28 @@ impl App {
         let progress = ((now - *last - AUTO_FADE_DELAY) / AUTO_FADE_DURATION).clamp(0., 1.);
         (1. - progress) as f32
     }
+    pub fn holiday_eligible(&self) -> bool {
+        self.curve.xy_upright && self.palette == Palette::Garland
+    }
+    pub fn update_holiday_live(&mut self, now: std::time::Instant) {
+        self.holiday.update_live(now, self.holiday_eligible());
+    }
+    pub fn update_holiday_capture(&mut self, time: LocalTime) {
+        self.holiday.update_capture(time, self.holiday_eligible());
+    }
     pub fn ui(&mut self, ctx: &egui::Context) {
+        self.ui_controls(ctx);
+        self.holiday.update_presentation(
+            ctx.input(|i| i.time),
+            self.holiday_eligible(),
+            !self.focus,
+            self.paused,
+        );
+        if self.holiday_eligible() && !self.focus {
+            self.holiday.paint(ctx);
+        }
+    }
+    fn ui_controls(&mut self, ctx: &egui::Context) {
         self.typing = false;
         // If this frame does not draw the Track control, forget its old press.
         let previous_track_press = self.track_press.take();
@@ -1785,6 +1815,7 @@ impl App {
         let mut donate = false;
         let mut project = false;
         let mut tour = false;
+        let mut new_year = false;
         let mut retry = None;
         let frame = egui::Frame::none()
             .fill(PANEL)
@@ -2092,6 +2123,18 @@ impl App {
                                         );
                                     }
                                     max_fps_ui(ui, &mut self.benchmark, self.paused);
+                                    if self.holiday_eligible() {
+                                        let now = ui.input(|i| i.time);
+                                        let label = if self.holiday.preview_active(now) {
+                                            "Stop New Year preview"
+                                        } else {
+                                            "Preview New Year"
+                                        };
+                                        new_year = ui
+                                            .button(label)
+                                            .on_hover_text("One-minute celebration preview; system time is unchanged")
+                                            .clicked();
+                                    }
                                     ui.separator();
                                     ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                 });
@@ -2172,7 +2215,11 @@ impl App {
         if tour {
             self.tour = Some(Tour::new(false, self.tour_seen));
         }
-        if tour {
+        if new_year && self.holiday_eligible() {
+            if self.holiday.toggle_preview(ctx.input(|i| i.time)) {
+                self.close_menu();
+            }
+        } else if tour {
             self.close_menu();
         } else {
             match action {
@@ -3223,6 +3270,60 @@ mod tests {
         );
         App::new(Some(path), false).unwrap()
     }
+    #[test]
+    fn new_year_preview_real_advanced_button_and_clock_visibility() {
+        let mut a = app();
+        a.choose_named("Christmas tree").unwrap();
+        a.palette = Palette::Garland;
+        a.settings = true;
+        a.update_holiday_capture(LocalTime::parse("2026-12-29T14:30:07").unwrap());
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let first = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&first, "14:30:07").is_some());
+        click_label(&mut a, &ctx, &mut time, "Advanced");
+        click_label(&mut a, &ctx, &mut time, "Preview New Year");
+        assert!(!a.settings);
+        assert!(a.holiday.preview_active(time));
+        let out = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&out, "Happy New Year").is_some());
+        assert!(a.holiday.age().is_some());
+
+        // Auto Fade hides controls, not this part of the holiday composition.
+        a.last_ui_activity = Some(0.);
+        time += AUTO_FADE_DELAY + AUTO_FADE_DURATION + 1.;
+        let faded = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(visible_label(&faded, "Happy New Year").is_some());
+        a.focus = true;
+        let clean = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(visible_label(&clean, "Happy New Year").is_none());
+        assert_eq!(a.holiday.age(), None);
+        a.focus = false;
+        a.settings = true;
+        // The Advanced expander is keyed and retains its prior state.
+        click_label(&mut a, &ctx, &mut time, "Stop New Year preview");
+        assert!(!a.holiday.preview_active(time));
+        let stopped = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&stopped, "Happy New Year").is_none());
+        assert!(visible_label(&stopped, "14:30:07").is_some());
+
+        // Actual midnight does not depend on clicking the preview button.
+        a.settings = false;
+        a.update_holiday_capture(LocalTime::parse("2027-01-01T00:00:15").unwrap());
+        let midnight = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&midnight, "00:00:15").is_some());
+        assert!(visible_label(&midnight, "Happy New Year").is_some());
+        a.update_holiday_capture(LocalTime::parse("2027-01-01T00:01:00").unwrap());
+        let after = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&after, "Happy New Year").is_none());
+        a.choose_named("Trefoil").unwrap();
+        a.update_holiday_capture(LocalTime::parse("2027-01-01T00:00:15").unwrap());
+        let ordinary = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&ordinary, "Happy New Year").is_none());
+        assert!(visible_label(&ordinary, "00:00:15").is_none());
+    }
+
     #[test]
     fn fractal_miniature_lod_is_bounded_and_keeps_resolvable_corners() {
         let forms = crate::curve::builtin_formulas().unwrap();

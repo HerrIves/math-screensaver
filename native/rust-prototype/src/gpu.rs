@@ -816,6 +816,31 @@ fn ambient_field(
     }
     (field, n as u32)
 }
+/// Reuse the existing sky quads, no per-frame allocation or particle buffer.
+/// All anchors get their first burst within 3.2 seconds, then independent
+/// repeating bursts, with enough time left at the end for the final fade.
+fn new_year_field(field: &mut [[f32; 4]; AMBIENT_MAX], count: u32, age: f32, viewport: Viewport) {
+    if !(0. ..60.).contains(&age) {
+        return;
+    }
+    let scale = (viewport.w.min(viewport.h) / 720.).clamp(0.5, 1.65);
+    for (index, star) in field.iter_mut().take(count as usize).enumerate() {
+        let seed = &DISTANT_STARS[index];
+        let offset = (seed.phase * 2.8) as f32;
+        let period = 4.5 + 2.8 * seed.flare_center;
+        let since_first = age - offset;
+        if since_first < 0. {
+            continue;
+        }
+        let since_burst = since_first % period;
+        let duration = 2.15 + 0.65 * seed.parallax;
+        let start = age - since_burst;
+        if since_burst > 0. && since_burst < duration && start + duration <= 60. {
+            star[2] = -(since_burst / duration);
+            star[3] = (35. + seed.parallax * 23.) * scale;
+        }
+    }
+}
 #[derive(Clone, Copy)]
 struct StarSpark {
     born: f64,
@@ -1486,6 +1511,8 @@ pub struct SceneGpu {
     match_particle_palette: bool,
     head_count: u32,
     ambient_count: u32,
+    holiday_layout: bool,
+    new_year_age: Option<f32>,
     distant_drift: DistantDrift,
     cache_event: Option<(u32, f32, bool)>,
 }
@@ -1651,6 +1678,8 @@ impl SceneGpu {
             match_particle_palette: false,
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
+            holiday_layout: false,
+            new_year_age: None,
             distant_drift: DistantDrift::default(),
             cache_event: None,
         }
@@ -1731,6 +1760,9 @@ impl SceneGpu {
             "Fractal context",
             "vs",
         ));
+    }
+    pub fn set_new_year_age(&mut self, age: Option<f32>) {
+        self.new_year_age = age.filter(|age| (0. ..60.).contains(age));
     }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
@@ -2090,8 +2122,14 @@ impl SceneGpu {
         } else {
             Vec2::ZERO
         };
-        let (ambient_field, ambient_count) =
+        let (mut ambient_field, ambient_count) =
             ambient_field(elapsed, viewport, drift, palette == Palette::Garland);
+        self.holiday_layout = curve.xy_upright && palette == Palette::Garland && viewport.ambient;
+        if self.holiday_layout {
+            if let Some(age) = self.new_year_age {
+                new_year_field(&mut ambient_field, ambient_count, age, viewport);
+            }
+        }
         self.ambient_count = ambient_count;
         self.head_count = if point_effect.is_star() {
             (STAR_SPARKS + 1) as u32
@@ -2172,6 +2210,11 @@ impl SceneGpu {
             pass.set_pipeline(core);
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
+        }
+        if self.holiday_layout {
+            // Reserve a little space under the tree without changing the
+            // camera trajectory, projection aspect, or full-screen sky.
+            pass.set_viewport(vp.x + vp.w * 0.05, vp.y, vp.w * 0.90, vp.h * 0.90, 0., 1.);
         }
         if !self.context_ranges.is_empty() {
             pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
@@ -4611,6 +4654,40 @@ mod tests {
         }
         assert!(visible >= 10);
     }
+    #[test]
+    fn minute_fireworks_reuse_anchors_and_finish_in_time() {
+        use super::{ambient_field, new_year_field, Vec2, Viewport, AMBIENT_MAX};
+        let vp = Viewport::for_scene(1280, 720, false, false, 1.);
+        let (ordinary, n) = ambient_field(0., vp, Vec2::ZERO, true);
+        let mut first_bursts = [false; AMBIENT_MAX];
+        let mut max_active = 0;
+        for i in 1..1800 {
+            let time = i as f32 / 30.;
+            let mut field = ordinary;
+            new_year_field(&mut field, n, time, vp);
+            let mut active = 0;
+            for k in 0..n as usize {
+                assert_eq!(field[k][..2], ordinary[k][..2]);
+                if field[k][3] > 6. {
+                    assert!(field[k][2] < 0. && field[k][2] > -1.);
+                    active += 1;
+                    if time <= 4. {
+                        first_bursts[k] = true;
+                    }
+                }
+            }
+            assert_eq!(field[n as usize..], ordinary[n as usize..]);
+            max_active = max_active.max(active);
+        }
+        assert!(first_bursts[..n as usize].iter().all(|seen| *seen));
+        assert!(max_active < n, "bursts must not all flash together");
+        for age in [-0.01, 60., 61.] {
+            let mut field = ordinary;
+            new_year_field(&mut field, n, age, vp);
+            assert_eq!(field, ordinary);
+        }
+    }
+
     #[test]
     fn ambient_glints_are_bounded_deterministic_and_absent_in_focus() {
         use super::{ambient_field, smooth01, Vec2, Viewport, AMBIENT_MAX, DISTANT_STARS};
