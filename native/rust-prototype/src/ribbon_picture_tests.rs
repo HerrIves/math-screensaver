@@ -229,9 +229,8 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 max = max.max(d);
                 count += usize::from(d > 0);
             }
-            let picture = format!(
-                "{palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count}"
-            );
+            let picture =
+                format!("{palette:?} {follow:?} curve={c} lit={lit} max={max} channels={count}");
             eprintln!("PIXELS {picture}");
             // Compilers may round differently once a branch is gone: a few
             // values by the smallest step. More than that is a change.

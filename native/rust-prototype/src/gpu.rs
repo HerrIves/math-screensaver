@@ -1696,8 +1696,7 @@ impl SceneGpu {
                     .name("mathsaver-ribbon".into())
                     .stack_size(SHADER_WORKER_STACK)
                     .spawn(move || {
-                        let pair =
-                            build_specialized_ribbon(&device, &layout, &shared, format, key);
+                        let pair = build_specialized_ribbon(&device, &layout, &shared, format, key);
                         let _ = tx.send(pair);
                     })?;
                 Ok(rx)
