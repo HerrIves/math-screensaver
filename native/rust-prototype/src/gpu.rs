@@ -1311,6 +1311,18 @@ struct Params {
 type RibbonPipelines = (wgpu::RenderPipeline, wgpu::RenderPipeline);
 // The Windows shader compiler recurses deeply; the default 2 MiB is not enough
 // headroom for a worker.
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn malloc_trim(pad: usize) -> i32;
+}
+fn lab_release() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("RIBBON_RELEASE").is_some() {
+        let begin = std::time::Instant::now();
+        unsafe { malloc_trim(0) };
+        eprintln!("RELEASE ms={:.2}", begin.elapsed().as_secs_f64() * 1000.);
+    }
+}
 const SHADER_WORKER_STACK: usize = 16 * 1024 * 1024;
 
 fn ribbon_pipeline(
@@ -1717,6 +1729,7 @@ impl SceneGpu {
                         let ribbon =
                             build_specialized_ribbon(&device, &layout, &shared, format, key);
                         let _ = tx.send(ribbon);
+                        lab_release();
                     })?;
                 Ok(rx)
             });

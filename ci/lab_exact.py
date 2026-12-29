@@ -58,6 +58,8 @@ cases = sorted(gate.COMMON) if hasattr(gate, "COMMON") else None
 ORDER = ("trefoil-orbit-fhd,tree-orbit-wide,tree-center16,tree-chase3-wide,tree-chase16,map-chase16,"
          "tree-center32-wide,tree-chase64,tree-chase64-wide,tree-christmas64")
 VARIANTS = {
+    **{p: [("base", {}), ("special", {}), ("release", {"RIBBON_RELEASE": "1"}),
+        ("release keep", {"RIBBON_RELEASE": "1", "RIBBON_MARK": "0", "RIBBON_KEEP": "1"})] for p in ("rel1", "rel2")},
     "ways": [("base", {}), ("special", {}), ("inline", {"RIBBON_INLINE": "1"}),
              ("base one arena", {"MALLOC_ARENA_MAX": "1"}), ("special one arena", {"MALLOC_ARENA_MAX": "1"})],
     "trims": [("base", {}), ("special", {}), ("trim1", {"RIBBON_TRIM": "1"}), ("trim3", {"RIBBON_TRIM": "3"}),
@@ -68,11 +70,13 @@ if part == "trace":
         run = {**env, "PERF_GATE_CASES": ORDER, "PERF_GATE_FRAMES": "30"}
         subprocess.run(["heaptrack", "-o", f"/tmp/{name}", str(builds[ref])], env=run, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 else:
-    for r in range(4):
+    for r in range(3):
         for name, extra in VARIANTS[part]:
             ref = base if name.startswith("base") else head
             out = subprocess.run([str(builds[ref])], env={**env, **extra, "PERF_GATE_CASES": ORDER, "PERF_GATE_FRAMES": "30"},
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True).stdout
             for line in out.splitlines():
+                if line.startswith("RELEASE"):
+                    print(f"EXACTR {name} {line}", flush=True)
                 if line.startswith("STAGE"):
                     print(f"EXACT {name}|{r}|{line[6:]}", flush=True)

@@ -1,11 +1,11 @@
 name: Ribbon memory laboratory (diagnosis only)
 on:
   push:
-    branches: [claude/ribbon-memory-lab-2]
+    branches: [claude/ribbon-memory-lab-3]
 permissions:
   contents: read
 concurrency:
-  group: ribbon-memory-lab-2
+  group: ribbon-memory-lab-3
   cancel-in-progress: true
 jobs:
   linux:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [ways, trims, trace]
+        part: [rel1, rel2, switch]
     defaults:
       run:
         working-directory: native/rust-prototype
@@ -41,6 +41,14 @@ jobs:
           set -uo pipefail
           sudo apt-get install -y -q time heaptrack >/dev/null
           git config --global user.email lab@example.invalid; git config --global user.name lab
+          if [ "$PART" = switch ]; then
+            cd native/rust-prototype
+            exe=$(cargo test --release --locked --no-run --message-format=json 2>/dev/null | python3 -c "import sys,json; print([m['executable'] for m in map(json.loads,sys.stdin) if m.get('executable') and m['target']['name']=='math-saver-native'][-1])")
+            for r in 1 2 3; do for v in special release; do
+              if [ $v = release ]; then export RIBBON_RELEASE=1; else unset RIBBON_RELEASE; fi
+              echo "== switch $v $r"; "$exe" lab_switch --ignored --nocapture --test-threads=1 2>&1 | grep -E "SWITCH|RELEASE|panicked" || true
+            done; done; exit 0
+          fi
           python3 ci/lab_exact.py "$PART" > out.txt 2> err.txt || { tail -40 err.txt; tail -5 out.txt; exit 1; }
           grep EXACT out.txt || true
           if [ "$PART" = trace ]; then
