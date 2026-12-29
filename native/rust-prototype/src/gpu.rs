@@ -2614,6 +2614,9 @@ impl Renderer {
     }
 }
 #[cfg(test)]
+#[path = "ribbon_lab.rs"]
+mod ribbon_lab;
+#[cfg(test)]
 #[path = "ribbon_picture_tests.rs"]
 mod ribbon_picture_tests;
 #[cfg(test)]
