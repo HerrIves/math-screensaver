@@ -14,7 +14,7 @@ base; alternate glass concepts are separate and optional.
   colors; actual material sample, not a flat hue). Preserve all 26 palette
   identifiers, selection, keyboard focus and compact scrolling. Static atlas,
   lazy upload, no extra per-frame preview work.
-- [ ] R117: Track and Fade remain visible and interactive on Collections
+- [x] R117: Track and Fade remain visible and interactive on Collections
   wherever they have room. Manual F and Auto hide semantics are unchanged.
 - [ ] R118: content-fit Settings/Collections panels, bounded by viewport and
   control clearance; no excessive empty bottom area or clipped links.
