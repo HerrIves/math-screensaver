@@ -75,6 +75,8 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WindSirocco,
     Palette::ElectricLightning,
     Palette::ElectricCorona,
+    Palette::ElectricFork,
+    Palette::ElectricGap,
     Palette::Garland,
 ];
 
@@ -111,7 +113,9 @@ struct Entry {
 impl Entry {
     fn new(formula: Formula) -> Result<Self, String> {
         let curve = std::cell::OnceCell::from(Arc::new(compile(&formula)?));
-        let fractal_thumbnail = (formula.fractal.is_some()
+        let fractal_thumbnail = (formula.trajectory_preset().is_some()
+            || formula.is_changing_attractor()
+            || formula.fractal.is_some()
             || formula
                 .recurrence
                 .as_ref()
@@ -124,15 +128,19 @@ impl Entry {
         })
     }
     fn builtin(formula: Formula) -> Result<Self, String> {
-        if formula.fractal.is_some()
+        if formula.trajectory_preset().is_some()
+            || formula.is_changing_attractor()
+            || formula.fractal.is_some()
             || formula
                 .recurrence
                 .as_ref()
                 .is_some_and(|r| r.kind.spatial())
         {
-            if let Some(r) = formula.recurrence.as_ref() {
+            if formula.is_changing_attractor() {
+                // The exact canonical old-readable map is already validated.
+            } else if let Some(r) = formula.recurrence.as_ref() {
                 r.validate_spatial()?;
-            } else {
+            } else if formula.trajectory_preset().is_none() {
                 formula.validate_fractal()?;
             }
             Ok(Self {
@@ -152,6 +160,12 @@ impl Entry {
     }
 }
 fn spatial_fractal_zoom(formula: &Formula) -> Option<f32> {
+    if formula.is_changing_attractor() {
+        return Some(1.65);
+    }
+    if let Some(preset) = formula.trajectory_preset() {
+        return Some(preset.tracking_zoom());
+    }
     if let Some(r) = &formula.recurrence {
         match r.kind {
             crate::curve::RecurrenceKind::RecursiveNebula => return Some(2.2),
@@ -187,6 +201,7 @@ fn gallery_entries<'a>(
             .recurrence
             .as_ref()
             .is_some_and(|r| r.kind == crate::curve::RecurrenceKind::SinCosMap)
+            && !e.formula.is_changing_attractor()
     });
     tree.into_iter()
         .map(move |i| (Selection::Builtin(i), &builtins[i]))
@@ -1898,9 +1913,10 @@ impl App {
                                 ui.scope(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.;
                                     ui.label(RichText::new(label).color(MUTED));
-                                    for (row_index, row) in
-                                        palettes.chunks(material_columns).enumerate()
-                                    {
+                                    // Keep the original eight element swatches together.
+                                    // Two new electrical variants sit side-by-side, not as an orphan.
+                                    let columns = material_columns.min(8);
+                                    for (row_index, row) in palettes.chunks(columns).enumerate() {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 4.;
                                             for (i, &color) in row.iter().enumerate() {
@@ -1912,7 +1928,12 @@ impl App {
                                                     material_width,
                                                     Some((
                                                         texture,
-                                                        offset + row_index * material_columns + i,
+                                                        material_cell_index(
+                                                            color,
+                                                            offset
+                                                                + row_index * material_columns
+                                                                + i,
+                                                        ),
                                                     )),
                                                 ) {
                                                     chosen_palette = Some(color);
@@ -1925,12 +1946,7 @@ impl App {
                                             ui.spacing_mut().item_spacing.x = 4.;
                                             for (color, index) in [
                                                 (Palette::YellowArrow, MATERIAL_PALETTES.len() - 1),
-                                                (
-                                                    Palette::Garland,
-                                                    MATERIAL_PALETTES.len()
-                                                        + ELEMENT_PALETTES.len()
-                                                        - 1,
-                                                ),
+                                                (Palette::Garland, 17),
                                             ] {
                                                 if swatch(
                                                     ui,
@@ -2312,7 +2328,11 @@ impl App {
                         if visible==0{ui.label("No curves");}
                     });
                     ui.separator();ui.label(RichText::new("My formula").size(17.));
-                    if let Some(fractal)=self.draft.fractal.as_mut() {
+                    if let Some(preset)=self.draft.trajectory_preset() {
+                        ui.label(&self.draft.name);
+                        ui.small(format!("{} · depth {} · {} exact line edges. Finite open trajectory, reverses at endpoints.",preset.rule(),preset.depth(),preset.count()));
+                        ui.small("Fixed recursive preset. Older builds can read its root motif, not recursion.");
+                    } else if let Some(fractal)=self.draft.fractal.as_mut() {
                         ui.label(fractal.kind.name());
                         ui.small(format!("Recursive depth 1–{}. Higher depth adds exact corners; finite approximation of an infinite mathematical curve.",fractal.kind.max_depth()));
                         egui::Grid::new("fractal-fields").num_columns(2).show(ui,|ui|{
@@ -2322,6 +2342,13 @@ impl App {
                                 changed|=r.changed(); self.typing|=r.has_focus(); ui.end_row();
                             }
                         });
+                    } else if self.draft.is_changing_attractor() {
+                        ui.label("Changing Attractor");
+                        ui.small("x[n+1] = sin(x[n]² − y[n]² + a)");
+                        ui.small("y[n+1] = cos(2·x[n]·y[n] + b)");
+                        ui.small("z[n] = x[n−1], a = 5.86 + .028 cos(t), b = 3.83 + .03 sin(t)");
+                        ui.small("48,000 real samples; 8 s parameter cycle at 0.6×. Center/Chase follow the density, not discontinuous jumps.");
+                        ui.small("Older profiles select the original Sin-Cos Map; this preset is restored in a newer app.");
                     } else if self.draft.recurrence.as_ref().is_some_and(|r| r.kind.spatial()) {
                         let r = self.draft.recurrence.as_ref().unwrap();
                         ui.label(r.kind.title());
@@ -2530,7 +2557,7 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
 // decoded lazily; no per-frame masks, thumbnail draws or texture writes.
 const MATERIAL_CELL: usize = 28;
 const MATERIAL_ATLAS_W: usize = MATERIAL_CELL * 3;
-const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 6;
+const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 7;
 fn material_atlas_image() -> egui::ColorImage {
     let encoded = include_str!("material_preview.rgba.hex").trim().as_bytes();
     let digit = |b: u8| match b {
@@ -2544,15 +2571,22 @@ fn material_atlas_image() -> egui::ColorImage {
         .collect();
     egui::ColorImage::from_rgba_unmultiplied([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgba)
 }
+fn material_cell_index(palette: Palette, old_index: usize) -> usize {
+    match palette {
+        Palette::ElectricFork => 18,
+        Palette::ElectricGap => 19,
+        _ => old_index,
+    }
+}
 fn material_preview_uv(index: usize) -> Rect {
     let u = (index % 3) as f32 / 3.;
-    let v = (index / 3) as f32 / 6.;
+    let v = (index / 3) as f32 / 7.;
     // Half-texel inset keeps interpolation from adjacent cells.
     let dx = 0.5 / MATERIAL_ATLAS_W as f32;
     let dy = 0.5 / MATERIAL_ATLAS_H as f32;
     Rect::from_min_max(
         Pos2::new(u + dx, v + dy),
-        Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
+        Pos2::new(u + 1. / 3. - dx, v + 1. / 7. - dy),
     )
 }
 // The full readable name remains on the selection header, tooltip and
@@ -2576,6 +2610,8 @@ fn swatch_label(palette: Palette) -> &'static str {
         Palette::WindSirocco => "Wind\nSirocco",
         Palette::ElectricLightning => "Electric\nLightning",
         Palette::ElectricCorona => "Electric\nCorona",
+        Palette::ElectricFork => "Electric\nFork",
+        Palette::ElectricGap => "Electric\nGap",
         _ => palette_name(palette),
     }
 }
@@ -2864,6 +2900,22 @@ fn simplify_fractal_preview(points: &[Pos2], tolerance: f32) -> Vec<Pos2> {
         .filter_map(|(p, keep)| keep.then_some(*p))
         .collect()
 }
+fn attractor_points_shape(
+    r: Rect,
+    curve: &Curve,
+    view: View,
+    color: Color32,
+    points: &[glam::Vec3],
+) -> egui::Shape {
+    let mut mesh = egui::Mesh::default();
+    let scale = r.width().min(r.height()) / 7.6;
+    for p in points.iter().step_by((points.len() / 384).max(1)) {
+        let v = view.project_for_curve(*p, curve);
+        let q = r.center() + Vec2::new(v.x, -v.y) * scale;
+        mesh.add_colored_rect(Rect::from_center_size(q, Vec2::splat(1.0)), color);
+    }
+    egui::Shape::mesh(mesh)
+}
 fn miniature_curve_shape(
     r: Rect,
     curve: &Curve,
@@ -2872,6 +2924,9 @@ fn miniature_curve_shape(
     step: usize,
     dpi: f32,
 ) -> egui::Shape {
+    if curve.is_changing_attractor() {
+        return attractor_points_shape(r, curve, view, color, &curve.points);
+    }
     if !curve.spatial_discrete() {
         return projected_curve_shape(r, curve, view, color, step);
     }
@@ -2977,6 +3032,35 @@ impl ProjectionCache {
         revision: u64,
     ) {
         let painter = ui.painter();
+        if let Some(preview) = &curve.attractor_preview {
+            draw_axes(painter, r, view, axes);
+            let preview = preview.lock().unwrap();
+            let key = ProjectionKey {
+                revision: revision
+                    .wrapping_mul(1_000_003)
+                    .wrapping_add(preview.generation),
+                view,
+                rect: r,
+                clip: painter.clip_rect(),
+                color,
+                dpi: ui.ctx().pixels_per_point(),
+                options: ui.ctx().tessellation_options(|o| *o),
+            };
+            if !self.0.as_ref().is_some_and(|(cached, _)| *cached == key) {
+                let points = if preview.samples.is_empty() {
+                    &curve.points
+                } else {
+                    &preview.samples
+                };
+                let mesh = match attractor_points_shape(r, curve, view, color, points) {
+                    egui::Shape::Mesh(mesh) => mesh,
+                    _ => unreachable!(),
+                };
+                self.0 = Some((key, mesh));
+            }
+            painter.add(egui::Shape::mesh(self.0.as_ref().unwrap().1.clone()));
+            return;
+        }
         // Area setup can temporarily hide/disable the Painter; keep the exact
         // original path for these cases, debug clipping, or larger recurrence maps.
         let options = ui.ctx().tessellation_options(|o| *o);
@@ -3066,7 +3150,19 @@ fn projection(
     );
     let r = Rect::from_min_max(rect.min + Vec2::new(0., font * 1.5), rect.max);
     if r.height() > 0. {
-        cache.paint(ui, r, curve, view, color, axes, revision);
+        cache.paint(
+            ui,
+            r,
+            curve,
+            view,
+            if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+                color.gamma_multiply(0.42)
+            } else {
+                color
+            },
+            axes,
+            revision,
+        );
         p.with_clip_rect(r).circle_filled(
             projection_dot(r, curve, view, head),
             2.2,
@@ -3224,6 +3320,23 @@ mod tests {
         App::new(Some(path), false).unwrap()
     }
     #[test]
+    fn spatial_levy_preset_is_lazy_and_selected_by_name_without_changing_old_defaults() {
+        let mut a = app();
+        let index = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.name == "Spatial Levy C")
+            .unwrap();
+        assert!(a.builtins[index].curve.get().is_none());
+        assert_ne!(a.current_formula.name, "Spatial Levy C");
+        a.choose_named("Spatial Levy C").unwrap();
+        assert_eq!(a.current_formula.name, "Spatial Levy C");
+        assert_eq!(a.curve.points.len(), 16385);
+        assert_eq!(a.camera.view, View::Iso);
+        a.camera.set_follow(Follow::Center);
+        assert_eq!(a.camera.zoom, 3.2);
+    }
+    #[test]
     fn fractal_miniature_lod_is_bounded_and_keeps_resolvable_corners() {
         let forms = crate::curve::builtin_formulas().unwrap();
         for f in forms.iter().filter(|f| f.fractal.is_some()) {
@@ -3268,6 +3381,23 @@ mod tests {
         }
         let corner = [Pos2::new(0., 0.), Pos2::new(1., 1.), Pos2::new(2., 0.)];
         assert_eq!(simplify_fractal_preview(&corner, 0.25), corner);
+    }
+    #[test]
+    fn changing_attractor_catalog_lazy_and_distinct_from_easter_egg_map() {
+        let mut a = app();
+        let i = a
+            .builtins
+            .iter()
+            .position(|e| e.formula.is_changing_attractor())
+            .unwrap();
+        assert!(a.builtins[i].curve.get().is_none());
+        a.choose_named("Changing Attractor").unwrap();
+        assert!(a.curve.is_changing_attractor());
+        assert!(a.data().selected.unwrap().is_changing_attractor());
+        a.cycle_tracking();
+        assert_eq!(a.camera.zoom, 1.65);
+        a.choose_named("Sin-Cos Map").unwrap();
+        assert!(!a.curve.is_changing_attractor());
     }
     #[test]
     fn active_curve_shares_catalog_geometry_and_preview_is_independent() {
@@ -4820,11 +4950,11 @@ mod tests {
     }
 
     #[test]
-    fn native_material_atlas_has_eighteen_distinct_nonempty_cells() {
+    fn native_material_atlas_has_twenty_distinct_nonempty_cells() {
         let image = material_atlas_image();
         assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
         let mut cells = Vec::new();
-        for index in 0..18 {
+        for index in 0..20 {
             let x = (index % 3) * MATERIAL_CELL;
             let y = (index / 3) * MATERIAL_CELL;
             let cell: Vec<_> = (y..y + MATERIAL_CELL)
@@ -4870,7 +5000,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(previews.len(), 18);
+        assert_eq!(previews.len(), 20);
         for rect in previews {
             assert_eq!(
                 rect.size(),
@@ -4937,8 +5067,8 @@ mod tests {
         };
         for (group, columns) in [
             (SIMPLE_PALETTES, 8),
-            (&MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1], 9),
-            (&ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1], 9),
+            (&MATERIAL_PALETTES[..MATERIAL_PALETTES.len() - 1], 8),
+            (&ELEMENT_PALETTES[..ELEMENT_PALETTES.len() - 1], 8),
         ] {
             for row in group.chunks(columns) {
                 for pair in row.windows(2) {
@@ -4965,7 +5095,7 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 26);
+        assert_eq!(Palette::ALL.len(), 28);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));

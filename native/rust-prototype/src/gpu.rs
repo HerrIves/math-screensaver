@@ -11,6 +11,10 @@ use std::{
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
+#[path = "changing_attractor_gpu.rs"]
+mod changing_attractor_gpu;
+#[path = "electric_discharge.rs"]
+mod electric_discharge;
 #[path = "transition_program.rs"]
 mod transition_program;
 
@@ -23,6 +27,9 @@ const CACHE_POINTS: u32 = MAX_SEGMENTS + CACHE_EXTRA + 4;
 // bounded discrete meshes. No additional buffer or ordinary-scene allocation.
 const CONTEXT_MAX_EDGES: u32 = 16384;
 const CONTEXT_START: u32 = CACHE_POINTS - CONTEXT_MAX_EDGES * 2;
+// The two approved bounded line presets may have up to 7^5 exact edges.
+const TRAJECTORY_MAX_EDGES: u32 = 16807;
+const TRAJECTORY_START: u32 = CACHE_POINTS - TRAJECTORY_MAX_EDGES * 2;
 fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
     if curve.context_stride == 0 {
         return (Vec::new(), 0);
@@ -40,6 +47,12 @@ fn context_segments(curve: &Curve) -> (Vec<[f32; 4]>, u32) {
         }
     }
     let coarse;
+    if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+        push_layer(&mut result, &curve.points, 1, 0.42);
+        coarse = (result.len() / 2) as u32;
+        assert!(coarse <= TRAJECTORY_MAX_EDGES);
+        return (result, coarse);
+    }
     if curve.context_stride == 8 {
         for (i, points) in curve.context_levels.iter().enumerate() {
             push_layer(
@@ -437,9 +450,11 @@ pub enum Palette {
     WindSirocco,
     ElectricLightning,
     ElectricCorona,
+    ElectricFork,
+    ElectricGap,
 }
 impl Palette {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -466,6 +481,8 @@ impl Palette {
         Self::WindSirocco,
         Self::ElectricLightning,
         Self::ElectricCorona,
+        Self::ElectricFork,
+        Self::ElectricGap,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -495,6 +512,8 @@ impl Palette {
             Self::WindSirocco => "Wind Sirocco",
             Self::ElectricLightning => "Electric Lightning",
             Self::ElectricCorona => "Electric Corona",
+            Self::ElectricFork => "Electric Fork",
+            Self::ElectricGap => "Electric Gap",
         }
     }
     pub fn color(self) -> egui::Color32 {
@@ -528,6 +547,8 @@ impl Palette {
             Self::WindSirocco => [223, 177, 115],
             Self::ElectricLightning => [180, 219, 255],
             Self::ElectricCorona => [170, 125, 255],
+            Self::ElectricFork => [119, 178, 225],
+            Self::ElectricGap => [143, 166, 239],
         };
         egui::Color32::from_rgb(r, g, b)
     }
@@ -551,7 +572,16 @@ impl Palette {
             Self::WindSirocco => 15.,
             Self::ElectricLightning => 16.,
             Self::ElectricCorona => 17.,
+            Self::ElectricFork => 18.,
+            Self::ElectricGap => 19.,
             _ => 0.,
+        }
+    }
+    fn discharge(self) -> Option<electric_discharge::Kind> {
+        match self {
+            Self::ElectricFork => Some(electric_discharge::Kind::Fork),
+            Self::ElectricGap => Some(electric_discharge::Kind::Gap),
+            _ => None,
         }
     }
     fn rgb(self) -> [f32; 4] {
@@ -706,8 +736,8 @@ const fn distant_stars() -> [DistantStar; AMBIENT_MAX] {
                 rand01(seed ^ 0x91c3) * 1.88 - 0.94,
                 rand01(seed ^ 0x5e21) * 1.88 - 0.94,
             ],
-            peak: 0.17 + 0.26 * rand01(seed ^ 0x7a35),
-            size: 2.6 + 2.6 * rand01(seed ^ 0x9d1c),
+            peak: 0.20 + 0.275 * rand01(seed ^ 0x7a35),
+            size: 3.0 + 2.9 * rand01(seed ^ 0x9d1c),
             inverse_period: 1. / (8. + 9. * rand01(seed ^ 0x2c37)) as f64,
             phase: rand01(seed ^ 0x52bc) as f64,
             flare_center: 0.30 + 0.40 * rand01(seed ^ 0x64cd),
@@ -791,27 +821,29 @@ fn ambient_field(
         let fraction = cycle.fract();
         let age = (fraction / 0.75) as f32;
         // A faint resting glint with a perceptible, independently timed
-        // bright pulse. Smooth rise and fall, unchanged duty cycle and
-        // footprint; the sky's average light is not increased.
+        // bright pulse. The slightly brighter and larger glow keeps its
+        // existing smooth timing and duty cycle.
         let envelope = smooth01(age / 0.23) * smooth01((1. - age) / 0.31);
         let flare = smooth01(1. - (age - star.flare_center).abs() / 0.10);
         let mut light = star.peak * envelope * (0.40 + 1.85 * flare);
+        let mut size = star.size;
         // A rare Garland burst occupies the end of the existing dark interval.
         // Encode signed progress in the otherwise-zero light slot: same
-        // four-float ABI, anchors, count and quad size, no new particle state.
+        // four-float ABI, anchors and count; only the intended radius grows.
         if festive && age >= 1. {
             let start = 0.79 + 0.10 * f64::from(star.flare_center);
             let progress = (fraction - start) / 0.10;
             let turn = (cycle.floor() as u64) % 11;
             if progress > 0. && progress < 1. && (turn + index as u64 * 7) % 11 == 0 {
                 light = -(progress as f32);
+                size = 7.2;
             }
         }
         *p = [
             star.xy[0] + drift.x * star.parallax,
             star.xy[1] + drift.y * star.parallax,
             light,
-            star.size,
+            size,
         ];
     }
     (field, n as u32)
@@ -918,6 +950,8 @@ fn spark_material_endpoints(palette: Palette, seed: f32) -> Option<([f32; 4], [f
         Palette::WindSirocco => (v(0.72, 0.59, 0.40), v(0.94, 0.85, 0.67)),
         Palette::ElectricLightning => (v(0.12, 0.36, 1.), v(0.77, 0.92, 1.)),
         Palette::ElectricCorona => (v(0.48, 0.24, 1.), v(0.82, 0.70, 1.)),
+        Palette::ElectricFork => (v(0.25, 0.48, 1.), v(0.91, 0.96, 1.)),
+        Palette::ElectricGap => (v(0.46, 0.35, 1.), v(0.87, 0.93, 1.)),
         _ => return None,
     })
 }
@@ -1456,6 +1490,108 @@ fn build_auto_pipelines(
         ),
     )
 }
+// Optional material-only pipeline and tiny endpoint buffer. The original
+// ribbon, auto and context pipelines, uniforms, and buffers remain unchanged.
+struct ElectricGpu {
+    pipeline: wgpu::RenderPipeline,
+    buffer: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    event: Option<(electric_discharge::Kind, u64, u64)>,
+    edges: u32,
+    draw_edges: u32,
+}
+impl ElectricGpu {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, uniforms: &wgpu::Buffer) -> Self {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Cached electric discharge endpoints"),
+            size: (electric_discharge::MAX_EDGES * 2 * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Electric discharge parameters and cached endpoints"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Electric discharge"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Electric discharge pipeline"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Isolated electric discharge shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("electric_discharge.wgsl").into()),
+        });
+        Self {
+            pipeline: ribbon_pipeline(device, &pl, &shader, format, "Electric discharge", "vs"),
+            buffer,
+            bind,
+            event: None,
+            edges: 0,
+            draw_edges: 0,
+        }
+    }
+    fn prepare(
+        &mut self,
+        queue: &wgpu::Queue,
+        curve: &Curve,
+        revision: u64,
+        kind: electric_discharge::Kind,
+        phase: f64,
+        elapsed: f32,
+    ) {
+        let (epoch, age) = electric_discharge::clock(elapsed);
+        self.draw_edges = 0;
+        if age >= electric_discharge::ACTIVE {
+            return;
+        }
+        let event = (kind, revision, epoch);
+        if self.event != Some(event) {
+            let points = electric_discharge::segments(kind, curve, phase, epoch);
+            self.edges = (points.len() / 2) as u32;
+            if !points.is_empty() {
+                queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&points));
+            }
+            self.event = Some(event);
+        }
+        self.draw_edges = self.edges;
+    }
+}
+
 pub struct SceneGpu {
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
@@ -1479,6 +1615,10 @@ pub struct SceneGpu {
     context_blocks: Vec<ContextBlock>,
     context_ranges: Vec<Range<u32>>,
     context_pipeline: Option<wgpu::RenderPipeline>,
+    trajectory_pipeline: Option<wgpu::RenderPipeline>,
+    trajectory_active: bool,
+    attractor: Option<Box<changing_attractor_gpu::AttractorGpu>>,
+    electric: Option<Box<ElectricGpu>>,
     mesh: u32,
     ranges: Vec<Range<u32>>,
     comet: Comet,
@@ -1644,6 +1784,10 @@ impl SceneGpu {
             context_blocks: Vec::new(),
             context_ranges: Vec::new(),
             context_pipeline: None,
+            trajectory_pipeline: None,
+            trajectory_active: false,
+            attractor: None,
+            electric: None,
             mesh: (BASE_SEGMENTS + 1) * 6,
             ranges: vec![0..BASE_SEGMENTS + 1],
             comet: Comet::default(),
@@ -1716,6 +1860,42 @@ impl SceneGpu {
     // relevant collection selection. Ordinary rendering compiles no extra
     // pipeline, binds no additional buffer and submits no context draws.
     pub fn prepare_context_pipeline(&mut self, device: &wgpu::Device, curve: &Curve) {
+        if curve.is_changing_attractor() {
+            if self.attractor.is_none() {
+                self.attractor = Some(Box::new(changing_attractor_gpu::AttractorGpu::new(
+                    device,
+                    self.format,
+                    &self.curve,
+                )));
+            }
+            return;
+        }
+        if self.attractor.take().is_some() {
+            // The point cloud owns the shared world buffer while selected.
+            // Invalidate all old ribbon/context contents before restoring them.
+            self.cache = PathCache::default();
+            self.context_revision = None;
+        }
+
+        if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+            if self.trajectory_pipeline.is_none() {
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Exact finite trajectory context"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        include_str!("trajectory_context.wgsl").into(),
+                    ),
+                });
+                self.trajectory_pipeline = Some(ribbon_pipeline(
+                    device,
+                    &self.pipeline_layout,
+                    &shader,
+                    self.format,
+                    "Ordered trajectory context",
+                    "vs",
+                ));
+            }
+            return;
+        }
         if curve.context_stride == 0 || self.context_pipeline.is_some() {
             return;
         }
@@ -1732,6 +1912,40 @@ impl SceneGpu {
             "vs",
         ));
     }
+    /// Update the mathematical samples before egui reads the same frame's
+    /// projection markers. prepare() consumes the pending camera delta without
+    /// generating duplicate samples.
+    pub fn prepare_attractor_preview(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        curve: &Curve,
+        revision: u64,
+        speed: f32,
+        elapsed: f32,
+    ) {
+        if curve.is_changing_attractor() {
+            self.prepare_context_pipeline(device, curve);
+            self.attractor
+                .as_mut()
+                .expect("prepared attractor pipeline")
+                .advance_history(queue, &self.curve, curve, revision, speed, elapsed);
+        }
+    }
+    pub fn prepare_electric_pipeline(&mut self, device: &wgpu::Device, palette: Palette) {
+        if palette.discharge().is_some() {
+            if self.electric.is_none() {
+                self.electric = Some(Box::new(ElectricGpu::new(
+                    device,
+                    self.format,
+                    &self.uniforms,
+                )));
+            }
+        } else {
+            // Deselection releases all optional material allocations.
+            self.electric = None;
+        }
+    }
     pub fn set_particle_palette(&mut self, enabled: bool) {
         self.match_particle_palette = enabled;
     }
@@ -1746,6 +1960,24 @@ impl SceneGpu {
         viewport: Viewport,
         elapsed: f32,
     ) {
+        if curve.is_changing_attractor() {
+            self.transition_active = false;
+            self.cache_event = None;
+            self.attractor
+                .as_mut()
+                .expect("prepared attractor pipeline")
+                .prepare(
+                    queue,
+                    &self.curve,
+                    curve,
+                    revision,
+                    camera,
+                    palette,
+                    viewport,
+                    elapsed,
+                );
+            return;
+        }
         let head = curve.track(camera.phase);
         let basis = if camera.follow == Follow::Chase {
             Some(camera.basis(curve))
@@ -1780,7 +2012,13 @@ impl SceneGpu {
         let baseline = segments_for_zoom(detail);
         let continuous_detail =
             warped_segments(continuous_segments(baseline), detail, curve.has_mesh_warp());
-        let has_context = curve.context_stride != 0 && self.context_pipeline.is_some();
+        let trajectory = curve.context_stride == crate::curve::TRAJECTORY_CONTEXT;
+        self.trajectory_active = trajectory && self.trajectory_pipeline.is_some();
+        let has_context = if trajectory {
+            self.trajectory_active
+        } else {
+            curve.context_stride != 0 && self.context_pipeline.is_some()
+        };
         self.context_ranges.clear();
         if has_context {
             if self.context_revision != Some(revision) {
@@ -1797,7 +2035,11 @@ impl SceneGpu {
                 }
                 queue.write_buffer(
                     &self.curve,
-                    u64::from(CONTEXT_START) * 16,
+                    u64::from(if self.trajectory_active {
+                        TRAJECTORY_START
+                    } else {
+                        CONTEXT_START
+                    }) * 16,
                     bytemuck::cast_slice(&context),
                 );
                 self.context_revision = Some(revision);
@@ -1809,19 +2051,27 @@ impl SceneGpu {
             self.context_revision = None;
         }
         let (segments, grid, step) = if let Some(iterations) = curve.recurrence_steps {
-            let segments = if has_context {
+            let segments = if self.trajectory_active {
+                iterations as u32 // 720-phase history = one exact anchored edge per cell
+            } else if has_context {
                 (iterations / 2) as u32
             } else {
                 recurrence_segments(baseline, iterations)
             };
-            debug_assert!(
+            debug_assert!(if self.trajectory_active {
+                PathCache::capacity(segments) <= TRAJECTORY_START
+            } else {
                 !has_context
                     || (iterations % 2 == 0 && PathCache::capacity(segments) <= CONTEXT_START)
-            );
+            });
             let (grid, step) = phase_grid_with_history(
                 camera.phase,
                 segments,
-                if has_context { 360. } else { 720. },
+                if has_context && !self.trajectory_active {
+                    360.
+                } else {
+                    720.
+                },
             );
             (segments, grid, step)
         } else {
@@ -1867,6 +2117,7 @@ impl SceneGpu {
                     glam::Vec3::ZERO,
                 ))
         };
+        let mut trajectory_rows = None;
         if segments >= 16_384 || has_context {
             let view = camera.view.shader_index(curve);
             let (sa, ca) = camera.yaw.sin_cos();
@@ -1896,6 +2147,11 @@ impl SceneGpu {
                     target,
                 )
             };
+            if self.trajectory_active && transition.is_none() && camera.follow != Follow::Chase {
+                // The exact same already-computed view rows drive the new
+                // line shader. Core non-Chase material code ignores xyz.
+                trajectory_rows = Some((right, up, forward));
+            }
             let span = viewport.w.min(viewport.h);
             let scale = [
                 span / viewport.w * camera.zoom / 3.65,
@@ -1971,7 +2227,7 @@ impl SceneGpu {
         // The shader discards every fragment when freshness <= .07:
         // the analytic maximum strength*value is < .00138 (threshold .002).
         // Cull only through .065, leaving margin for f32 interpolation.
-        let history = if has_context {
+        let history = if has_context && !self.trajectory_active {
             360.
         } else if curve.recurrence_steps.is_some() {
             720.
@@ -2098,6 +2354,7 @@ impl SceneGpu {
         } else {
             (SPARKS + DUST_COUNT + 1) as u32
         };
+        let (right, vertical, forward) = trajectory_rows.unwrap_or((right, vertical, forward));
         let v = Params {
             scene: [local_phase, viewport.w, viewport.h, camera.zoom],
             camera: [
@@ -2110,7 +2367,7 @@ impl SceneGpu {
                 target.x,
                 target.y,
                 target.z,
-                if has_context {
+                if has_context && !self.trajectory_active {
                     3.
                 } else if curve.recurrence_steps.is_some() {
                     2.
@@ -2152,11 +2409,24 @@ impl SceneGpu {
             transition: transition.map_or([0.; 4], |p| [1., p.perspective, p.tracking, 0.]),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));
+        if let Some(discharge) = self.electric.as_mut() {
+            if let Some(kind) = palette.discharge() {
+                discharge.prepare(queue, curve, revision, kind, camera.phase, elapsed);
+            } else {
+                discharge.draw_edges = 0;
+            }
+        }
     }
     pub fn take_cache_event(&mut self) -> Option<(u32, f32, bool)> {
         self.cache_event.take()
     }
     pub fn paint<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, vp: Viewport) {
+        if let Some(attractor) = self.attractor.as_ref() {
+            pass.set_viewport(vp.x, vp.y, vp.w, vp.h, 0., 1.);
+            attractor.paint(pass);
+            return;
+        }
+
         let (core, compact_core) = if self.transition_active {
             let pair = self
                 .transition_core
@@ -2174,9 +2444,31 @@ impl SceneGpu {
             pass.draw(start..start + self.ambient_count * 6, 0..1);
         }
         if !self.context_ranges.is_empty() {
-            pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
-            for range in &self.context_ranges {
-                pass.draw(range.start * 6..range.end * 6, 0..1);
+            if self.trajectory_active {
+                pass.set_pipeline(
+                    self.trajectory_pipeline
+                        .as_ref()
+                        .expect("prepared trajectory"),
+                );
+                pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
+                for range in &self.context_ranges {
+                    let mut start = range.start;
+                    while start < range.end {
+                        let origin = start / INDEX_SEGMENTS * INDEX_SEGMENTS;
+                        let end = range.end.min(origin + INDEX_SEGMENTS);
+                        pass.draw_indexed(
+                            (start - origin) * 6..(end - origin) * 6,
+                            (origin * 4) as i32,
+                            0..1,
+                        );
+                        start = end;
+                    }
+                }
+            } else {
+                pass.set_pipeline(self.context_pipeline.as_ref().expect("prepared context"));
+                for range in &self.context_ranges {
+                    pass.draw(range.start * 6..range.end * 6, 0..1);
+                }
             }
         }
         if self.packed_enabled {
@@ -2211,6 +2503,12 @@ impl SceneGpu {
             for range in &self.ranges {
                 pass.draw(range.start * 6..range.end * 6, 0..1);
             }
+        }
+        if let Some(discharge) = self.electric.as_ref().filter(|d| d.draw_edges > 0) {
+            pass.set_pipeline(&discharge.pipeline);
+            pass.set_bind_group(0, &discharge.bind, &[]);
+            pass.draw(0..discharge.draw_edges * 6, 0..1);
+            pass.set_bind_group(0, &self.bind, &[]);
         }
         pass.set_pipeline(core);
         pass.draw(3 * self.mesh..3 * self.mesh + self.head_count * 6, 0..1);
@@ -2836,6 +3134,8 @@ mod tests {
                 [180, 219, 255],
             ),
             (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
+            (Palette::ElectricFork, "Electric Fork", [119, 178, 225]),
+            (Palette::ElectricGap, "Electric Gap", [143, 166, 239]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
@@ -2909,6 +3209,12 @@ mod tests {
         };
         for (index, formula) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
             let curve = crate::curve::compile(formula).unwrap();
+            // This test checks ribbon geometry; the point-only renderer has
+            // an independent actual draw/readback test below.
+            if curve.is_changing_attractor() {
+                continue;
+            }
+
             for (follow, zoom) in [
                 (Follow::Orbit, 1.),
                 (Follow::Center, 16.),
@@ -4423,10 +4729,19 @@ mod tests {
                 continue;
             }
             assert!(coarse > 0 && points.len() % 2 == 0);
-            assert!(points.len() / 2 <= CONTEXT_MAX_EDGES as usize);
-            assert!(
-                PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32) <= CONTEXT_START
-            );
+            if curve.context_stride == crate::curve::TRAJECTORY_CONTEXT {
+                assert!(points.len() / 2 <= TRAJECTORY_MAX_EDGES as usize);
+                assert_eq!(points.len() / 2, curve.points.len() - 1);
+                assert!(
+                    PathCache::capacity(curve.recurrence_steps.unwrap() as u32) <= TRAJECTORY_START
+                );
+            } else {
+                assert!(points.len() / 2 <= CONTEXT_MAX_EDGES as usize);
+                assert!(
+                    PathCache::capacity((curve.recurrence_steps.unwrap() / 2) as u32)
+                        <= CONTEXT_START
+                );
+            }
             assert!(points
                 .iter()
                 .all(|p| p.iter().all(|v| v.is_finite()) && p[3] > 0. && p[3] <= 1.));
@@ -4454,6 +4769,328 @@ mod tests {
         )
         .validate(&module)
         .unwrap();
+    }
+    #[test]
+    fn changing_attractor_actual_points_and_restored_ribbon_are_rendered() {
+        use super::*;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..Default::default()
+        });
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("native Vulkan adapter");
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let size = [256, 144];
+        let vp = Viewport::for_scene(size[0], size[1], false, true, 1.);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let depth = depth_texture(&device, size[0], size[1]);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(size[0] * size[1] * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let render = |scene: &SceneGpu| -> Vec<u8> {
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                scene.paint(&mut pass, vp);
+            }
+            enc.copy_texture_to_buffer(
+                wgpu::ImageCopyTexture {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyBuffer {
+                    buffer: &buffer,
+                    layout: wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: Some(size[1]),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+            device.poll(wgpu::Maintain::Wait);
+            rx.recv().unwrap().unwrap();
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            bytes
+        };
+        let forms = crate::curve::builtin_formulas().unwrap();
+        let old = crate::curve::compile(&forms[0]).unwrap();
+        let cloud =
+            crate::curve::compile(forms.iter().find(|f| f.is_changing_attractor()).unwrap())
+                .unwrap();
+        let mut scene = SceneGpu::new(&device, format);
+        let prepare =
+            |scene: &mut SceneGpu, curve: &Curve, revision, mode, view, elapsed, palette| {
+                let mut camera = Camera::default();
+                camera.set_tracking_zoom(Some(1.65));
+                camera.set_follow(mode);
+                camera.view = view;
+                scene.prepare_context_pipeline(&device, curve);
+                scene.prepare(
+                    &queue,
+                    curve,
+                    revision,
+                    &mut camera,
+                    palette,
+                    PointEffect::Comet,
+                    vp,
+                    elapsed,
+                );
+            };
+        use crate::camera::View;
+        prepare(
+            &mut scene,
+            &old,
+            1,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        let mut control = SceneGpu::new(&device, format);
+        prepare(
+            &mut control,
+            &old,
+            1,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        assert!(render(&control) == render(&scene));
+        assert!(scene.attractor.is_none());
+        for (i, palette) in [Palette::Gold, Palette::StardustNebula, Palette::WindZephyr]
+            .into_iter()
+            .enumerate()
+        {
+            prepare(
+                &mut scene,
+                &cloud,
+                2,
+                Follow::Orbit,
+                View::Iso,
+                i as f32 / 30.,
+                palette,
+            );
+            let image = render(&scene);
+            assert!(
+                image
+                    .chunks_exact(4)
+                    .filter(|p| p[..3].iter().any(|x| *x > 8))
+                    .count()
+                    > 1000
+            );
+            assert!(scene.attractor.is_some());
+        }
+        let head = cloud.preview_point(0.);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Orbit,
+            View::Iso,
+            2. / 30.,
+            Palette::WindZephyr,
+        );
+        let a = render(&scene);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Orbit,
+            View::Iso,
+            2. / 30.,
+            Palette::WindZephyr,
+        );
+        assert_eq!(a, render(&scene));
+        assert_eq!(head, cloud.preview_point(0.));
+        for mode in [Follow::Center, Follow::Chase] {
+            for view in View::SIDES {
+                prepare(
+                    &mut scene,
+                    &cloud,
+                    2,
+                    mode,
+                    view,
+                    0.2,
+                    Palette::StardustNebula,
+                );
+                assert!(
+                    render(&scene)
+                        .chunks_exact(4)
+                        .filter(|p| p[..3].iter().any(|x| *x > 8))
+                        .count()
+                        > 100
+                );
+            }
+        }
+        scene.prepare_attractor_preview(&device, &queue, &cloud, 2, 0.6, 0.25);
+        let same_frame = cloud.preview_point(0.);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Chase,
+            View::Iso,
+            0.25,
+            Palette::StardustNebula,
+        );
+        assert_eq!(same_frame, cloud.preview_point(0.));
+        let frozen = render(&scene);
+        prepare(
+            &mut scene,
+            &cloud,
+            2,
+            Follow::Chase,
+            View::Iso,
+            0.25,
+            Palette::StardustNebula,
+        );
+        assert!(
+            frozen == render(&scene),
+            "paused mid-transition camera and actual samples unchanged"
+        );
+        prepare(
+            &mut scene,
+            &old,
+            3,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        assert!(scene.attractor.is_none());
+        // The original Comet keeps its emission serial across a selection.
+        // Match that exact old-old sequence instead of comparing different
+        // particle histories; this checks the shared ring restoration.
+        prepare(
+            &mut control,
+            &old,
+            3,
+            Follow::Orbit,
+            View::Iso,
+            0.,
+            Palette::Gold,
+        );
+        assert!(
+            render(&control) == render(&scene),
+            "shared ribbon cache rebuilt after attractor"
+        );
+        // Integration regression: cloud writes the beginning of shared world
+        // storage; the ordered presets use a reserved tail. Switching from
+        // cloud to either preset must rebuild the ribbon in the same frame.
+        for (i, name) in [
+            "Spatial Levy C",
+            "Spatial Gosper",
+            "Heighway dragon",
+            "Recursive Nebula",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let shape =
+                crate::curve::compile(forms.iter().find(|f| f.name == name).unwrap()).unwrap();
+            let revision = 4 + 2 * i as u64;
+            prepare(
+                &mut scene,
+                &cloud,
+                revision,
+                Follow::Orbit,
+                View::Iso,
+                0.,
+                Palette::Gold,
+            );
+            assert!(scene.attractor.is_some());
+            prepare(
+                &mut scene,
+                &shape,
+                revision + 1,
+                Follow::Orbit,
+                View::Iso,
+                0.,
+                Palette::Gold,
+            );
+            assert!(scene.attractor.is_none());
+            let mut reference = SceneGpu::new(&device, format);
+            prepare(
+                &mut reference,
+                &shape,
+                revision + 1,
+                Follow::Orbit,
+                View::Iso,
+                0.,
+                Palette::Gold,
+            );
+            // Compare actual context and ribbon pixels without differently
+            // aged point particles, which intentionally survive selections.
+            for s in [&mut scene, &mut reference] {
+                s.head_count = 0;
+                s.ambient_count = 0;
+            }
+            let actual = render(&scene);
+            assert!(
+                actual
+                    .chunks_exact(4)
+                    .any(|p| p[..3].iter().any(|b| *b != 0)),
+                "{name}"
+            );
+            assert_eq!(
+                actual,
+                render(&reference),
+                "{name}: restored context/ribbon image"
+            );
+        }
     }
     #[test]
     fn actual_fractal_context_culling_preserves_rendered_pixels() {
@@ -4621,7 +5258,7 @@ mod tests {
         assert!(n <= AMBIENT_MAX as u32);
         assert!(a
             .iter()
-            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 0.98));
+            .all(|p| p[0].abs() <= 1. && p[1].abs() <= 1. && p[2] >= 0. && p[2] <= 1.10));
         let mut previous = ambient_field(0., vp, Vec2::ZERO, false).0;
         let mut flare_counts = [0; AMBIENT_MAX];
         let mut light_sum = 0_f64;
@@ -4637,7 +5274,8 @@ mod tests {
             {
                 // No random teleport, even at the exact cycle wrap.
                 assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
-                assert!((a[2] - b[2]).abs() < 0.035);
+                assert!((a[2] - b[2]).abs() < 0.045);
+                assert!((3.0..=5.9).contains(&a[3]));
                 let star = DISTANT_STARS[j];
                 let age = ((f64::from(i as f32 / 60.) * star.inverse_period + star.phase).fract()
                     / 0.75) as f32;
@@ -4661,7 +5299,7 @@ mod tests {
                 .count()
                 > 25
         );
-        // Brighter isolated peaks, but less average sky light than before.
+        // Preserve the pulse duty fraction relative to the envelope.
         assert!((0.58..=0.75).contains(&(light_sum / prior_envelope_sum)));
         let clean = Viewport::for_scene(1280, 720, false, true, 1.);
         assert_eq!(ambient_field(3., clean, Vec2::ZERO, false).1, 0);
@@ -4684,8 +5322,9 @@ mod tests {
             let mut active = 0;
             for k in 0..n as usize {
                 let (a, b) = (regular[k], festive[k]);
-                assert_eq!((a[0], a[1], a[3]), (b[0], b[1], b[3]));
+                assert_eq!((a[0], a[1]), (b[0], b[1]));
                 if b[2] < 0. {
+                    assert_eq!(b[3], 7.2);
                     assert_eq!(a[2], 0.);
                     let age = -b[2];
                     assert!((0. ..=1.).contains(&age));
@@ -4697,7 +5336,7 @@ mod tests {
                     }
                     active += 1;
                 } else {
-                    assert_eq!(a[2], b[2]);
+                    assert_eq!((a[2], a[3]), (b[2], b[3]));
                     if last[k] < 0. {
                         assert!(smooth01((1. + last[k]) / 0.52) < 0.04);
                     }
@@ -5147,9 +5786,113 @@ mod tests {
     }
 
     #[test]
+    fn electric_discharge_is_lazy_bounded_and_stable_across_camera_and_time() {
+        use super::*;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::PRIMARY),
+            ..Default::default()
+        });
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            }))
+        else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(request_device(&adapter)).unwrap();
+        let mut scene = SceneGpu::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let curve = crate::curve::compile(
+            &crate::curve::builtin_formulas()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.name == "Trefoil")
+                .unwrap(),
+        )
+        .unwrap();
+        let mut camera = Camera::default();
+        camera.phase = 165.;
+        let vp = Viewport::for_scene(1280, 720, false, true, 1.);
+        scene.prepare_electric_pipeline(&device, Palette::ElectricLightning);
+        assert!(scene.electric.is_none());
+        scene.prepare_electric_pipeline(&device, Palette::ElectricFork);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            0.,
+        );
+        let first = scene.electric.as_ref().unwrap();
+        assert_eq!(first.draw_edges, 31);
+        let event = first.event;
+        camera.phase += 5.;
+        camera.yaw += 0.2;
+        camera.capture_zoom(16.);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            0.2,
+        );
+        let next = scene.electric.as_ref().unwrap();
+        assert_eq!(next.event, event);
+        assert_eq!(next.draw_edges, 31);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            1.6,
+        );
+        assert_eq!(scene.electric.as_ref().unwrap().draw_edges, 0);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricFork,
+            PointEffect::Comet,
+            vp,
+            3.,
+        );
+        assert_ne!(scene.electric.as_ref().unwrap().event, event);
+        camera.phase = 165.;
+        scene.prepare_electric_pipeline(&device, Palette::ElectricGap);
+        scene.prepare(
+            &queue,
+            &curve,
+            1,
+            &mut camera,
+            Palette::ElectricGap,
+            PointEffect::Comet,
+            vp,
+            0.,
+        );
+        assert_eq!(scene.electric.as_ref().unwrap().draw_edges, 26);
+        scene.prepare_electric_pipeline(&device, Palette::ElectricCorona);
+        assert!(scene.electric.is_none());
+    }
+
+    #[test]
     fn shader_is_valid_wgsl() {
         let transition = super::transition_program::source();
-        for src in [include_str!("trefoil.wgsl"), transition.as_str()] {
+        for src in [
+            include_str!("trefoil.wgsl"),
+            transition.as_str(),
+            include_str!("electric_discharge.wgsl"),
+        ] {
             let module = naga::front::wgsl::parse_str(src).unwrap();
             naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),
