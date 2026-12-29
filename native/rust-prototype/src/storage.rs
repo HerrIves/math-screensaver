@@ -567,7 +567,8 @@ fn compatible_palette(value: &str) -> &str {
         "Lime" => "Neon",
         "Ice" => "Silver",
         "Lavender" => "Stardust",
-        "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona" => "Blue",
+        "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona"
+        | "Electric Fork" | "Electric Gap" => "Blue",
         "Wind Zephyr" | "Wind Sirocco" => "Silver",
         _ => "Gold",
     }
@@ -1761,6 +1762,22 @@ mod tests {
             interval
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn newly_appended_electric_palettes_project_to_blue_for_old_readers() {
+        for palette in ["Electric Fork", "Electric Gap"] {
+            let (root, store) = compat_root();
+            let full = LocalData {
+                palette: Some(palette.into()),
+                ..Default::default()
+            };
+            store.save(&full).unwrap();
+            let old = Store::read_newest_in(&store.dir, true).unwrap().unwrap().0;
+            assert_eq!(old.palette.as_deref(), Some("Blue"));
+            assert_eq!(store.load().unwrap().palette.as_deref(), Some(palette));
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

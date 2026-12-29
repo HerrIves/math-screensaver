@@ -239,3 +239,116 @@ These inform measurement and optimization; actual application evidence is author
   resource gates unchanged. Compare matched camera modes, default and close
   zooms on the same baseline with A/A resolution; measure both GPU timestamps
   and whole process CPU. Physical energy acceptance remains separate.
+
+## Bounded recursive solid-surface presets
+
+- A native-only canonical preset may provide a documented recursive spatial
+  surface and continuous traversal, with a backward-readable root parametric
+  formula. Match the exact complete canonical formula, not just its name;
+  renamed/edited custom formulas retain ordinary formula behavior. Do not
+  reinterpret existing persisted shapes or change their order, camera, or
+  shader. Label the actual expanded route in the formula overlay.
+- Cache the exact affine geometry at selection; use a single indexed depth
+  surface in the existing scene pass, immutable vertex/index buffers, lazy
+  pipeline creation and release on leaving the preset. Allocate detail only
+  to the actually traversed child and grandchild; use bounded low-resolution
+  context geometry and conservative padded common-plane culling of contiguous
+  index strips. Preserve exact visible triangles; verify actual cull/uncull
+  readback equality. No per-frame mesh regeneration, texture upload, raymarch,
+  or reduced display resolution/FPS. Use derivative-filtered procedural
+  filigree to avoid distant-pixel shimmer.
+- Local-scale magnification follows the same finite mathematical route
+  continuously, blended with existing Auto transitions; do not overwrite the
+  user's zoom multiplier. Preserve head tracking, camera continuity, manual
+  and automatic controls, and all prior figures' pixels. Ease finite route
+  endpoints; label finite recursion honestly. Measure actual new scene load
+  including surface indices, and keep the mandatory existing-scene paired gate
+  unchanged. No physical energy claim from software rendering.
+## Local electric discharge materials (R125)
+
+- Append material IDs; never repurpose existing Lightning or Corona. New
+  electrical geometry is a strictly opt-in material, separate from the
+  continuous mathematical ribbon. Create the small pipeline and 1 KiB
+  endpoint buffer only when selected, release it on deselection; keep the
+  existing ribbon shader, buffers, uniform ABI, and ordinary draw path intact.
+- Use deterministic, bounded world-space geometry built once per logical
+  event, not per frame. Actual fork anchors are trajectory points; an arc
+  may connect only two actual, nonadjacent 3D samples from recent visible
+  history, never a screen-space crossing. Search at most three anchors ×
+  128 candidates per event; skip the gap when no valid pair exists.
+- Keep the 32-edge hard cap (31 Fork / 26 Gap including contact sprites),
+  one additive draw in the existing scene pass, smooth local 2.8-second
+  fade cycle, and zero discharge draws during the idle portion. Do not
+  add a bloom pass, full-screen flashes, re-sample on camera motion, or
+  alter mathematical points. Spend the same geometry budget on detail near
+  contacts; any high-zoom optical micro-detail must remain bounded and
+  independent of frame time. Paused playback freezes the same logical
+  clock and discharge.
+- Measure supplemental overlay-off/on using the same palette and same
+  executable with actual Vulkan GPU timestamps and paired A/A resolution,
+  including high zoom, absolute additional geometry and process CPU.
+  Do not equate this software proxy to physical GPU utilization or watts.
+  The mandatory repository gates and physical-device acceptance remain.
+
+## Seasonal scene and native clock
+
+- Limit the Christmas clock and New Year celebration to the canonical
+  Christmas tree with Garland. Use the existing canonical curve marker, not a
+  name comparison. Keep the sky full-sized and reserve a proportional region
+  underneath the tree for the clock without changing its mathematical
+  trajectory, camera, inputs, profiles or the rendering of other scenes.
+- Read local civil time from the native operating system, once per second only
+  while eligible; do not query the network, change system time or save the
+  preview state. The first minute of local January 1 is the real event. The
+  Advanced preview is an independent, cancellable 60-second session trigger.
+  The clock remains visible during ordinary Auto Fade as seasonal scene
+  content, and manual figure-only mode hides it; the clock may wake a paused
+  holiday scene at 1 Hz but movement and firework animation remain paused.
+- Reuse the fixed 64 existing sky quads for staggered, smoothly expanding
+  colored bursts, not a new particle simulation or buffer. Keep render
+  passes and geometry counts of other scenes unchanged. Verify true native
+  captures before, during and after midnight with deterministic capture
+  local-time injection, actual settings-button interaction, Auto Fade,
+  figure-only, pause and ordinary scene pixel parity. Check both the fixed
+  resource gate and targeted full-app measurements; the scene-only gate
+  cannot establish the overlay or one-minute celebration cost.
+
+
+- Background-star visibility is an intentional visual change. Increase
+  only the existing deterministic star radii and brightness constants;
+  maintain identical anchor positions/counts, parallax, independent
+  smooth twinkle timing and palette-matched colors. Ordinary Garland
+  bursts are slightly larger and brighter, still rare (at most four
+  simultaneously), use the same sky slots, and remain distinct from the
+  separately timed annual celebration. Figure-only frames remain exact.
+## Coupled-body trajectory presentation
+
+- Preserve the original Newtonian integrator, masses, source step, p0
+  normalization, numerical sample timing, finite endpoint easing, phase and
+  tracked camera. For the canonical Three-body orbit, retain p1/p2 samples from
+  the same integration step and normalize all bodies in the p0 coordinate
+  system; never independently center or scale companion paths. Use identical
+  endpoint time easings, and show companion positions at exactly the same
+  phase as p0. Renamed or imported variants remain the old single-body
+  renderer; the persisted formula/enum is unchanged.
+- Cache the real orbital context as an ordered chord-error-bounded polyline
+  of actual integrated samples, splitting at the largest world-space source
+  deviation; no arbitrary polygonal fixed-stride loops. Keep one bounded
+  static context in existing reserved storage, reuse the existing indexed quad
+  template with exactly the same triangle order, cull whole conservative
+  padded frustum blocks, and keep companion marker uploads to two vec4s per
+  frame in the pre-existing unused tail. Do not add a render pass or ordinary
+  scene shader/pipeline cost. Verify direct/indexed and culled/unculled pixels;
+  use the existing lazy selection pathway.
+- All three true paths also appear in cached side projections. Dim static
+  context to preserve legible independent moving points. Draw only the new
+  two simple markers each frame; do not rebuild projection meshes per frame.
+  Compare measured new-feature work (including all context and markers) with
+  the old p0-only scene, recording extra visual geometry honestly rather than
+  claiming physical power or identical-scene resource certification. Keep
+  mandatory existing-scene resource gates unchanged.
+- Reuse the precomputed camera projection/culling rows within the coupled-body
+  context pass rather than recomputing them for each block. Validate exact
+  pixels before accepting such work elimination. Do not trade curved orbit
+  fidelity for a coarser overview LOD: a 0.008 world-space chord tolerance
+  produced visibly faceted curves; the 0.004 tolerance is retained at all zooms.
