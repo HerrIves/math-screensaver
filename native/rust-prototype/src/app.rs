@@ -1850,21 +1850,22 @@ impl App {
                                             palette_name(color),
                                             self.palette == color,
                                             simple_width,
+                                            None,
                                         ) {
                                             chosen_palette = Some(color);
                                         }
                                     }
                                 });
                             }
-                            let material_columns = if w >= 360. {
-                                3
-                            } else if w >= 200. {
-                                2
+                            let material_columns = if w >= 390. {
+                                9
+                            } else if w >= 180. {
+                                4
                             } else {
-                                1
+                                2
                             };
                             let material_width =
-                                (w - 8. * (material_columns - 1) as f32) / material_columns as f32;
+                                (w - 4. * (material_columns - 1) as f32) / material_columns as f32;
                             for (label, palettes, offset) in [
                                 ("Materials", MATERIAL_PALETTES, 0),
                                 (
@@ -1880,15 +1881,18 @@ impl App {
                                         palettes.chunks(material_columns).enumerate()
                                     {
                                         ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 8.;
+                                            ui.spacing_mut().item_spacing.x = 4.;
                                             for (i, &color) in row.iter().enumerate() {
-                                                if material_card(
+                                                if swatch(
                                                     ui,
                                                     color,
-                                                    offset + row_index * material_columns + i,
-                                                    texture,
-                                                    material_width,
+                                                    swatch_label(color),
                                                     self.palette == color,
+                                                    material_width,
+                                                    Some((
+                                                        texture,
+                                                        offset + row_index * material_columns + i,
+                                                    )),
                                                 ) {
                                                     chosen_palette = Some(color);
                                                 }
@@ -2458,90 +2462,58 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
     action
 }
 
-// Actual static native strips captured from #119, in group order. No shader,
-// draw pass or thumbnail generation runs while the panel is closed.
-const MATERIAL_ATLAS_W: usize = 288;
-const MATERIAL_ATLAS_H: usize = 168;
+// Actual #119 native material strips, downsampled and alpha-masked once
+// by ci/experiments/generate-material-circle-atlas.py. One smaller texture,
+// decoded lazily; no per-frame masks, thumbnail draws or texture writes.
+const MATERIAL_CELL: usize = 28;
+const MATERIAL_ATLAS_W: usize = MATERIAL_CELL * 3;
+const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 6;
 fn material_atlas_image() -> egui::ColorImage {
-    let encoded = include_str!("material_preview.rgb.hex").trim().as_bytes();
+    let encoded = include_str!("material_preview.rgba.hex").trim().as_bytes();
     let digit = |b: u8| match b {
         b'0'..=b'9' => b - b'0',
         b'a'..=b'f' => b - b'a' + 10,
         _ => unreachable!("checked build-time material preview asset"),
     };
-    let rgb: Vec<u8> = encoded
+    let rgba: Vec<u8> = encoded
         .chunks_exact(2)
         .map(|p| digit(p[0]) * 16 + digit(p[1]))
         .collect();
-    egui::ColorImage::from_rgb([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgb)
+    egui::ColorImage::from_rgba_unmultiplied([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgba)
 }
-fn material_card(
-    ui: &mut egui::Ui,
-    palette: Palette,
-    index: usize,
-    texture: egui::TextureId,
-    width: f32,
-    selected: bool,
-) -> bool {
-    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 44.), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::RadioButton,
-            selected,
-            palette_name(palette),
-        )
-    });
-    if ui.is_rect_visible(r) {
-        let accent = theme_accent(palette);
-        let painter = ui.painter();
-        painter.rect_filled(
-            r,
-            6.,
-            if selected {
-                selected_fill(accent)
-            } else {
-                PANEL
-            },
-        );
-        painter.rect_stroke(
-            r,
-            6.,
-            Stroke::new(1.0_f32, if selected { accent } else { BORDER }),
-        );
-        let u = (index % 3) as f32 / 3.;
-        let v = (index / 3) as f32 / 6.;
-        // Half-texel inset keeps interpolation from adjacent cells.
-        let dx = 0.5 / MATERIAL_ATLAS_W as f32;
-        let dy = 0.5 / MATERIAL_ATLAS_H as f32;
-        let sample = Rect::from_min_max(
-            Pos2::new(u + dx, v + dy),
-            Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
-        );
-        let image = Rect::from_min_max(
-            r.min + Vec2::new(4., 4.),
-            Pos2::new(r.right() - 4., r.top() + 28.),
-        );
-        painter.image(texture, image, sample, Color32::WHITE);
-        painter.text(
-            Pos2::new(r.center().x, r.bottom() - 9.),
-            egui::Align2::CENTER_CENTER,
-            palette_name(palette),
-            egui::FontId::proportional(12.),
-            if selected { accent } else { TEXT },
-        );
-        if response.has_focus() || response.hovered() {
-            painter.rect_stroke(r.shrink(2.), 4., Stroke::new(1.0_f32, TEXT));
-        }
-    }
-    if response
-        .clone()
-        .on_hover_text(palette_name(palette))
-        .clicked()
-    {
-        response.request_focus();
-        true
-    } else {
-        false
+fn material_preview_uv(index: usize) -> Rect {
+    let u = (index % 3) as f32 / 3.;
+    let v = (index / 3) as f32 / 6.;
+    // Half-texel inset keeps interpolation from adjacent cells.
+    let dx = 0.5 / MATERIAL_ATLAS_W as f32;
+    let dy = 0.5 / MATERIAL_ATLAS_H as f32;
+    Rect::from_min_max(
+        Pos2::new(u + dx, v + dy),
+        Pos2::new(u + 1. / 3. - dx, v + 1. / 6. - dy),
+    )
+}
+// The full readable name remains on the selection header, tooltip and
+// accessible radio-button label. Two lines fit even the nine-column rows.
+fn swatch_label(palette: Palette) -> &'static str {
+    match palette {
+        Palette::NeonTube => "Neon\nTube",
+        Palette::NeonArc => "Neon\nArc",
+        Palette::GoldSatin => "Gold\nSatin",
+        Palette::GoldMirror => "Gold\nMirror",
+        Palette::SilverMercury => "Silver\nMercury",
+        Palette::SilverChrome => "Silver\nChrome",
+        Palette::StardustNebula => "Stardust\nNebula",
+        Palette::StardustTrail => "Stardust\nTrail",
+        Palette::YellowArrow => "Yellow\nArrow",
+        Palette::FireEmber => "Fire\nEmber",
+        Palette::FireMolten => "Fire\nMolten",
+        Palette::WaterCaustic => "Water\nCaustic",
+        Palette::WaterCurrent => "Water\nCurrent",
+        Palette::WindZephyr => "Wind\nZephyr",
+        Palette::WindSirocco => "Wind\nSirocco",
+        Palette::ElectricLightning => "Electric\nLightning",
+        Palette::ElectricCorona => "Electric\nCorona",
+        _ => palette_name(palette),
     }
 }
 const FORMULA_EXAMPLE: &str = "x(t): cos(t)\ny(t): sin(t)\nz(t): t/4\nFrom: 0\nTo: 4*pi";
@@ -2679,48 +2651,68 @@ fn effect_segment(ui: &mut egui::Ui, effect: PointEffect, checked: bool, size: V
         false
     }
 }
-fn swatch(ui: &mut egui::Ui, palette: Palette, label: &str, selected: bool, width: f32) -> bool {
-    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 42.), Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, selected, label));
+fn swatch(
+    ui: &mut egui::Ui,
+    palette: Palette,
+    label: &str,
+    selected: bool,
+    width: f32,
+    preview: Option<(egui::TextureId, usize)>,
+) -> bool {
+    let (r, response) = ui.allocate_exact_size(
+        Vec2::new(width, if preview.is_some() { 48. } else { 42. }),
+        Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            selected,
+            palette_name(palette),
+        )
+    });
     let c = Pos2::new(r.center().x, r.top() + 11.);
-    ui.painter().circle_filled(c, 10., palette.color());
-    if palette == Palette::Garland {
-        for (i, color) in [
-            Color32::RED,
-            Color32::YELLOW,
-            Color32::GREEN,
-            Color32::BLUE,
-            Color32::from_rgb(190, 132, 255),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let a = i as f32 * std::f32::consts::TAU / 5.;
+    if ui.is_rect_visible(r) {
+        if let Some((texture, index)) = preview {
+            ui.painter().image(
+                texture,
+                Rect::from_center_size(c, Vec2::splat(20.)),
+                material_preview_uv(index),
+                Color32::WHITE,
+            );
             ui.painter()
-                .circle_filled(c + Vec2::new(a.cos(), a.sin()) * 5., 3.4, *color);
+                .circle_stroke(c, 10., Stroke::new(0.5_f32, BORDER));
+        } else {
+            ui.painter().circle_filled(c, 10., palette.color());
+        }
+        let text_ui = ui.painter().with_clip_rect(r);
+        text_ui.text(
+            Pos2::new(
+                r.center().x,
+                r.bottom() - if preview.is_some() { 13. } else { 8. },
+            ),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(if preview.is_some() { 10.5 } else { 11. }),
+            if selected {
+                theme_accent(palette)
+            } else {
+                TEXT
+            },
+        );
+        if selected {
+            ui.painter()
+                .circle_stroke(c, 12., Stroke::new(1.0_f32, theme_accent(palette)));
+        }
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_stroke(r.shrink(0.5), 3., Stroke::new(1.0_f32, Color32::WHITE));
         }
     }
-    ui.painter().text(
-        Pos2::new(r.center().x, r.bottom() - 8.),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(11.),
-        if selected {
-            theme_accent(palette)
-        } else {
-            TEXT
-        },
-    );
-    if selected {
-        ui.painter()
-            .circle_stroke(c, 12., Stroke::new(1.0_f32, theme_accent(palette)));
-    }
-    if response.hovered() || response.has_focus() {
-        ui.painter()
-            .rect_stroke(r.shrink(0.5), 3., Stroke::new(1.0_f32, Color32::WHITE));
-    }
-    if response.clone().on_hover_text(label).clicked() {
+    if response
+        .clone()
+        .on_hover_text(palette_name(palette))
+        .clicked()
+    {
         response.request_focus();
         true
     } else {
@@ -4770,20 +4762,63 @@ mod tests {
         assert_eq!(image.size, [MATERIAL_ATLAS_W, MATERIAL_ATLAS_H]);
         let mut cells = Vec::new();
         for index in 0..18 {
-            let x = (index % 3) * 96;
-            let y = (index / 3) * 28;
-            let cell: Vec<_> = (y..y + 28)
+            let x = (index % 3) * MATERIAL_CELL;
+            let y = (index / 3) * MATERIAL_CELL;
+            let cell: Vec<_> = (y..y + MATERIAL_CELL)
                 .flat_map(|row| {
-                    image.pixels[row * MATERIAL_ATLAS_W + x..row * MATERIAL_ATLAS_W + x + 96]
+                    image.pixels
+                        [row * MATERIAL_ATLAS_W + x..row * MATERIAL_ATLAS_W + x + MATERIAL_CELL]
                         .iter()
                         .copied()
                 })
                 .collect();
-            assert!(cell.iter().any(|c| *c != Color32::BLACK));
+            assert_eq!(cell[0].a(), 0);
+            assert_eq!(cell[MATERIAL_CELL - 1].a(), 0);
+            assert_eq!(cell[(MATERIAL_CELL - 1) * MATERIAL_CELL].a(), 0);
+            assert_eq!(cell[MATERIAL_CELL * MATERIAL_CELL - 1].a(), 0);
+            assert!(cell.iter().any(|c| c.a() == 255 && *c != Color32::BLACK));
             assert!(!cells.contains(&cell));
             cells.push(cell);
         }
     }
+    #[test]
+    fn actual_material_previews_have_same_twenty_point_diameter_as_base_swatch() {
+        let mut a = app();
+        a.settings = true;
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut output = egui::FullOutput::default();
+        for i in 0..5 {
+            output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1200.))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
+        let texture = a.material_preview.as_ref().unwrap().id();
+        let previews = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == texture => Some(mesh.calc_bounds()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(previews.len(), 18);
+        for rect in previews {
+            assert_eq!(
+                rect.size(),
+                Vec2::splat(20.),
+                "material preview is not a circle-sized swatch"
+            );
+        }
+        let base = output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 10. && SIMPLE_PALETTES.iter().any(|p| p.color() == c.fill))).count();
+        assert_eq!(base, 8);
+    }
+
     #[test]
     fn settings_places_labeled_palettes_on_aligned_rows() {
         let mut a = app();
@@ -4802,12 +4837,12 @@ mod tests {
             );
         }
         let position = |palette: Palette| {
-            visible_label(&out, palette_name(palette)).expect("visible palette label")
+            visible_label(&out, swatch_label(palette)).expect("visible palette label")
         };
         for (group, columns) in [
             (SIMPLE_PALETTES, 8),
-            (MATERIAL_PALETTES, 3),
-            (ELEMENT_PALETTES, 3),
+            (MATERIAL_PALETTES, 9),
+            (ELEMENT_PALETTES, 9),
         ] {
             for row in group.chunks(columns) {
                 for pair in row.windows(2) {
@@ -4837,7 +4872,7 @@ mod tests {
         assert_eq!(Palette::ALL.len(), 26);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
-            let center = reveal_label(&mut a, &ctx, &mut time, palette_name(palette));
+            let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));
             click(&mut a, &ctx, &mut time, center);
             assert_eq!(a.palette, palette);
             let reopened = App::new(Some(path.clone()), false).unwrap();
@@ -4861,7 +4896,7 @@ mod tests {
         App::apply_style(&ctx);
         let mut time = 0.;
         for palette in [Palette::GoldSatin, Palette::GoldMirror, Palette::Gold] {
-            let center = reveal_label(&mut a, &ctx, &mut time, palette_name(palette));
+            let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));
             click(&mut a, &ctx, &mut time, center);
             assert_eq!(a.palette, palette);
             let reopened = App::new(Some(path.clone()), false).unwrap();
@@ -4897,18 +4932,18 @@ mod tests {
         let mut found = [false; Palette::ALL.len()];
         let last = *ELEMENT_PALETTES.last().unwrap();
         let swatch_pos = |out: &egui::FullOutput, palette: Palette| {
-            visible_label(out, palette_name(palette)).filter(|p| screen.contains(*p))
+            visible_label(out, swatch_label(palette)).filter(|p| screen.contains(*p))
         };
         let tile = |out: &egui::FullOutput, palette: Palette| {
             let at = swatch_pos(out, palette)?;
+            let pos = at - Vec2::new(0., 24.);
             out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.stroke.width > 0.
-                        && (r.rect.height() - 44.).abs() < 1.
-                        && r.rect.contains(at)
-                        && s.clip_rect.contains_rect(r.rect) =>
+                egui::Shape::Circle(c)
+                    if c.radius == 10.
+                        && c.center.distance(pos) < 1.
+                        && s.clip_rect.contains_rect(c.visual_bounding_rect()) =>
                 {
-                    Some((r.rect, r.stroke.color))
+                    Some(c.center)
                 }
                 _ => None,
             })
@@ -4933,8 +4968,7 @@ mod tests {
                 found[j] |= swatch_pos(&output, *palette).is_some();
             }
             if !clicked {
-                if let Some((rect, _)) = tile(&output, last) {
-                    let pos = rect.center();
+                if let Some(pos) = tile(&output, last) {
                     for pressed in [true, false] {
                         frame(vec![
                             egui::Event::PointerMoved(pos),
@@ -4953,8 +4987,9 @@ mod tests {
                 }
             }
             if clicked {
-                selected_border |=
-                    tile(&output, last).is_some_and(|(_, color)| color == theme_accent(last));
+                selected_border |= tile(&output, last).is_some_and(|pos| {
+                    output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 12. && c.center == pos && c.stroke.color == theme_accent(last)))
+                });
             }
             if clicked && selected_border && found.iter().all(|visible| *visible) {
                 break;
@@ -4972,7 +5007,7 @@ mod tests {
         assert_eq!(a.palette, last);
         assert!(
             selected_border,
-            "last material must show its selected tile border"
+            "last material must show its selected radio ring"
         );
     }
     #[test]
