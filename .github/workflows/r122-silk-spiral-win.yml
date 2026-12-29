@@ -1,0 +1,74 @@
+name: R122 isolated exact Windows test build and native capture
+on:
+  push:
+    branches: [lab/r122-silk-spiral-win]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/r122-target
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7e599f2a7770bcd839e281b5f65c4b5a5564d86a
+          persist-credentials: false
+      - name: Build exact candidate and non-GPU Windows suite
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne '7e599f2a7770bcd839e281b5f65c4b5a5564d86a') { throw 'Unexpected revision' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/math-saver-native.exe" ../../candidate.exe
+      - name: Exact unsigned owner-test package (no install)
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          python package.py --target x86_64-pc-windows-msvc --binary ../../candidate.exe --output ../../MathSaver-R122-TEST-7e599f2-win-x64.zip --revision 7e599f2a7770bcd839e281b5f65c4b5a5564d86a
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual default Auto capture of root and recursive child levels, menu, accepted figures
+        shell: pwsh
+        run: |
+          @'
+          import json,subprocess
+          from pathlib import Path
+          root=Path.cwd()
+          evidence=root/"evidence"
+          evidence.mkdir()
+          cases=[("silk-orbit","Silk Spiral",170,[]),("silk-track-root","Silk Spiral",170,["--follow"]),("silk-track-child","Silk Spiral",360,["--follow"]),("silk-track-grandchild","Silk Spiral",575,["--follow"]),("silk-chase-root","Silk Spiral",170,["--chase"]),("silk-chase-child","Silk Spiral",360,["--chase"]),("silk-chase-grandchild","Silk Spiral",575,["--chase"]),("collection","Silk Spiral",170,["--capture-menu"]),("dragon","Heighway dragon",1370,["--chase","--capture-zoom","16"]),("nebula","Recursive Nebula",1370,["--chase","--capture-zoom","16"])]
+          report={}
+          for case,name,phase,args in cases:
+              p=root/"profiles"/case;p.mkdir(parents=True)
+              (p/"curves.json").write_text(json.dumps({"palette":"Stardust Nebula","point_effect":"Comet","speed":0.6}),encoding="utf-8")
+              (p/"tour-seen").write_text("1")
+              try:
+                  r=subprocess.run([str(root/"candidate.exe"),"--backend","auto","--profile",str(p),"--curve",name,"--capture",str(evidence/(case+".ppm")),"--capture-phase",str(phase),"--capture-size","1280x720","--capture-frames","2",*args],capture_output=True,text=True,errors="replace",timeout=90)
+                  report[case]={"returncode":r.returncode,"stdout":r.stdout,"stderr":r.stderr,"capture":(evidence/(case+"-001.ppm")).exists()}
+                  e=p/"last-error.txt"
+                  if e.exists():report[case]["category"]=e.read_text()
+              except subprocess.TimeoutExpired as e:
+                  report[case]={"timeout":90,"message":str(e)}
+              print(case,report[case],flush=True)
+          (evidence/"receipt.json").write_text(json.dumps(report,indent=2))
+          assert all(v.get("returncode")==0 and v.get("capture") for v in report.values()),"Incomplete native Windows visual result; inspect receipt"
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: R122-exact-Windows-test-evidence
+          path: |
+            evidence/*-001.ppm
+            evidence/receipt.json
+            MathSaver-R122-TEST-7e599f2-win-x64.zip
+          if-no-files-found: warn
+          retention-days: 3
