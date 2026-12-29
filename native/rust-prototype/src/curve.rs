@@ -1723,9 +1723,16 @@ mod tests {
     #[test]
     fn denser_atlas_against_independently_sampled_formula_reference() {
         let mut worst_improvement = 0.;
-        for f in builtin_formulas().unwrap() {
+        for mut f in builtin_formulas().unwrap() {
             if f.is_discrete() {
                 continue;
+            }
+            // Silk Spiral preserves a parametric root fallback in the stable
+            // profile schema; the named canonical route uses exact discrete
+            // samples instead. Exercise the root expression reference here,
+            // rather than subtracting from that intentionally empty arc table.
+            if f.is_silk_spiral() {
+                f.name.push_str(" root fallback");
             }
             let old = super::compile_resolution(&f, STEPS * 8).unwrap();
             let candidate = compile(&f).unwrap();
