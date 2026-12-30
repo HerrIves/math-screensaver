@@ -1,8 +1,0 @@
-{
-  "name": "Orbit",
-  "x": "(2+cos(7*t))*cos(t)",
-  "y": "(2+cos(7*t))*sin(t)",
-  "z": "sin(7*t)",
-  "from": "0",
-  "to": "2*pi"
-}

@@ -1,9 +1,0 @@
-# Owner visual test only – D orbital clock and independent New Year deadlines
-
-Experimental and unsigned, not a release or approval to merge. Use a copy of your profile or the temporary test profile. Based exactly on combined #151 `b4814d795758052a312a9aa82407f764e5b12b2c` (three graphs A/B/C, new Electric Discharge, brighter ordinary background stars). No #137/#140/#147, no old persistent font-clock PR, no #145 or rejected #141 shell, no main modifications.
-
-Canonical Christmas Tree has the local time at the bottom in the selected material. With Garland the local January 1 midnight starts the mathematical greeting and expanding fireworks; fireworks finish at 00:01, and the greeting finishes at midnight January 2. Clock remains. Figure-only hides seasonal decoration; Auto Fade hides interface controls, not the artwork. Paused movement stays paused while real clock/deadlines continue. No changes to system time or saved profile. Other figures have no holiday overlays.
-
-For an immediate visual test choose Christmas Tree and any material, then Settings → Advanced → Preview New Year. It simulates a two-second countdown then the same one-minute celebration. Open Advanced and press Stop New Year preview to cancel. A temporary capture-only date/time argument enables deterministic boundary tests without touching the OS clock; use `--capture-local-time 2027-01-01T00:01:00` or `2027-01-02T00:00:00` with `--capture`; `--capture-new-year-preview` makes this deterministic capture available for a non-Garland Tree material. No new runtime installation or signing claim.
-
-This visual test does not qualify performance/power on physical GPUs or Apple Silicon. Mandatory resource gate is unchanged and independent Claude review is still required. Do not disable antivirus for unsigned test binaries.

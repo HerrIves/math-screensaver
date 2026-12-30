@@ -1,8 +1,0 @@
-{
-  "name": "Wave",
-  "x": "cos(t)",
-  "y": "sin(t)",
-  "z": "sin(6*t)",
-  "from": "0",
-  "to": "2*pi"
-}

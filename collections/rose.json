@@ -1,8 +1,0 @@
-{
-  "name": "Rose",
-  "x": "cos(5*t)*cos(t)",
-  "y": "cos(5*t)*sin(t)",
-  "z": "sin(3*t)/3",
-  "from": "0",
-  "to": "2*pi"
-}

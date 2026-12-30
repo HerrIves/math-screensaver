@@ -1,1 +1,0 @@
-{"name":"Spatial Gosper","x":"(6*t+7-abs(t-1)-9*abs(t-2)+4*abs(t-3)+6*abs(t-4)-4*abs(t-6))/28","y":"(4*t-21-3*abs(t-1)+abs(t-2)-2*abs(t-3)+4*abs(t-4)+2*abs(t-6))*sqrt(3)/28","z":"0","from":"0","to":"7"}

@@ -22,6 +22,8 @@ for size in ("1920x1080", "3456x1440"):
     for mode, zoom in (("orbit", 1), ("center", 16), ("chase", 64)):
         cases.append((f"tree-{size}-{mode}-{zoom}-off", "Christmas tree", "Garland", size, mode, zoom, False, "2026-12-30T21:12:43"))
     cases.append((f"trefoil-{size}-center-16", "Trefoil", "Garland", size, "center", 16, True, "2026-12-30T21:12:43"))
+for curve in ("Lissajous","Orbit","Rose","Star knot","Wave","Sin-Cos Map"):
+    cases.append((f"non-tree-{curve.replace(' ','-')}-center-16", curve, "Garland", "1920x1080", "center", 16, True, "2026-12-30T21:12:43"))
 for palette in ("Fire Molten", "Neon Tube"):
     cases.append((f"tree-{palette.replace(' ','-')}-chase-16-clock", "Christmas tree", palette, "1920x1080", "chase", 16, True, "2026-12-30T21:12:43"))
 # Greeting-without-clock and normal clock+celebration.
@@ -39,7 +41,7 @@ for name, curve, palette, size, mode, zoom, clock, civil_time in cases:
         (profile/"tree-clock-preferences.json").write_text(json.dumps({palette:clock}))
         (profile/"tour-seen").write_text("1")
         ppm = out / (name+"-"+variant+".ppm")
-        args = [str(binary),"--backend","vulkan","--profile",str(profile),"--curve",curve,
+        args = [str(binary),"--backend","auto","--profile",str(profile),"--curve",curve,
             "--capture-size",size,"--capture-phase","165","--capture-zoom",str(zoom),
             "--capture-local-time",civil_time,"--capture-idle-seconds","5","--capture",str(ppm)] + modes[mode]
         if palette == "Garland": args.append("--garland")
