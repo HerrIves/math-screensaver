@@ -45,6 +45,8 @@ jobs:
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
       - run: cargo +1.101.0 fmt --check
+      - name: Verify deterministic build identity and stamp freshness
+        run: python3 -B test_build_stamp.py
       # Includes both formula collections, real headless rendering and profile tests.
       - run: cargo +1.101.0 test --locked -- --test-threads=1
         env:

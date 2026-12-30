@@ -1,6 +1,7 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 mod app;
 mod blackout;
+mod build_info;
 mod camera;
 mod curve;
 mod fonts;
@@ -539,6 +540,13 @@ fn benchmark_scene_signature(
 }
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--build-info") {
+        if args.len() != 2 {
+            return Err("Use --build-info NEW_OUTPUT_FILE".into());
+        }
+        build_info::write_report(Path::new(&args[1]))?;
+        return Ok(());
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "--export-stable-profile")
@@ -551,7 +559,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let options = host::parse_options(&args)?;
     if options.help {
-        println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-menu] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N] [--capture-local-time YYYY-MM-DDTHH:MM:SS] [--capture-new-year-preview]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
+        println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --build-info NEW_OUTPUT_FILE, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-menu] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N] [--capture-local-time YYYY-MM-DDTHH:MM:SS] [--capture-new-year-preview]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
     let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
@@ -1223,10 +1231,10 @@ fn main() {
         let message = format!("MathSaver: {e}");
         eprintln!("{message}");
         let args: Vec<String> = std::env::args().skip(1).collect();
-        // Recovery exports must not create or alter any live profile on failure.
+        // Explicit file-only operations must not alter live profiles on failure.
         if args
             .first()
-            .is_some_and(|arg| arg == "--export-stable-profile")
+            .is_some_and(|arg| matches!(arg.as_str(), "--export-stable-profile" | "--build-info"))
         {
             std::process::exit(1);
         }
