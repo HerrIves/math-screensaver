@@ -43,7 +43,7 @@ swap("        for i in 0..frames+8 {\n", '''        let unix = || std::time::Sys
                 match due.checked_sub(clock.0.elapsed()) { Some(rest)=>std::thread::sleep(rest), None=>late+=1 }
             }
 ''')
-swap("let elapsed = f64::from(i)/60.;", "let elapsed = f64::from(i)/30.;")
+swap("let elapsed = f64::from(i)/60.;", "let elapsed = f64::from(i)/(if fps>0. { fps } else { 30. });")
 swap('        eprintln!("GATE_PROGRAM ', '        eprintln!("LAB_TIME {id} start={} end={} late={late}",clock.1,unix());\n        eprintln!("GATE_PROGRAM ')
 env = dict(os.environ)
 info = {}
