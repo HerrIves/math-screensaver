@@ -1,6 +1,6 @@
 """Laboratory, not for merging: the two confirmed blockers of gate run 52792913148.
 
-run.py steady|parts|first|final OUT     Build, environment, scene and timer come from the trusted gate of 8a0c76c.
+run.py steady|parts|first|final|plain OUT     Build, environment, scene and timer come from the trusted gate of 8a0c76c.
 """
 import hashlib, importlib.util, json, math, os, re, shutil, statistics as st, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -195,7 +195,7 @@ if mode in ("steady", "parts"):
                 for k in order if n % 2 else order[::-1]:
                     data.setdefault(k, []).append(scene(builds, configs[k], [CASE], on, hold, f"{(on or 'full').lower()}{hold or ''}-{n}-{k.replace(' ', '_')}")[CASE])
             report(title, data, names, CASE)
-if mode in ("first", "final"):
+if mode in ("first", "final", "plain"):
     def app(name, ref, *patches):
         commit = variant(name, ref, *patches)
         tree = out / "src" / name
@@ -208,10 +208,14 @@ if mode in ("first", "final"):
     want = {"main": (REF["main"],), "d87": (REF["d87"],), "d9": (REF["d9"],), "d9split": (REF["d9"], "split")}
     if mode == "final":
         want = {"main": (REF["main"],), "d9": (REF["d9"],), "constcore": (REF["d9"], "constcore")}
+    if mode == "plain":
+        want = {"main": (REF["main"],), "d9": (REF["d9"],), "plain": (REF["d9"], "plain")}
     plain = {k: app(k, *a) for k, a in want.items()}
     marked = {k: app(k + "-marks", *a, "marks") for k, a in want.items()}
     cwd = out / "src/d9" / gate.RUST
     names = ["main", "main again", *list(want)[1:]]
+    if mode == "plain":
+        names = ["main", "main again", "d9", "d9 again", "plain"]
 
     def first(exe, image, extra):
         with tempfile.TemporaryDirectory(dir=out) as folder:
@@ -229,14 +233,38 @@ if mode in ("first", "final"):
                     data[k].append((text, s))
         return data
 
+    def pictures(image):
+        """Byte and pixel comparison; the PNG files are for the eye."""
+        import struct, zlib
+        shots = {}
+        for k in want:
+            f = out / f"{k}.ppm"
+            process([plain[k], "--profile", out / f"profile-{image}-{k}", "--capture", f, "--capture-frames", "1", *gate.FIRST[image]], cwd, env)
+            head, body = f.read_bytes().split(b"\n255\n", 1); w, h = map(int, head.split()[1:3])
+            assert len(body) == w * h * 3
+            chunk = lambda n, d: struct.pack(">I", len(d)) + n + d + struct.pack(">I", zlib.crc32(n + d))
+            rows = b"".join(b"\0" + body[y * w * 3:(y + 1) * w * 3] for y in range(h))
+            (out / "raw" / f"{image}-{k}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+            shots[k] = body
+        for a, b in (("d9", "plain"), ("main", "d9"), ("main", "plain")):
+            d = [abs(x - y) for x, y in zip(shots[a], shots[b])]
+            print(f"PICTURE {image} {a} against {b}: bytes equal {shots[a] == shots[b]}, different values {sum(v > 0 for v in d)} of {len(d)}, largest {max(d)} of 255, lit values {sum(v > 0 for v in shots[b])}", flush=True)
+
     for image in gate.FIRST:
-        data = rounds(30, plain, image)
+        if mode == "plain":
+            pictures(image)
+        data = rounds(40 if mode == "plain" else 30, plain, image)
+        if mode == "plain":
+            for metric in ("wall", "cpu", "rss"):
+                for a, b in (("main again", "main"), ("d9 again", "d9"), ("d9", "main"), ("plain", "main"), ("plain", "main again"), ("plain", "d9"), ("plain", "d9 again")):
+                    d = sorted(100 * (x[metric] / y[metric] - 1) for (_, x), (_, y) in zip(data[a], data[b]))
+                    print(f"RESULT {image} {metric} {a} / {b}: median {med(d):+.2f}% quarter {d[len(d) // 4]:+.2f}..{d[-len(d) // 4]:+.2f} lower in {sum(v < 0 for v in d)} of {len(d)}")
         for metric in ("wall", "cpu", "user", "sys", "rss"):
             base = [s[metric] for _, s in data["main"]]
             print(f"TOTAL {image:13} {metric:5} " + " | ".join(f"{k} {med([s[metric] for _, s in data[k]]):6.1f} ({100 * (med([s[metric] / b for (_, s), b in zip(data[k], base)]) - 1):+5.1f}%)" for k in names))
         print("PICTURE", image, {k: sorted({s["sha"] for _, s in data[k]}) for k in names}, flush=True)
         (out / "raw" / f"first-{image}.json").write_text(json.dumps({k: [s for _, s in v] for k, v in data.items()}))
-    for image, extra in (("fhd-orbit", {}), ("fhd-center16", {}), ("fhd-center16", {"LAB_NOCLOCK": "1"}), ("fhd-chase16", {}), ("fhd-chase16", {"LAB_NOCLOCK": "1"})):
+    for image, extra in (("fhd-orbit", {}),) if mode == "plain" else (("fhd-orbit", {}), ("fhd-center16", {}), ("fhd-center16", {"LAB_NOCLOCK": "1"}), ("fhd-chase16", {}), ("fhd-chase16", {"LAB_NOCLOCK": "1"})):
         data = rounds(30, marked, image, extra); stages = {}
         for k in names:
             for text, s in data[k]:
@@ -253,7 +281,7 @@ if mode in ("first", "final"):
             print(f"STAGE {a:16} " + " | ".join(f"{k} " + " / ".join(f"{med([v[i] for v in by[k]]):6.1f} {med([v[i] for v in by[k]]) - base[i]:+5.1f}" for i in (0, 1)) if k in by else f"{k} {'-':>27}" for k in names))
         print("PICTURE", image, {k: sorted({s['sha'] for _, s in data[k]}) for k in names}, flush=True)
         (out / "raw" / f"stages-{image}{'-noclock' if extra else ''}.json").write_text(json.dumps(stages))
-    if mode == "final":
+    if mode in ("final", "plain"):
         sys.exit()
     # What the shader text costs before the driver sees it.
     wgsl = {k: subprocess.check_output(["git", "show", f"{REF[k]}:{gate.RUST}/src/trefoil.wgsl"], text=True) for k in REF}

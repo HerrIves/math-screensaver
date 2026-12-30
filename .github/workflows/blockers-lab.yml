@@ -9,7 +9,7 @@ jobs:
   linux:
     strategy:
       fail-fast: false
-      matrix: {mode: [final], copy: [1, 2, 3, 4, 5, 6]}
+      matrix: {mode: [plain], copy: [1, 2, 3, 4, 5, 6]}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

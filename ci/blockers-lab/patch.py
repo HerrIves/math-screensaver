@@ -1,4 +1,4 @@
-"""Laboratory, not for merging. patch.py TREE NAME...  (marks split vsconst nokeep constcore)"""
+"""Laboratory, not for merging. patch.py TREE NAME...  (marks split vsconst nokeep constcore plain)"""
 import sys
 from pathlib import Path
 
@@ -63,6 +63,20 @@ def constcore():
             }"""))
 
 
+
+def plain():
+    """Capture control: material 0 is a constant in the fragment part only; the vertex text stays as it is."""
+    whole = load("trefoil.wgsl")
+    assert whole.count("fn lights(") == 1
+    vertex, fragment = whole.split("fn lights(")
+    assert "@vertex" not in fragment and "@fragment" not in vertex and vertex.count("p.geometry.w") == 12 and fragment.count("p.geometry.w") > 30
+    del text["trefoil.wgsl"]  # the file itself is not changed
+    swap(G, MODULE, MODULE.replace('include_str!("trefoil.wgsl").into()', """{
+                let (vertex, fragment) = include_str!("trefoil.wgsl").split_once("fn lights(").expect("lab anchor");
+                format!("{vertex}fn lights({}", fragment.replace("p.geometry.w", "0.0")).into()
+            }"""))
+
+
 def marks():
     t = load(G); a = t.index('label: Some("Native ribbon shader")'); b = t.index("        });\n", a) + len("        });\n")
     t = t[:b] + '        crate::lab("wgsl modules");\n' + t[b:]
@@ -110,6 +124,6 @@ pub fn lab(stage: &str) {
 
 
 for name in sys.argv[2:]:
-    {"marks": marks, "split": split, "vsconst": vsconst, "nokeep": nokeep, "constcore": constcore}[name]()
+    {"marks": marks, "split": split, "vsconst": vsconst, "nokeep": nokeep, "constcore": constcore, "plain": plain}[name]()
 for name, t in text.items():
     (src / name).write_bytes(t.encode("utf-8"))
