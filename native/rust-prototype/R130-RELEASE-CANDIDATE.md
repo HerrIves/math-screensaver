@@ -20,7 +20,7 @@ do not merge or close every historical PR merely because this candidate exists.
 | Exact ancestor of #157 | 46 | 38–45, 48, 50–52, 57–61, 93, 95–101, 103, 111, 119, 130–136, 138, 139, 142, 148–152, 155–157 | Exact approved product baseline retained. |
 | Equivalent / superseded sibling | 35 | 34, 49, 82–88, 102, 104–110, 112–118, 120–127, 129, 143, 144 | Effective implementation already present; do not cherry-pick duplicates. |
 | Missing at baseline | 7 | 32, 36, 47, 53, 54, 55, 145 | #53 reviewed move-only Legacy relocation and #54 reviewed performance rules integrated; #32 standalone native package work added, system macOS .saver still deferred. #47 historical worklist remains at the pinned link below, not duplicated into product. #36 optional profiling/reporting and #55 wholesale documentation reorganization deferred; current README fixes only. #145 higher-cost synchronized three-body rendering not accepted into this product; existing three-body preset retained. |
-| Deferred / qualification | 4 | 137, 147, 153, 154 | Specialized renderer #137/#154 is a separate trial (owner accepts bounded memory tradeoff only with evidence); #153/#154 old integration chain is not a product feature. #147 deferred P3. Core remains exact #157 renderer with trusted gate. |
+| Deferred / qualification (at initial audit) | 4 | 137, 147, 153, 154 | #137 specialization has since been integrated in #159; #153/#154 old integration chain is not a product feature. #147 deferred P3. #159 retains the trusted gate and needs its own qualification. |
 | Experiment/lab, not product | 23 | 62–78, 81, 89–92, 94 | Preserve experiment evidence; do not merge unsupported optimization, bitness/downscale or rejected variants. No lowering quality, resolution, FPS, gate policy or sensor claim. |
 | Rejected visual/test prototype | 2 | 141, 146 | Exclude Silk Spiral attached surface and provisional test prototype. |
 
@@ -31,7 +31,7 @@ evidence. The accepted 14-preset catalog excludes retired built-ins Koch
 snowflake, Spatial Levy C and retired material Electric Fork; personal saved
 formulas and compatibility aliases remain valid.
 
-## Evidence and outstanding qualification
+## Initial #157 evidence (historical, not qualification of #159)
 
 - Pinned Rust 1.101.0, full release locked tests: 257 passed, one intentional
   explicit performance benchmark ignored. Formatting clean. Core Linux binary
@@ -53,8 +53,7 @@ formulas and compatibility aliases remain valid.
   as physical energy.
 - One branch-scoped exact-head package workflow produces Windows x64 TEST
   EXE/SCR (MSVC runtime imports inspected), Linux x64 and standalone macOS
-  Apple Silicon/Intel viewer packages. Windows static CRT comparison is a
-  separate diagnostic only. The six historical branch-specific package
+  Apple Silicon/Intel viewer packages. The initial candidate used a separate Windows static CRT comparison; #159 subsequently uses the static CRT for its TEST Windows package with direct import checks. The six historical branch-specific package
   workflows remain in Git history, not in this candidate's main-target diff.
   No system macOS .saver or physical desktop/lock/AV acceptance promised.
 - Actual hosted Check collection (including legacy browser tests), main-target
@@ -63,3 +62,40 @@ formulas and compatibility aliases remain valid.
   are retained, not proof of energy or resource improvement. No merge,
   release/tag, installation, security bypass, owner PC run or physical watt
   claim implied by this record.
+
+## Current draft #159 integration (2026-12-30)
+
+- The active candidate contains the specialized ribbon renderer, including on
+  Metal, with the established shared fallback while the requested program is
+  unavailable and during transitions. This is not a reversion to #157's
+  general-only renderer. The owner accepts bounded memory tradeoffs for speed;
+  the mandatory resource gate and its verdict have not changed. Prior red
+  gate runs remain red, including the main-target run at 36db7f1.
+- The independent physical Iris Xe matrix (Claude's report, 2026-12-30) contains
+  66+66 comparisons and reports a 24% median GPU-time reduction across all 48
+  paired timings in AB/BA testing. This is a report of targeted GPU time, not
+  evidence of battery drain or device-level energy; the raw physical logs were
+  not independently inspected for this integration. RTX 3060 is a functional
+  smoke target; physical Apple GPU and AMD remain unqualified.
+- #161 (982036fcc6396911772e94e72edb8982a1d226ba) has the approved cosmetic Auto
+  Fade A badge, only changing app.rs. Both of its required checks completed
+  successfully against #159: [collection](https://github.com/HerrIves/math-screensaver/actions/runs/52761818524)
+  and [resource](https://github.com/HerrIves/math-screensaver/actions/runs/52761818652).
+  Its 88 app tests passed locally and four native capture pairs showed only
+  the expected 32 badge pixels in awake/Settings, none in Hide/idle. Those are
+  incremental results, not release-wide qualification.
+- Windows WARP/DX12 test readback evidence: [lab run 52767665272](https://github.com/HerrIves/math-screensaver/actions/runs/52767665272)
+  used exact #159 36db7f1 and lab revision f0470756b15c796bd95723f2b3d63d15e68e4a5e.
+  The initial mapping could return an earlier frame even after the draw's
+  submission completed; re-reading the same mapping after 200 ms did not
+  refresh it, while mapping that same buffer again after unmap produced the
+  intended frame without redraw. The fixed version passed 50/50 targeted
+  cases and all 10 complete picture suites (13 passed, 2 intentionally ignored
+  in each). Apply exactly the proven test-only second-map wrapper; its first
+  mapping is discarded, the same original buffer is remapped, and strict
+  image equality and original wait remain unchanged. Production capture and
+  rendering are not changed; no claim about physical desktop behavior follows.
+- The consolidated revision's checks and package jobs must run normally at
+  its own head. Keep it draft; no merge, Ready, release, threshold change, or
+  retry for a better result. Do not treat #161 or the separate lab results as
+  a PASS for this revision against main.

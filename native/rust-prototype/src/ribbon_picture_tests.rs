@@ -110,6 +110,10 @@ impl Lab {
         scene.paint(&mut pass, self.viewport());
     }
     fn read(&self, buffer: &wgpu::Buffer) -> Vec<u8> {
+        self.read_once(buffer);
+        self.read_once(buffer)
+    }
+    fn read_once(&self, buffer: &wgpu::Buffer) -> Vec<u8> {
         let (tx, rx) = mpsc::channel();
         buffer
             .slice(..)
