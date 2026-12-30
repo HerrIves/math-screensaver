@@ -410,6 +410,15 @@ impl Camera {
             tracking,
         })
     }
+    // A flat YZ view may also be Center-tracked; never place station art
+    // against a rotated or transitioning scene.
+    pub fn flat_yz(&self) -> bool {
+        self.view == View::Yz
+            && self.follow != Follow::Chase
+            && self.transition.is_none()
+            && self.yaw.abs() < 1e-6
+            && self.pitch.abs() < 1e-6
+    }
     pub fn choose_projection(&mut self, side: View) {
         // An explicitly selected projection suspends automatic tracking.
         self.auto_elapsed = None;

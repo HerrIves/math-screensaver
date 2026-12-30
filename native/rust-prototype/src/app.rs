@@ -12,6 +12,7 @@ use crate::{
         Store, APPROVED_DONATION,
     },
     tour::{Targets, Tour},
+    train_clock::TrainClock,
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
@@ -521,6 +522,8 @@ pub struct App {
     pub focus: bool,
     pub paused: bool,
     pub holiday: HolidayClock,
+    train: Option<Box<TrainClock>>,
+    train_armed: bool,
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
@@ -692,6 +695,8 @@ impl App {
             focus: false,
             paused: false,
             holiday: HolidayClock::default(),
+            train: None,
+            train_armed: false,
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
@@ -1351,7 +1356,8 @@ impl App {
         let holiday = (self.curve.xy_upright && !self.focus)
             .then(|| self.holiday.paused_redraw_delay())
             .flatten();
-        [fade, diagnostics, requested, holiday]
+        let train = (self.train.is_some() && !self.focus).then_some(Duration::from_secs(1));
+        [fade, diagnostics, requested, holiday, train]
             .into_iter()
             .flatten()
             .min()
@@ -1460,13 +1466,113 @@ impl App {
             Some("Clock choice not saved: profile unavailable; session only.".into())
         };
     }
+    fn train_map(&self) -> bool {
+        matches!(self.selected, Selection::Builtin(i)
+            if self.builtins[i].formula.name == "Sin-Cos Map"
+                && self.current_formula == self.builtins[i].formula)
+    }
+    fn train_pose(&self) -> bool {
+        self.train_map() && self.camera.flat_yz()
+    }
+    fn train_armed(&self) -> bool {
+        self.train_armed
+    }
+    fn choose_train_clock(&mut self, visible: bool) {
+        self.train_armed = visible;
+        self.train = None;
+    }
+
+    // Session-local trigger, not a persistent true value. When enabled
+    // before entering YZ, the one-shot starts on first eligible entry.
+    // Leaving an already displayed station or the collection cancels it.
+    fn maintain_train(&mut self) -> bool {
+        if !self.train_armed && self.train.is_none() {
+            return false;
+        }
+        if !self.train_map() {
+            self.choose_train_clock(false);
+            return false;
+        }
+        if !self.camera.flat_yz() {
+            if self.train.take().is_some() {
+                self.train_armed = false;
+            }
+            return false;
+        }
+        if self.train_armed && self.train.is_none() {
+            let mut train = Box::<TrainClock>::default();
+            train.start();
+            self.train = Some(train);
+        } else if !self.train_armed
+            && self
+                .train
+                .as_ref()
+                .is_some_and(|t| !t.preview_active() && !t.capture)
+        {
+            self.train = None;
+        }
+        self.train.is_some()
+    }
+
+    pub fn update_train_capture(&mut self, time: LocalTime, age: Option<f32>) {
+        if age.is_some() && self.train_pose() {
+            self.train
+                .get_or_insert_with(Box::default)
+                .sample_capture(time, age);
+        } else if self.maintain_train() {
+            self.train.as_mut().unwrap().sample_capture(time, age);
+        }
+    }
+
+    fn paint_train(&mut self, ctx: &egui::Context) {
+        if !self.maintain_train() {
+            return;
+        }
+        let train = self.train.as_mut().unwrap();
+        if train.tick(ctx.input(|i| i.time), self.paused) {
+            self.choose_train_clock(false);
+            return;
+        }
+        if self.focus {
+            return;
+        }
+        if let Some((time, age)) = train.presented() {
+            // The canonical flat map lies in XY. Its YZ projection is a
+            // horizontal world-space segment; use the exact camera scale
+            // and current Center target, not a separately drawn platform.
+            let (lo, hi, z) = *train.bounds.get_or_insert_with(|| {
+                self.curve.points.iter().fold(
+                    (f32::INFINITY, f32::NEG_INFINITY, self.curve.points[0].z),
+                    |(lo, hi, z), p| (lo.min(p.y), hi.max(p.y), z),
+                )
+            });
+            let screen = ctx.screen_rect();
+            let scale = screen.width().min(screen.height()) * self.camera.zoom / (2. * 3.65);
+            let target = self
+                .camera
+                .center_target(self.curve.track(self.camera.phase));
+            let x = screen.center().x;
+            let y = screen.center().y - (z - target.z) * scale;
+            let platform = Rect::from_min_max(
+                Pos2::new(x + (lo - target.y) * scale, y),
+                Pos2::new(x + (hi - target.y) * scale, y),
+            );
+            train.artwork.paint(ctx, platform, time, age);
+        }
+    }
     pub fn holiday_eligible(&self) -> bool {
         self.curve.xy_upright && self.palette == Palette::Garland
     }
     pub fn update_holiday_live(&mut self, now: std::time::Instant) -> bool {
         let clock = self.clock_enabled();
         let watch = !self.focus && (clock || self.holiday_eligible());
-        self.holiday.update_live(now, watch, clock && !self.focus)
+        let holiday_changed = self.holiday.update_live(now, watch, clock && !self.focus);
+        let train_changed = if self.maintain_train() {
+            self.train.as_mut().unwrap().sample_live(now)
+        } else {
+            false
+        };
+        holiday_changed || train_changed
     }
     pub fn update_holiday_capture(&mut self, time: LocalTime, preview: bool) {
         self.holiday.update_capture(
@@ -1476,6 +1582,28 @@ impl App {
         );
     }
     pub fn ui(&mut self, ctx: &egui::Context) {
+        self.ui_without_train(ctx);
+        self.paint_train(ctx);
+    }
+
+    // Only the station scene needs to resolve a pending native shortcut
+    // between UI input and its scene overlay. Ordinary UI ordering is intact.
+    pub fn station_shortcut_context(&self) -> bool {
+        self.train_map()
+    }
+    pub fn ui_with_station_shortcuts(
+        &mut self,
+        ctx: &egui::Context,
+        shortcuts: &mut Vec<egui::Key>,
+    ) {
+        self.ui_without_train(ctx);
+        for key in shortcuts.drain(..) {
+            self.native_shortcut(ctx, key);
+        }
+        self.paint_train(ctx);
+    }
+
+    fn ui_without_train(&mut self, ctx: &egui::Context) {
         self.ui_controls(ctx);
         let show_clock = self.clock_enabled();
         self.holiday.update_presentation(
@@ -1882,6 +2010,10 @@ impl App {
         let clock_palette = self.palette;
         let mut show_clock = self.clock_enabled();
         let mut clock_commit = false;
+        let is_train_map = self.train_map();
+        let mut train_clock = is_train_map && self.train_armed();
+        let mut train_commit = false;
+        let mut train_preview = false;
         let mut diagnostic_enabled = self.diagnostics.enabled;
         let mut experiment_fps = self.experiment_fps;
         let mut display = self.display.clone();
@@ -2145,6 +2277,14 @@ impl App {
                                     ui.label(RichText::new(error).size(11.5).color(ui_accent(ui)));
                                 }
                             }
+                            if is_train_map {
+                                ui.separator();
+                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, MUTED);
+                                train_commit = ui.checkbox(&mut train_clock, "Show clock").changed();
+                                if !self.train_pose() {
+                                    ui.label(RichText::new("Choose YZ for the station clock.").size(11.5).color(MUTED));
+                                }
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
                                 .id_source("settings-advanced")
@@ -2213,6 +2353,16 @@ impl App {
                                             .on_hover_text("Two-second countdown and one-minute celebration; system time is unchanged")
                                             .clicked();
                                     }
+                                    if self.train_pose() {
+                                        let label = if self.train.as_ref().is_some_and(|t| t.preview_active()) {
+                                            "Stop train preview"
+                                        } else {
+                                            "Preview train"
+                                        };
+                                        train_preview = ui.add_enabled(!self.train_armed(), egui::Button::new(label))
+                                            .on_hover_text("Preview the station scene without changing the clock switch.")
+                                            .clicked();
+                                    }
                                     ui.separator();
                                     ui.checkbox(&mut diagnostic_enabled, "Show diagnostics");
                                 });
@@ -2274,6 +2424,12 @@ impl App {
         if clock_commit {
             self.choose_clock(clock_palette, show_clock);
         }
+        if train_commit {
+            self.choose_train_clock(train_clock);
+            if train_clock && self.train_pose() {
+                self.close_menu();
+            }
+        }
         if display != self.display {
             self.choose_display(display);
         }
@@ -2300,7 +2456,18 @@ impl App {
         if tour {
             self.tour = Some(Tour::new(false, self.tour_seen));
         }
-        if new_year && self.curve.xy_upright {
+        if train_preview && self.train_pose() {
+            let train = self.train.get_or_insert_with(Box::default);
+            if train.preview_active() {
+                train.cancel_preview();
+                if !self.train_armed() {
+                    self.train = None;
+                }
+            } else {
+                train.preview();
+                self.close_menu();
+            }
+        } else if new_year && self.curve.xy_upright {
             if self.holiday.toggle_preview(ctx.input(|i| i.time)) {
                 self.close_menu();
             }
@@ -3485,6 +3652,169 @@ mod tests {
         assert!(reopened.clock_enabled());
         reopened.choose_palette(Palette::WindZephyr);
         assert!(!reopened.clock_enabled());
+    }
+    #[test]
+    fn train_clock_checkbox_is_available_only_on_builtin_map() {
+        let mut a = app();
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.choose_palette(Palette::YellowArrow);
+        a.camera.choose_projection(View::Yz);
+        a.settings = true;
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        reveal_label(&mut a, &ctx, &mut time, "Show clock");
+        a.camera.choose_projection(View::Yz);
+        reveal_label(&mut a, &ctx, &mut time, "Show clock");
+        a.camera.choose_projection(View::Yz);
+        a.choose_palette(Palette::Gold);
+        reveal_label(&mut a, &ctx, &mut time, "Show clock");
+        a.choose_named("Trefoil").unwrap();
+        let other = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&other, "Show clock").is_none());
+    }
+    #[test]
+    fn train_clock_real_controls_start_now_and_reset_without_profile_changes() {
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-station-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
+        let mut a = App::new(Some(path.clone()), false).unwrap();
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.choose_palette(Palette::Gold);
+        a.camera.choose_projection(View::Yz);
+        a.settings = true;
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        settle(&mut a, &ctx, &mut time);
+        assert!(!a.train_armed() && a.train.is_none());
+        let before = std::fs::read(a.store.profile_path()).ok();
+        let clock_before = a.store.clock_preferences().unwrap();
+        click_label(&mut a, &ctx, &mut time, "Show clock");
+        assert!(a.train_armed());
+        assert_eq!(a.store.clock_preferences().unwrap(), clock_before);
+        assert_eq!(std::fs::read(a.store.profile_path()).ok(), before);
+        a.update_train_capture(LocalTime::parse("2026-12-30T14:32:45").unwrap(), None);
+        let mut art = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(a.train.as_ref().unwrap().presented().unwrap().1.unwrap() < 2.);
+        assert!(visible_label(&art, "Damn it. This stupid train is late again.").is_none());
+        for _ in 0..24 {
+            time += 0.25;
+            art = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(visible_label(&art, "Damn it. This stupid train is late again.").is_some());
+        for _ in 0..180 {
+            time += 0.25;
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!a.train_armed() && a.train.is_none());
+        assert_eq!(a.store.clock_preferences().unwrap(), clock_before);
+        assert_eq!(std::fs::read(a.store.profile_path()).ok(), before);
+        a.settings = true;
+        click_label(&mut a, &ctx, &mut time, "Advanced");
+        click_label(&mut a, &ctx, &mut time, "Preview train");
+        assert!(!a.settings && a.train.as_ref().unwrap().preview_active() && !a.train_armed());
+        a.update_train_capture(LocalTime::parse("2026-12-30T14:32:45").unwrap(), None);
+        a.train.as_mut().unwrap().capture = false;
+        for _ in 0..180 {
+            time += 0.25;
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!a.train_armed() && a.train.is_none());
+        a.settings = true;
+        click_label(&mut a, &ctx, &mut time, "Show clock");
+        assert!(a.train_armed());
+        a.camera.choose_projection(View::Yz);
+        settle(&mut a, &ctx, &mut time);
+        assert!(!a.train_armed() && a.train.is_none());
+        a.settings = true;
+        click_label(&mut a, &ctx, &mut time, "Show clock");
+        assert!(a.train_armed() && a.train.is_none());
+        a.camera.choose_projection(View::Yz);
+        settle(&mut a, &ctx, &mut time);
+        assert!(a.train_armed() && a.train.is_some());
+        a.choose_named("Christmas tree").unwrap();
+        a.choose_palette(Palette::Garland);
+        settle(&mut a, &ctx, &mut time);
+        assert!(a.clock_enabled() && !a.train_armed() && a.train.is_none());
+        drop(a);
+        let mut reopened = App::new(Some(path), false).unwrap();
+        reopened.choose_named("Sin-Cos Map").unwrap();
+        assert!(!reopened.train_armed());
+    }
+
+    #[test]
+    fn train_capture_never_changes_preference_or_other_scenes() {
+        let mut a = app();
+        let local = LocalTime::parse("2026-12-30T14:30:07").unwrap();
+        a.choose_named("Trefoil").unwrap();
+        a.camera.choose_projection(View::Yz);
+        a.update_train_capture(local, Some(5.));
+        assert!(a.train.is_none());
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.camera.view = View::Xy;
+        a.update_train_capture(local, Some(5.));
+        assert!(a.train.is_none());
+        a.camera.choose_projection(View::Yz);
+        let before = a.store.clock_preferences().unwrap();
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        a.update_train_capture(local, Some(16.));
+        let out = settle(&mut a, &ctx, &mut time);
+        assert!(a.train.as_ref().unwrap().presented().is_some());
+        assert_eq!(a.store.clock_preferences().unwrap(), before);
+        assert!(visible_label(&out, "And of course, not a single bench.").is_some());
+        a.update_train_capture(local, Some(42.));
+        settle(&mut a, &ctx, &mut time);
+        assert!(a.train.as_ref().unwrap().presented().is_none());
+        assert_eq!(a.store.clock_preferences().unwrap(), before);
+        a.choose_named("Trefoil").unwrap();
+        settle(&mut a, &ctx, &mut time);
+        assert!(a.train.is_none());
+    }
+    #[test]
+    fn train_native_shortcuts_hide_or_cancel_before_painting() {
+        let mut a = app();
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.camera.choose_projection(View::Yz);
+        a.choose_train_clock(true);
+        let local = LocalTime::parse("2026-12-30T14:30:07").unwrap();
+        a.update_train_capture(local, None);
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let input = |time| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.))),
+            time: Some(time),
+            ..Default::default()
+        };
+        for n in 0..=24 {
+            let _ = ctx.run(input(f64::from(n) * 0.25), |ctx| a.ui(ctx));
+        }
+        let mut keys = vec![egui::Key::F];
+        let hidden = ctx.run(input(6.25), |ctx| {
+            a.ui_with_station_shortcuts(ctx, &mut keys)
+        });
+        assert!(a.focus && a.train_armed() && keys.is_empty());
+        assert!(visible_label(&hidden, "Damn it. This stupid train is late again.").is_none());
+        let mut keys = vec![egui::Key::F];
+        let shown = ctx.run(input(6.5), |ctx| {
+            a.ui_with_station_shortcuts(ctx, &mut keys)
+        });
+        assert!(!a.focus && a.train_armed());
+        assert!(visible_label(&shown, "Damn it. This stupid train is late again.").is_some());
+        let mut keys = vec![egui::Key::G, egui::Key::G];
+        let changed = ctx.run(input(6.75), |ctx| {
+            a.ui_with_station_shortcuts(ctx, &mut keys)
+        });
+        assert_eq!(a.camera.follow, Follow::Chase);
+        assert!(!a.train_armed() && a.train.is_none());
+        assert!(visible_label(&changed, "Damn it. This stupid train is late again.").is_none());
     }
     #[test]
     fn permanent_tree_clock_and_advanced_preview_real_button() {

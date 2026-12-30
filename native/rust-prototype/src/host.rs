@@ -83,6 +83,7 @@ pub struct Options {
     pub capture_idle: Option<f64>,
     pub capture_local_time: Option<crate::holiday::LocalTime>,
     pub capture_new_year_preview: bool,
+    pub capture_train_age: Option<f32>,
     pub garland: bool,
     pub curve: Option<String>,
     pub chase: bool,
@@ -114,6 +115,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_idle: None,
         capture_local_time: None,
         capture_new_year_preview: false,
+        capture_train_age: None,
         garland: false,
         curve: None,
         chase: false,
@@ -186,7 +188,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     .ok_or("Missing capture frame count")?
                     .parse::<u32>()
                     .map_err(|_| "Invalid capture frame count")?;
-                if !(1..=360).contains(&n) {
+                if !(1..=900).contains(&n) {
                     return Err("Invalid capture frame count".into());
                 }
                 opt.capture_frames = n;
@@ -238,6 +240,18 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 opt.capture_idle = Some(seconds);
             }
             "--capture-new-year-preview" => opt.capture_new_year_preview = true,
+            "--capture-train-age" => {
+                i += 1;
+                let age = args
+                    .get(i)
+                    .ok_or("Missing train capture age")?
+                    .parse::<f32>()
+                    .map_err(|_| "Invalid train capture age")?;
+                if !age.is_finite() || !(-1. ..=crate::train_clock::LENGTH).contains(&age) {
+                    return Err("Train capture age must be -1..42 seconds".into());
+                }
+                opt.capture_train_age = Some(age);
+            }
             "--capture-local-time" => {
                 i += 1;
                 opt.capture_local_time = Some(
@@ -320,6 +334,11 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     if (opt.capture_local_time.is_some() || opt.capture_new_year_preview) && opt.capture.is_none() {
         return Err("Capture local time requires --capture".into());
     }
+    if opt.capture_train_age.is_some() && (opt.capture.is_none() || opt.capture_new_year_preview) {
+        return Err(
+            "Train preview requires --capture and cannot combine with New Year preview".into(),
+        );
+    }
     if opt.capture_zoom.is_some() && opt.capture.is_none() {
         return Err("Capture zoom requires --capture".into());
     }
@@ -344,6 +363,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         && (opt.capture.is_none() || opt.experiment_fps != ExperimentFps::Display)
     {
         return Err("Capture refresh rate requires --capture and --experiment-fps display".into());
+    }
+    if opt.capture_frames > 360 && opt.capture_train_age.is_none() {
+        return Err("Ordinary capture frame count must be 1..360".into());
     }
     if opt.capture_frames > 1 && opt.capture.is_none() {
         return Err("Capture frames requires --capture".into());
@@ -1056,6 +1078,38 @@ mod tests {
             "f.ppm",
             "--capture-refresh-hz",
             "100"
+        ])
+        .is_err());
+    }
+    #[test]
+    fn train_capture_age_is_bounded_and_exclusive_to_capture() {
+        let parse =
+            |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        for (text, age) in [("-1", -1.), ("4.4", 4.4), ("42", 42.)] {
+            let got = parse(&["--capture", "f.ppm", "--capture-train-age", text]).unwrap();
+            assert_eq!(got.capture_train_age, Some(age));
+        }
+        for invalid in ["NaN", "inf", "-1.1", "42.1"] {
+            assert!(parse(&["--capture", "f.ppm", "--capture-train-age", invalid]).is_err());
+        }
+        assert!(parse(&["--capture-train-age", "1"]).is_err());
+        let long = parse(&[
+            "--capture",
+            "f.ppm",
+            "--capture-train-age",
+            "0",
+            "--capture-frames",
+            "840",
+        ])
+        .unwrap();
+        assert_eq!(long.capture_frames, 840);
+        assert!(parse(&["--capture", "f.ppm", "--capture-frames", "840"]).is_err());
+        assert!(parse(&[
+            "--capture",
+            "f.ppm",
+            "--capture-train-age",
+            "1",
+            "--capture-new-year-preview",
         ])
         .is_err());
     }
