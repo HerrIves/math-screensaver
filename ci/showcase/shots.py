@@ -9,37 +9,30 @@ HD, FHD, TILE, WIDE = "1280x720", "1920x1080", "640x480", "1280x640"
 shots = {}
 def add(name, shape, palette, yaw=0, pitch=0, zoom=1, mode="", size=HD, phase=400, effect="Comet", frames=2, focus=True, extra=()):
     shots[name] = (shape, palette, yaw, pitch, zoom, mode, size, phase, effect, frames, focus, extra)
-for size, tag in ((HD, "hd"), (FHD, "fhd"), (WIDE, "wide")):
-    add(f"hero-orbit-corona-{tag}", "Orbit", "Electric Corona", 0.6, 0.5, 1.25, size=size, effect="Christmas Star")
-    add(f"hero-orbit-ember-{tag}", "Orbit", "Fire Ember", 0.6, 0.5, 1.25, size=size, effect="Christmas Star")
-    add(f"hero-rose-corona-{tag}", "Rose", "Electric Corona", 0, 0, 1.3, size=size, effect="Christmas Star")
-    add(f"hero-lissajous-arc-{tag}", "Lissajous", "Neon Arc", 1.6, -0.5, 1.2, size=size, effect="Christmas Star")
-    add(f"hero-tree-{tag}", "Christmas tree", "Garland", 0, 0, 1.2, size=size, effect="Christmas Star")
-add("hero-star-nebula-hd", "Star knot", "Stardust Nebula", 0, 0, 1.3, effect="Christmas Star")
-add("close-ember", "Trefoil", "Fire Ember", 0.5, 0.4, 6, "--follow", phase=300, frames=20)
-add("close-lightning", "Trefoil", "Electric Lightning", 0.5, 0.4, 6, "--follow", phase=300, frames=20)
-add("close-gosper", "Spatial Gosper", "Teal", 0.4, 0.3, 5, "--follow", phase=700, frames=20)
-add("close-gosper-ember", "Spatial Gosper", "Fire Ember", 0, 0, 4, "--chase", phase=700, frames=20)
-add("chase-tree", "Christmas tree", "Garland", 0, 0, 1, "--chase", phase=700, frames=20)
-add("chase-knot-corona", "Star knot", "Electric Corona", 0, 0, 1.2, "--chase", phase=700, frames=20)
-for f in (90, 200, 330):
-    add(f"new-year-{f}", "Christmas tree", "Garland", 0, 0, 1, effect="Christmas Star", frames=f, extra=("--capture-local-time", "2027-01-01T00:00:01", "--capture-new-year-preview"))
-add("tree-clock", "Christmas tree", "Garland", 0, 0, 1, effect="Christmas Star", extra=("--capture-local-time", "2026-12-31T23:57:00"))
+REST = ("--capture-idle-seconds", "30")  # the menus fade away by themselves
+star = dict(effect="Christmas Star", focus=False, extra=REST)
+add("hero", "Orbit", "Electric Corona", 0.6, 0.5, 1.25, size=FHD, **star)
+add("hero-ember", "Orbit", "Fire Ember", 0.6, 0.5, 1.25, size=FHD, **star)
+add("social-preview", "Orbit", "Electric Corona", 0.6, 0.5, 1.25, size=WIDE, **star)
+for f in (120, 240, 360, 480):
+    add(f"new-year-{f}", "Christmas tree", "Garland", 0, 0, 1, frames=f, effect="Christmas Star", focus=False, extra=(*REST, "--capture-local-time", "2027-01-01T00:00:01", "--capture-new-year-preview"))
+add("tree-clock", "Christmas tree", "Garland", 0, 0, 1, effect="Christmas Star", focus=False, extra=(*REST, "--capture-local-time", "2026-12-31T23:57:00"))
+rest = dict(focus=False, extra=REST, size=TILE)
+VIEWS = {"Chase along a knot": ("Star knot", "Electric Corona", 0, 0, 1.2, "--chase", 700), "Inside a Gosper curve": ("Spatial Gosper", "Fire Ember", 0, 0, 4, "--chase", 700),
+         "Under the garland": ("Christmas tree", "Garland", 0, 0, 1, "--chase", 700), "Close to lightning": ("Trefoil", "Electric Lightning", 0.5, 0.4, 4, "--follow", 300)}
+for name, (shape, palette, yaw, pitch, zoom, mode, phase) in VIEWS.items():
+    add(f"view-{name}", shape, palette, yaw, pitch, zoom, mode, phase=phase, frames=20, **{**rest, "size": HD})
 ui = dict(focus=False, effect="Christmas Star")
-add("ui-scene", "Orbit", "Electric Corona", 0.6, 0.5, 1, **ui)
-add("ui-collection", "Orbit", "Electric Corona", 0.6, 0.5, 1, extra=("--capture-menu",), **ui)
-add("ui-collection-star", "Star knot", "Neon Arc", 0, 0, 1, extra=("--capture-menu",), **ui)
-add("ui-settings", "Star knot", "Fire Ember", 0, 0, 1, extra=("--capture-settings",), **ui)
-for n in "123":
-    add(f"ui-tour-{n}", "Trefoil", "Gold", 0, 0, 1, extra=("--capture-tour", n), **ui)
-for name, palette, *view in (("Trefoil", "Neon Tube", 0, 0, 1.2), ("Star knot", "Neon Arc", 0, 0, 1.2), ("Lissajous", "Electric Lightning", 1.6, -0.5, 1.15), ("Orbit", "Water Current", 0, 0, 1.15), ("Rose", "Electric Corona", 0, 0, 1.2),
-                             ("Wave", "Teal", 1.6, -0.5, 1.2), ("Christmas tree", "Garland", 0, 0, 1.15), ("Heighway dragon", "Fire Ember", -0.7, 0.7, 1.7), ("Recursive Nebula", "Stardust Nebula", 0, 0, 1.9), ("Thomas attractor", "Gold", 0.7, 0.35, 1.2),
-                             ("Three-body orbit", "Violet", 0, 0, 1.2), ("Spatial Gosper", "Water Current", 1.6, -0.5, 1.15), ("Changing Attractor", "Silver", 0, 0, 1.05), ("Sin-Cos Map", "Yellow Arrow", 0, 0, 1.2)):
-    add(f"shape-{name}", name, palette, *view, size=TILE, phase=700)
-MATERIALS = ["Neon Tube", "Neon Arc", "Gold Satin", "Gold Mirror", "Silver Mercury", "Silver Chrome", "Stardust Nebula", "Stardust Trail", "Yellow Arrow", "Garland", "Fire Ember", "Fire Molten", "Water Caustic", "Water Current", "Wind Zephyr", "Wind Sirocco",
-             "Electric Lightning", "Electric Corona", "Electric Gap"]
+add("collection", "Star knot", "Neon Arc", 0, 0, 1, extra=("--capture-menu",), **ui)
+add("settings", "Star knot", "Fire Ember", 0, 0, 1, extra=("--capture-settings",), **ui)
+SHAPES = {"Trefoil": ("Neon Tube", 0, 0, 1.2), "Star knot": ("Neon Arc", 0, 0, 1.2), "Lissajous": ("Violet", 1.6, -0.5, 1.15), "Orbit": ("Water Current", 0, 0, 1.15), "Rose": ("Pink", 0, 0, 1.2), "Wave": ("Teal", 1.6, -0.5, 1.2),
+          "Christmas tree": ("Garland", 0, 0, 1.15), "Three-body orbit": ("Electric Corona", 0, 0, 1.2), "Heighway dragon": ("Fire Ember", -0.7, 0.7, 1.9), "Spatial Gosper": ("Water Current", 0, 0, 1.3), "Recursive Nebula": ("Stardust Nebula", 0, 0, 1.9),
+          "Changing Attractor": ("Silver", 0, 0, 1.05)}
+for name, (palette, *view) in SHAPES.items():
+    add(f"shape-{name}", name, palette, *view, phase=700, **rest)
+MATERIALS = ["Electric Corona", "Fire Ember", "Neon Arc", "Electric Lightning", "Garland", "Water Current", "Neon Tube", "Stardust Nebula", "Yellow Arrow", "Silver Mercury", "Gold Satin", "Fire Molten"]
 for m in MATERIALS:
-    add(f"mat-{m}", "Orbit", m, 0, 0, 3, "--follow", TILE, 460, frames=20)
+    add(f"mat-{m}", "Orbit", m, 0, 0, 3, "--follow", phase=460, frames=20, **rest)
 def take(item):
     name, (shape, palette, yaw, pitch, zoom, mode, size, phase, effect, frames, focus, extra) = item
     env = {**os.environ, "SHOT_YAW": str(yaw), "SHOT_PITCH": str(pitch), "SHOT_PALETTE": palette, "SHOT_EFFECT": effect, "LP_NUM_THREADS": "1"}
@@ -53,10 +46,15 @@ def take(item):
     shutil.rmtree(work)
 with ThreadPoolExecutor(4) as pool:
     list(pool.map(take, shots.items()))
-def sheet(name, files, tile, width):
-    subprocess.check_call(["montage", "-font", FONT, "-label", "%t", *files, "-tile", tile, "-resize", f"{width}x", "-geometry", "+4+4", "-background", "#333", "-fill", "white", out / f"{name}.jpeg"])
-sheet("sheet-hero", sorted(final.glob("hero*")), "3x", 620)
-sheet("sheet-scene", [*sorted(final.glob("c*")), *sorted(final.glob("new*")), *sorted(final.glob("tree*")), *sorted(final.glob("ui*"))], "3x", 620)
-sheet("sheet-shapes", sorted(final.glob("shape*")), "5x", 370)
-sheet("sheet-materials", sorted(final.glob("mat*")), "5x", 370)
+def grid(name, prefix, names, columns, width, height):
+    tiles = []
+    for k, n in enumerate(names):
+        tile = out / f"{prefix}{k:02}.png"; tiles.append(tile)
+        subprocess.check_call(["convert", final / f"{prefix}{n}.png", "-resize", f"{width}x{height}^", "-gravity", "center", "-extent", f"{width}x{height}", "-font", FONT, "-pointsize", "19", "-gravity", "southwest",
+                               "-stroke", "#000c", "-strokewidth", "4", "-fill", "black", "-annotate", "+14+11", n, "-stroke", "none", "-fill", "#d8dde3", "-annotate", "+14+11", n, tile])
+    subprocess.check_call(["montage", *tiles, "-font", FONT, "-label", "", "-tile", f"{columns}x", "-geometry", "+3+3", "-background", "#20242a", "-strip", "-sampling-factor", "4:4:4", "-quality", "92", final / f"{name}.jpg"])
+grid("materials", "mat-", MATERIALS, 4, 400, 300)
+grid("shapes", "shape-", SHAPES, 4, 400, 300)
+grid("views", "view-", VIEWS, 2, 800, 450)
+subprocess.check_call(["montage", "-font", FONT, "-label", "%t", *sorted(final.glob("hero*")), final / "tree-clock.png", *sorted(final.glob("new*")), final / "collection.png", final / "settings.png", "-tile", "3x", "-resize", "620x", "-geometry", "+4+4", "-background", "#333", "-fill", "white", out / "sheet-scene.jpeg"])
 print("SHOTS", len(list(final.glob("*.png"))), "of", len(shots))
