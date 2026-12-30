@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
+from build_stamp import verify_build_stamp
+
 HERE = Path(__file__).resolve().parent
 CARGO = ["cargo", "+1.101.0"]
 UNSTAMPED = "unstamped|Unstamped build (opt in with MATHSAVER_BUILD_STAMP=1)"
@@ -29,7 +31,8 @@ def fixture(tmp):
     shutil.copy(HERE / "build.rs", manifest / "build.rs")
     (manifest / "Cargo.toml").write_text('[package]\nname="stamp-test"\nversion="0.2.0"\nedition="2021"\n')
     src = manifest / "src/main.rs"
-    src.write_text('fn main(){println!("{}|{}",env!("MATHSAVER_BUILD_SHORT"),env!("MATHSAVER_BUILD_REVISION"));}\n')
+    shutil.copy(HERE / "src/build_info.rs", manifest / "src/build_info.rs")
+    src.write_text('mod build_info; fn main(){let args: Vec<_>=std::env::args_os().collect(); if args.len()==3 && args[1]=="--build-info" {build_info::write_report(std::path::Path::new(&args[2])).unwrap(); return;} println!("{}|{}",env!("MATHSAVER_BUILD_SHORT"),env!("MATHSAVER_BUILD_REVISION"));}\n')
     (repo / "README.md").write_text("fixture")
     (repo / ".gitignore").write_text("ignored.rs\n")
     env = {**os.environ, "CARGO_TARGET_DIR": str(tmp / "target")}
@@ -49,11 +52,19 @@ def fixture(tmp):
         artifact = next(item for item in map(json.loads, output.splitlines())
                         if item.get("reason") == "compiler-artifact" and item.get("executable"))
         exe = Path(artifact["executable"])
-        return (cmd([str(exe)], cwd, process_env), artifact["fresh"], hashlib.sha256(exe.read_bytes()).hexdigest())
+        return (cmd([str(exe)], cwd, process_env), artifact["fresh"], hashlib.sha256(exe.read_bytes()).hexdigest(), exe)
 
     def check(name, value, expected, fresh=None):
         print(name, value, "expected", expected, "fresh", fresh, flush=True)
         assert value[0] == expected and (fresh is None or value[1] == fresh)
+
+    def reject_report(binary, revision, version="0.2.0"):
+        try:
+            verify_build_stamp(binary, revision, version)
+        except ValueError as error:
+            assert "stamp mismatch" in str(error)
+        else:
+            raise AssertionError("Invalid compiled build report accepted")
 
     def clean(rev):
         return f"{rev[:8]}|{rev}"
@@ -90,8 +101,21 @@ def fixture(tmp):
     assert before[2] == after[2] == rebuilt[2]
     assert gate.identical_programs(fingerprint(before), fingerprint(rebuilt))
     print("actual docs-only fixture executable identity via CI predicate:", rebuilt[2], flush=True)
+    reject_report(rebuilt[3], rev)
 
-    check("opt-in same checkout", buildrun(), clean(rev), False)
+    verified = buildrun()
+    check("opt-in same checkout", verified, clean(rev), False)
+    assert hashlib.sha256(verify_build_stamp(verified[3], rev, "0.2.0")).hexdigest() == verified[2]
+    report = tmp / "new-info"
+    cmd([str(verified[3]), "--build-info", str(report)])
+    expected = f"v0.2.0 · Build {rev[:8]}\nSource revision: {rev}.\n".encode()
+    assert report.read_bytes() == expected
+    assert subprocess.run([str(verified[3]), "--build-info", str(report)], cwd=tmp,
+                          capture_output=True).returncode != 0
+    assert report.read_bytes() == expected
+    reject_report(verified[3], rev, "0.3.0")
+    reject_report(verified[3], "f" * 40)
+    print("actual native report and no-overwrite check PASS", flush=True)
     check("opt-in no-op", buildrun(), clean(rev), True)
     git("update-index", "--force-write-index")
     check("index rewrite no-op", buildrun(), clean(rev), True)
@@ -113,7 +137,9 @@ def fixture(tmp):
     check("packed to loose advance", buildrun(), clean(nextrev), False)
     original = src.read_text()
     src.write_text(original + "// local change\n")
-    check("dirty source", buildrun(), dirty(nextrev), False)
+    dirty_build = buildrun()
+    check("dirty source", dirty_build, dirty(nextrev), False)
+    reject_report(dirty_build[3], nextrev)
     path = "native/rust-prototype/src/main.rs"
     git("add", path)
     check("stage same dirty file no-op", buildrun(), dirty(nextrev), True)
@@ -142,7 +168,10 @@ def fixture(tmp):
     archive = tmp / "archive"
     shutil.copytree(repo, archive, ignore=shutil.ignore_patterns(".git"))
     archive_manifest = archive / "native/rust-prototype"
-    check("no git archive", buildrun(archive_manifest), UNKNOWN)
+    unknown_build = buildrun(archive_manifest)
+    check("no git archive", unknown_build, UNKNOWN)
+    reject_report(unknown_build[3], nextrev)
+    print("actual native reports rejected unstamped, wrong revision/version, dirty and unknown", flush=True)
     check("archive opt-in no-op", buildrun(archive_manifest), UNKNOWN, True)
     check("archive default", buildrun(archive_manifest, False), UNSTAMPED)
     check("archive default no-op", buildrun(archive_manifest, False), UNSTAMPED, True)

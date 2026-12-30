@@ -1,3 +1,4 @@
+use crate::build_info::{BUILD_LABEL, BUILD_REVISION};
 use crate::{
     camera::{Camera, Follow, View, DEFAULT_SPEED},
     curve::{builtin_formulas, compile, Curve, Formula, FractalKind},
@@ -14,13 +15,6 @@ use crate::{
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
-const BUILD_LABEL: &str = concat!(
-    "v",
-    env!("CARGO_PKG_VERSION"),
-    " · Build ",
-    env!("MATHSAVER_BUILD_SHORT")
-);
-const BUILD_REVISION: &str = concat!("Source revision: ", env!("MATHSAVER_BUILD_REVISION"), ".");
 pub(crate) const TEXT: Color32 = Color32::from_rgb(219, 224, 230);
 pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(27, 30, 34, 200);
 pub(crate) const BORDER: Color32 = Color32::from_rgb(65, 73, 80);
