@@ -203,7 +203,7 @@ impl Lab {
                 label: Some("Original ribbon shader"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
             });
-        ["vs", "compact_vs"].map(|vertex| {
+        ["vs"].map(|vertex| {
             ribbon_pipeline(
                 &self.device,
                 &scene.pipeline_layout,
@@ -219,7 +219,6 @@ impl Lab {
         scene.specialized_enabled = false;
         let mut swap = |scene: &mut SceneGpu| {
             std::mem::swap(&mut scene.core, &mut original[0]);
-            std::mem::swap(&mut scene.compact_core, &mut original[1]);
         };
         swap(scene);
         let image = self.image(scene);
@@ -253,7 +252,7 @@ impl Lab {
     }
 }
 /// The direct and the compact pipeline of the renderer before specialization.
-type Original = [wgpu::RenderPipeline; 2];
+type Original = [wgpu::RenderPipeline; 1];
 const STEPS: [(&str, [usize; 2]); 3] = [
     ("original to shared", [0, 1]),
     ("shared to specialized", [1, 2]),

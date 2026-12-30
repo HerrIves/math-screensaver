@@ -89,8 +89,27 @@ struct VertexOut {
     @location(6) camera_z:f32,
 }
 @vertex
-fn vs(@builtin(vertex_index) i:u32)->VertexOut{
-    return vertex(i);
+fn vs(@builtin(vertex_index) i:u32,@builtin(instance_index) compact:u32)->VertexOut{
+    // Instance 0 draws the plain triangle list, instance 1 the compact one.
+    // One entry keeps one pipeline, so the fragment program compiles once.
+    var corner=i;
+    if compact!=0u {
+        if p.geometry.y>0.5 {
+            let slot=i/6u;
+            let seg=mini_blocks[slot/32u]+i32(slot%32u);
+            if seg<0 || seg>=i32(p.eye.w) {
+                var out:VertexOut;
+                out.pos=vec4<f32>(2.0,2.0,2.0,1.0);out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=0u;out.radius=0.0;out.camera_z=0.0;
+                return out;
+            }
+            corner=u32(seg)*6u+i%6u;
+        } else {
+            // Same exact oriented triangle list and shared corner order.
+            let edge=i%4u;
+            corner=(i/4u)*6u+select(edge,5u,edge==3u);
+        }
+    }
+    return vertex(corner);
 }
 @vertex
 fn compact_vs(@builtin(vertex_index) i:u32)->VertexOut{

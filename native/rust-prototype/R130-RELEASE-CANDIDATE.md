@@ -68,11 +68,11 @@ formulas and compatibility aliases remain valid.
 - The active candidate contains the specialized ribbon renderer, including on
   Metal, with the established shared fallback while the requested program is
   unavailable and during transitions. This is not a reversion to #157's
-  general-only renderer. The owner accepts bounded memory tradeoffs for speed;
+  general-only renderer. The owner accepted #137's bounded memory increase for speed, not an unrestricted waiver of #159's increased main-target resources;
   the mandatory resource gate and its verdict have not changed. Prior red
   gate runs remain red, including the main-target run at 36db7f1.
 - The independent physical Iris Xe matrix (Claude's report, 2026-12-30) contains
-  66+66 comparisons and reports a 24% median GPU-time reduction across all 48
+  66+66 tests and reports a 24% median GPU-time reduction across all 48
   paired timings in AB/BA testing. This is a report of targeted GPU time, not
   evidence of battery drain or device-level energy; the raw physical logs were
   not independently inspected for this integration. RTX 3060 is a functional
@@ -99,3 +99,40 @@ formulas and compatibility aliases remain valid.
   its own head. Keep it draft; no merge, Ready, release, threshold change, or
   retry for a better result. Do not treat #161 or the separate lab results as
   a PASS for this revision against main.
+
+## Startup pipeline consolidation, on d87f759 (2026-12-30)
+
+Apply the exact three-file patch reviewed in
+[one-pipeline.patch](https://github.com/HerrIves/math-screensaver/blob/ce52a4f6d4c6a0092793625c9c1436a7c5fde027/ci/startup-lab/one-pipeline.patch).
+It avoids creating the second steady shared pipeline eagerly: the ordinary
+shared vertex entry uses instance 0 for direct addressing and instance 1
+for compact packed/indexed addressing. The latter preserves the original
+corner and packed-slot mapping. Specialized and transition compact
+pipelines retain their own existing compact vertex entry; background, head
+and ordinary draws retain instance 0. No specialized path is disabled,
+including Metal. No geometry counts, shader material formulas, mandatory
+gate source, image thresholds, or readback strictness are changed.
+The trusted driver's exact specialized-program detection anchors and counts
+are unchanged. The in-tree comparison's "original" shared shader uses the
+current WGSL, so cross-revision pixel equality needs separate evidence.
+
+Reported by Claude from the startup lab on exact d87f759:
+- Physical Intel Iris Xe, Vulkan and DX12, 256/256 cross-revision image pairs
+  pixel-exact, 66/66 tests on each backend, no measurable steady GPU
+  regression. DX12 startup approximately 3.2 s → 1.4 s.
+- Software Vulkan startup relative to main approximately +4–5% rather than
+  +36–44%, startup RSS 0…+1% rather than +8–9%. Residual all-scenes RSS
+  approximately +8% or +17% rather than +19% or +31% in the reported runs:
+  remaining increase is not erased, and the trusted main-target paired
+  gate on this revision must decide.
+- Nonstandard full WARP concurrent suite crash also occurred 10/10 on the
+  control and 20/20 across two trials; this is not evidence the patch
+  introduced it. The normal packaged picture-suite pattern passed 3/3 in
+  the lab. Official package tests are still required.
+- These lab results were reported, not independently remeasured during
+  this integration. Virtual Metal cross-revision qualification is underway;
+  physical Apple, AMD, and new NVIDIA results are not established. No
+  device-level energy conclusion follows. Historical failed and inconclusive
+  gates remain in the record. Check collection, main-target resource gate
+  and all native package receipts must complete on the new exact head.
+  No merge, Ready, release, threshold change, or selective retry.

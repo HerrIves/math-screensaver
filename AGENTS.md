@@ -541,6 +541,17 @@ design that causes repeatable visible stalls or increased resource use even
 when shader source or raster output matches. Keep rejected alternatives and raw observations in
 the experiment record; this rule does not relax the mandatory resource gate.
 
+When steady shared pipelines duplicate the same fragment program solely for
+triangle addressing, test consolidation into a draw-uniform instance-index
+choice before accepting duplicate eager compilation. Preserve direct,
+indexed, packed, nonzero base-vertex/base-instance, particle/background and
+transition paths; keep genuine specialization separate. Compare cross-revision
+native frames in addition to the current shared/specialized test, first-frame
+latency/RSS and steady GPU timings on each relevant backend. The R130
+[one-pipeline startup experiment](native/rust-prototype/R130-RELEASE-CANDIDATE.md)
+is a candidate with reported Iris Xe improvements and outstanding Metal and
+resource qualification, not permission to change gate thresholds or policy.
+
 For ordered caches, profile real incremental update and eviction paths, not
 only cold construction or short runs that never consume the prefetched tail.
 If expiration is monotonic in the sorted key order, consider limiting work to

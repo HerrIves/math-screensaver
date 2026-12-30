@@ -1666,7 +1666,6 @@ pub struct SceneGpu {
     specialized: RibbonCache<wgpu::RenderPipeline>,
     shared_shader: Arc<wgpu::ShaderModule>,
     core: wgpu::RenderPipeline,
-    compact_core: wgpu::RenderPipeline,
     pipeline_layout: Arc<wgpu::PipelineLayout>,
     format: wgpu::TextureFormat,
     transition_core: Option<RibbonPipelines>,
@@ -1828,14 +1827,6 @@ impl SceneGpu {
             contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let compact_core = ribbon_pipeline(
-            device,
-            &pl,
-            [&shader; 2],
-            format,
-            "Exact compacted ribbon triangle lists",
-            "compact_vs",
-        );
         Self {
             // MATHSAVER_SPECIALIZED=0 keeps the shared program, for comparisons.
             specialized_enabled: std::env::var_os("MATHSAVER_SPECIALIZED")
@@ -1844,7 +1835,6 @@ impl SceneGpu {
             specialized: RibbonCache::new(),
             shared_shader: Arc::new(shader),
             core,
-            compact_core,
             pipeline_layout: pl,
             format,
             transition_core: None,
@@ -2584,7 +2574,7 @@ impl SceneGpu {
                 .expect("prepared transition pipeline");
             (&pair.0, &pair.1)
         } else {
-            (&self.core, &self.compact_core)
+            (&self.core, &self.core)
         };
         // Only the ribbon draws change; background and particles keep `core`.
         let specialized = self.specialized_ribbon();
@@ -2635,7 +2625,7 @@ impl SceneGpu {
         if self.packed_enabled {
             if self.packed_count > 0 {
                 pass.set_pipeline(specialized.unwrap_or(compact_core));
-                pass.draw(0..self.packed_count * 6, 0..1);
+                pass.draw(0..self.packed_count * 6, 1..2);
             }
             // One moving segment is not worth a second compilation.
             pass.set_pipeline(core);
@@ -2655,7 +2645,7 @@ impl SceneGpu {
                     pass.draw_indexed(
                         (start - origin) * 6..(end - origin) * 6,
                         (origin * 4) as i32,
-                        0..1,
+                        1..2,
                     );
                     start = end;
                 }
