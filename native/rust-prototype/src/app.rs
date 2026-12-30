@@ -414,6 +414,15 @@ fn overlay_tint(color: Color32, opacity: f32) -> Color32 {
         color.gamma_multiply(opacity)
     }
 }
+fn paint_auto_badge(painter: &egui::Painter, center: Pos2, color: Color32) {
+    painter.text(
+        center + Vec2::new(9., -9.),
+        egui::Align2::CENTER_CENTER,
+        "A",
+        egui::FontId::proportional(10.),
+        color,
+    );
+}
 fn fade_control_color(palette: Palette, hidden: bool, hovered: bool, focused: bool) -> Color32 {
     let strength = if hidden {
         if focused {
@@ -1771,13 +1780,7 @@ impl App {
                 }
                 ui.painter().circle_filled(r.center(), 3., color);
                 if auto {
-                    painter.text(
-                        c + Vec2::new(9., -9.),
-                        egui::Align2::CENTER_CENTER,
-                        "A",
-                        egui::FontId::proportional(10.),
-                        color,
-                    );
+                    paint_auto_badge(painter, c, color);
                 }
                 let response = response.on_hover_text(title);
                 let (count, pending) = track_activations(&response, previous_track_press);
@@ -1832,11 +1835,10 @@ impl App {
                 ));
                 paint.circle_filled(c, 1.8, color);
                 if !hidden {
-                    let indicator = c + Vec2::new(8., -8.);
                     if self.fade_always {
-                        paint.circle_filled(indicator, 1.7, color);
+                        paint.circle_filled(c + Vec2::new(8., -8.), 1.7, color);
                     } else {
-                        paint.circle_stroke(indicator, 1.7, Stroke::new(0.8_f32, color));
+                        paint_auto_badge(paint, c, color);
                     }
                 }
                 clicked = if hidden {
@@ -4252,6 +4254,32 @@ mod tests {
             .iter()
             .any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label))
     }
+    fn auto_badge(output: &egui::FullOutput, at: Rect) -> Option<(Vec2, egui::FontId, Color32)> {
+        let center = output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.radius == 9. && at.contains(c.center) => Some(c.center),
+            _ => None,
+        })?;
+        output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "A" => {
+                let pos = t.pos + t.galley.size() * 0.5;
+                if !at.contains(pos) || !s.clip_rect.contains(pos) {
+                    return None;
+                }
+                let format = &t.galley.job.sections[0].format;
+                let color = t.override_text_color.unwrap_or(format.color);
+                Some((
+                    pos - center,
+                    format.font_id.clone(),
+                    if color == Color32::PLACEHOLDER {
+                        t.fallback_color
+                    } else {
+                        color
+                    },
+                ))
+            }
+            _ => None,
+        })
+    }
     /// Height of the complete panel, with both power readings.
     const WANTED: Option<f32> = Some(256.);
     fn assert_only_fade(output: &egui::FullOutput) {
@@ -4634,19 +4662,18 @@ mod tests {
                 .as_ptr())
         );
         let mode_mark = |out: &egui::FullOutput| {
-            out.shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Circle(c)
-                        if c.radius == 1.7 && fade.expand(2.).contains(c.center) =>
-                    {
-                        Some(c.fill)
-                    }
-                    _ => None,
-                })
-                .unwrap()
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Circle(c) if c.radius == 1.7 && fade.expand(2.).contains(c.center) => {
+                    Some(c.fill)
+                }
+                _ => None,
+            })
         };
-        assert_eq!(mode_mark(&full), Color32::TRANSPARENT);
+        assert_eq!(mode_mark(&full), None);
+        assert_eq!(
+            auto_badge(&full, fade).map(|(_, font, color)| (font, color)),
+            Some((egui::FontId::proportional(10.), ring(&full)))
+        );
 
         let awake = frame(
             &mut a,
@@ -4655,10 +4682,13 @@ mod tests {
             vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
         );
         assert_eq!(ring(&awake), ring(&full));
+        assert_eq!(auto_badge(&awake, fade), auto_badge(&full, fade));
         click(&mut a, &ctx, &mut time, fade.center());
         assert!(a.focus && !a.fade_always);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
+        assert_eq!(auto_badge(&hidden, fade), None);
+        assert_eq!(mode_mark(&hidden), None);
         click(&mut a, &ctx, &mut time, fade.center());
         assert!(!a.focus && a.fade_always);
         frame(
@@ -4670,7 +4700,8 @@ mod tests {
         time += 10.;
         let always = frame(&mut a, &ctx, &mut time, vec![]);
         assert_eq!(ring(&always), ring(&full));
-        assert_ne!(mode_mark(&always), Color32::TRANSPARENT);
+        assert_eq!(mode_mark(&always), Some(ring(&always)));
+        assert_eq!(auto_badge(&always, fade), None);
         a.native_shortcut(&ctx, egui::Key::F);
         assert!(a.focus && a.fade_always);
         a.native_shortcut(&ctx, egui::Key::F);
@@ -4693,6 +4724,7 @@ mod tests {
         let menu = settle(&mut a, &ctx, &mut time);
         assert!(has_label(&menu, "Settings"));
         assert_eq!(ring(&menu), ring(&full));
+        assert_eq!(auto_badge(&menu, fade), auto_badge(&full, fade));
         a.settings = false;
         a.native_shortcut(&ctx, egui::Key::F);
         assert!(a.focus && !a.fade_always);
@@ -4737,6 +4769,11 @@ mod tests {
         };
         let intermediate = sample(&mut a, AUTO_FADE_DELAY + AUTO_FADE_DURATION / 2., vec![]);
         assert!((i32::from(alpha(&intermediate)) * 2 - i32::from(alpha(&full))).abs() <= 2);
+        assert_eq!(auto_badge(&full, fade).unwrap().2.a(), alpha(&full));
+        assert_eq!(
+            auto_badge(&intermediate, fade).unwrap().2.a(),
+            alpha(&intermediate)
+        );
         let hidden = sample(&mut a, 5., vec![]);
         assert!(hidden
             .shapes
@@ -4848,7 +4885,7 @@ mod tests {
             assert_eq!(a.camera.zoom, zoom);
             let output = frame(&mut a, &ctx, &mut time, vec![]);
             assert!(output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==9. && track.contains(c.center) && c.stroke.width==if follow==Follow::Orbit {1.3} else {2.})));
-            assert_eq!(has_label(&output, "A"), auto);
+            assert_eq!(auto_badge(&output, track).is_some(), auto);
         }
         a.fade_always = false;
         frame(
@@ -4872,6 +4909,52 @@ mod tests {
         );
         native_click(&mut a, &mut time);
         assert_eq!(a.camera.follow, Follow::Center);
+    }
+    #[test]
+    fn both_auto_controls_use_matching_badges_after_real_clicks() {
+        let mut a = app();
+        a.choose_named("Trefoil").unwrap();
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let b = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            None,
+        );
+        let initial = settle(&mut a, &ctx, &mut time);
+        assert_eq!(auto_badge(&initial, b.track), None);
+        assert!(auto_badge(&initial, b.fade).is_some());
+        for _ in 0..3 {
+            click(&mut a, &ctx, &mut time, b.track.center());
+        }
+        assert!(a.camera.auto_tracking());
+        frame(
+            &mut a,
+            &ctx,
+            &mut time,
+            vec![egui::Event::PointerMoved(Pos2::new(700., 350.))],
+        );
+        let out = settle(&mut a, &ctx, &mut time);
+        let (track_offset, track_font, track_color) = auto_badge(&out, b.track).unwrap();
+        let (fade_offset, fade_font, fade_color) = auto_badge(&out, b.fade).unwrap();
+        assert!((track_offset - fade_offset).length() <= 1.);
+        assert!((track_offset - Vec2::new(9., -9.)).length() <= 1.);
+        assert_eq!(track_font, fade_font);
+        assert_eq!(track_font, egui::FontId::proportional(10.));
+        // Each badge retains the palette tint and opacity of its own contour.
+        for (target, badge_color) in [(b.track, track_color), (b.fade, fade_color)] {
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 9. && target.contains(c.center) && c.stroke.color == badge_color)));
+        }
+        // Opening Settings through the real menu retains both Auto indicators.
+        click(&mut a, &ctx, &mut time, Pos2::new(66.2, 29.4));
+        let menu = settle(&mut a, &ctx, &mut time);
+        assert!(a.editor && has_label(&menu, "Collections"));
+        click_label(&mut a, &ctx, &mut time, "Settings");
+        assert!(a.settings);
+        let settings = settle(&mut a, &ctx, &mut time);
+        assert!(has_label(&settings, "Settings"));
+        assert!(auto_badge(&settings, b.track).is_some());
+        assert!(auto_badge(&settings, b.fade).is_some());
     }
     #[test]
     fn track_button_preserves_two_clicks_in_one_delayed_input_frame() {
