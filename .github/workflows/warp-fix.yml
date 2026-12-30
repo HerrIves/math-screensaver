@@ -23,7 +23,7 @@ jobs:
           set -eu
           rustup toolchain install 1.101.0 --profile minimal; rustup default 1.101.0
           F=src/ribbon_picture_tests.rs; L=../../lab/ci/warp-lab
-          make() { cargo test --release --locked --bin math-saver-native --no-run 2>&1 | grep -E '^error|Finished' || true; cp "$(ls -t target/release/deps/math_saver_native-*.exe | head -1)" "$RUNNER_TEMP/$1.exe"; }
+          make() { cargo test --release --locked --bin math-saver-native --no-run --message-format=json 2>/dev/null > "$RUNNER_TEMP/b.json"; python -c "import json,shutil,sys; e=[m['executable'] for m in map(json.loads,open(sys.argv[1],encoding='utf-8')) if m.get('executable') and m['profile']['test']]; shutil.copy2(e[-1],sys.argv[2]); print('BUILT',e[-1])" "$RUNNER_TEMP/b.json" "$RUNNER_TEMP/$1.exe"; }
           make plain; python $L/patch2.py fix $F; make fix; git checkout -q $F
           sed -i 's/\r$//' $F; python $L/patch.py $F; python $L/patch2.py look $F; make look
           cpu=$(powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name" | tr -d '\r' | head -1)
