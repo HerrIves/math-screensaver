@@ -45,12 +45,21 @@ swap("        for i in 0..frames+8 {\n", '''        let unix = || std::time::Sys
 ''')
 swap("let elapsed = f64::from(i)/60.;", "let elapsed = f64::from(i)/(if fps>0. { fps } else { 30. });")
 swap('        eprintln!("GATE_PROGRAM ', '        eprintln!("LAB_TIME {id} start={} end={} late={late}",clock.1,unix());\n        eprintln!("GATE_PROGRAM ')
+# "off" draws with the shared program of the same executable; GATE_PROGRAM counts the real choice.
+swap("let waited = specialized_ribbon_wait(&mut scene,&device);",
+     'let waited = if std::env::var_os("LAB_SHARED").is_some() { 0. } else { specialized_ribbon_wait(&mut scene,&device) };')
 env = dict(os.environ)
 info = {}
 for ref in sys.argv[2:]:
     full = subprocess.check_output(["git", "rev-parse", ref + "^{commit}"], text=True).strip()
     built = gate.build(repo, full, out / "trees", rust, env)
     short = full[:8]
+    tests = out / "tests" / short
+    subprocess.check_call(["git", "worktree", "add", "--detach", "-f", str(tests), full])
+    if (tests / gate.RUST / "src/ribbon_picture_tests.rs").exists():
+        log = subprocess.check_output(["cargo", "test", "--release", "--locked", "--no-run", "--message-format=json", "--bin", "math-saver-native"], cwd=tests / gate.RUST, env=env, text=True, encoding="utf-8")
+        exe = [m["executable"] for m in map(json.loads, log.splitlines()) if m.get("executable") and m.get("profile", {}).get("test")]
+        shutil.copy2(exe[-1], out / f"{short}-tests.exe")
     for kind in ("scene", "app"):
         shutil.copy2(built[kind], out / f"{short}-{kind}.exe")
     info[short] = {k: built[k] for k in ("ref", "specialized_ribbon", "scene_sha256", "app_sha256")}
