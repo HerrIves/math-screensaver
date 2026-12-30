@@ -827,3 +827,48 @@ impl Film {
         self.add(&before, &after)
     }
 }
+
+/// Laboratory only: raw frames of the original and of the shared program.
+#[test]
+fn lab_clip_frames() {
+    let (Ok(clip), Ok(dir)) = (std::env::var("LAB_CLIP"), std::env::var("LAB_DUMP")) else {
+        return;
+    };
+    let (name, palette, follow, zoom, phase) = match clip.as_str() {
+        "1" => ("Heighway dragon", Palette::FireMolten, Follow::Center, 32., 320.),
+        "2" => ("Trefoil", Palette::FireMolten, Follow::Chase, 64., 320.),
+        "3" => ("Rose", Palette::FireMolten, Follow::Orbit, 1., 20333.7),
+        "4" => ("Trefoil", Palette::ElectricLightning, Follow::Center, 6., 20333.7),
+        "5" => ("Sin-Cos Map", Palette::FireMolten, Follow::Chase, 64., 320.),
+        _ => panic!("unknown clip"),
+    };
+    let lab = Lab::new([1280, 720]).unwrap();
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let mut original = lab.original(&scene);
+    let curve = curve(name);
+    let mut camera = Camera::default();
+    camera.set_follow(follow);
+    camera.capture_zoom(zoom);
+    camera.phase = phase;
+    let mut files =
+        ["original", "special"].map(|s| std::fs::File::create(format!("{dir}/{s}.raw")).unwrap());
+    for frame in 1..=300 {
+        camera.advance(1. / 60., true);
+        lab.prepare_camera(
+            &mut scene,
+            &curve,
+            1,
+            &mut camera,
+            palette,
+            PointEffect::Comet,
+            frame as f32 / 60.,
+        );
+        let before = lab.original_image(&mut scene, &mut original);
+        // The shared program: with LAB_INVARIANT it has the error of 885b584.
+        scene.specialized_enabled = false;
+        let after = lab.image(&scene);
+        for (file, image) in files.iter_mut().zip([before, after]) {
+            std::io::Write::write_all(file, &image).unwrap();
+        }
+    }
+}
