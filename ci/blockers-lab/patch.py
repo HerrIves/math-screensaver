@@ -1,4 +1,4 @@
-"""Laboratory, not for merging. patch.py TREE NAME...  (marks split vsconst)"""
+"""Laboratory, not for merging. patch.py TREE NAME...  (marks split vsconst nokeep constcore)"""
 import sys
 from pathlib import Path
 
@@ -44,6 +44,23 @@ def split():
 def vsconst():
     """Diagnosis only: the vertex program gets the constants of the fragment program too."""
     swap(G, "        [shared, &shader],\n        format,\n        \"Specialized ribbon\",", "        {\n            let _ = shared;\n            [&shader, &shader]\n        },\n        format,\n        \"Specialized ribbon\",")
+
+
+def nokeep():
+    """Diagnosis only: without the line that keeps every fragment input on Vulkan."""
+    swap("ribbon_program.rs", 'let keep = if vulkan { KEEP_INPUTS } else { "" };', 'let keep = if vulkan && KEEP_INPUTS.is_empty() { KEEP_INPUTS } else { "" };')
+
+
+def constcore():
+    """Diagnosis only: the first program knows its material, palette kind and camera (LAB_CONST)."""
+    swap(G, MODULE, MODULE.replace('include_str!("trefoil.wgsl").into()', """{
+                let mut text = include_str!("trefoil.wgsl").to_owned();
+                let values = std::env::var("LAB_CONST").expect("LAB_CONST");
+                for (name, value) in ["p.geometry.w", "p.tint.w", "p.camera.z"].iter().zip(values.split(' ')) {
+                    text = text.replace(name, value);
+                }
+                text.into()
+            }"""))
 
 
 def marks():
@@ -93,6 +110,6 @@ pub fn lab(stage: &str) {
 
 
 for name in sys.argv[2:]:
-    {"marks": marks, "split": split, "vsconst": vsconst}[name]()
+    {"marks": marks, "split": split, "vsconst": vsconst, "nokeep": nokeep, "constcore": constcore}[name]()
 for name, t in text.items():
     (src / name).write_bytes(t.encode("utf-8"))

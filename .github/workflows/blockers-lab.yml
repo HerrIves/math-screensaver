@@ -9,7 +9,7 @@ jobs:
   linux:
     strategy:
       fail-fast: false
-      matrix: {mode: [steady, parts, first]}
+      matrix: {mode: [final], copy: [1, 2, 3, 4, 5, 6]}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -24,4 +24,4 @@ jobs:
           python3 -B -u ci/blockers-lab/run.py ${{ matrix.mode }} "$RUNNER_TEMP/out"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with: {name: "blockers-${{ matrix.mode }}", path: "${{ runner.temp }}/out/raw", if-no-files-found: ignore}
+        with: {name: "blockers-${{ matrix.mode }}-${{ matrix.copy }}", path: "${{ runner.temp }}/out/raw", if-no-files-found: ignore}

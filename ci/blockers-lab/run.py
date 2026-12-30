@@ -1,6 +1,6 @@
 """Laboratory, not for merging: the two confirmed blockers of gate run 52792913148.
 
-run.py steady|parts|first OUT     Build, environment, scene and timer come from the trusted gate of 8a0c76c.
+run.py steady|parts|first|final OUT     Build, environment, scene and timer come from the trusted gate of 8a0c76c.
 """
 import hashlib, importlib.util, json, math, os, re, shutil, statistics as st, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -25,10 +25,16 @@ print("CPU", subprocess.check_output("lscpu | grep 'Model name'", shell=True, te
       "| mesa", subprocess.check_output("dpkg -l mesa-vulkan-drivers | tail -1", shell=True, text=True).split()[2], flush=True)
 
 
+if mode == "final" and "EPYC" not in open("/proc/cpuinfo").read():
+    print("RESULT skipped: this machine has no EPYC processor"); sys.exit()
+
+
 def variant(name, ref, *patches):
     if not patches:
         return ref
     tree = out / "src" / name
+    if tree.exists():  # built before in this job
+        return subprocess.check_output(["git", "-C", str(tree), "rev-parse", "HEAD"], text=True).strip()
     run("git", "worktree", "add", "--detach", "-f", tree, ref)
     run(sys.executable, "-B", repo / "ci/blockers-lab/patch.py", tree, *patches)
     run("git", "-C", tree, "-c", "user.name=lab", "-c", "user.email=lab@example.invalid", "commit", "-qam", "lab " + name)
@@ -140,6 +146,20 @@ def report(title, data, configs, case, raw=False):
     sys.stdout.flush()
 
 
+if mode == "final":
+    # Material 0 is what all three first images and the steady scene draw. The other two values stay run-time ones.
+    env["LAB_CONST"] = "0.0 p.tint.w p.camera.z"
+    want = {"main": (REF["main"],), "d9": (REF["d9"],), "vsconst": (REF["d9"], "vsconst"), "nokeep": (REF["d9"], "nokeep"), "both": (REF["d9"], "vsconst", "nokeep"), "constcore": (REF["d9"], "constcore")}
+    builds = {k: gate.build(repo, variant(k, *a), out / "trees", harness(), env) for k, a in want.items()}
+    configs = {"main": ("main", 0), "main again": ("main", 0), "d9": ("d9", 0), "vsconst": ("vsconst", 0), "nokeep": ("nokeep", 0), "both": ("both", 0), "d9 shared": ("d9", 1), "sh.constcore": ("constcore", 1)}
+    names = list(configs)
+    for title, case, on in (("whole scene", CASE, ""), ("one pixel visible (vertex work)", CASE, "VERTICES"), ("whole scene", "trefoil-orbit-fhd", "")):
+        data = {}
+        for n in range(8):
+            order = names[n % len(names):] + names[:n % len(names)]
+            for k in order if n % 2 else order[::-1]:
+                data.setdefault(k, []).append(scene(builds, configs[k], [case], on, None, f"final-{case}-{on}-{n}-{k.replace(' ', '_')}")[case])
+        report(title, data, names, case, raw=not on)
 if mode in ("steady", "parts"):
     want = {"main": (REF["main"],), "d87": (REF["d87"],), "d9": (REF["d9"],)}
     if mode == "parts":
@@ -175,21 +195,23 @@ if mode in ("steady", "parts"):
                 for k in order if n % 2 else order[::-1]:
                     data.setdefault(k, []).append(scene(builds, configs[k], [CASE], on, hold, f"{(on or 'full').lower()}{hold or ''}-{n}-{k.replace(' ', '_')}")[CASE])
             report(title, data, names, CASE)
-else:
+if mode in ("first", "final"):
     def app(name, ref, *patches):
         commit = variant(name, ref, *patches)
         tree = out / "src" / name
-        if not patches:
+        if not patches and not tree.exists():
             run("git", "worktree", "add", "--detach", "-f", tree, ref)
         run("cargo", "+1.101.0", "build", "--release", "--locked", "--bin", "math-saver-native", cwd=tree / gate.RUST, env=env)
         exe = out / f"{name}-app"; shutil.copy2(out / "target/release/math-saver-native", exe)
         print("BUILD", name, commit, flush=True)
         return exe
     want = {"main": (REF["main"],), "d87": (REF["d87"],), "d9": (REF["d9"],), "d9split": (REF["d9"], "split")}
+    if mode == "final":
+        want = {"main": (REF["main"],), "d9": (REF["d9"],), "constcore": (REF["d9"], "constcore")}
     plain = {k: app(k, *a) for k, a in want.items()}
     marked = {k: app(k + "-marks", *a, "marks") for k, a in want.items()}
     cwd = out / "src/d9" / gate.RUST
-    names = ["main", "main again", "d87", "d9", "d9split"]
+    names = ["main", "main again", *list(want)[1:]]
 
     def first(exe, image, extra):
         with tempfile.TemporaryDirectory(dir=out) as folder:
@@ -208,7 +230,7 @@ else:
         return data
 
     for image in gate.FIRST:
-        data = rounds(40, plain, image)
+        data = rounds(30, plain, image)
         for metric in ("wall", "cpu", "user", "sys", "rss"):
             base = [s[metric] for _, s in data["main"]]
             print(f"TOTAL {image:13} {metric:5} " + " | ".join(f"{k} {med([s[metric] for _, s in data[k]]):6.1f} ({100 * (med([s[metric] / b for (_, s), b in zip(data[k], base)]) - 1):+5.1f}%)" for k in names))
@@ -231,6 +253,8 @@ else:
             print(f"STAGE {a:16} " + " | ".join(f"{k} " + " / ".join(f"{med([v[i] for v in by[k]]):6.1f} {med([v[i] for v in by[k]]) - base[i]:+5.1f}" for i in (0, 1)) if k in by else f"{k} {'-':>27}" for k in names))
         print("PICTURE", image, {k: sorted({s['sha'] for _, s in data[k]}) for k in names}, flush=True)
         (out / "raw" / f"stages-{image}{'-noclock' if extra else ''}.json").write_text(json.dumps(stages))
+    if mode == "final":
+        sys.exit()
     # What the shader text costs before the driver sees it.
     wgsl = {k: subprocess.check_output(["git", "show", f"{REF[k]}:{gate.RUST}/src/trefoil.wgsl"], text=True) for k in REF}
     common, _ = wgsl["d9"].split("@vertex\nfn vs(", 1); vertex, rest = wgsl["d9"].split("fn lights(", 1)
