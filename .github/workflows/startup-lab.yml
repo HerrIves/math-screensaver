@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: {persist-credentials: false, fetch-depth: 0}
       - run: |
+          set +e
           rustup toolchain install 1.101.0 --profile minimal
           git worktree add --detach "$RUNNER_TEMP/v" 36db7f1da9ed4ae06ec34161ff066d96dddd4e26
           V="${{ matrix.variant }}"; python ci/startup-lab/patch.py "$RUNNER_TEMP/v" ${V/none/} read
