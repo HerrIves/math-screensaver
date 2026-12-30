@@ -77,7 +77,6 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WindSirocco,
     Palette::ElectricLightning,
     Palette::ElectricCorona,
-    Palette::ElectricGap,
     Palette::Garland,
 ];
 
@@ -93,10 +92,10 @@ fn palette_name(palette: Palette) -> &'static str {
 }
 
 fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
-    // Retired Fork profiles select the remaining discharge material. The old
-    // stored name remains readable; the next normal save writes Electric Gap.
-    if matches!(name, Some("Electric Fork" | "18")) {
-        return Some(Palette::ElectricGap);
+    // Retired discharge names and their historical IDs remain readable.
+    // Corona is the closest retained palette; the next normal save writes its name.
+    if matches!(name, Some("Electric Fork" | "18" | "Electric Gap" | "19")) {
+        return Some(Palette::ElectricCorona);
     }
     Palette::ALL
         .into_iter()
@@ -2003,8 +2002,7 @@ impl App {
                                 ui.scope(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.;
                                     ui.label(RichText::new(label).color(MUTED));
-                                    // Keep the original eight element swatches together.
-                                    // Keep the remaining discharge swatch after the original elements.
+                                    // Keep the eight retained element swatches together.
                                     let columns = material_columns.min(8);
                                     for (row_index, row) in palettes.chunks(columns).enumerate() {
                                         ui.horizontal(|ui| {
@@ -2018,12 +2016,9 @@ impl App {
                                                     material_width,
                                                     Some((
                                                         texture,
-                                                        material_cell_index(
-                                                            color,
-                                                            offset
-                                                                + row_index * material_columns
-                                                                + i,
-                                                        ),
+                                                        offset
+                                                            + row_index * material_columns
+                                                            + i,
                                                     )),
                                                 ) {
                                                     chosen_palette = Some(color);
@@ -2676,6 +2671,7 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
 // Actual #119 native material strips, downsampled and alpha-masked once
 // by ci/experiments/generate-material-circle-atlas.py. One smaller texture,
 // decoded lazily; no per-frame masks, thumbnail draws or texture writes.
+// The retired discharge cell is retained in the historical atlas but is never displayed.
 const MATERIAL_CELL: usize = 28;
 const MATERIAL_ATLAS_W: usize = MATERIAL_CELL * 3;
 const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 7;
@@ -2691,12 +2687,6 @@ fn material_atlas_image() -> egui::ColorImage {
         .map(|p| digit(p[0]) * 16 + digit(p[1]))
         .collect();
     egui::ColorImage::from_rgba_unmultiplied([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgba)
-}
-fn material_cell_index(palette: Palette, old_index: usize) -> usize {
-    match palette {
-        Palette::ElectricGap => 19,
-        _ => old_index,
-    }
 }
 fn material_preview_uv(index: usize) -> Rect {
     let u = (index % 3) as f32 / 3.;
@@ -2730,7 +2720,6 @@ fn swatch_label(palette: Palette) -> &'static str {
         Palette::WindSirocco => "Wind\nSirocco",
         Palette::ElectricLightning => "Electric\nLightning",
         Palette::ElectricCorona => "Electric\nCorona",
-        Palette::ElectricGap => "Electric\nGap",
         _ => palette_name(palette),
     }
 }
@@ -5388,32 +5377,76 @@ mod tests {
     }
 
     #[test]
-    fn retired_fork_profile_loads_as_gap_and_keeps_user_data_on_save() {
-        let path =
-            std::env::temp_dir().join(format!("mathsaver-retired-fork-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        let mut a = App::new(Some(path.clone()), false).unwrap();
-        let original = a.current_formula.clone();
-        let mut old = a.data();
-        old.palette = Some("Electric Fork".into());
-        old.speed = Some(0.37);
-        old.curves.push(original.clone());
-        a.store.save(&old).unwrap();
-        drop(a);
-        let mut reopened = App::new(Some(path.clone()), false).unwrap();
-        assert_eq!(reopened.palette, Palette::ElectricGap);
-        assert_eq!(reopened.current_formula, original);
-        assert_eq!(reopened.store.load().unwrap(), old);
-        assert_eq!(palette_from_profile(Some("18")), Some(Palette::ElectricGap));
-        assert!(!Palette::ALL.iter().any(|p| p.label() == "Electric Fork"));
-        reopened.remember_settings("palette migration");
-        let saved = reopened.store.load().unwrap();
-        assert_eq!(saved.palette.as_deref(), Some("Electric Gap"));
-        assert_eq!(saved.curves, old.curves);
-        assert_eq!(saved.selected, old.selected);
-        assert_eq!(saved.speed, old.speed);
-        assert_eq!(saved.point_effect, old.point_effect);
-        let _ = std::fs::remove_dir_all(path);
+    fn retired_electric_profiles_load_as_corona_and_keep_user_data_on_save() {
+        for (i, alias) in ["Electric Fork", "18", "Electric Gap", "19"]
+            .into_iter()
+            .enumerate()
+        {
+            let path = std::env::temp_dir().join(format!(
+                "mathsaver-retired-electric-{}-{i}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            let mut a = App::new(Some(path.clone()), false).unwrap();
+            let original = a.current_formula.clone();
+            let mut old = a.data();
+            old.palette = Some(alias.into());
+            old.speed = Some(0.37);
+            old.curves.push(original.clone());
+            a.store.save(&old).unwrap();
+            drop(a);
+            let mut reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, Palette::ElectricCorona, "{alias}");
+            assert_eq!(reopened.current_formula, original);
+            assert_eq!(reopened.store.load().unwrap(), old);
+            assert_eq!(
+                palette_from_profile(Some(alias)),
+                Some(Palette::ElectricCorona)
+            );
+            reopened.remember_settings("palette migration");
+            let saved = reopened.store.load().unwrap();
+            assert_eq!(saved.palette.as_deref(), Some("Electric Corona"));
+            assert_eq!(saved.curves, old.curves);
+            assert_eq!(saved.selected, old.selected);
+            assert_eq!(saved.speed, old.speed);
+            assert_eq!(saved.point_effect, old.point_effect);
+            assert_eq!(saved.match_particle_palette, old.match_particle_palette);
+            assert_eq!(saved.display, old.display);
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+
+    #[test]
+    fn diagnostics_settings_omit_retired_electric_row() {
+        let mut a = app();
+        a.settings = true;
+        a.toggle_diagnostics(true);
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut out = egui::FullOutput::default();
+        for i in 0..5 {
+            out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1200.))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
+        let pos = |p: Palette| visible_label(&out, swatch_label(p)).expect("visible palette");
+        let lightning = pos(Palette::ElectricLightning);
+        let corona = pos(Palette::ElectricCorona);
+        let arrow = pos(Palette::YellowArrow);
+        let garland = pos(Palette::Garland);
+        assert!(lightning.x < corona.x && (lightning.y - corona.y).abs() < 7.);
+        assert!(
+            visible_label(&out, "Electric\nGap").is_none(),
+            "retired Gap still visible"
+        );
+        assert!(visible_label(&out, "Electric\nFork").is_none());
+        assert!(arrow.y > corona.y && arrow.y - corona.y < 75.);
+        assert!((arrow.y - garland.y).abs() < 7.);
     }
 
     #[test]
@@ -5471,7 +5504,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(previews.len(), 19);
+        assert_eq!(previews.len(), 18);
         for rect in previews {
             assert_eq!(
                 rect.size(),
@@ -5566,7 +5599,7 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 27);
+        assert_eq!(Palette::ALL.len(), 26);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));

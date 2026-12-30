@@ -385,7 +385,8 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
     let curves = [curve("Trefoil"), curve("Rose")];
     let mut keys = Vec::new();
     let mut cases = Vec::new();
-    for palette in Palette::ALL {
+    // Keep the retired renderer fallback covered without listing it in the product.
+    for palette in Palette::ALL.into_iter().chain([Palette::ElectricGap]) {
         let look = (palette.material_id() as u8, palette == Palette::Garland);
         if !keys.contains(&look) {
             keys.push(look);
@@ -395,7 +396,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
     assert_eq!(
         keys.len(),
         20,
-        "18 original materials, Garland and Electric Gap fallback"
+        "18 original materials, Garland and retired internal Gap fallback"
     );
     let mut check = Check::default();
     let mut vertex_programs = Vec::new();

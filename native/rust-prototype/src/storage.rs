@@ -149,14 +149,15 @@ fn read_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
         .as_bool()
         .unwrap_or(false))
 }
-// The renderer's retired ID 18 is accepted only as a palette choice. The old
-// schema actually wrote names; leave every other historical conversion alone.
+// Retired IDs are accepted only as a palette choice. The old schema actually
+// wrote names; leave every other historical conversion alone.
 fn read_palette_choice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    if value.as_u64() == Some(18) {
-        return Ok(Some("Electric Fork".into()));
+    match value.as_u64() {
+        Some(18) => Ok(Some("Electric Fork".into())),
+        Some(19) => Ok(Some("Electric Gap".into())),
+        _ => Ok(value.as_str().map(str::to_owned)),
     }
-    Ok(value.as_str().map(str::to_owned))
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -584,7 +585,7 @@ fn compatible_palette(value: &str) -> &str {
         "Ice" => "Silver",
         "Lavender" => "Stardust",
         "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona"
-        | "Electric Fork" | "18" | "Electric Gap" => "Blue",
+        | "Electric Fork" | "18" | "Electric Gap" | "19" => "Blue",
         "Wind Zephyr" | "Wind Sirocco" => "Silver",
         _ => "Gold",
     }
@@ -1927,8 +1928,16 @@ mod tests {
     }
 
     #[test]
+    fn retired_numeric_electric_palette_ids_remain_readable() {
+        for (id, name) in [(18, "Electric Fork"), (19, "Electric Gap")] {
+            let data: LocalData = serde_json::from_str(&format!(r#"{{"palette":{id}}}"#)).unwrap();
+            assert_eq!(data.palette.as_deref(), Some(name));
+        }
+    }
+
+    #[test]
     fn newly_appended_electric_palettes_project_to_blue_for_old_readers() {
-        for palette in ["Electric Fork", "Electric Gap"] {
+        for palette in ["Electric Fork", "18", "Electric Gap", "19"] {
             let (root, store) = compat_root();
             let full = LocalData {
                 palette: Some(palette.into()),

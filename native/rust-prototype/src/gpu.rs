@@ -453,10 +453,12 @@ pub enum Palette {
     WindSirocco,
     ElectricLightning,
     ElectricCorona,
+    // Retired internal fixture for historical discharge/shader regressions.
+    // Deliberately absent from ALL; normal UI and profile loading cannot select it.
     ElectricGap,
 }
 impl Palette {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 26] = [
         Self::Gold,
         Self::Teal,
         Self::Blue,
@@ -483,7 +485,6 @@ impl Palette {
         Self::WindSirocco,
         Self::ElectricLightning,
         Self::ElectricCorona,
-        Self::ElectricGap,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -2147,9 +2148,9 @@ impl SceneGpu {
         };
         let transition = camera.transition_pose(curve, head, basis);
         self.transition_active = transition.is_some();
-        // Electric Gap uses a newer material ID and an independent discharge
-        // pipeline. Keep its original ribbon program until specialized parity
-        // on that material is established.
+        // The retired internal Electric Gap fixture retains its historical
+        // material ID and independent discharge pipeline for regression tests.
+        // Never specialize this old test path as a supported material.
         let material = palette.material_id() as u8;
         self.ribbon_key = (material <= 17).then_some(RibbonKey {
             material,
@@ -3326,15 +3327,16 @@ mod tests {
                 [180, 219, 255],
             ),
             (Palette::ElectricCorona, "Electric Corona", [170, 125, 255]),
-            (Palette::ElectricGap, "Electric Gap", [143, 166, 239]),
         ];
         assert_eq!(Palette::ALL.len(), expected.len());
+        // Retired IDs 18 and 19 are not reassigned or exposed in ALL.
+        assert!(!Palette::ALL.contains(&Palette::ElectricGap));
+        assert_eq!(Palette::ElectricGap.material_id(), 19.);
         for (i, (palette, label, [r, g, b])) in expected.into_iter().enumerate() {
             assert_eq!(Palette::ALL[i], palette);
             let id = match palette {
                 Palette::WindZephyr => 14.,
                 Palette::WindSirocco => 15.,
-                Palette::ElectricGap => 19., // Retired material ID 18 is never reassigned.
                 _ => i.saturating_sub(8) as f32,
             };
             assert_eq!(palette.material_id(), id);
