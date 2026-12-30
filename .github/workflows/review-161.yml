@@ -1,0 +1,36 @@
+name: Review of 161, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: ["ci/warp-lab/ui161.py", ".github/workflows/review-161.yml"]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: {CARGO_TERM_COLOR: never, CARGO_TARGET_DIR: "${{ github.workspace }}/t"}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: |
+          set -eu
+          rustup toolchain install 1.101.0 --profile minimal -c rustfmt; rustup default 1.101.0
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q libxkbcommon-dev libwayland-dev mesa-vulkan-drivers >/dev/null
+          B=36db7f1da9ed4ae06ec34161ff066d96dddd4e26; H=982036fcc6396911772e94e72edb8982a1d226ba
+          echo "R161 parent of the head: $(git rev-parse $H^)"; echo "R161 files: $(git diff --name-only $B $H | tr '\n' ' ')"
+          git worktree add -q --detach "$PWD/w" $B
+          cd w/native/rust-prototype
+          cargo build --release --locked 2>&1 | tail -1; cp ../../../t/release/math-saver-native ../../../base
+          git checkout -q $H
+          cargo build --release --locked 2>&1 | tail -1; cp ../../../t/release/math-saver-native ../../../head
+          cargo fmt --check && echo "R161 format ok"
+          cargo test --release --locked app::tests 2>&1 | grep -E 'test result|FAILED|badge' | sed 's/^/R161 new tests, new code: /'
+          git show $B:native/rust-prototype/src/app.rs > /tmp/old.rs
+          # The new test must notice the old drawing: put only the old Fade drawing back.
+          python3 - <<'P'
+          p='src/app.rs';t=open(p).read();o="                        paint_auto_badge(paint, c, color);\n"
+          assert t.count(o)==1;open(p,'w').write(t.replace(o,"                        paint.circle_stroke(c + Vec2::new(8., -8.), 1.7, Stroke::new(0.8_f32, color));\n"))
+          P
+          cargo test --release --locked app::tests 2>&1 | grep -E 'test result|FAILED' | sed 's/^/R161 new tests, old drawing: /' || true
+          cd ../../..; python3 ci/warp-lab/ui161.py ./base ./head
