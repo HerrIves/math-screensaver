@@ -3487,6 +3487,26 @@ mod tests {
         assert!(!reopened.clock_enabled());
     }
     #[test]
+    fn train_clock_checkbox_is_available_only_on_yellow_map_yz() {
+        let mut a = app();
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.choose_palette(Palette::YellowArrow);
+        a.camera.choose_projection(View::Yz);
+        a.settings = true;
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let before = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&before, "Show clock").is_some());
+        a.camera.choose_projection(View::Yz);
+        let other = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&other, "Show clock").is_none());
+        a.camera.choose_projection(View::Yz);
+        a.choose_palette(Palette::Gold);
+        let other = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&other, "Show clock").is_none());
+    }
+    #[test]
     fn permanent_tree_clock_and_advanced_preview_real_button() {
         let mut a = app();
         a.choose_named("Christmas tree").unwrap();
