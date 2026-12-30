@@ -1,5 +1,5 @@
 use crate::{
-    camera::{Camera, Follow},
+    camera::{Camera, Follow, TransitionPose},
     curve::Curve,
 };
 use glam::{Vec2, Vec3};
@@ -674,6 +674,49 @@ impl Viewport {
             ambient: !focus,
         }
     }
+}
+// Leave the raster viewport full-size. At the wide Orbit composition only,
+// reserve the clock/greeting's space with the *projection*, not a smaller
+// clip volume. Ease the framing out on magnification and during Auto flights.
+fn holiday_framing(
+    curve: &Curve,
+    camera: &Camera,
+    viewport: Viewport,
+    transition: Option<TransitionPose>,
+    (clock, greeting): (bool, bool),
+) -> Option<(f32, Vec3)> {
+    if !curve.xy_upright || !viewport.ambient || !(clock || greeting) || camera.zoom >= 1.5 {
+        return None;
+    }
+    let tracking = match transition {
+        Some(pose) => pose.tracking,
+        None if camera.follow == Follow::Orbit => 0.,
+        None => 1.,
+    };
+    let amount = smooth01((1.5 - camera.zoom) * 2.) * (1. - tracking);
+    if amount <= 0. {
+        return None;
+    }
+    let zoom = camera.zoom * (1. - 0.1 * amount);
+    let direction = if clock { -0.1 } else { 0.1 };
+    let offset = direction * amount;
+    let up = if let Some(pose) = transition {
+        pose.up
+    } else {
+        let (sa, ca) = camera.yaw.sin_cos();
+        let (sb, cb) = camera.pitch.sin_cos();
+        let r = Vec3::new(sb * sa, cb, -sb * ca);
+        match camera.view.shader_index(curve) {
+            0 | 4 => Vec3::new(r.x, -r.y, -r.z),
+            2 => Vec3::new(r.x, -r.z, r.y),
+            3 => Vec3::new(r.z, r.x, r.y),
+            _ => r,
+        }
+    };
+    Some((
+        zoom,
+        up * (offset * 3.65 * viewport.h / (viewport.w.min(viewport.h) * zoom)),
+    ))
 }
 const SPARKS: usize = 16;
 const SPARK_INTERVAL: f64 = 0.065;
@@ -1698,7 +1741,6 @@ pub struct SceneGpu {
     head_count: u32,
     ambient_count: u32,
     holiday_requested: (bool, bool),
-    holiday_layout: (bool, bool),
     new_year_age: Option<f32>,
     distant_drift: DistantDrift,
     cache_event: Option<(u32, f32, bool)>,
@@ -1867,7 +1909,6 @@ impl SceneGpu {
             head_count: (SPARKS + DUST_COUNT + 1) as u32,
             ambient_count: 0,
             holiday_requested: (false, false),
-            holiday_layout: (false, false),
             new_year_age: None,
             distant_drift: DistantDrift::default(),
             cache_event: None,
@@ -2247,6 +2288,12 @@ impl SceneGpu {
                     glam::Vec3::ZERO,
                 ))
         };
+        let framing = holiday_framing(curve, camera, viewport, transition, self.holiday_requested);
+        let (render_zoom, render_target, render_eye) = if let Some((zoom, offset)) = framing {
+            (zoom, target + offset, eye + offset)
+        } else {
+            (camera.zoom, target, eye)
+        };
         let mut trajectory_rows = None;
         if segments >= 16_384 || has_context {
             let view = camera.view.shader_index(curve);
@@ -2265,16 +2312,16 @@ impl SceneGpu {
                     pose.right,
                     pose.up,
                     -pose.back * pose.perspective,
-                    pose.focus,
+                    render_eye,
                 )
             } else if camera.follow == Follow::Chase {
-                (right, vertical, forward, eye)
+                (right, vertical, forward, render_eye)
             } else {
                 (
                     row(Vec3::new(ca, 0., sa)),
                     row(Vec3::new(sb * sa, cb, -sb * ca)),
                     row(Vec3::new(-cb * sa, sb, cb * ca)),
-                    target,
+                    render_target,
                 )
             };
             if self.trajectory_active && transition.is_none() && camera.follow != Follow::Chase {
@@ -2284,8 +2331,8 @@ impl SceneGpu {
             }
             let span = viewport.w.min(viewport.h);
             let scale = [
-                span / viewport.w * camera.zoom / 3.65,
-                span / viewport.h * camera.zoom / 3.65,
+                span / viewport.w * render_zoom / 3.65,
+                span / viewport.h * render_zoom / 3.65,
             ];
             let frustum = Frustum {
                 origin,
@@ -2396,7 +2443,7 @@ impl SceneGpu {
         );
         let (mut dust_positions, mut dust_vectors) = self.comet.dust_data(elapsed);
         let appearance = if point_effect == PointEffect::Comet {
-            let scale = viewport.w.min(viewport.h) * camera.zoom / (2. * 3.65);
+            let scale = viewport.w.min(viewport.h) * render_zoom / (2. * 3.65);
             let [a, b] = [camera.yaw, camera.pitch];
             let (sa, ca) = a.sin_cos();
             let (sb, cb) = b.sin_cos();
@@ -2405,12 +2452,16 @@ impl SceneGpu {
                 let q = camera.phase - i as f64 * 2.2 * f64::from(camera.effective_speed() / 0.6);
                 let world = curve.track(q);
                 let v = if let Some(pose) = transition {
-                    pose.camera(world)
+                    if let Some((_, offset)) = framing {
+                        pose.camera(world - offset)
+                    } else {
+                        pose.camera(world)
+                    }
                 } else if camera.follow == Follow::Chase {
-                    let d = world - eye;
+                    let d = world - render_eye;
                     glam::Vec3::new(d.dot(right), d.dot(vertical), d.dot(forward))
                 } else {
-                    let d = world - target;
+                    let d = world - render_target;
                     let d = match camera.view.shader_index(curve) {
                         0 | 4 => glam::Vec3::new(d.x, -d.y, -d.z),
                         2 => glam::Vec3::new(d.x, d.z, -d.y),
@@ -2478,12 +2529,7 @@ impl SceneGpu {
         };
         let (mut ambient_field, ambient_count) =
             ambient_field(elapsed, viewport, drift, palette == Palette::Garland);
-        self.holiday_layout = if curve.xy_upright && viewport.ambient {
-            self.holiday_requested
-        } else {
-            (false, false)
-        };
-        if self.holiday_layout.1 {
+        if curve.xy_upright && viewport.ambient && self.holiday_requested.1 {
             if let Some(age) = self.new_year_age {
                 new_year_field(&mut ambient_field, ambient_count, age, viewport);
             }
@@ -2496,7 +2542,7 @@ impl SceneGpu {
         };
         let (right, vertical, forward) = trajectory_rows.unwrap_or((right, vertical, forward));
         let v = Params {
-            scene: [local_phase, viewport.w, viewport.h, camera.zoom],
+            scene: [local_phase, viewport.w, viewport.h, render_zoom],
             camera: [
                 camera.yaw,
                 camera.pitch,
@@ -2504,9 +2550,9 @@ impl SceneGpu {
                 camera.view.shader_index(curve) as f32,
             ],
             focus: [
-                target.x,
-                target.y,
-                target.z,
+                render_target.x,
+                render_target.y,
+                render_target.z,
                 if has_context && !self.trajectory_active {
                     3.
                 } else if curve.recurrence_steps.is_some() {
@@ -2526,7 +2572,7 @@ impl SceneGpu {
                 point_effect.shader_mode(self.match_particle_palette),
             ],
             forward: [forward.x, forward.y, forward.z, fraction],
-            eye: [eye.x, eye.y, eye.z, segments as f32],
+            eye: [render_eye.x, render_eye.y, render_eye.z, segments as f32],
             head: [head.x, head.y, head.z, offset as f32],
             sparks,
             dust_positions,
@@ -2584,15 +2630,6 @@ impl SceneGpu {
             pass.set_pipeline(core);
             let start = 3 * self.mesh + ((SPARKS + DUST_COUNT + 1) as u32) * 6;
             pass.draw(start..start + self.ambient_count * 6, 0..1);
-        }
-        if self.holiday_layout.0 || self.holiday_layout.1 {
-            // Reserve bottom only for the clock and top only for a greeting without a clock.
-            let y = if self.holiday_layout.0 {
-                vp.y
-            } else {
-                vp.y + vp.h * 0.10
-            };
-            pass.set_viewport(vp.x + vp.w * 0.05, y, vp.w * 0.90, vp.h * 0.90, 0., 1.);
         }
         if !self.context_ranges.is_empty() {
             if self.trajectory_active {
@@ -6093,6 +6130,35 @@ mod tests {
             )
             .validate(&module)
             .unwrap();
+        }
+    }
+    #[test]
+    fn seasonal_wide_framing_retains_the_tree_position_without_a_crop() {
+        use super::*;
+        let formulas = crate::curve::builtin_formulas().unwrap();
+        let tree = formulas
+            .iter()
+            .map(crate::curve::compile)
+            .find_map(|curve| curve.ok().filter(|curve| curve.xy_upright))
+            .unwrap();
+        let mut camera = Camera::default();
+        for (w, h) in [(1920, 1080), (3440, 1440)] {
+            let vp = Viewport::for_scene(w, h, false, false, 1.);
+            let (zoom, offset) = holiday_framing(&tree, &camera, vp, None, (true, false)).unwrap();
+            assert!((zoom - 0.9).abs() < 1e-6);
+            // At yaw=pitch=0 the upright shader's screen-up axis is -Y.
+            // Reproduce the original 90% viewport's center at y=0.45H.
+            let projected_y = offset.y * zoom * vp.w.min(vp.h) / (3.65 * vp.h);
+            assert!((projected_y - 0.1).abs() < 1e-6);
+            let (_, greeting) =
+                holiday_framing(&tree, &camera, vp, None, (false, true)).unwrap();
+            assert_eq!(offset, -greeting);
+            assert!(holiday_framing(&tree, &camera, vp, None, (false, false)).is_none());
+            let vp_hidden = Viewport::for_scene(w, h, false, true, 1.);
+            assert!(holiday_framing(&tree, &camera, vp_hidden, None, (true, false)).is_none());
+            camera.capture_zoom(16.);
+            assert!(holiday_framing(&tree, &camera, vp, None, (true, false)).is_none());
+            camera.capture_zoom(1.);
         }
     }
     #[test]
