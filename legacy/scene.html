@@ -1,0 +1,299 @@
+<!doctype html><html lang="en"><meta charset=utf-8><title>Trefoil</title>
+<style>
+body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
+main{position:absolute;inset:0;z-index:0}
+article{position:absolute;z-index:1;top:max(6%,52px);left:4%;text-shadow:0 1px 5px #000}
+aside{position:absolute;z-index:1;inset:4% 5% 9% 80%;display:grid;grid-template-rows:repeat(3,1fr)}
+button{background:none;color:inherit;font:inherit;border:none;cursor:pointer}
+aside button:hover{filter:brightness(1.6)}canvas{display:block;width:100%;height:100%}aside canvas{height:78%}
+footer{position:absolute;z-index:1;bottom:9%;left:4%;display:flex;gap:14px}
+footer button{border-radius:50%;width:24px;height:24px;box-shadow:inset 0 -6px 9px #0006;transition:.3s}
+footer button:first-child{outline:1px solid white;outline-offset:3px}
+footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility:hidden}
+#follow{position:absolute;z-index:1;bottom:15%;left:4%;font:24px Georgia;opacity:.65;padding:0}
+#follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
+main{cursor:grab;user-select:none}
+aside button{min-height:0}
+#collection-toggle{position:absolute;z-index:1;top:2%;left:4%;display:grid;place-items:center;width:30px;height:30px;padding:4px;opacity:.72;border-radius:6px;color:#ffebc6;text-shadow:0 1px 5px #000}
+#collection-toggle:hover,#collection-toggle:focus-visible{opacity:1;outline:1px solid currentColor;text-shadow:0 0 8px #f4ba66}
+#collection-toggle svg{width:20px;height:20px}
+body.figure-only>:not(main):not(script):not(style){display:none!important}
+body.figure-only main{inset:0!important}
+</style>
+<article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
+<button id="collection-toggle" type="button" title="Open collection" aria-label="Open collection" aria-controls="panel" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/><circle cx="12" cy="12" r="7"/></svg></button>
+<main aria-keyshortcuts="F"><canvas></canvas></main><aside></aside><button id="follow" title="Track point (G)" aria-label="Track point (G)" aria-keyshortcuts="G" aria-pressed="false">◎</button><footer></footer>
+<script>
+const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
+const palette=['#ffb535','#42e4da','#8acaff','#be84ff','#ff779d','garland']
+let active=iso,color=palette[0]
+// Remember the chosen color; use it at start only while it is still in the palette.
+try{const v=localStorage.getItem('color');if(palette.includes(v))color=v}catch{}
+// Both main renderers animate the garland; flat projections use its green wire.
+const ink=()=>color==='garland'?'#3fd07a':color
+const swatch=v=>v==='garland'?'conic-gradient(#ff4b4b,#ffd23f,#3fd07a,#4aa8ff,#d46bff,#ff4b4b)':v
+/*PARSER*/
+const library=/*LIBRARY*/
+const donationUrl=/*DONATION*/
+let points=compile(library[0])
+let zoom=1,yaw=0,pitch=0,drag=null,follow=0,phase=165,orbitZoom=1,chaseState=null
+const center=$('main canvas'), toggle=$('#follow')
+const maxZoom=8
+function rotate([x,y,z]){
+ const a=x*Math.cos(yaw)+z*Math.sin(yaw),b=z*Math.cos(yaw)-x*Math.sin(yaw)
+ return [a,y*Math.cos(pitch)-b*Math.sin(pitch)]
+}
+center.addEventListener('wheel',e=>{
+ e.preventDefault()
+ zoom=Math.min(maxZoom,Math.max(.25,zoom*Math.exp(-e.deltaY*(e.deltaMode?0.035:.0015))))
+},{passive:false})
+center.oncontextmenu=e=>e.preventDefault()
+center.onpointerdown=e=>{
+ if(e.button!==2)return
+ center.setPointerCapture(e.pointerId)
+ drag=e
+ center.style.cursor='grabbing'
+}
+center.onpointermove=e=>{
+ if(!drag||drag.pointerId!==e.pointerId||!(e.buttons&2))return
+ yaw+=(e.clientX-drag.clientX)*.008
+ pitch+=(e.clientY-drag.clientY)*.008
+ drag=e
+}
+center.onpointerup=center.onpointercancel=center.onlostpointercapture=()=>{
+ drag=null;center.style.cursor=''
+}
+function setFollow(mode){
+ if(!follow&&mode)orbitZoom=zoom
+ follow=mode
+ zoom=follow===1?maxZoom:follow===2?3:orbitZoom
+ chaseState=null
+ if(follow===2)active=iso
+ toggle.setAttribute('aria-pressed',String(!!follow));toggle.dataset.mode=['orbit','center','chase'][follow]
+ toggle.title=['Track point (G)','Chase point (G)','Return to orbit (G)'][follow]
+ toggle.setAttribute('aria-label',toggle.title)
+ render()
+}
+center.ondblclick=()=>{setFollow(0);zoom=1;yaw=pitch=0}
+toggle.onclick=()=>setFollow((follow+1)%3)
+let stopped=false,overlayFocus=null
+function toggleFigureOnly(){
+ const body=document.body
+ if(body.classList.contains('figure-only')){
+  body.classList.remove('figure-only')
+  render()
+  if(overlayFocus?.isConnected)overlayFocus.focus({preventScroll:true})
+  overlayFocus=null
+ }else{
+  const focused=document.activeElement
+  overlayFocus=focused!==body&&!focused?.closest('main')?focused:null
+  body.classList.add('figure-only')
+  render()
+ }
+}
+function sceneShortcut(e){
+ if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return false
+ const target=e.target
+ return !(target instanceof Element&&(target.closest('input,textarea,select')||target.isContentEditable))
+}
+window.onkeydown=e=>{
+ if(stopped||e.repeat)return
+ if(sceneShortcut(e)){
+  if(e.code==='KeyF'){e.preventDefault();toggleFigureOnly()}
+  else if(e.code==='KeyG'){e.preventDefault();toggle.click()}
+ }
+ if(e.key!=='Escape')return
+ stopped=true
+ if(window.chrome?.webview)window.chrome.webview.postMessage('exit')
+ drag=null
+ window.onresize=null
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
+ const restart=document.createElement('button')
+ restart.textContent='Restart'
+ restart.style.cssText='position:fixed;inset:0;margin:auto;width:max-content;height:3em'
+ restart.onclick=()=>location.reload()
+ document.body.classList.remove('figure-only')
+ document.body.replaceChildren(restart)
+ restart.focus()
+}
+// Cache arc length per curve so equal phase steps follow equal distances.
+let pathSource=null,pathLengths=null,pathLength=0,pathOpen=false
+function preparePath(){
+ if(pathSource===points)return
+ pathSource=points
+ pathLengths=[0]
+ for(let i=1;i<points.length;i++)pathLengths.push(pathLengths[i-1]+Math.hypot(...points[i].map((v,k)=>v-points[i-1][k])))
+ pathLength=pathLengths.at(-1)
+ pathOpen=Math.hypot(...points[0].map((v,i)=>v-points[720][i]))>.001
+}
+function basePoint(q){
+ preparePath()
+ const u=((q%1440)+1440)%1440
+ let m=pathOpen?Math.min(u,1440-u):u%720
+ // Ease only the ends of open curves, where the direction must reverse.
+ if(pathOpen){const ease=x=>x*x*(2-x/8)/8;if(m<8)m=ease(m);else if(m>712)m=720-ease(720-m)}
+ const distance=m/720*pathLength
+ if(distance<=0)return points[0]
+ if(distance>=pathLength)return points[720]
+ let lo=0,hi=720
+ while(hi-lo>1){const mid=(lo+hi)>>1;if(pathLengths[mid]<=distance)lo=mid;else hi=mid}
+ const span=pathLengths[hi]-pathLengths[lo]
+ const fraction=span>0?(distance-pathLengths[lo])/span:0
+ return points[lo].map((v,k)=>v+(points[hi][k]-v)*fraction)
+}
+// A slow, incommensurate drift wraps fresh strands around the base knot.
+function track(q){
+ const t=q*Math.PI/360,{sin,cos}=Math,a=t*Math.sqrt(2)/5,b=t*Math.sqrt(3)/7
+ const r=1+.065*cos(a)
+ const [x,y,z]=basePoint(q)
+ return [r*x+.105*sin(b),r*y+.105*cos(b),z+.21*sin(a)]
+}
+const dot3=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0)
+const cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+const unit3=(v,fallback)=>{const n=Math.hypot(...v);return n>1e-8?v.map(x=>x/n):fallback}
+function rotate3(v,axis,angle){
+ const c=Math.cos(angle),s=Math.sin(angle),cross=cross3(axis,v),d=dot3(axis,v)
+ return v.map((x,i)=>x*c+cross[i]*s+axis[i]*d*(1-c))
+}
+function chaseBasis(){
+ const a=track(phase-5),b=track(phase+5)
+ const target=unit3(b.map((v,i)=>v-a[i]),chaseState?.forward||[0,0,1])
+ if(!chaseState||chaseState.source!==points||phase<chaseState.phase){
+  const reference=Math.abs(target[1])>.94?[0,0,1]:[0,1,0]
+  const right=unit3(cross3(target,reference),[1,0,0])
+  chaseState={source:points,phase,right,forward:target,vertical:unit3(cross3(right,target),[0,1,0])}
+ }else if(phase>chaseState.phase){
+  // Parallel transport the previous up vector; never switch a world-up axis mid-flight.
+  const prev=chaseState,delta=phase-prev.phase
+  const angle=Math.acos(Math.max(-1,Math.min(1,dot3(prev.forward,target))))
+  const axis=unit3(cross3(prev.forward,target),prev.vertical)
+  // Limit turn speed and damp the tangent, including the reversal of an open curve.
+  const turn=Math.min(angle*(1-Math.exp(-delta/4)),delta*.035)
+  const forward=unit3(rotate3(prev.forward,axis,turn),prev.forward)
+  const vertical0=rotate3(prev.vertical,axis,turn)
+  const right=unit3(cross3(forward,vertical0),prev.right)
+  chaseState={source:points,phase,right,forward,vertical:unit3(cross3(right,forward),prev.vertical)}
+ }
+ const {right,vertical,forward}=chaseState
+ const eye=track(phase).map((v,i)=>v-forward[i]*1.3+vertical[i]*.32)
+ return {right,vertical,forward,eye}
+}
+function chasePos(p,b){
+ const q=p.map((v,i)=>v-b.eye[i]),dot=(v)=>q.reduce((sum,x,i)=>sum+x*v[i],0)
+ return [dot(b.right),dot(b.vertical),dot(b.forward)]
+}
+function trailProfile(fresh){return Math.max(0,Math.min(1,fresh))**1.5}
+function project([x,y,z],v){
+ return v==='XY'?[x,y,z]:v==='XZ'?[x,z,-y]:v==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)]
+}
+const historySize=720*14, samples=new Array(historySize+2)
+let last=-1, pending=0, frameInterval=32
+function sample(i){
+ const slot=((i%samples.length)+samples.length)%samples.length
+ if(samples[slot]?.id!==i)samples[slot]={id:i,p:track(i)}
+ return samples[slot].p
+}
+/*ENGINE*/
+function drawGarlandBulbs(c,pos,radius,chase){
+ const clock=phase/36%20
+ for(let q=Math.floor((phase-6)/12)*12+6;q>=phase-historySize;q-=12){
+  const taper=trailProfile(1-(phase-q)/historySize)
+  if(taper<.02)break
+  const p=sample(q)
+  if(chase&&chasePos(p,chase)[2]<.15)continue
+  const u=((q%1440)+1440)%1440
+  const i=Math.floor((pathOpen?Math.min(u,1440-u):u%720)/12)%60
+  const hue=(i*.618+clock/20)%1,light=.6+.4*Math.sin(clock*Math.PI/2+i*2.4)
+  const rgb=[0,4,2].map(n=>Math.round(255*Math.max(0,Math.min(1,Math.abs((hue*6+n)%6-3)-1))))
+  const [a,b]=pos(p),size=radius*Math.sqrt(taper)
+  c.fillStyle='rgb('+rgb.join(',')+')'
+  c.globalAlpha=.22*light*taper;c.beginPath();c.arc(a,b,3.8*size,0,Math.PI*2);c.fill()
+  c.globalAlpha=light*taper;c.beginPath();c.arc(a,b,1.8*size,0,Math.PI*2);c.fill()
+ }
+}
+function draw(canvas,view,big){
+ const ratio=Math.min(devicePixelRatio||1,1.5)
+ const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
+ if(canvas.width!==w)canvas.width=w
+ if(canvas.height!==h)canvas.height=h
+ if(big&&paint3D)return paint3D(w,h,ratio)
+ const c=canvas.getContext('2d')
+ c.resetTransform();c.clearRect(0,0,w,h);c.globalAlpha=1;c.globalCompositeOperation='source-over'
+ const s=(big?zoom:1)*Math.min(w,h)/7.6
+ const chase=big&&follow===2?chaseBasis():null
+ const pos=p=>{if(chase){const [x,y,z]=chasePos(p,chase),k=1.3/Math.max(.15,z);return [x*k,y*k]}return big?rotate(view===iso?[p[0],-p[1],-p[2]]:project(p,view)):project(p,view)}
+ const [x,y]=pos(track(phase))
+ c.translate(w/2,h/2);c.scale(s,-s)
+ if(big&&follow===1)c.translate(-x,-y)
+ if(view!==iso){
+ c.strokeStyle='#454545';c.lineWidth=ratio*.7/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
+ }
+ c.strokeStyle=ink();c.lineCap='round';c.lineJoin='round'
+ if(!big){
+ c.beginPath();for(const p of points){const [a,b]=pos(p);c.lineTo(a,b)}
+ c.lineWidth=ratio/s;c.stroke();return
+ }
+ c.globalCompositeOperation='lighter'
+ const end=Math.floor(phase)
+ for(let n=0;n<112;n++){
+ c.beginPath()
+ let penDown=n===0
+ if(penDown)c.moveTo(x,y)
+ for(let i=0;i<=90;i++){
+ const p=sample(end-90*n-i)
+ if(chase&&chasePos(p,chase)[2]<.15){penDown=false;continue}
+ const [a,b]=pos(p);if(penDown)c.lineTo(a,b);else c.moveTo(a,b)
+ penDown=true
+ }
+ const taper=trailProfile(1-n/111)
+ if(taper===0)continue
+ const intensity=.74*taper
+ for(const [width,gain] of [[7,.045],[2.7,.16],[.88,1]]){
+ c.globalAlpha=intensity*gain;c.lineWidth=width*taper*ratio/s;c.stroke()
+ }
+ }
+ const radius=ratio/s
+ if(color==='garland')drawGarlandBulbs(c,pos,radius,chase)
+ c.globalCompositeOperation='source-over'
+ for(const [size,alpha] of [[16,.04],[10,.09],[6,.22],[3.6,.78],[1.8,.60]]){
+ c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':ink()
+ c.beginPath();c.arc(x,y,size*radius,0,7);c.fill()
+ }
+}
+for(const name of names){
+ const b=document.createElement('button');b.innerHTML='<span></span><canvas></canvas>'
+ b.onclick=()=>{if(follow===2)setFollow(0);yaw=pitch=0;active=active===name?iso:name;render()}
+ $('aside').append(b)
+}
+function render(){
+ $('main').ariaLabel=active
+ draw($('main canvas'),active,true)
+ if(document.body.classList.contains('figure-only'))return
+ document.querySelectorAll('aside button').forEach((b,i)=>{
+ const v=active===names[i]?iso:names[i]
+ b.firstChild.textContent=v;draw(b.lastChild,v,false)
+ })
+}
+for(const [i,v] of [color,...palette].entries()){
+ const b=document.createElement('button');b.style.background=swatch(v);b.title=b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink','Garland'][i]
+ b.onclick=()=>{if(i){color=v;try{localStorage.setItem('color',v)}catch{};$('footer button').style.background=swatch(v);render()}$('footer').classList.toggle('open')}
+ $('footer').append(b)
+}
+function schedule(){if(!pending&&!stopped&&!document.hidden)pending=requestAnimationFrame(frame)}
+/*EDITOR*/
+onresize=render;render()
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){cancelAnimationFrame(pending);pending=0;last=-1}else schedule()
+})
+function frame(ms){
+ pending=0
+ if(stopped)return
+ if(document.hidden){last=-1;return}
+ if(last>=0&&ms-last<frameInterval-1){schedule();return}
+ if(last>=0){const dt=Math.min(100,ms-last);phase+=dt*.036;if(active===iso&&follow===0&&!drag&&panel.hidden)yaw+=dt*.00012}
+ last=ms
+ draw(center,active,true)
+ schedule()
+}
+schedule()
+</script></html>

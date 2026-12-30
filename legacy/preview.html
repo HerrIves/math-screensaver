@@ -1,0 +1,603 @@
+<!doctype html><html lang="en"><meta charset=utf-8><title>Trefoil</title>
+<style>
+body{background:black;color:#ffebc6;margin:0;font:italic clamp(12px,1.35vw,25px)/1.45 Georgia,serif}
+main{position:absolute;inset:0;z-index:0}
+article{position:absolute;z-index:1;top:max(6%,52px);left:4%;text-shadow:0 1px 5px #000}
+aside{position:absolute;z-index:1;inset:4% 5% 9% 80%;display:grid;grid-template-rows:repeat(3,1fr)}
+button{background:none;color:inherit;font:inherit;border:none;cursor:pointer}
+aside button:hover{filter:brightness(1.6)}canvas{display:block;width:100%;height:100%}aside canvas{height:78%}
+footer{position:absolute;z-index:1;bottom:9%;left:4%;display:flex;gap:14px}
+footer button{border-radius:50%;width:24px;height:24px;box-shadow:inset 0 -6px 9px #0006;transition:.3s}
+footer button:first-child{outline:1px solid white;outline-offset:3px}
+footer:not(.open) button+button{opacity:0;transform:translateX(-35px);visibility:hidden}
+#follow{position:absolute;z-index:1;bottom:15%;left:4%;font:24px Georgia;opacity:.65;padding:0}
+#follow[aria-pressed=true]{opacity:1;color:#ffbe47;text-shadow:0 0 10px orange}
+main{cursor:grab;user-select:none}
+aside button{min-height:0}
+#collection-toggle{position:absolute;z-index:1;top:2%;left:4%;display:grid;place-items:center;width:30px;height:30px;padding:4px;opacity:.72;border-radius:6px;color:#ffebc6;text-shadow:0 1px 5px #000}
+#collection-toggle:hover,#collection-toggle:focus-visible{opacity:1;outline:1px solid currentColor;text-shadow:0 0 8px #f4ba66}
+#collection-toggle svg{width:20px;height:20px}
+body.figure-only>:not(main):not(script):not(style){display:none!important}
+body.figure-only main{inset:0!important}
+</style>
+<article>x(t) = sin(t) + 2 sin(2t)<br>y(t) = cos(t) − 2 cos(2t)<br>z(t) = −sin(3t)<br>0 ≤ t ≤ 2π</article>
+<button id="collection-toggle" type="button" title="Open collection" aria-label="Open collection" aria-controls="panel" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/><circle cx="12" cy="12" r="7"/></svg></button>
+<main aria-keyshortcuts="F"><canvas></canvas></main><aside></aside><button id="follow" title="Track point (G)" aria-label="Track point (G)" aria-keyshortcuts="G" aria-pressed="false">◎</button><footer></footer>
+<script>
+const $=s=>document.querySelector(s), names=['XY','XZ','YZ'], iso='Isometric'
+const palette=['#ffb535','#42e4da','#8acaff','#be84ff','#ff779d','garland']
+let active=iso,color=palette[0]
+// Remember the chosen color; use it at start only while it is still in the palette.
+try{const v=localStorage.getItem('color');if(palette.includes(v))color=v}catch{}
+// Both main renderers animate the garland; flat projections use its green wire.
+const ink=()=>color==='garland'?'#3fd07a':color
+const swatch=v=>v==='garland'?'conic-gradient(#ff4b4b,#ffd23f,#3fd07a,#4aa8ff,#d46bff,#ff4b4b)':v
+function expression(s,variable=true){
+ if(typeof s!=='string'||s.length>120)throw Error('Use up to 120 characters.')
+ const tokens=s.toLowerCase().replaceAll('π','pi').replaceAll('−','-').match(/\d+(?:\.\d+)?|[a-z]+|[^\s]/g)||[]
+ let i=0
+ function read(min=0){
+  const k=tokens[i++]
+  let f
+  if(k==='t'&&variable)f=t=>t
+  else if(k==='pi')f=()=>Math.PI
+  else if(/^[0-9]/.test(k))f=()=>Number(k)
+  else if(k==='-'){const a=read(3);f=t=>-a(t)}
+  else if(k==='('||['sin','cos','abs','sqrt'].includes(k)){
+   if(k!=='('&&tokens[i++]!=='(')throw Error('Expected (')
+   const a=read()
+   if(tokens[i++]!==')')throw Error('Expected )')
+   f=k==='('?a:t=>Math[k](a(t))
+  }else throw Error('Use t, pi, sin, cos, abs, sqrt and arithmetic.')
+  while(i<tokens.length){
+   const op=tokens[i],p=['+','-'].includes(op)?1:['*','/'].includes(op)?2:op==='^'?3:-1
+   if(p<min)break
+   i++
+   const a=f,b=read(p+(p===3?0:1))
+   f=t=>op==='+'?a(t)+b(t):op==='-'?a(t)-b(t):op==='*'?a(t)*b(t):op==='/'?a(t)/b(t):a(t)**b(t)
+  }
+  return f
+ }
+ const result=read()
+ if(i!==tokens.length)throw Error('Check operators. Use * for multiplication.')
+ return result
+}
+function compile(d){
+ if(typeof d.name!=='string'||!d.name.trim()||d.name.length>42)throw Error('Enter a name (1–42 characters).')
+ const a=expression(d.from,false)(),b=expression(d.to,false)()
+ if(!(b>a&&a>=-10000&&b<=10000))throw Error('Check the parameter range.')
+ const fn=[d.x,d.y,d.z].map(s=>expression(s))
+ const pts=Array.from({length:721},(_,i)=>fn.map(f=>f(a+(b-a)*i/720)))
+ const mid=[0,1,2].map(k=>{
+  const v=pts.map(p=>p[k])
+  if(!v.every(x=>Number.isFinite(x)&&Math.abs(x)<1e6))throw Error('Invalid value on this interval.')
+  return (Math.min(...v)+Math.max(...v))/2
+ })
+ const size=Math.max(...pts.map(p=>Math.hypot(...p.map((v,k)=>v-mid[k]))))
+ if(size<1e-8)throw Error('The curve must move.')
+ return pts.map(p=>p.map((v,k)=>(v-mid[k])*2.86/size))
+}
+if(typeof module!=='undefined')module.exports=compile
+
+const library=[{"name": "Trefoil", "x": "sin(t)+2*sin(2*t)", "y": "cos(t)-2*cos(2*t)", "z": "-sin(3*t)", "from": "0", "to": "2*pi"}, {"name": "Christmas tree", "x": "(abs(t)+0.35*t*sin(6*t)/(1.3+cos(6*t)))*sin(12*t)+0.16*(3*sin(24*t)-2*sin(36*t))/(1+(3.6*t)^20)", "y": "2*abs(t)-0.16*(5+3*cos(24*t)+2*cos(36*t))/(1+(3.6*t)^20)", "z": "(abs(t)+0.35*t*sin(6*t)/(1.3+cos(6*t)))*cos(12*t)", "from": "-2.9", "to": "2.9"}, {"name": "Lissajous", "x": "sin(2*t)", "y": "sin(3*t)", "z": "cos(5*t)", "from": "0", "to": "2*pi"}, {"name": "Orbit", "x": "(2+cos(7*t))*cos(t)", "y": "(2+cos(7*t))*sin(t)", "z": "sin(7*t)", "from": "0", "to": "2*pi"}, {"name": "Rose", "x": "cos(5*t)*cos(t)", "y": "cos(5*t)*sin(t)", "z": "sin(3*t)/3", "from": "0", "to": "2*pi"}, {"name": "Star knot", "x": "sin(2*t)+2*sin(3*t)", "y": "cos(2*t)-2*cos(3*t)", "z": "sin(5*t)", "from": "0", "to": "2*pi"}, {"name": "Wave", "x": "cos(t)", "y": "sin(t)", "z": "sin(6*t)", "from": "0", "to": "2*pi"}]
+const donationUrl="https://www.paypal.com/qrcodes/p2pqrc/9BAKNHYAQLM94"
+let points=compile(library[0])
+let zoom=1,yaw=0,pitch=0,drag=null,follow=0,phase=165,orbitZoom=1,chaseState=null
+const center=$('main canvas'), toggle=$('#follow')
+const maxZoom=8
+function rotate([x,y,z]){
+ const a=x*Math.cos(yaw)+z*Math.sin(yaw),b=z*Math.cos(yaw)-x*Math.sin(yaw)
+ return [a,y*Math.cos(pitch)-b*Math.sin(pitch)]
+}
+center.addEventListener('wheel',e=>{
+ e.preventDefault()
+ zoom=Math.min(maxZoom,Math.max(.25,zoom*Math.exp(-e.deltaY*(e.deltaMode?0.035:.0015))))
+},{passive:false})
+center.oncontextmenu=e=>e.preventDefault()
+center.onpointerdown=e=>{
+ if(e.button!==2)return
+ center.setPointerCapture(e.pointerId)
+ drag=e
+ center.style.cursor='grabbing'
+}
+center.onpointermove=e=>{
+ if(!drag||drag.pointerId!==e.pointerId||!(e.buttons&2))return
+ yaw+=(e.clientX-drag.clientX)*.008
+ pitch+=(e.clientY-drag.clientY)*.008
+ drag=e
+}
+center.onpointerup=center.onpointercancel=center.onlostpointercapture=()=>{
+ drag=null;center.style.cursor=''
+}
+function setFollow(mode){
+ if(!follow&&mode)orbitZoom=zoom
+ follow=mode
+ zoom=follow===1?maxZoom:follow===2?3:orbitZoom
+ chaseState=null
+ if(follow===2)active=iso
+ toggle.setAttribute('aria-pressed',String(!!follow));toggle.dataset.mode=['orbit','center','chase'][follow]
+ toggle.title=['Track point (G)','Chase point (G)','Return to orbit (G)'][follow]
+ toggle.setAttribute('aria-label',toggle.title)
+ render()
+}
+center.ondblclick=()=>{setFollow(0);zoom=1;yaw=pitch=0}
+toggle.onclick=()=>setFollow((follow+1)%3)
+let stopped=false,overlayFocus=null
+function toggleFigureOnly(){
+ const body=document.body
+ if(body.classList.contains('figure-only')){
+  body.classList.remove('figure-only')
+  render()
+  if(overlayFocus?.isConnected)overlayFocus.focus({preventScroll:true})
+  overlayFocus=null
+ }else{
+  const focused=document.activeElement
+  overlayFocus=focused!==body&&!focused?.closest('main')?focused:null
+  body.classList.add('figure-only')
+  render()
+ }
+}
+function sceneShortcut(e){
+ if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return false
+ const target=e.target
+ return !(target instanceof Element&&(target.closest('input,textarea,select')||target.isContentEditable))
+}
+window.onkeydown=e=>{
+ if(stopped||e.repeat)return
+ if(sceneShortcut(e)){
+  if(e.code==='KeyF'){e.preventDefault();toggleFigureOnly()}
+  else if(e.code==='KeyG'){e.preventDefault();toggle.click()}
+ }
+ if(e.key!=='Escape')return
+ stopped=true
+ if(window.chrome?.webview)window.chrome.webview.postMessage('exit')
+ drag=null
+ window.onresize=null
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
+ const restart=document.createElement('button')
+ restart.textContent='Restart'
+ restart.style.cssText='position:fixed;inset:0;margin:auto;width:max-content;height:3em'
+ restart.onclick=()=>location.reload()
+ document.body.classList.remove('figure-only')
+ document.body.replaceChildren(restart)
+ restart.focus()
+}
+// Cache arc length per curve so equal phase steps follow equal distances.
+let pathSource=null,pathLengths=null,pathLength=0,pathOpen=false
+function preparePath(){
+ if(pathSource===points)return
+ pathSource=points
+ pathLengths=[0]
+ for(let i=1;i<points.length;i++)pathLengths.push(pathLengths[i-1]+Math.hypot(...points[i].map((v,k)=>v-points[i-1][k])))
+ pathLength=pathLengths.at(-1)
+ pathOpen=Math.hypot(...points[0].map((v,i)=>v-points[720][i]))>.001
+}
+function basePoint(q){
+ preparePath()
+ const u=((q%1440)+1440)%1440
+ let m=pathOpen?Math.min(u,1440-u):u%720
+ // Ease only the ends of open curves, where the direction must reverse.
+ if(pathOpen){const ease=x=>x*x*(2-x/8)/8;if(m<8)m=ease(m);else if(m>712)m=720-ease(720-m)}
+ const distance=m/720*pathLength
+ if(distance<=0)return points[0]
+ if(distance>=pathLength)return points[720]
+ let lo=0,hi=720
+ while(hi-lo>1){const mid=(lo+hi)>>1;if(pathLengths[mid]<=distance)lo=mid;else hi=mid}
+ const span=pathLengths[hi]-pathLengths[lo]
+ const fraction=span>0?(distance-pathLengths[lo])/span:0
+ return points[lo].map((v,k)=>v+(points[hi][k]-v)*fraction)
+}
+// A slow, incommensurate drift wraps fresh strands around the base knot.
+function track(q){
+ const t=q*Math.PI/360,{sin,cos}=Math,a=t*Math.sqrt(2)/5,b=t*Math.sqrt(3)/7
+ const r=1+.065*cos(a)
+ const [x,y,z]=basePoint(q)
+ return [r*x+.105*sin(b),r*y+.105*cos(b),z+.21*sin(a)]
+}
+const dot3=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0)
+const cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+const unit3=(v,fallback)=>{const n=Math.hypot(...v);return n>1e-8?v.map(x=>x/n):fallback}
+function rotate3(v,axis,angle){
+ const c=Math.cos(angle),s=Math.sin(angle),cross=cross3(axis,v),d=dot3(axis,v)
+ return v.map((x,i)=>x*c+cross[i]*s+axis[i]*d*(1-c))
+}
+function chaseBasis(){
+ const a=track(phase-5),b=track(phase+5)
+ const target=unit3(b.map((v,i)=>v-a[i]),chaseState?.forward||[0,0,1])
+ if(!chaseState||chaseState.source!==points||phase<chaseState.phase){
+  const reference=Math.abs(target[1])>.94?[0,0,1]:[0,1,0]
+  const right=unit3(cross3(target,reference),[1,0,0])
+  chaseState={source:points,phase,right,forward:target,vertical:unit3(cross3(right,target),[0,1,0])}
+ }else if(phase>chaseState.phase){
+  // Parallel transport the previous up vector; never switch a world-up axis mid-flight.
+  const prev=chaseState,delta=phase-prev.phase
+  const angle=Math.acos(Math.max(-1,Math.min(1,dot3(prev.forward,target))))
+  const axis=unit3(cross3(prev.forward,target),prev.vertical)
+  // Limit turn speed and damp the tangent, including the reversal of an open curve.
+  const turn=Math.min(angle*(1-Math.exp(-delta/4)),delta*.035)
+  const forward=unit3(rotate3(prev.forward,axis,turn),prev.forward)
+  const vertical0=rotate3(prev.vertical,axis,turn)
+  const right=unit3(cross3(forward,vertical0),prev.right)
+  chaseState={source:points,phase,right,forward,vertical:unit3(cross3(right,forward),prev.vertical)}
+ }
+ const {right,vertical,forward}=chaseState
+ const eye=track(phase).map((v,i)=>v-forward[i]*1.3+vertical[i]*.32)
+ return {right,vertical,forward,eye}
+}
+function chasePos(p,b){
+ const q=p.map((v,i)=>v-b.eye[i]),dot=(v)=>q.reduce((sum,x,i)=>sum+x*v[i],0)
+ return [dot(b.right),dot(b.vertical),dot(b.forward)]
+}
+function trailProfile(fresh){return Math.max(0,Math.min(1,fresh))**1.5}
+function project([x,y,z],v){
+ return v==='XY'?[x,y,z]:v==='XZ'?[x,z,-y]:v==='YZ'?[y,z,x]:[(x-y)/Math.sqrt(2),(x+y-2*z)/Math.sqrt(6),(x+y+z)/Math.sqrt(3)]
+}
+const historySize=720*14, samples=new Array(historySize+2)
+let last=-1, pending=0, frameInterval=32
+function sample(i){
+ const slot=((i%samples.length)+samples.length)%samples.length
+ if(samples[slot]?.id!==i)samples[slot]={id:i,p:track(i)}
+ return samples[slot].p
+}
+// Orthographic 3D ribbon renderer. Upload a short lookahead so orbit and
+// tracking change only uniforms until the next block of path samples.
+function makeEngine(canvas){
+ const g=canvas.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'low-power'})
+ if(!g)return null
+ const ext=g.getExtension('WEBGL_debug_renderer_info')
+ const software=ext&&/swiftshader|llvmpipe|software/i.test(g.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+ const stride=software?3:1
+ if(software)frameInterval=50
+ const program=g.createProgram()
+ function shader(type,source){
+  const sh=g.createShader(type)
+  g.shaderSource(sh,source);g.compileShader(sh)
+  if(!g.getShaderParameter(sh,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(sh))
+  g.attachShader(program,sh);g.deleteShader(sh)
+ }
+ shader(g.VERTEX_SHADER,`#version 300 es
+ layout(location=0) in vec3 location3;
+ layout(location=1) in vec3 tangent;
+ layout(location=2) in float stamp;
+ uniform vec3 target,head;
+ uniform vec3 chaseRight,chaseUp,chaseForward,chaseEye;
+ uniform bool chase;
+ uniform vec2 angle,scale,pixel;
+ uniform float time,span;
+ uniform int mode,pass;
+ out float side,age,depth,spot;
+ vec3 camera(vec3 p){
+  if(chase)return vec3(dot(p,chaseRight),dot(p,chaseUp),dot(p,chaseForward));
+  if(mode==0)p=vec3(p.x,-p.y,-p.z);
+  if(mode==2)p=vec3(p.x,p.z,-p.y);
+  if(mode==3)p=p.yzx;
+  vec2 a=cos(angle),b=sin(angle);
+  p.xz=mat2(a.x,-b.x,b.x,a.x)*p.xz;
+  p.yz=mat2(a.y,b.y,-b.y,a.y)*p.yz;
+  return p;
+ }
+ void main(){
+  age=(time-stamp)/span;
+  spot=stamp;
+  vec3 p=camera((pass==2?head:location3)-(chase?chaseEye:target));
+  vec2 d=camera(tangent).xy;
+  vec2 n=vec2(-d.y,d.x)/max(.000001,length(d));
+  side=float(gl_VertexID%2)*2.-1.;
+  depth=camera(location3).z;
+  float width=(pass==0?1.2:(pass==1?7.:17.))*pow(clamp(1.-age,0.,1.),1.5);
+  vec2 offset=pass==2?vec2(0.):n*side*pixel*width;
+  if(chase){float z=p.z;gl_Position=vec4(p.xy*scale+offset*z,z-0.3,z);}
+  else gl_Position=vec4(p.xy*scale+offset,-p.z*.12,1.);
+  gl_PointSize=38.;
+ }`)
+ shader(g.FRAGMENT_SHADER,`#version 300 es
+ precision highp float;
+ precision highp int;
+ uniform int pass,garland;
+ uniform bool open;
+ uniform float base,clock;
+ uniform vec3 tint;
+ in float side,age,depth,spot;
+ out vec4 result;
+ // Green wire with a bulb every 12 samples. Bulbs keep their place on the curve
+ // while their hue drifts (20 s) and their light breathes (4 s).
+ vec3 lights(){
+  float u=mod(spot+base,1440.);
+  float s=(open?min(u,1440.-u):mod(u,720.))/12.;
+  float i=mod(floor(s),60.),d=fract(s)-.5;
+  float hue=fract(i*.618+clock/20.);
+  vec3 bulb=clamp(abs(mod(hue*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.);
+  float light=.6+.4*sin(clock*1.5707963+i*2.4);
+  return mix(vec3(.03,.42,.12),bulb*light*2.4,exp(-d*d*26.));
+ }
+ void main(){
+  if(pass==2){
+   float d=length(gl_PointCoord-.5)*2.;
+   float light=.25*exp(-5.*d*d)+.72*exp(-64.*d*d);
+   result=vec4(tint*light+vec3(.18)*exp(-160.*d*d),1.);
+   return;
+  }
+  if(age<0.||age>=1.)discard;
+  float fade=pow(1.-age,1.5);
+  float nearLight=clamp(.65+.26*depth,.14,1.1);
+  float v=fade*nearLight*(1.15+.28*cos(age*264.))+.55*exp(-age*420.);
+  float strength=pass==0?1.7*exp(-side*side*2.7):(pass==1?.25:.065)*exp(-side*side*4.);
+  result=vec4((garland==1?lights():tint)*strength*v,1.);
+ }`)
+ g.linkProgram(program)
+ if(!g.getProgramParameter(program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(program))
+ g.useProgram(program)
+ const u=Object.fromEntries(['target','head','chaseRight','chaseUp','chaseForward','chaseEye','chase','angle','scale','pixel','time','span','mode','pass','tint','garland','open','base','clock'].map(k=>[k,g.getUniformLocation(program,k)]))
+ const buffer=g.createBuffer(),extra=360,data=new Float32Array(((historySize+extra)/stride+1)*14)
+ g.bindBuffer(g.ARRAY_BUFFER,buffer)
+ g.bufferData(g.ARRAY_BUFFER,data.byteLength,g.DYNAMIC_DRAW)
+ for(const i of [0,1,2]){
+  g.enableVertexAttribArray(i)
+  g.vertexAttribPointer(i,i===2?1:3,g.FLOAT,false,28,i*12)
+ }
+ let origin=-Infinity,source=null
+ function upload(){
+  source=points;origin=Math.floor(phase)
+  let j=0,prev=track(origin-historySize-1),p=track(origin-historySize)
+  for(let t=-historySize;t<=extra;t+=stride){
+   const next=track(origin+t+stride)
+   for(let v=0;v<2;v++){
+    for(let k=0;k<3;k++)data[j++]=p[k]
+    for(let k=0;k<3;k++)data[j++]=next[k]-prev[k]
+    data[j++]=t
+   }
+   prev=p;p=next
+  }
+  g.bufferSubData(g.ARRAY_BUFFER,0,data,0,j)
+ }
+ return function paint(w,h,ratio){
+  if(g.isContextLost())return
+  if(points!==source||phase-origin>=extra||phase<origin)upload()
+  const t=phase-origin,head=track(phase),scale=zoom*Math.min(w,h)/3.65
+  g.viewport(0,0,w,h);g.depthMask(true);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT)
+  g.uniform3fv(u.head,head);g.uniform3fv(u.target,follow===1?head:[0,0,0])
+  g.uniform1i(u.chase,follow===2?1:0)
+  if(follow===2){const b=chaseBasis();g.uniform3fv(u.chaseRight,b.right);g.uniform3fv(u.chaseUp,b.vertical);g.uniform3fv(u.chaseForward,b.forward);g.uniform3fv(u.chaseEye,b.eye)}
+  g.uniform2f(u.angle,yaw,pitch);g.uniform2f(u.scale,scale/w,scale/h)
+  g.uniform2f(u.pixel,2*ratio/w,2*ratio/h)
+  g.uniform1f(u.time,t);g.uniform1f(u.span,historySize)
+  g.uniform1i(u.mode,names.indexOf(active)+1)
+  g.uniform3fv(u.tint,ink().slice(1).match(/../g).map(s=>parseInt(s,16)/255))
+  g.uniform1i(u.garland,color==='garland'?1:0);g.uniform1i(u.open,pathOpen?1:0)
+  g.uniform1f(u.base,((origin%1440)+1440)%1440);g.uniform1f(u.clock,phase/36%20)
+  g.enable(g.DEPTH_TEST);g.depthFunc(g.LEQUAL);g.disable(g.BLEND)
+  const start=Math.floor(t/stride)*2,count=(historySize/stride+2)*2
+  g.uniform1i(u.pass,0);g.drawArrays(g.TRIANGLE_STRIP,start,count)
+  g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE);g.depthMask(false)
+  g.uniform1i(u.pass,1);g.drawArrays(g.TRIANGLE_STRIP,start,count)
+  if(!software){g.uniform1i(u.pass,3);g.drawArrays(g.TRIANGLE_STRIP,start,count)}
+  g.disable(g.DEPTH_TEST);g.uniform1i(u.pass,2);g.drawArrays(g.POINTS,0,1)
+ }
+}
+let paint3D=makeEngine(center)
+center.addEventListener('webglcontextlost',e=>e.preventDefault())
+center.addEventListener('webglcontextrestored',()=>{paint3D=makeEngine(center);render()})
+
+function drawGarlandBulbs(c,pos,radius,chase){
+ const clock=phase/36%20
+ for(let q=Math.floor((phase-6)/12)*12+6;q>=phase-historySize;q-=12){
+  const taper=trailProfile(1-(phase-q)/historySize)
+  if(taper<.02)break
+  const p=sample(q)
+  if(chase&&chasePos(p,chase)[2]<.15)continue
+  const u=((q%1440)+1440)%1440
+  const i=Math.floor((pathOpen?Math.min(u,1440-u):u%720)/12)%60
+  const hue=(i*.618+clock/20)%1,light=.6+.4*Math.sin(clock*Math.PI/2+i*2.4)
+  const rgb=[0,4,2].map(n=>Math.round(255*Math.max(0,Math.min(1,Math.abs((hue*6+n)%6-3)-1))))
+  const [a,b]=pos(p),size=radius*Math.sqrt(taper)
+  c.fillStyle='rgb('+rgb.join(',')+')'
+  c.globalAlpha=.22*light*taper;c.beginPath();c.arc(a,b,3.8*size,0,Math.PI*2);c.fill()
+  c.globalAlpha=light*taper;c.beginPath();c.arc(a,b,1.8*size,0,Math.PI*2);c.fill()
+ }
+}
+function draw(canvas,view,big){
+ const ratio=Math.min(devicePixelRatio||1,1.5)
+ const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
+ if(canvas.width!==w)canvas.width=w
+ if(canvas.height!==h)canvas.height=h
+ if(big&&paint3D)return paint3D(w,h,ratio)
+ const c=canvas.getContext('2d')
+ c.resetTransform();c.clearRect(0,0,w,h);c.globalAlpha=1;c.globalCompositeOperation='source-over'
+ const s=(big?zoom:1)*Math.min(w,h)/7.6
+ const chase=big&&follow===2?chaseBasis():null
+ const pos=p=>{if(chase){const [x,y,z]=chasePos(p,chase),k=1.3/Math.max(.15,z);return [x*k,y*k]}return big?rotate(view===iso?[p[0],-p[1],-p[2]]:project(p,view)):project(p,view)}
+ const [x,y]=pos(track(phase))
+ c.translate(w/2,h/2);c.scale(s,-s)
+ if(big&&follow===1)c.translate(-x,-y)
+ if(view!==iso){
+ c.strokeStyle='#454545';c.lineWidth=ratio*.7/s;c.beginPath();c.moveTo(-4,0);c.lineTo(4,0);c.moveTo(0,-4);c.lineTo(0,4);c.stroke()
+ }
+ c.strokeStyle=ink();c.lineCap='round';c.lineJoin='round'
+ if(!big){
+ c.beginPath();for(const p of points){const [a,b]=pos(p);c.lineTo(a,b)}
+ c.lineWidth=ratio/s;c.stroke();return
+ }
+ c.globalCompositeOperation='lighter'
+ const end=Math.floor(phase)
+ for(let n=0;n<112;n++){
+ c.beginPath()
+ let penDown=n===0
+ if(penDown)c.moveTo(x,y)
+ for(let i=0;i<=90;i++){
+ const p=sample(end-90*n-i)
+ if(chase&&chasePos(p,chase)[2]<.15){penDown=false;continue}
+ const [a,b]=pos(p);if(penDown)c.lineTo(a,b);else c.moveTo(a,b)
+ penDown=true
+ }
+ const taper=trailProfile(1-n/111)
+ if(taper===0)continue
+ const intensity=.74*taper
+ for(const [width,gain] of [[7,.045],[2.7,.16],[.88,1]]){
+ c.globalAlpha=intensity*gain;c.lineWidth=width*taper*ratio/s;c.stroke()
+ }
+ }
+ const radius=ratio/s
+ if(color==='garland')drawGarlandBulbs(c,pos,radius,chase)
+ c.globalCompositeOperation='source-over'
+ for(const [size,alpha] of [[16,.04],[10,.09],[6,.22],[3.6,.78],[1.8,.60]]){
+ c.globalAlpha=alpha;c.fillStyle=size<2?'#fff5dc':ink()
+ c.beginPath();c.arc(x,y,size*radius,0,7);c.fill()
+ }
+}
+for(const name of names){
+ const b=document.createElement('button');b.innerHTML='<span></span><canvas></canvas>'
+ b.onclick=()=>{if(follow===2)setFollow(0);yaw=pitch=0;active=active===name?iso:name;render()}
+ $('aside').append(b)
+}
+function render(){
+ $('main').ariaLabel=active
+ draw($('main canvas'),active,true)
+ if(document.body.classList.contains('figure-only'))return
+ document.querySelectorAll('aside button').forEach((b,i)=>{
+ const v=active===names[i]?iso:names[i]
+ b.firstChild.textContent=v;draw(b.lastChild,v,false)
+ })
+}
+for(const [i,v] of [color,...palette].entries()){
+ const b=document.createElement('button');b.style.background=swatch(v);b.title=b.ariaLabel=['Palette','Gold','Teal','Blue','Violet','Pink','Garland'][i]
+ b.onclick=()=>{if(i){color=v;try{localStorage.setItem('color',v)}catch{};$('footer button').style.background=swatch(v);render()}$('footer').classList.toggle('open')}
+ $('footer').append(b)
+}
+function schedule(){if(!pending&&!stopped&&!document.hidden)pending=requestAnimationFrame(frame)}
+const panel=document.createElement('section')
+panel.id='panel'
+panel.hidden=true
+panel.innerHTML=`<style>
+article{cursor:pointer;white-space:pre-line;overflow-wrap:anywhere;max-width:18vw}
+#panel{position:fixed;z-index:2;inset:3vh auto auto 2vw;width:clamp(280px,24vw,390px);max-width:94vw;background:linear-gradient(130deg,#171612,#090a0d 55%);border:1px solid #433c31;border-radius:16px;padding:18px;box-sizing:border-box;font:14px system-ui;color:#f7f1e7;max-height:94vh;overflow:auto;scrollbar-color:#77603e transparent;color-scheme:dark}
+#panel header{font-size:23px;font-weight:500;display:flex;justify-content:space-between;margin-bottom:12px}
+#panel input,#panel select,#panel button{box-sizing:border-box;min-width:0;border:1px solid #393835;border-radius:7px;background:#0d0e10;color:inherit;padding:8px 10px;width:100%;font:inherit}
+#panel button:hover,#panel input:focus{border-color:#eabc68}
+#panel #close{width:auto;padding:0 6px;border:0;background:none;color:#cabda8}
+#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;height:clamp(102px,24vh,240px);overflow-y:scroll;scrollbar-width:thin;padding-right:6px;margin:10px 0}
+#cards button{height:94px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+#cards canvas{height:55px;margin-bottom:4px}
+#cards button.selected{border-color:#edb353;background:#1a160f}
+#panel label{display:grid;grid-template-columns:52px 1fr;align-items:center;margin:5px 0;color:#d4cbbd}
+#panel h3{margin:12px 0;font-weight:500;border-top:1px solid #383328;padding-top:12px}
+#panel #save{background:linear-gradient(#ffda87,#dfa039);color:#251700;font-weight:600;margin:8px 0}
+#panel #donate{color:#ebc27b;border-color:#866632;margin-bottom:8px}
+#panel #donate:disabled{opacity:.55;cursor:not-allowed;border-color:#393835}
+#panel #share{color:#ebc27b;border-color:#866632}
+#panel output{display:block;color:#ffce85;font-size:12px;overflow-wrap:anywhere}
+#panel pre{white-space:pre-wrap;overflow-wrap:anywhere}
+body.edit main{left:max(30vw,315px);right:17%}
+body.edit footer,body.edit #follow,body.edit #collection-toggle,body.edit article{display:none}
+@media(max-height:760px){#panel{padding:10px}#panel input,#panel button{padding:5px 8px}#cards{height:103px}#panel h3{margin:5px 0;padding-top:6px}}
+</style>
+<header>Collection<button id="close" aria-label="Close">×</button></header>
+<input type="search" id="search" placeholder="Search curves" aria-label="Search curves">
+<div id="cards"></div><h3>My formula</h3><div id="fields"></div>
+<output id="message"></output><button id="save">Save locally</button>
+<button id="donate" type="button" disabled>Donate via PayPal</button><button id="share">Propose to collection</button><div id="export" hidden><pre></pre><a download="curve.json">Download JSON</a><p>Add the file under collections/ in a pull request. Nothing is sent automatically.</p></div>`
+document.body.append(panel)
+const fields=['name','x','y','z','from','to']
+let local=[],selected=library[0],editing=-1
+try{const data=JSON.parse(localStorage.getItem('curves')||'[]');if(Array.isArray(data))local=data.filter(d=>{try{compile(d);return true}catch{return false}})}catch{}
+// Remember the chosen curve; use it at start only while it is still in the collection.
+function remember(d){try{localStorage.setItem('selected',JSON.stringify(d))}catch{}}
+try{const d=JSON.parse(localStorage.getItem('selected'));selected=[...library,...local].find(c=>fields.every(k=>c[k]===d[k]))||selected}catch{}
+const inputs=fields.map((key,i)=>{
+ const label=document.createElement('label')
+ label.textContent=['Name','x(t)','y(t)','z(t)','From','To'][i]
+ const input=document.createElement('input')
+ input.maxLength=i?120:42;input.name=key;input.spellcheck=false
+ label.append(input);$('#fields').append(label)
+ input.oninput=()=>{try{apply(draft())}catch(e){$('#message').textContent=e.message}}
+ return input
+})
+function draft(){return Object.fromEntries(fields.map((k,i)=>[k,inputs[i].value.trim()]))}
+function apply(d){
+ $('#export').hidden=true
+ points=compile(d);samples.fill(null)
+ $('article').textContent=['x','y','z'].map(k=>k+'(t) = '+d[k]).join('\n')+'\n'+d.from+' ≤ t ≤ '+d.to
+ $('#message').textContent='';render()
+}
+function choose(d){
+ selected=d;editing=local.indexOf(d)
+ inputs.forEach((v,i)=>v.value=d[fields[i]])
+ apply(d);cards()
+}
+function cards(){
+ const area=$('#cards'),scroll=area.scrollTop
+ area.replaceChildren()
+ for(const d of [...library,...local]){
+ if(!d.name.toLowerCase().includes($('#search').value.toLowerCase()))continue
+ const b=document.createElement('button'),cv=document.createElement('canvas')
+ b.append(cv,document.createTextNode(d.name));b.title=d.name
+ if(selected===d)b.className='selected'
+ b.onclick=()=>{choose(d);remember(d)}
+ area.append(b)
+ cv.width=240;cv.height=110
+ const c=cv.getContext('2d')
+ c.translate(120,55);c.scale(18,-18);c.strokeStyle=['#ffc66c','#57d8dd','#a78afb','#f08bad'][area.childElementCount%4===0?3:(area.childElementCount-1)%4]
+ c.lineWidth=.09;c.shadowColor=c.strokeStyle;c.shadowBlur=5;c.beginPath()
+ for(const [x,y,z] of compile(d))c.lineTo(x,-y+.13*z)
+ c.stroke()
+ }
+ area.scrollTop=scroll
+ if(!area.childElementCount)area.textContent='No matches'
+}
+$('#search').oninput=cards
+$('#save').onclick=()=>{
+ try{
+ const d=draft();apply(d)
+ const copy=local.slice();copy[editing<0?copy.length:editing]=d
+ localStorage.setItem('curves',JSON.stringify(copy));local=copy;choose(d);remember(d)
+ $('#message').textContent='Saved on this device.'
+ }catch(e){$('#message').textContent=e.message}
+}
+$('#share').onclick=()=>{
+ try{
+ const d=draft();compile(d)
+ const text=JSON.stringify(d,null,2)
+ $('#export pre').textContent=text
+ $('#export a').href='data:application/json;charset=utf-8,'+encodeURIComponent(text)
+ $('#export').hidden=false;$('#export').scrollIntoView({block:'nearest'})
+ }catch(e){$('#message').textContent=e.message}
+}
+const donate=$('#donate')
+donate.disabled=!donationUrl
+if(!donationUrl)donate.title='Donation link not configured'
+else donate.onclick=()=>{
+ if(window.chrome?.webview)window.chrome.webview.postMessage({action:'donate',url:donationUrl})
+ else window.open(donationUrl,'_blank','noopener,noreferrer')
+}
+const title=$('article'),collectionToggle=$('#collection-toggle')
+let collectionOpener=null
+title.title='Open collection';title.tabIndex=0;title.role='button'
+function openCollection(opener){
+ collectionOpener=opener;panel.hidden=false;collectionToggle.setAttribute('aria-expanded','true')
+ document.body.classList.add('edit');choose(selected);$('#close').focus()
+}
+title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCollection(title)}}
+title.onclick=()=>openCollection(title)
+collectionToggle.onclick=()=>openCollection(collectionToggle)
+$('#close').onclick=()=>{
+ panel.hidden=true;collectionToggle.setAttribute('aria-expanded','false')
+ document.body.classList.remove('edit');apply(selected);collectionOpener?.focus()
+}
+choose(selected)
+if(location.hash==='#collection')title.click()
+
+onresize=render;render()
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){cancelAnimationFrame(pending);pending=0;last=-1}else schedule()
+})
+function frame(ms){
+ pending=0
+ if(stopped)return
+ if(document.hidden){last=-1;return}
+ if(last>=0&&ms-last<frameInterval-1){schedule();return}
+ if(last>=0){const dt=Math.min(100,ms-last);phase+=dt*.036;if(active===iso&&follow===0&&!drag&&panel.hidden)yaw+=dt*.00012}
+ last=ms
+ draw(center,active,true)
+ schedule()
+}
+schedule()
+</script></html>
