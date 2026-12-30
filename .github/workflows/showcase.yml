@@ -22,7 +22,7 @@ jobs:
           cd "$RUNNER_TEMP/src/native/rust-prototype"
           cargo +1.101.0 build --release --locked --bin math-saver-native
           export WGPU_BACKEND=vulkan
-          python3 -B -u "$GITHUB_WORKSPACE/ci/showcase/shots.py" target/release/math-saver-native "$RUNNER_TEMP/out"
+          python3 -B -u "$GITHUB_WORKSPACE/ci/showcase/heroes.py" target/release/math-saver-native "$RUNNER_TEMP/out"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
