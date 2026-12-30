@@ -254,8 +254,9 @@ struct Check {
     notable: usize,
     films: [Film; 3],
     worst: [(Still, String); 3],
-    /// Jumping points that touch, frames in a row, additional jumps per frame.
-    motion: [(usize, usize, f64); 3],
+    /// Jumping points that touch and in a chain, frames in a row and of 60 at one
+    /// place, additional jumps per frame.
+    motion: [([usize; 4], f64); 3],
     last: String,
     failed: Vec<String>,
 }
@@ -287,16 +288,17 @@ impl Check {
             let added = film.added_jumps();
             if film.too_much() {
                 self.failed.push(format!(
-                    "{}: motion until {}: {} touching points jump, {} frames in a row, {added:.1} more jumps per frame",
-                    STEPS[i].0, self.last, film.jump_group, film.row
+                    "{}: motion until {}: {}",
+                    STEPS[i].0,
+                    self.last,
+                    motion(film.motion(), added)
                 ));
             }
             let most = &mut self.motion[i];
-            *most = (
-                most.0.max(film.jump_group),
-                most.1.max(film.row),
-                most.2.max(added),
-            );
+            for (most, value) in most.0.iter_mut().zip(film.motion()) {
+                *most = value.max(*most);
+            }
+            most.1 = most.1.max(added);
         }
     }
     fn finish(mut self, lab: &Lab, test: &str) {
@@ -307,14 +309,14 @@ impl Check {
         );
         for (i, (step, _)) in STEPS.iter().enumerate() {
             let (still, picture) = &self.worst[i];
-            let (group, row, added) = self.motion[i];
+            let (counts, added) = self.motion[i];
             report += &if picture.is_empty() {
                 format!(" {step}: identical.")
             } else {
                 format!(
-                    " {step}: worst {picture}, largest colour difference {:.1}, {} touching points at {:?}, mean light {:.1}, {} of {} points clear, RGB values changed {}, by more than 8 {}, at most {}; motion: {group} touching points jump, {row} frames in a row, {added:.1} more jumps per frame.",
-                    still.delta_e, still.group, still.place, still.tile, still.clear, still.lit,
-                    still.rgb[0], still.rgb[1], still.rgb[2]
+                    " {step}: worst {picture}, largest colour difference {:.1}, {} touching points at {:?}, chain of {} at {:?}, mean light {:.1}, {} of {} points clear, RGB values changed {}, by more than 8 {}, at most {}; motion: {}.",
+                    still.delta_e, still.group, still.place, still.chain, still.chain_place, still.tile, still.clear, still.lit,
+                    still.rgb[0], still.rgb[1], still.rgb[2], motion(counts, added)
                 )
             };
         }
@@ -329,6 +331,9 @@ impl Check {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
         assert!(self.failed.is_empty(), "{:#?}", self.failed);
     }
+}
+fn motion([group, chain, row, repeat]: [usize; 4], added: f64) -> String {
+    format!("{group} touching points and a chain of {chain} jump, one place differs in {row} frames in a row and {repeat} of 60, {added:.1} more jumps per frame")
 }
 /// Which of the three ribbon draws of `SceneGpu::paint` runs, if any.
 fn draw_path(scene: &SceneGpu) -> Option<&'static str> {

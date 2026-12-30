@@ -31,9 +31,10 @@ behavior, or publish private files.
 Graphics compilers round differently, so the same formulas compiled another way
 may change single points. On every computer this is normal while a person cannot
 see it. `native/rust-prototype/src/picture_check.rs` decides this for the picture
-tests: it compares colours as CIEDE2000, looks for touching points, for a change
-of the light in small areas and of the alpha value, and in films for additional
-flicker and points that stay different. Its limits and their reasons are there.
+tests: it compares colours as CIEDE2000, looks for touching points and lines with
+small gaps, for a change of the light in small areas and of the alpha value, and
+in films for additional flicker, short flashes and points that stay different.
+Its limits and their reasons are there.
 The share of changed RGB values is only reported, it does not decide.
 
 Keep watching it: every run prints the graphics card, the worst picture and the
