@@ -746,6 +746,7 @@ fn lab_recorded_frames() {
     let mut labels = labels.lines();
     let mut files =
         ["original", "special"].map(|n| std::fs::File::open(format!("{dir}/{n}.raw")).unwrap());
+    let mut caught = [[0usize; 3]; 3];
     let mut check = Film::default();
     let (mut n, mut strict, mut share, mut new, mut worst) =
         (0, 0, 0, 0, (Still::default(), String::new()));
@@ -763,6 +764,12 @@ fn lab_recorded_frames() {
             break;
         }
         n += 1;
+        for (defect, caught) in caught.iter_mut().enumerate() {
+            let still = Film::default().add_defect(&pair, defect);
+            caught[0] += usize::from(still.notable());
+            caught[1] += usize::from(share_rule(&still));
+            caught[2] += usize::from(still.too_much());
+        }
         if !film {
             check = Film::default();
         }
@@ -780,5 +787,43 @@ fn lab_recorded_frames() {
             labels.next();
         }
     }
+    for (name, [strict, share, new]) in DEFECTS.iter().zip(caught) {
+        println!("LAB defect {name}: of {n} frames found by 1/255 rule {strict}, by RGB share rule {share}, by new rule {new}");
+    }
     println!("LAB frames {n}: fails by 1/255 rule {strict}, by RGB share rule {share}, by new rule {new}; worst {worst:?}; film fails {}: touching jumps {} row {} added {:.2} jumps {:?}", film && check.too_much(), check.jump_group, check.row, check.added_jumps(), check.jumps);
+}
+const DEFECTS: [&str; 3] = ["lost line 80 px", "lost marker 10x10", "area 64x64 with 5% less green"];
+fn share_rule(still: &Still) -> bool {
+    still.rgb[1] * 1000 > still.lit * 3 || still.rgb[0] * 20 > still.lit * 3
+}
+impl Film {
+    fn add_defect(mut self, [before, after]: &[Picture; 2], defect: usize) -> Still {
+        let (mut before, mut after) = (before.clone(), after.clone());
+        let lit = |p: &Picture, x: usize, y: usize| p.bgra[(y * 1280 + x) * 4..][..3] != [0; 3];
+        if defect < 2 {
+            // The first black place of 100x20 points.
+            let (left, top) = (20..680)
+                .step_by(20)
+                .flat_map(|y| (20..1160).step_by(20).map(move |x| (x, y)))
+                .find(|(x, y)| (0..2000).all(|i| !lit(&before, x + i % 100, y + i / 100)))
+                .unwrap();
+            let points = if defect == 0 { 80 } else { 100 };
+            for i in 0..points {
+                let (x, y) = if defect == 0 { (i, 0) } else { (i % 10, i / 10) };
+                let at = ((top + 5 + y) * 1280 + left + 5 + x) * 4;
+                before.bgra[at..at + 3].copy_from_slice(&[37, 112, 238]);
+            }
+        } else {
+            let (left, top) = (0..656)
+                .step_by(16)
+                .flat_map(|y| (0..1216).step_by(16).map(move |x| (x, y)))
+                .max_by_key(|(x, y)| (0..256).filter(|i| lit(&before, x + i % 16 * 4, y + i / 16 * 4)).count())
+                .unwrap();
+            for i in 0..64 * 64 {
+                let at = ((top + i / 64) * 1280 + left + i % 64) * 4 + 1;
+                after.bgra[at] = (f32::from(after.bgra[at]) * 0.95).round() as u8;
+            }
+        }
+        self.add(&before, &after)
+    }
 }

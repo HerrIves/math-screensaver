@@ -24,8 +24,11 @@ const LIT_PER_CLEAR: usize = 200;
 /// Frames in a row with a clear difference at the same place. Accepted 3.
 const MAX_ROW: usize = 9;
 /// Points per frame that jump only in the new film, less those that jump only in
-/// the old one. Accepted 0.21, ten additional blinking points 20.
+/// the old one. Accepted 1.4 in any second, ten additional blinking points 20.
 const MAX_ADDED_JUMPS: f64 = 3.;
+/// One second. In a shorter film chance decides that number: three frames of an
+/// accepted film reach 7.
+const MIN_FILM: usize = 60;
 
 type Colour = [f64; 3];
 
@@ -210,7 +213,9 @@ impl Film {
         (self.jumps[0] as f64 - self.jumps[1] as f64) / self.frames.max(2) as f64
     }
     pub fn too_much(&self) -> bool {
-        self.jump_group > MAX_GROUP || self.row > MAX_ROW || self.added_jumps() > MAX_ADDED_JUMPS
+        self.jump_group > MAX_GROUP
+            || self.row > MAX_ROW
+            || self.frames >= MIN_FILM && self.added_jumps() > MAX_ADDED_JUMPS
     }
     pub fn add(&mut self, before: &Picture, after: &Picture) -> Still {
         assert_eq!(before.width, after.width);
@@ -419,11 +424,11 @@ mod tests {
         assert!(alpha.alpha == 1 && alpha.rgb == [0; 3] && alpha.too_much());
     }
 
-    /// Thirty frames; both films show the scene, the new one with a change.
+    /// One second; both films show the scene, the new one with a change.
     fn film(change: impl Fn(usize) -> Picture) -> (Film, bool) {
         let mut film = Film::default();
         let mut visible = false;
-        for frame in 0..30 {
+        for frame in 0..MIN_FILM {
             visible |= film.add(&scene(), &change(frame)).too_much();
         }
         (film, visible)
@@ -444,7 +449,7 @@ mod tests {
         let (blinking, visible) = film(area);
         assert!(!visible && blinking.jump_group == 1600 && blinking.too_much());
         let (stuck, visible) = film(|_| with([[50, 50]], [90, 90, 90]));
-        assert!(!visible && stuck.row == 30 && stuck.too_much());
+        assert!(!visible && stuck.row == MIN_FILM && stuck.too_much());
         let (sparkling, visible) = film(|frame| with(sparks(10, frame), [255, 200, 90]));
         assert!(!visible && sparkling.jump_group < 3 && sparkling.added_jumps() > 10.);
         assert!(sparkling.too_much());
@@ -453,7 +458,7 @@ mod tests {
     #[test]
     fn sparks_at_other_places_are_no_additional_flicker() {
         let mut film = Film::default();
-        for frame in 0..30 {
+        for frame in 0..MIN_FILM {
             let before = with(sparks(10, frame), [255, 200, 90]);
             let after = with(sparks(10, frame + 7), [255, 200, 90]);
             assert!(!film.add(&before, &after).too_much());
