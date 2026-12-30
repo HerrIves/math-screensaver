@@ -1,0 +1,42 @@
+name: Indexed draws on Metal, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: ["ci/indexed-metal/**", ".github/workflows/indexed-metal.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-26, api: metal}
+          - {os: ubuntu-24.04, api: vulkan}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env: {WGPU_BACKEND: "${{ matrix.api }}", CARGO_TERM_COLOR: never}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libxkbcommon-dev libasound2-dev
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - shell: bash
+        run: |
+          W="$RUNNER_TEMP"; export PROBE_DIR="$W/out" CARGO_TARGET_DIR="$W/target"; mkdir -p "$PROBE_DIR"
+          git worktree add -q --detach "$W/cand" d87f75927dfc8342beb7b28834851377d907c435
+          git worktree add -q --detach "$W/main" 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1
+          cat ci/indexed-metal/probe.rs >> "$W/cand/native/rust-prototype/src/ribbon_picture_tests.rs"
+          (cd "$W/cand/native/rust-prototype" && cargo +1.101.0 test --release --locked --bin math-saver-native -- --exact gpu::ribbon_picture_tests::indexed_probe --ignored --nocapture 2>&1 | grep -aE '^PROBE|^error|panicked|test result' | tee "$W/probe.txt")
+          # The same scenes in the program itself, on main.
+          (cd "$W/main/native/rust-prototype" && cargo +1.101.0 build --release --locked 2>&1 | grep -aE '^error' ; true)
+          grep -aE '^PROBE .* (Orbit|Center|Chase) ' "$W/probe.txt" | sed -E 's/^PROBE (.*) (Orbit|Center|Chase) ([0-9.]+)x .*/\1|\2|\3/' | while IFS='|' read -r name view zoom; do
+            case $view in Orbit) v=;; Center) v=--follow;; Chase) v=--chase;; esac
+            f="$PROBE_DIR/main-${name// /_}-$view-$zoom.ppm"
+            "$W/target/release/math-saver-native" --profile "$W/profile" --capture "$f" --capture-frames 1 --curve "$name" $v --capture-zoom $zoom --capture-phase 320 --capture-size 1280x720 </dev/null 2>&1 | tail -1 | cut -c1-200
+            python3 -c "import sys;b=open(sys.argv[1],'rb').read()[-1280*720*3:];print('MAIN',sys.argv[2],'lit',sum(b[i:i+3]!=b'\0\0\0' for i in range(0,len(b),3)))" "$f" "$name $view ${zoom}x" || true
+          done
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with: {name: "indexed-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 7}
