@@ -1,0 +1,36 @@
+name: Review of 160, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: [".github/workflows/review-160.yml"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env: {CARGO_TERM_COLOR: never}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, ref: cf5297b44bccd004e87ed4308a68976e089e5444, fetch-depth: 2}
+      - run: rustup toolchain install 1.101.0 --profile minimal && sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libwayland-dev
+      - run: |
+          set -eu
+          git config user.name lab; git config user.email lab@example.invalid
+          b() { (cd "$1/native/rust-prototype" && CARGO_TARGET_DIR=$2 cargo +1.101.0 build --locked -v 2>&1 | grep -E "^ +(Dirty|Fresh|Compiling|Finished) .*(math-saver-native|target)" | cut -c1-260 | sed "s/^/R160 $3: /"); }
+          label() { strings -n 8 "$1" | grep -oE "Build [0-9a-f]{8}(\+local)?" | sort -u | sed "s/^/R160 $2 label: /"; }
+          b . /tmp/t first; b . /tmp/t "again, nothing changed"
+          git update-ref refs/remotes/origin/other HEAD~1; b . /tmp/t "after another remote branch moved, as by git fetch"
+          git update-index --force-write-index 2>/dev/null || touch .git/index; b . /tmp/t "after the index was written, same content"
+          cp /tmp/t/debug/math-saver-native /tmp/a; label /tmp/a one
+          echo doc >> README.md; git commit -qam "documentation only"; b . /tmp/t "after a commit that changes only README.md"
+          cp /tmp/t/debug/math-saver-native /tmp/b; label /tmp/b two
+          cmp -s /tmp/a /tmp/b && echo "R160 PR head: programs identical after a documentation commit" || echo "R160 PR head: programs DIFFER after a documentation commit"
+          mkdir /tmp/arc && git archive HEAD | tar x -C /tmp/arc
+          b /tmp/arc /tmp/t2 "archive first"; b /tmp/arc /tmp/t2 "archive again, nothing changed"; label /tmp/t2/debug/math-saver-native archive
+      - run: |
+          set -eu
+          git checkout -q cf5297b44bccd004e87ed4308a68976e089e5444~1
+          b() { (cd native/rust-prototype && CARGO_TARGET_DIR=/tmp/t3 cargo +1.101.0 build --locked -q 2>/dev/null); }
+          b; cp /tmp/t3/debug/math-saver-native /tmp/c; echo doc >> README.md; git commit -qam "documentation only"; b
+          cmp -s /tmp/t3/debug/math-saver-native /tmp/c && echo "R160 base: programs identical after a documentation commit" || echo "R160 base: programs DIFFER"
