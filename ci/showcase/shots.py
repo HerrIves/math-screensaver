@@ -2,6 +2,7 @@
 import os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 exe, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(); out.mkdir(parents=True)
 SHAPES = {"Trefoil": "Gold Mirror", "Lissajous": "Neon Arc", "Orbit": "Water Current", "Rose": "Pink", "Star knot": "Stardust Trail", "Wave": "Water Caustic",
           "Christmas tree": "Garland", "Heighway dragon": "Fire Molten", "Recursive Nebula": "Stardust Nebula", "Thomas attractor": "Fire Ember",
@@ -22,11 +23,11 @@ def take(item):
         return print("FAIL", n, label, r.stderr[-300:], flush=True)
     for old in sorted(out.glob(f"{n:03}-*.ppm"))[:-1]: old.unlink()
     ppm = next(out.glob(f"{n:03}-*.ppm"))
-    subprocess.check_call(["convert", ppm, "-resize", "620x", "-gravity", "south", "-fill", "white", "-undercolor", "#000a", "-pointsize", "17", "-annotate", "+0+4", f"{n} {label}", "-quality", "90", jpg])
+    subprocess.check_call(["convert", ppm, "-resize", "620x", "-font", FONT, "-gravity", "south", "-fill", "white", "-undercolor", "#000a", "-pointsize", "17", "-annotate", "+0+4", f"{n} {label}", "-quality", "90", jpg])
     ppm.unlink()
 with ThreadPoolExecutor(4) as pool:
     list(pool.map(take, enumerate(shots)))
 files = sorted(out.glob("*.jpg"))
 for k in range(0, len(files), 12):
-    subprocess.check_call(["montage", *files[k:k + 12], "-tile", "3x4", "-geometry", "+3+3", "-background", "#444", out / f"sheet-{k // 12:02}.jpeg"])
+    subprocess.check_call(["montage", "-font", FONT, *files[k:k + 12], "-tile", "3x4", "-geometry", "+3+3", "-background", "#444", out / f"sheet-{k // 12:02}.jpeg"])
 print("SHOTS", len(files), "of", len(shots))
