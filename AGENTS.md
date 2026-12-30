@@ -26,6 +26,21 @@ behavior, or publish private files.
   approval to weaken checks, alter authentication/security, or remove fallback
   functionality.
 
+## Small picture differences (owner decision, 2026-12-29)
+
+Graphics compilers round differently, so the same formulas compiled another way
+may change single points. On every computer this is normal while a person cannot
+see it. `native/rust-prototype/src/picture_check.rs` decides this for the picture
+tests: it compares colours as CIEDE2000, looks for touching points and lines with
+small gaps, for a change of the light in small areas and of the alpha value, and
+in films for additional flicker, short flashes and points that stay different.
+Its limits and their reasons are there.
+The share of changed RGB values is only reported, it does not decide.
+
+Keep watching it: every run prints the graphics card, the worst picture and the
+numbers. It is a warning as soon as more than 0.1% of the lit RGB values differ,
+or any by more than 1 of 255. Report that in the pull request.
+
 ## Resource regression gate (mandatory)
 
 The owner requires **zero confirmed resource regressions on every iteration**.
