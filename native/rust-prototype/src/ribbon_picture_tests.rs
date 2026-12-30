@@ -415,8 +415,14 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
             } else {
                 assert_eq!(palette, Palette::ElectricGap);
                 assert!(scene.specialized_ribbon().is_none());
-                assert_eq!(images[0].bgra, images[1].bgra, "Gap original/shared fallback");
-                assert_eq!(images[0].bgra, images[2].bgra, "Gap original/candidate fallback");
+                assert_eq!(
+                    images[0].bgra, images[1].bgra,
+                    "Gap original/shared fallback"
+                );
+                assert_eq!(
+                    images[0].bgra, images[2].bgra,
+                    "Gap original/candidate fallback"
+                );
             }
             let picture = format!("{palette:?} {follow:?} curve={c}");
             assert!(
