@@ -1,0 +1,26 @@
+name: Pictures before and after one pipeline, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: ["ci/before-after/**", ".github/workflows/before-after.yml"]
+permissions:
+  contents: read
+jobs:
+  pictures:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-26, api: metal}
+          - {os: macos-15, api: metal}
+          - {os: ubuntu-24.04, api: vulkan}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env: {WGPU_BACKEND: "${{ matrix.api }}", CARGO_TERM_COLOR: never}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libxkbcommon-dev libasound2-dev
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - run: bash ci/before-after/run.sh
