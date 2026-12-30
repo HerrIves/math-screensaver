@@ -1,0 +1,38 @@
+name: Exact Windows package tests with marked pictures, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: [".github/workflows/warp-exact.yml"]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix: {kind: [marked, untouched], n: [1, 2, 3]}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    env: {MATHSAVER_BUILD_STAMP: "1", RUSTFLAGS: "-C target-feature=+crt-static", RUST_BACKTRACE: full}
+    defaults: {run: {shell: pwsh, working-directory: native/rust-prototype}}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, ref: 36db7f1da9ed4ae06ec34161ff066d96dddd4e26}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: matrix.kind == 'marked'
+        with: {persist-credentials: false, path: lab}
+      - if: matrix.kind == 'marked'
+        env: {PYTHONUTF8: "1"}
+        run: python ../../lab/ci/warp-lab/patch.py src/ribbon_picture_tests.rs
+      - run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --skip gpu::ribbon_picture_tests | Select-String 'test result'
+          foreach ($i in 1..2) {
+            cargo test --release --locked --target x86_64-pc-windows-msvc gpu::ribbon_picture_tests -- --test-threads=1 --show-output 2>&1 | Out-File "$env:RUNNER_TEMP/$i.txt" -Encoding utf8
+            "RUN ${{ matrix.kind }}-${{ matrix.n }} suite $i exit=$LASTEXITCODE"
+            Select-String -Path "$env:RUNNER_TEMP/$i.txt" -Pattern 'WARPLAB|of a flight|test result|\.\.\. FAILED' | ForEach-Object { "RUN $i " + $_.Line }
+          }
+          (Get-CimInstance Win32_Processor).Name
+          exit 0
