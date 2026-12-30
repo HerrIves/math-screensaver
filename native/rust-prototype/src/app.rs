@@ -12,7 +12,7 @@ use crate::{
         Store, APPROVED_DONATION,
     },
     tour::{Targets, Tour},
-    train_clock::{TrainClock, PREFERENCE as TRAIN_CLOCK_KEY},
+    train_clock::TrainClock,
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
@@ -523,6 +523,7 @@ pub struct App {
     pub paused: bool,
     pub holiday: HolidayClock,
     train: Option<Box<TrainClock>>,
+    train_armed: bool,
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
@@ -695,6 +696,7 @@ impl App {
             paused: false,
             holiday: HolidayClock::default(),
             train: None,
+            train_armed: false,
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
@@ -1473,55 +1475,48 @@ impl App {
         self.train_map() && self.camera.flat_yz()
     }
     fn train_armed(&self) -> bool {
-        self.clock_preferences.get(TRAIN_CLOCK_KEY).copied().unwrap_or(false)
+        self.train_armed
     }
-    fn choose_train_clock(&mut self, visible: bool, persist: bool) {
-        self.clock_preferences.insert(TRAIN_CLOCK_KEY.into(), visible);
-        if persist {
-            self.clock_preference_error = if self.persistence_ok {
-                match self.store.set_clock_preference(TRAIN_CLOCK_KEY, visible) {
-                    Ok(values) => {
-                        self.clock_preferences = values;
-                        None
-                    }
-                    Err(error) => Some(format!("Clock choice not saved: {error}")),
-                }
-            } else {
-                Some("Clock choice not saved: profile unavailable; session only.".into())
-            };
-        }
-        if !visible {
-            self.train = None;
-        }
+    fn choose_train_clock(&mut self, visible: bool) {
+        self.train_armed = visible;
+        self.train = None;
     }
 
-    // The preference may be enabled from Settings before switching to YZ.
-    // Once the station has actually been visible, leaving it disarms that
-    // one-shot. A preview never changes the real preference.
+    // Session-local trigger, not a persistent true value. When enabled
+    // before entering YZ, the one-shot starts on first eligible entry.
+    // Leaving an already displayed station or the collection cancels it.
     fn maintain_train(&mut self) -> bool {
-        if !self.train_pose() {
-            if let Some(train) = self.train.take() {
-                if self.train_armed() && !train.preview_active() {
-                    self.choose_train_clock(false, !train.capture);
-                }
+        if !self.train_armed && self.train.is_none() {
+            return false;
+        }
+        if !self.train_map() {
+            self.choose_train_clock(false);
+            return false;
+        }
+        if !self.camera.flat_yz() {
+            if self.train.take().is_some() {
+                self.train_armed = false;
             }
             return false;
         }
-        if self.train_armed() {
-            if self.train.is_none() {
-                self.train = Some(Box::default());
-            }
-        } else if self.train.as_ref().is_some_and(|t| !t.preview_active() && !t.capture) {
+        if self.train_armed && self.train.is_none() {
+            let mut train = Box::<TrainClock>::default();
+            train.start();
+            self.train = Some(train);
+        } else if !self.train_armed
+            && self.train.as_ref().is_some_and(|t| !t.preview_active() && !t.capture)
+        {
             self.train = None;
         }
         self.train.is_some()
     }
 
     pub fn update_train_capture(&mut self, time: LocalTime, age: Option<f32>) {
-        if age.is_some() && self.train_pose() && self.train.is_none() {
-            self.train = Some(Box::default());
-        }
-        if self.maintain_train() {
+        if age.is_some() && self.train_pose() {
+            self.train
+                .get_or_insert_with(Box::default)
+                .sample_capture(time, age);
+        } else if self.maintain_train() {
             self.train.as_mut().unwrap().sample_capture(time, age);
         }
     }
@@ -1530,17 +1525,15 @@ impl App {
         if !self.maintain_train() {
             return;
         }
-        let armed = self.train_armed();
         let train = self.train.as_mut().unwrap();
-        if train.tick(ctx.input(|i| i.time), armed, self.paused) {
-            let persist = !train.capture;
-            self.choose_train_clock(false, persist);
+        if train.tick(ctx.input(|i| i.time), self.paused) {
+            self.choose_train_clock(false);
             return;
         }
         if self.focus {
             return;
         }
-        if let Some((time, age)) = train.presented(armed) {
+        if let Some((time, age)) = train.presented() {
             // The canonical flat map lies in XY. Its YZ projection is a
             // horizontal world-space segment; use the exact camera scale
             // and current Center target, not a separately drawn platform.
@@ -2265,9 +2258,6 @@ impl App {
                                 if !self.train_pose() {
                                     ui.label(RichText::new("Choose YZ for the station clock.").size(11.5).color(MUTED));
                                 }
-                                if let Some(error) = &self.clock_preference_error {
-                                    ui.label(RichText::new(error).size(11.5).color(ui_accent(ui)));
-                                }
                             }
                             ui.separator();
                             egui::CollapsingHeader::new("Advanced")
@@ -2343,8 +2333,8 @@ impl App {
                                         } else {
                                             "Preview train"
                                         };
-                                        train_preview = ui.button(label)
-                                            .on_hover_text("Preview the station scene without waiting for the hour or changing system time.")
+                                        train_preview = ui.add_enabled(!self.train_armed(), egui::Button::new(label))
+                                            .on_hover_text("Preview the station scene without changing the clock switch.")
                                             .clicked();
                                     }
                                     ui.separator();
@@ -2409,7 +2399,10 @@ impl App {
             self.choose_clock(clock_palette, show_clock);
         }
         if train_commit {
-            self.choose_train_clock(train_clock, true);
+            self.choose_train_clock(train_clock);
+            if train_clock && self.train_pose() {
+                self.close_menu();
+            }
         }
         if display != self.display {
             self.choose_display(display);
@@ -3658,7 +3651,7 @@ mod tests {
         assert!(visible_label(&other, "Show clock").is_none());
     }
     #[test]
-    fn train_clock_real_controls_preserve_tree_and_consume_only_real_trip() {
+    fn train_clock_real_controls_start_now_and_reset_without_profile_changes() {
         let path = std::env::temp_dir().join(format!(
             "mathsaver-station-{}-{:?}",
             std::process::id(),
@@ -3675,53 +3668,48 @@ mod tests {
         settle(&mut a, &ctx, &mut time);
         assert!(!a.train_armed() && a.train.is_none());
         let before = std::fs::read(a.store.profile_path()).ok();
+        let clock_before = a.store.clock_preferences().unwrap();
         click_label(&mut a, &ctx, &mut time, "Show clock");
         assert!(a.train_armed());
-        assert_eq!(a.store.clock_preferences().unwrap().get(TRAIN_CLOCK_KEY), Some(&true));
+        assert_eq!(a.store.clock_preferences().unwrap(), clock_before);
         assert_eq!(std::fs::read(a.store.profile_path()).ok(), before);
-        a.update_train_capture(LocalTime::parse("2026-12-30T14:59:59").unwrap(), None);
-        settle(&mut a, &ctx, &mut time);
-        assert!(a.train.as_ref().unwrap().presented(true).unwrap().1.is_none());
-        click_label(&mut a, &ctx, &mut time, "Advanced");
-        click_label(&mut a, &ctx, &mut time, "Preview train");
-        assert!(!a.settings && a.train.as_ref().unwrap().preview_active());
-        for _ in 0..80 {
-            time += 0.25;
-            frame(&mut a, &ctx, &mut time, vec![]);
-        }
-        assert!(!a.train.as_ref().unwrap().preview_active());
-        assert!(a.train_armed());
-        // Capture cannot consume the real preference. Simulate an actual
-        // sampled boundary with the live persistence path, then complete.
-        a.update_train_capture(LocalTime::parse("2026-12-30T14:59:58").unwrap(), None);
-        a.train.as_mut().unwrap().capture = false;
-        frame(&mut a, &ctx, &mut time, vec![]);
-        time += 1.;
-        a.update_train_capture(LocalTime::parse("2026-12-30T14:59:59").unwrap(), None);
-        a.train.as_mut().unwrap().capture = false;
-        frame(&mut a, &ctx, &mut time, vec![]);
-        a.update_train_capture(LocalTime::parse("2026-12-30T15:00:00").unwrap(), None);
-        a.train.as_mut().unwrap().capture = false;
-        time += 1.;
-        frame(&mut a, &ctx, &mut time, vec![]);
-        // The real trip can start only on a fresh civil-hour observation.
-        assert_eq!(a.train.as_ref().unwrap().presented(true).unwrap().1, Some(0.));
+        a.update_train_capture(LocalTime::parse("2026-12-30T14:32:45").unwrap(), None);
+        let art = frame(&mut a, &ctx, &mut time, vec![]);
+        assert!(a.train.as_ref().unwrap().presented().unwrap().1.unwrap() < 2.);
+        assert!(visible_label(&art, "Damn it. This stupid train is late again.").is_some());
         for _ in 0..80 {
             time += 0.25;
             frame(&mut a, &ctx, &mut time, vec![]);
         }
         assert!(!a.train_armed() && a.train.is_none());
-        assert_eq!(a.store.clock_preferences().unwrap().get(TRAIN_CLOCK_KEY), Some(&false));
+        assert_eq!(a.store.clock_preferences().unwrap(), clock_before);
         assert_eq!(std::fs::read(a.store.profile_path()).ok(), before);
+        a.settings = true;
+        click_label(&mut a, &ctx, &mut time, "Advanced");
+        click_label(&mut a, &ctx, &mut time, "Preview train");
+        assert!(!a.settings && a.train.as_ref().unwrap().preview_active() && !a.train_armed());
+        a.update_train_capture(LocalTime::parse("2026-12-30T14:32:45").unwrap(), None);
+        a.train.as_mut().unwrap().capture = false;
+        for _ in 0..80 {
+            time += 0.25;
+            frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        assert!(!a.train_armed() && a.train.is_none());
         a.settings = true;
         click_label(&mut a, &ctx, &mut time, "Show clock");
         assert!(a.train_armed());
         a.camera.choose_projection(View::Yz);
         settle(&mut a, &ctx, &mut time);
         assert!(!a.train_armed() && a.train.is_none());
+        click_label(&mut a, &ctx, &mut time, "Show clock");
+        assert!(a.train_armed() && a.train.is_none());
+        a.camera.choose_projection(View::Yz);
+        settle(&mut a, &ctx, &mut time);
+        assert!(a.train_armed() && a.train.is_some());
         a.choose_named("Christmas tree").unwrap();
         a.choose_palette(Palette::Garland);
-        assert!(a.clock_enabled());
+        settle(&mut a, &ctx, &mut time);
+        assert!(a.clock_enabled() && !a.train_armed() && a.train.is_none());
         drop(a);
         let mut reopened = App::new(Some(path), false).unwrap();
         reopened.choose_named("Sin-Cos Map").unwrap();
@@ -3747,12 +3735,12 @@ mod tests {
         let mut time = 0.;
         a.update_train_capture(local, Some(5.));
         let out = settle(&mut a, &ctx, &mut time);
-        assert!(a.train.as_ref().unwrap().presented(false).is_some());
+        assert!(a.train.as_ref().unwrap().presented().is_some());
         assert_eq!(a.store.clock_preferences().unwrap(), before);
-        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.vertices.len() > 250)));
+        assert!(visible_label(&out, "And of course, not a single bench.").is_some());
         a.update_train_capture(local, Some(18.));
         settle(&mut a, &ctx, &mut time);
-        assert!(a.train.as_ref().unwrap().presented(false).is_none());
+        assert!(a.train.as_ref().unwrap().presented().is_none());
         assert_eq!(a.store.clock_preferences().unwrap(), before);
         a.choose_named("Trefoil").unwrap();
         settle(&mut a, &ctx, &mut time);

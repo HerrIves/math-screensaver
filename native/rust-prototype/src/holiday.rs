@@ -72,12 +72,6 @@ impl LocalTime {
         out
     }
 
-    pub(crate) fn hour_key(self) -> (u16, u8, u8, u8) {
-        (self.year, self.month, self.day, self.hour)
-    }
-    pub(crate) fn second_of_hour(self) -> u16 {
-        u16::from(self.minute) * 60 + u16::from(self.second)
-    }
     pub(crate) fn ms_to_next_second(self) -> u64 {
         1000 - u64::from(self.millisecond)
     }
