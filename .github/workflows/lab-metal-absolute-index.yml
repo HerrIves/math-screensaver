@@ -1,8 +1,8 @@
-name: Metal absolute-index correction (one-time laboratory)
+name: Metal absolute-index qualification (lab setup correction)
 on:
   push:
     branches: [lab/metal-absolute-index]
-    paths: ["native/rust-prototype/src/gpu.rs", "ci/metal-absolute-index/**", ".github/workflows/lab-metal-absolute-index.yml"]
+    paths: [".github/workflows/lab-metal-absolute-index.yml"]
 permissions:
   contents: read
 jobs:
@@ -14,7 +14,7 @@ jobs:
           - {os: macos-15-intel, target: x86_64-apple-darwin}
           - {os: macos-26, target: aarch64-apple-darwin}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 40
     env:
       WGPU_BACKEND: metal
       CARGO_TERM_COLOR: never
@@ -24,61 +24,32 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: rustup toolchain install 1.101.0 --profile minimal
-      - name: Exact source and matched production captures
-        shell: bash
-        run: |
-          set -euo pipefail
-          W="$RUNNER_TEMP/metal-index"
-          mkdir -p "$W/out" "$W/bin"
-          export CARGO_TARGET_DIR="$W/target"
-          git worktree add -q --detach "$W/base" 4488706d0dcd5051e9fd31e9a35933fe3acdb63c
-          echo "BASE $(git -C "$W/base" rev-parse HEAD); LAB $(git rev-parse HEAD)" | tee "$W/out/revisions.txt"
-          git diff 4488706d0dcd5051e9fd31e9a35933fe3acdb63c -- native/rust-prototype/src/gpu.rs > "$W/out/candidate.patch"
-          (cd "$W/base/native/rust-prototype" && cargo +1.101.0 build --release --locked) 2>&1 | tee "$W/out/base-build.log"
-          cp "$W/target/release/math-saver-native" "$W/bin/base"
-          (cd native/rust-prototype && cargo +1.101.0 build --release --locked) 2>&1 | tee "$W/out/fixed-build.log"
-          cp "$W/target/release/math-saver-native" "$W/bin/fixed"
-          for label in base fixed; do
-            for clock in false true; do
-              profile="$W/profile-$label-$clock"; mkdir -p "$profile"
-              printf '{"palette":"Garland","point_effect":"Christmas Star","speed":0.6}\n' > "$profile/curves.json"
-              printf '{"Garland":%s}\n' "$clock" > "$profile/tree-clock-preferences.json"
-              "$W/bin/$label" --profile "$profile" --capture "$W/out/$label-native-$clock.ppm" --capture-frames 1 --curve "Christmas tree" --garland --capture-zoom 16 --capture-phase 20333.7 --capture-size 1280x720 2>&1 | tee "$W/out/$label-native-$clock.log"
-            done
-          done
-          # Actual process time/RSS; don't treat the broken base frame as a valid
-          # performance target for a correctly drawn ribbon.
-          for zoom in 1 16; do
-            for round in 1 2 3; do
-              if [[ "$round" == 2 ]]; then order="fixed base"; else order="base fixed"; fi
-              for label in $order; do
-                /usr/bin/time -l "$W/bin/$label" --profile "$W/profile-$label-false" --capture "$W/timed.ppm" --capture-frames 1 --curve "Christmas tree" --garland --capture-zoom "$zoom" --capture-phase 20333.7 --capture-size 1280x720 > "$W/out/rss-$zoom-$round-$label.txt" 2>&1
-              done
-            done
-          done
-      - name: Preserve strict official tests and direct-indexed parity measurements
-        if: always()
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt
+      - name: Verify unchanged candidate, run previously blocked strict tests and parity
         shell: bash
         run: |
           set -uo pipefail
           W="$RUNNER_TEMP/metal-index"
           mkdir -p "$W/out"
           export CARGO_TARGET_DIR="$W/target" METAL_FIX_DIR="$W/out"
+          test "$(git hash-object native/rust-prototype/src/gpu.rs)" = "$(git rev-parse af89be54be7f37c982a15575181bdd1dd0c68c01:native/rust-prototype/src/gpu.rs)" || exit 1
+          git diff 4488706d0dcd5051e9fd31e9a35933fe3acdb63c -- native/rust-prototype/src/gpu.rs > "$W/out/candidate.patch"
+          echo "BASE 4488706d0dcd5051e9fd31e9a35933fe3acdb63c; CANDIDATE af89be54be7f37c982a15575181bdd1dd0c68c01; LAB $(git rev-parse HEAD); GPU $(git hash-object native/rust-prototype/src/gpu.rs)" | tee "$W/out/revisions.txt"
+          # Check the candidate as written. Do not silently rewrite its source.
+          (cd native/rust-prototype && cargo +1.101.0 fmt --check) 2>&1 | tee "$W/out/fmt.log"
+          fmt=${PIPESTATUS[0]}
+          cp native/rust-prototype/src/gpu.rs "$W/out/candidate-gpu.rs"
           cat ci/metal-absolute-index/parity.rs >> native/rust-prototype/src/ribbon_picture_tests.rs
-          (cd native/rust-prototype && cargo +1.101.0 fmt)
-          cp native/rust-prototype/src/gpu.rs "$W/out/formatted-gpu.rs"
-          cp native/rust-prototype/src/ribbon_picture_tests.rs "$W/out/formatted-picture-tests.rs"
           (cd native/rust-prototype && cargo +1.101.0 test --release --locked --bin math-saver-native -- --exact gpu::ribbon_picture_tests::metal_absolute_index_parity_and_cost --ignored --nocapture --test-threads=1) 2>&1 | tee "$W/out/parity.log"
           parity=${PIPESTATUS[0]}
           (cd native/rust-prototype && cargo +1.101.0 test --release --locked -- --skip gpu::tests --skip blackout::tests --test-threads=1) 2>&1 | tee "$W/out/strict-tests.log"
           tests=${PIPESTATUS[0]}
-          printf 'parity=%s\nstrict_tests=%s\n' "$parity" "$tests" | tee "$W/out/status.txt"
-          [[ "$parity" == 0 && "$tests" == 0 ]]
+          printf 'fmt=%s\nparity=%s\nstrict_tests=%s\n' "$fmt" "$parity" "$tests" | tee "$W/out/status.txt"
+          [[ "$fmt" == 0 && "$parity" == 0 && "$tests" == 0 ]]
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: metal-absolute-index-${{ matrix.target }}
+          name: metal-absolute-qualification-${{ matrix.target }}
           path: ${{ runner.temp }}/metal-index/out
           retention-days: 7
           if-no-files-found: warn
