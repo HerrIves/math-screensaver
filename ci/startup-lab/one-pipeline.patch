@@ -1,0 +1,126 @@
+diff --git a/native/rust-prototype/src/gpu.rs b/native/rust-prototype/src/gpu.rs
+index 5dee333..cbc541b 100644
+--- a/native/rust-prototype/src/gpu.rs
++++ b/native/rust-prototype/src/gpu.rs
+@@ -1666,7 +1666,6 @@ pub struct SceneGpu {
+     specialized: RibbonCache<wgpu::RenderPipeline>,
+     shared_shader: Arc<wgpu::ShaderModule>,
+     core: wgpu::RenderPipeline,
+-    compact_core: wgpu::RenderPipeline,
+     pipeline_layout: Arc<wgpu::PipelineLayout>,
+     format: wgpu::TextureFormat,
+     transition_core: Option<RibbonPipelines>,
+@@ -1828,14 +1827,6 @@ impl SceneGpu {
+             contents: bytemuck::cast_slice(&indices),
+             usage: wgpu::BufferUsages::INDEX,
+         });
+-        let compact_core = ribbon_pipeline(
+-            device,
+-            &pl,
+-            [&shader; 2],
+-            format,
+-            "Exact compacted ribbon triangle lists",
+-            "compact_vs",
+-        );
+         Self {
+             // MATHSAVER_SPECIALIZED=0 keeps the shared program, for comparisons.
+             specialized_enabled: std::env::var_os("MATHSAVER_SPECIALIZED")
+@@ -1844,7 +1835,6 @@ impl SceneGpu {
+             specialized: RibbonCache::new(),
+             shared_shader: Arc::new(shader),
+             core,
+-            compact_core,
+             pipeline_layout: pl,
+             format,
+             transition_core: None,
+@@ -2584,7 +2574,7 @@ impl SceneGpu {
+                 .expect("prepared transition pipeline");
+             (&pair.0, &pair.1)
+         } else {
+-            (&self.core, &self.compact_core)
++            (&self.core, &self.core)
+         };
+         // Only the ribbon draws change; background and particles keep `core`.
+         let specialized = self.specialized_ribbon();
+@@ -2635,7 +2625,7 @@ impl SceneGpu {
+         if self.packed_enabled {
+             if self.packed_count > 0 {
+                 pass.set_pipeline(specialized.unwrap_or(compact_core));
+-                pass.draw(0..self.packed_count * 6, 0..1);
++                pass.draw(0..self.packed_count * 6, 1..2);
+             }
+             // One moving segment is not worth a second compilation.
+             pass.set_pipeline(core);
+@@ -2655,7 +2645,7 @@ impl SceneGpu {
+                     pass.draw_indexed(
+                         (start - origin) * 6..(end - origin) * 6,
+                         (origin * 4) as i32,
+-                        0..1,
++                        1..2,
+                     );
+                     start = end;
+                 }
+diff --git a/native/rust-prototype/src/ribbon_picture_tests.rs b/native/rust-prototype/src/ribbon_picture_tests.rs
+index 3635abc..51f8342 100644
+--- a/native/rust-prototype/src/ribbon_picture_tests.rs
++++ b/native/rust-prototype/src/ribbon_picture_tests.rs
+@@ -203,7 +203,7 @@ impl Lab {
+                 label: Some("Original ribbon shader"),
+                 source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
+             });
+-        ["vs", "compact_vs"].map(|vertex| {
++        ["vs"].map(|vertex| {
+             ribbon_pipeline(
+                 &self.device,
+                 &scene.pipeline_layout,
+@@ -219,7 +219,6 @@ impl Lab {
+         scene.specialized_enabled = false;
+         let mut swap = |scene: &mut SceneGpu| {
+             std::mem::swap(&mut scene.core, &mut original[0]);
+-            std::mem::swap(&mut scene.compact_core, &mut original[1]);
+         };
+         swap(scene);
+         let image = self.image(scene);
+@@ -253,7 +252,7 @@ impl Lab {
+     }
+ }
+ /// The direct and the compact pipeline of the renderer before specialization.
+-type Original = [wgpu::RenderPipeline; 2];
++type Original = [wgpu::RenderPipeline; 1];
+ const STEPS: [(&str, [usize; 2]); 3] = [
+     ("original to shared", [0, 1]),
+     ("shared to specialized", [1, 2]),
+diff --git a/native/rust-prototype/src/trefoil.wgsl b/native/rust-prototype/src/trefoil.wgsl
+index 198cc35..a138f3f 100644
+--- a/native/rust-prototype/src/trefoil.wgsl
++++ b/native/rust-prototype/src/trefoil.wgsl
+@@ -89,8 +89,27 @@ struct VertexOut {
+     @location(6) camera_z:f32,
+ }
+ @vertex
+-fn vs(@builtin(vertex_index) i:u32)->VertexOut{
+-    return vertex(i);
++fn vs(@builtin(vertex_index) i:u32,@builtin(instance_index) compact:u32)->VertexOut{
++    // Instance 0 draws the plain triangle list, instance 1 the compact one.
++    // One entry keeps one pipeline, so the fragment program compiles once.
++    var corner=i;
++    if compact!=0u {
++        if p.geometry.y>0.5 {
++            let slot=i/6u;
++            let seg=mini_blocks[slot/32u]+i32(slot%32u);
++            if seg<0 || seg>=i32(p.eye.w) {
++                var out:VertexOut;
++                out.pos=vec4<f32>(2.0,2.0,2.0,1.0);out.uv=vec2<f32>(0.0);out.freshness=-1.0;out.depth=0.0;out.spot=0.0;out.kind=0u;out.radius=0.0;out.camera_z=0.0;
++                return out;
++            }
++            corner=u32(seg)*6u+i%6u;
++        } else {
++            // Same exact oriented triangle list and shared corner order.
++            let edge=i%4u;
++            corner=(i/4u)*6u+select(edge,5u,edge==3u);
++        }
++    }
++    return vertex(corner);
+ }
+ @vertex
+ fn compact_vs(@builtin(vertex_index) i:u32)->VertexOut{
