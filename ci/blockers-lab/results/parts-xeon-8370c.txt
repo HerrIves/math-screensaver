@@ -1,0 +1,60 @@
+CPU Model name:                              Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+COUNT main         programs 0/56 f0: seg 53930 vs 216240 clip 107926->82109 frag 1020722; f8: seg 46792 vs 187642 clip 93650->79745 frag 1028024; f16: seg 45527 vs 182580 clip 91120->77094 frag 988390; f24: seg 44520 vs 178546 clip 89106->74490 frag 928811; f32: seg 44534 vs 178602 clip 89134->68570 frag 782029; f40: seg 43517 vs 174526 clip 87100->57733 frag 609655; f47: seg 35943 vs 144186 clip 71952->52894 frag 553251;
+COUNT d9           programs 56/56 f0: seg 53930 vs 216240 clip 107926->82101 frag 969139; f8: seg 46792 vs 187642 clip 93650->79739 frag 977497; f16: seg 45527 vs 182580 clip 91120->77090 frag 936048; f24: seg 44520 vs 178546 clip 89106->74484 frag 866042; f32: seg 44534 vs 178602 clip 89134->68564 frag 728509; f40: seg 43517 vs 174526 clip 87100->57725 frag 555957; f47: seg 35943 vs 144186 clip 71952->52892 frag 499822;
+COUNT d9vsconst    programs 56/56 f0: seg 53930 vs 216240 clip 107926->82101 frag 969139; f8: seg 46792 vs 187642 clip 93650->79739 frag 977497; f16: seg 45527 vs 182580 clip 91120->77090 frag 936048; f24: seg 44520 vs 178546 clip 89106->74484 frag 866042; f32: seg 44534 vs 178602 clip 89134->68564 frag 728509; f40: seg 43517 vs 174526 clip 87100->57725 frag 555957; f47: seg 35943 vs 144186 clip 71952->52892 frag 499822;
+COUNT d9 shared    programs 0/56 f0: seg 53930 vs 216240 clip 107926->82101 frag 969139; f8: seg 46792 vs 187642 clip 93650->79739 frag 977497; f16: seg 45527 vs 182580 clip 91120->77090 frag 936048; f24: seg 44520 vs 178546 clip 89106->74484 frag 866042; f32: seg 44534 vs 178602 clip 89134->68564 frag 728509; f40: seg 43517 vs 174526 clip 87100->57725 frag 555957; f47: seg 35943 vs 144186 clip 71952->52892 frag 499822;
+### whole scene: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  50.98 +0.00% [+0.0..+0.0] | gpu p95  56.23 +0.00% [+0.0..+0.0] | wall p50  51.24 +0.00% [+0.0..+0.0] | wall p95  56.49 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  51.03 -0.03% [-1.9..+1.5] | gpu p95  56.13 -0.43% [-1.4..+1.8] | wall p50  51.26 -0.06% [-1.9..+1.5] | wall p95  56.39 -0.42% [-1.4..+1.7] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  50.06 -2.02% [-3.1..-0.5] | gpu p95  54.99 -1.57% [-2.9..-0.5] | wall p50  50.29 -2.01% [-3.0..-0.6] | wall p95  55.25 -1.54% [-2.9..-0.5] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9vsconst    gpu p50  49.93 -2.42% [-4.1..-1.2] | gpu p95  54.75 -2.17% [-3.8..-1.5] | wall p50  50.17 -2.43% [-4.1..-1.1] | wall p95  55.00 -2.11% [-3.8..-1.6] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  58.73 +15.29% [+12.6..+16.6] | gpu p95  64.05 +14.22% [+12.8..+16.1] | wall p50  59.01 +15.17% [+12.6..+16.5] | wall p95  64.37 +14.15% [+12.8..+15.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.15  +0.10  +0.15  +0.06  +0.19  +0.00
+FRAMES d9           difference in ms, frames in groups of 8:  -0.77  +0.19  -0.50  -0.25  -0.38  +1.94
+FRAMES d9vsconst    difference in ms, frames in groups of 8:  -1.36  -0.64  -1.20  -0.71  -0.72  +1.76
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +8.33  +8.70  +8.58  +7.68  +6.12  +6.85
+### one pixel visible (vertex work): tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  12.65 +0.00% [+0.0..+0.0] | gpu p95  17.14 +0.00% [+0.0..+0.0] | wall p50  12.92 +0.00% [+0.0..+0.0] | wall p95  17.47 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  12.55 -0.79% [-1.4..+0.0] | gpu p95  17.32 +1.03% [+0.2..+2.3] | wall p50  12.80 -1.00% [-1.8..+0.0] | wall p95  17.62 +0.99% [-0.6..+2.1] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  12.99 +2.54% [+2.2..+3.5] | gpu p95  18.48 +7.75% [+6.1..+9.0] | wall p50  13.26 +2.32% [+1.7..+3.5] | wall p95  18.79 +6.94% [+6.0..+9.0] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9vsconst    gpu p50  12.56 -0.87% [-2.2..+0.7] | gpu p95  18.20 +5.58% [+4.3..+7.8] | wall p50  12.84 -0.77% [-2.6..+1.1] | wall p95  18.45 +5.36% [+3.5..+8.1] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  13.03 +2.98% [+1.8..+3.8] | gpu p95  18.17 +5.78% [+5.5..+6.7] | wall p50  13.31 +3.18% [+1.0..+3.8] | wall p95  18.44 +5.89% [+3.8..+7.5] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.06  -0.11  -0.06  -0.08  -0.09  -0.03
+FRAMES d9           difference in ms, frames in groups of 8:  +0.30  +0.28  +0.34  +0.34  +0.26  +1.10
+FRAMES d9vsconst    difference in ms, frames in groups of 8:  -0.14  -0.15  -0.11  -0.14  -0.16  +0.75
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +0.36  +0.33  +0.33  +0.31  +0.29  +0.92
+### ribbon without stars: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  50.77 +0.00% [+0.0..+0.0] | gpu p95  55.39 +0.00% [+0.0..+0.0] | wall p50  51.03 +0.00% [+0.0..+0.0] | wall p95  55.64 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  50.89 +0.31% [-2.5..+1.5] | gpu p95  55.76 +0.65% [-1.9..+3.1] | wall p50  51.14 +0.32% [-2.5..+1.5] | wall p95  56.02 +0.76% [-2.0..+3.1] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  50.27 -1.17% [-2.5..+5.5] | gpu p95  55.21 -0.51% [-2.2..+4.4] | wall p50  50.52 -1.17% [-2.6..+5.6] | wall p95  55.48 -0.52% [-2.2..+4.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9vsconst    gpu p50  50.06 -1.73% [-2.5..+0.2] | gpu p95  54.61 -1.57% [-3.0..+1.3] | wall p50  50.29 -1.69% [-2.5..+0.2] | wall p95  54.87 -1.60% [-3.0..+1.3] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  58.78 +15.38% [+14.2..+17.1] | gpu p95  64.10 +16.10% [+13.4..+20.8] | wall p50  59.02 +15.33% [+14.0..+17.1] | wall p95  64.34 +16.05% [+13.4..+20.7] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.06  -0.30  -0.08  +0.12  +0.06  +0.07
+FRAMES d9           difference in ms, frames in groups of 8:  -0.00  +0.63  +0.30  +0.03  +0.73  +0.81
+FRAMES d9vsconst    difference in ms, frames in groups of 8:  -0.36  -0.27  -0.11  -0.28  -0.42  +0.35
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +8.91  +8.99  +8.80  +7.68  +5.89  +6.09
+### content of frame 10 in every frame: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  55.57 +0.00% [+0.0..+0.0] | gpu p95  57.08 +0.00% [+0.0..+0.0] | wall p50  55.85 +0.00% [+0.0..+0.0] | wall p95  57.35 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2638224/10552896/5505072']
+RESULT main again   gpu p50  55.80 +0.10% [-0.5..+1.1] | gpu p95  57.31 +0.13% [-0.2..+0.9] | wall p50  56.05 +0.12% [-0.5..+1.1] | wall p95  57.56 +0.15% [-0.2..+0.9] | programs ['0/56'] geometry ['2638224/10552896/5505072']
+RESULT d9           gpu p50  55.03 -1.03% [-1.8..-0.6] | gpu p95  56.85 -0.36% [-1.3..+0.3] | wall p50  55.26 -1.08% [-1.9..-0.6] | wall p95  57.10 -0.40% [-1.3..+0.2] | programs ['56/56'] geometry ['2638224/10552896/5505072']
+RESULT d9vsconst    gpu p50  54.87 -1.34% [-2.3..-0.4] | gpu p95  56.47 -1.00% [-2.0..-0.3] | wall p50  55.13 -1.38% [-2.3..-0.4] | wall p95  56.70 -1.02% [-2.1..-0.4] | programs ['56/56'] geometry ['2638224/10552896/5505072']
+RESULT d9 shared    gpu p50  63.37 +13.95% [+13.0..+15.2] | gpu p95  65.09 +14.02% [+13.0..+14.7] | wall p50  63.65 +13.83% [+12.9..+15.2] | wall p95  65.34 +13.93% [+13.0..+14.7] | programs ['0/56'] geometry ['2638224/10552896/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.30  +0.26  -0.32  +0.10  -0.03  +0.63
+FRAMES d9           difference in ms, frames in groups of 8:  -0.21  -0.15  -1.49  -1.00  -1.12  -1.07
+FRAMES d9vsconst    difference in ms, frames in groups of 8:  -0.48  -0.26  -1.50  -1.32  -1.99  -1.68
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +7.20  +7.61  +7.78  +7.92  +8.04  +8.40
+### content of frame 50 in every frame: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  52.78 +0.00% [+0.0..+0.0] | gpu p95  54.19 +0.00% [+0.0..+0.0] | wall p50  53.03 +0.00% [+0.0..+0.0] | wall p95  54.44 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['1638288/6553152/5505072']
+RESULT main again   gpu p50  52.87 +0.11% [-0.3..+0.5] | gpu p95  54.22 +0.57% [-2.3..+1.0] | wall p50  53.13 +0.10% [-0.3..+0.5] | wall p95  54.49 +0.55% [-2.4..+1.1] | programs ['0/56'] geometry ['1638288/6553152/5505072']
+RESULT d9           gpu p50  43.32 -17.96% [-18.3..-17.7] | gpu p95  44.78 -17.20% [-20.5..-16.6] | wall p50  43.57 -17.87% [-18.2..-17.6] | wall p95  45.03 -17.17% [-20.4..-16.5] | programs ['56/56'] geometry ['1638288/6553152/5505072']
+RESULT d9vsconst    gpu p50  43.07 -18.43% [-18.7..-18.1] | gpu p95  44.55 -17.86% [-19.2..-17.0] | wall p50  43.31 -18.38% [-18.7..-18.0] | wall p95  44.79 -17.81% [-19.2..-16.9] | programs ['56/56'] geometry ['1638288/6553152/5505072']
+RESULT d9 shared    gpu p50  48.92 -7.46% [-7.9..-7.0] | gpu p95  50.61 -6.98% [-7.9..-4.9] | wall p50  49.19 -7.42% [-7.8..-7.0] | wall p95  50.84 -6.97% [-7.9..-4.9] | programs ['0/56'] geometry ['1638288/6553152/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.01  +0.15  +0.10  +0.02  +0.25  -0.03
+FRAMES d9           difference in ms, frames in groups of 8:  -9.59  -9.35  -9.55  -9.37  -9.40  -9.42
+FRAMES d9vsconst    difference in ms, frames in groups of 8:  -9.78  -9.71  -9.69  -9.64  -9.62  -9.71
+FRAMES d9 shared    difference in ms, frames in groups of 8:  -3.77  -3.81  -4.03  -3.74  -3.86  -4.00

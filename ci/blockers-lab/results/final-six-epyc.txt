@@ -1,0 +1,1026 @@
+##### job 163443629207
+CPU Model name:                              AMD EPYC 9V45 96-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+### whole scene: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  28.81 +0.00% [+0.0..+0.0] | gpu p95  34.29 +0.00% [+0.0..+0.0] | wall p50  29.03 +0.00% [+0.0..+0.0] | wall p95  34.53 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  28.09 +0.44% [-7.2..+2.3] | gpu p95  33.63 +3.08% [-20.3..+32.3] | wall p50  28.32 +0.41% [-7.3..+2.3] | wall p95  33.86 +3.06% [-20.0..+32.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  29.51 +1.20% [-4.6..+7.0] | gpu p95  39.88 +9.04% [-5.5..+36.0] | wall p50  29.72 +1.04% [-4.6..+7.1] | wall p95  40.11 +8.97% [-5.4..+35.8] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50  29.04 +3.51% [-10.1..+8.9] | gpu p95  40.18 +17.42% [-23.1..+36.7] | wall p50  29.26 +3.60% [-10.1..+8.9] | wall p95  40.39 +17.24% [-23.0..+36.3] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50  28.65 -0.62% [-11.3..+21.5] | gpu p95  38.72 +9.06% [-10.4..+28.5] | wall p50  28.87 -0.38% [-11.1..+21.6] | wall p95  38.93 +9.01% [-10.2..+28.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50  28.73 -0.94% [-11.3..+13.8] | gpu p95  39.72 +8.86% [-23.6..+29.4] | wall p50  28.93 -0.99% [-11.3..+13.8] | wall p95  39.93 +8.74% [-23.4..+29.3] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  35.41 +22.48% [+9.6..+53.1] | gpu p95  45.86 +28.31% [-7.9..+56.8] | wall p50  35.63 +22.28% [+9.3..+52.8] | wall p95  46.09 +28.09% [-7.8..+56.5] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50  30.56 +4.55% [-0.4..+32.6] | gpu p95  41.48 +10.77% [-5.4..+33.6] | wall p50  30.78 +4.45% [-0.4..+32.5] | wall p95  41.71 +10.70% [-5.5..+33.4] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.01  +0.08  -0.51  -0.56  +0.57  +0.18
+FRAMES d9           difference in ms, frames in groups of 8:  +0.42  +0.58  +0.67  -0.28  +1.17  +1.48
+FRAMES vsconst      difference in ms, frames in groups of 8:  +0.30  +0.42  +0.86  +0.59  +0.78  +1.01
+FRAMES nokeep       difference in ms, frames in groups of 8:  -0.38  -0.11  +0.22  -0.07  +0.56  +0.91
+FRAMES both         difference in ms, frames in groups of 8:  -0.43  +0.00  -0.74  -0.42  -0.34  +0.30
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +5.53  +6.45  +6.27  +6.87  +7.64  +5.17
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +2.02  +1.66  +1.41  +1.55  +1.83  +1.79
+### one pixel visible (vertex work): tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50   6.67 +0.00% [+0.0..+0.0] | gpu p95   8.39 +0.00% [+0.0..+0.0] | wall p50   6.83 +0.00% [+0.0..+0.0] | wall p95   8.56 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50   6.69 +1.13% [-2.6..+3.5] | gpu p95   8.32 -0.68% [-3.7..+3.9] | wall p50   6.87 +1.36% [-2.6..+3.9] | wall p95   8.48 -0.87% [-4.0..+4.6] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50   6.83 +2.13% [-0.6..+6.8] | gpu p95   8.92 +5.19% [+0.4..+11.8] | wall p50   6.98 +2.09% [-0.8..+6.6] | wall p95   9.11 +4.95% [-0.2..+11.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50   6.57 -1.38% [-4.3..+2.1] | gpu p95   8.57 +1.65% [-1.2..+6.3] | wall p50   6.75 -1.23% [-3.7..+2.4] | wall p95   8.72 +1.47% [-1.6..+6.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50   6.84 +2.50% [+0.3..+9.1] | gpu p95   8.89 +6.00% [+2.9..+8.6] | wall p50   7.00 +2.47% [-0.3..+8.9] | wall p95   9.05 +6.16% [+2.5..+8.6] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50   6.55 -1.45% [-4.5..+2.6] | gpu p95   8.57 +1.12% [-1.0..+9.7] | wall p50   6.73 -1.66% [-4.1..+3.2] | wall p95   8.74 +1.16% [-1.4..+11.1] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50   6.81 +3.06% [-0.3..+6.1] | gpu p95   8.88 +5.92% [+3.0..+8.3] | wall p50   6.98 +3.21% [-0.9..+6.4] | wall p95   9.05 +5.71% [+2.8..+8.2] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50   6.82 +2.55% [-0.7..+5.4] | gpu p95   8.85 +4.76% [+3.6..+52.8] | wall p50   6.98 +2.25% [-0.5..+5.1] | wall p95   9.01 +5.13% [+3.0..+51.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.04  +0.07  +0.05  -0.02  -0.05  -0.06
+FRAMES d9           difference in ms, frames in groups of 8:  +0.23  +0.17  +0.19  +0.12  +0.09  +0.50
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.18  -0.08  -0.03  -0.09  -0.22  +0.17
+FRAMES nokeep       difference in ms, frames in groups of 8:  +0.26  +0.21  +0.18  +0.15  +0.12  +0.49
+FRAMES both         difference in ms, frames in groups of 8:  -0.06  -0.11  -0.11  -0.13  -0.14  +0.20
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +0.26  +0.19  +0.11  +0.13  +0.06  +0.47
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.23  +0.16  +0.05  +0.08  +0.06  +0.49
+### whole scene: trefoil-orbit-fhd, 8 rounds, GPU ms
+RESULT main         gpu p50  10.18 +0.00% [+0.0..+0.0] | gpu p95  11.10 +0.00% [+0.0..+0.0] | wall p50  10.36 +0.00% [+0.0..+0.0] | wall p95  11.28 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT main again   gpu p50  10.15 -1.06% [-4.5..+3.3] | gpu p95  10.79 -1.64% [-6.5..+2.1] | wall p50  10.34 -0.94% [-4.6..+3.1] | wall p95  10.96 -1.83% [-6.1..+2.2] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT d9           gpu p50   9.09 -11.25% [-14.7..-5.3] | gpu p95   9.82 -11.11% [-14.7..-6.4] | wall p50   9.26 -11.05% [-14.4..-5.0] | wall p95  10.01 -11.10% [-14.4..-6.4] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT vsconst      gpu p50   8.84 -12.78% [-16.1..-9.9] | gpu p95   9.54 -13.58% [-16.7..-12.5] | wall p50   9.02 -12.61% [-15.8..-9.7] | wall p95   9.70 -13.28% [-16.8..-12.4] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT nokeep       gpu p50   8.98 -10.36% [-16.1..-9.0] | gpu p95   9.67 -13.36% [-17.0..-8.8] | wall p50   9.14 -10.18% [-15.9..-9.1] | wall p95   9.85 -13.16% [-17.0..-8.8] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT both         gpu p50   8.88 -14.82% [-26.6..-10.9] | gpu p95   9.57 -15.03% [-28.2..+45.5] | wall p50   9.04 -14.64% [-26.5..-10.6] | wall p95   9.83 -14.50% [-27.8..+47.8] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT d9 shared    gpu p50  11.81 +15.38% [+11.2..+19.7] | gpu p95  12.51 +13.47% [+5.9..+18.4] | wall p50  11.97 +15.06% [+11.0..+19.3] | wall p95  12.68 +13.16% [+6.2..+18.1] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT sh.constcore gpu p50  10.66 +4.59% [+0.0..+8.2] | gpu p95  11.49 +3.12% [-0.8..+53.6] | wall p50  10.83 +4.49% [-0.4..+7.8] | wall p95  11.66 +3.01% [-1.2..+54.2] | programs ['0/56'] geometry ['367705/2206230/393264']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.01  -0.06  -0.09  -0.20  -0.20  -0.35
+FRAMES d9           difference in ms, frames in groups of 8:  -0.95  -0.92  -1.26  -1.34  -1.27  -1.05
+FRAMES vsconst      difference in ms, frames in groups of 8:  -1.43  -1.16  -1.34  -1.50  -1.39  -1.55
+FRAMES nokeep       difference in ms, frames in groups of 8:  -0.95  -1.05  -1.42  -1.38  -1.33  -1.33
+FRAMES both         difference in ms, frames in groups of 8:  -1.36  -1.26  -1.47  -1.69  -1.55  -1.54
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +1.60  +1.79  +1.29  +1.39  +1.43  +1.64
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.52  +0.52  +0.15  +0.33  +0.58  +0.57
+TOTAL fhd-orbit     wall  main  172.2 ( +0.0%) | main again  172.5 ( +0.1%) | d9  183.0 ( +5.9%) | constcore  164.3 ( -4.4%)
+TOTAL fhd-orbit     cpu   main  263.5 ( +0.0%) | main again  264.0 ( +0.3%) | d9  286.6 ( +9.2%) | constcore  256.8 ( -2.0%)
+TOTAL fhd-orbit     user  main  190.3 ( +0.0%) | main again  189.6 ( -0.5%) | d9  215.4 (+12.6%) | constcore  185.0 ( -3.6%)
+TOTAL fhd-orbit     sys   main   72.7 ( +0.0%) | main again   74.9 ( +0.8%) | d9   72.6 ( +1.8%) | constcore   74.1 ( +2.2%)
+TOTAL fhd-orbit     rss   main  149.6 ( +0.0%) | main again  149.7 ( +0.1%) | d9  149.2 ( -0.3%) | constcore  146.6 ( -2.1%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+TOTAL fhd-center16  wall  main  212.4 ( +0.0%) | main again  212.7 ( +0.0%) | d9  223.9 ( +5.0%) | constcore  204.0 ( -3.9%)
+TOTAL fhd-center16  cpu   main  323.7 ( +0.0%) | main again  323.6 ( -0.4%) | d9  345.6 ( +6.6%) | constcore  312.8 ( -3.3%)
+TOTAL fhd-center16  user  main  247.9 ( +0.0%) | main again  248.4 ( +0.6%) | d9  265.3 ( +7.9%) | constcore  237.0 ( -4.7%)
+TOTAL fhd-center16  sys   main   76.5 ( +0.0%) | main again   74.7 ( -2.6%) | d9   78.8 ( +4.2%) | constcore   76.8 ( -1.7%)
+TOTAL fhd-center16  rss   main  155.2 ( +0.0%) | main again  155.2 ( +0.0%) | d9  157.0 ( +1.2%) | constcore  154.1 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+TOTAL fhd-chase16   wall  main  208.8 ( +0.0%) | main again  208.3 ( -0.1%) | d9  220.1 ( +5.4%) | constcore  201.1 ( -3.6%)
+TOTAL fhd-chase16   cpu   main  303.6 ( +0.0%) | main again  302.6 ( -0.1%) | d9  321.3 ( +5.8%) | constcore  294.6 ( -2.7%)
+TOTAL fhd-chase16   user  main  229.4 ( +0.0%) | main again  228.7 ( +0.0%) | d9  239.4 ( +5.2%) | constcore  216.3 ( -6.1%)
+TOTAL fhd-chase16   sys   main   77.4 ( +0.0%) | main again   75.7 ( -2.2%) | d9   83.1 ( +8.1%) | constcore   77.8 ( +3.9%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.1 ( +0.0%) | d9  157.7 ( +1.1%) | constcore  155.0 ( -0.6%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   42.1  +0.0 /   42.3  +0.0 | main again   42.2  +0.0 /   42.3  +0.0 | d9   42.9  +0.7 /   43.3  +1.0 | constcore   42.7  +0.6 /   43.2  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    1.8  +0.0 /    2.0  +0.0 | main again    1.8  -0.0 /    2.0  +0.0 | d9    4.5  +2.7 /    5.0  +3.0 | constcore    4.6  +2.8 /    5.0  +3.0
+STAGE core pipeline    main   15.0  +0.0 /   15.0  +0.0 | main again   14.9  -0.1 /   15.0  +0.0 | d9   41.4 +26.4 /   41.0 +26.0 | constcore   27.9 +13.0 /   28.0 +13.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   26.4  +0.0 /   26.0  +0.0 | main again   26.3  -0.0 /   26.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  +0.0 /    1.0  +0.0 | d9    1.3  +0.0 /    1.0  +0.0 | constcore    1.3  -0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  +0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   46.3  +0.0 /  121.1  +0.0 | main again   46.6  +0.3 /  119.0  -2.0 | d9   51.2  +4.9 /  134.5 +13.5 | constcore   48.3  +2.0 /  123.7  +2.6
+STAGE ui layout        main    1.8  +0.0 /    2.0  +0.0 | main again    1.8  +0.0 /    2.0  +0.0 | d9    1.8  -0.0 /    1.5  -0.5 | constcore    1.7  -0.1 /    1.8  -0.2
+STAGE geometry         main    1.0  +0.0 /    1.0  +0.0 | main again    1.0  +0.0 /    1.0  +0.0 | d9    1.0  +0.0 /    1.0  +0.0 | constcore    1.0  +0.0 /    1.0  +0.0
+STAGE wait, copy       main   12.5  +0.0 /   29.7  +0.0 | main again   12.6  +0.0 /   29.9  +0.2 | d9   13.8  +1.2 /   34.0  +4.3 | constcore   12.9  +0.3 /   30.6  +1.0
+STAGE readback         main    4.1  +0.0 /    3.7  +0.0 | main again    4.1  -0.0 /    3.6  -0.1 | d9    3.8  -0.4 /    3.5  -0.2 | constcore    4.1  -0.0 /    3.8  +0.1
+STAGE write            main    1.5  +0.0 /    2.0  +0.0 | main again    1.5  -0.0 /    2.0  +0.0 | d9    1.5  -0.0 /    1.0  -1.0 | constcore    1.5  -0.0 /    2.0  -0.0
+STAGE start, exit      main   17.8  +0.0 /   17.5  +0.0 | main again   17.5  -0.2 /   17.4  -0.1 | d9   17.7  -0.1 /   17.6  +0.1 | constcore   17.5  -0.2 /   17.3  -0.2
+STAGE = whole          main  172.4  +0.0 /  264.5  +0.0 | main again  172.5  +0.1 /  262.8  -1.8 | d9  181.7  +9.4 /  285.7 +21.2 | constcore  164.6  -7.8 /  258.8  -5.8
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+### fhd-center16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   41.1  +0.0 /   41.3  +0.0 | main again   41.0  -0.1 /   41.3  -0.0 | d9   41.7  +0.6 /   42.3  +1.0 | constcore   41.7  +0.6 /   42.2  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    1.8  +0.0 /    2.0  +0.0 | main again    1.8  -0.0 /    2.0  -0.0 | d9    4.5  +2.7 /    5.0  +3.0 | constcore    4.5  +2.7 /    5.0  +3.0
+STAGE core pipeline    main   14.6  +0.0 /   15.0  +0.0 | main again   14.6  -0.0 /   15.0  +0.0 | d9   40.4 +25.8 /   40.0 +25.0 | constcore   27.1 +12.5 /   27.0 +12.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   25.1  +0.0 /   25.0  +0.0 | main again   25.1  -0.0 /   25.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.0  +0.0 /    1.0  +0.0 | main again    1.1  +0.0 /    1.0  +0.0 | d9    1.1  +0.1 /    1.0  +0.0 | constcore    1.1  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   56.8  +0.0 /  142.7  +0.0 | main again   56.9  +0.0 /  142.7  -0.0 | d9   61.4  +4.5 /  153.3 +10.6 | constcore   57.4  +0.6 /  141.0  -1.7
+STAGE ui layout        main    1.9  +0.0 /    1.6  +0.0 | main again    1.9  +0.0 /    1.5  -0.1 | d9    2.2  +0.3 /    2.2  +0.6 | constcore    2.1  +0.3 /    2.3  +0.7
+STAGE geometry         main   19.6  +0.0 /   20.0  +0.0 | main again   19.6  +0.0 /   20.0  +0.0 | d9   20.1  +0.4 /   20.0  +0.0 | constcore   20.1  +0.5 /   20.0  +0.0
+STAGE wait, copy       main   16.3  +0.0 /   36.9  +0.0 | main again   16.4  +0.0 /   37.0  +0.1 | d9   17.7  +1.4 /   40.7  +3.8 | constcore   16.8  +0.4 /   36.6  -0.3
+STAGE readback         main    4.3  +0.0 /    3.9  +0.0 | main again    4.3  -0.0 /    3.8  -0.1 | d9    3.9  -0.4 /    3.5  -0.4 | constcore    4.3  -0.0 /    4.0  +0.1
+STAGE write            main    1.5  +0.0 /    2.0  +0.0 | main again    1.5  +0.0 /    2.0  +0.0 | d9    1.4  -0.0 /    1.9  -0.1 | constcore    1.5  -0.0 /    1.0  -1.0
+STAGE start, exit      main   18.3  +0.0 /   17.9  +0.0 | main again   18.4  +0.0 /   18.1  +0.2 | d9   18.8  +0.4 /   18.5  +0.6 | constcore   18.4  +0.1 /   17.9  +0.0
+STAGE = whole          main  203.7  +0.0 /  308.6  +0.0 | main again  203.7  -0.0 /  309.7  +1.1 | d9  213.5  +9.8 /  328.4 +19.9 | constcore  195.9  -7.9 /  298.4 -10.2
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+### fhd-center16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   41.7  +0.0 /   42.2  +0.0 | main again   41.6  -0.1 /   42.2  -0.0 | d9   42.1  +0.4 /   42.3  +0.1 | constcore   42.5  +0.8 /   43.2  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    1.8  +0.0 /    2.0  +0.0 | main again    1.8  +0.0 /    2.0  +0.0 | d9    4.5  +2.7 /    4.5  +2.5 | constcore    4.6  +2.8 /    5.0  +3.0
+STAGE core pipeline    main   14.7  +0.0 /   15.0  +0.0 | main again   14.7  +0.1 /   15.0  +0.0 | d9   40.8 +26.1 /   41.0 +26.0 | constcore   27.4 +12.7 /   27.5 +12.5
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   25.7  +0.0 /   26.0  +0.0 | main again   25.7  -0.0 /   26.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.1  +0.0 /    1.0  +0.0 | main again    1.1  +0.0 /    1.0  +0.0 | d9    1.2  +0.1 /    1.0  +0.0 | constcore    1.1  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   58.0  +0.0 /  142.3  +0.0 | main again   57.9  -0.1 /  143.3  +1.1 | d9   60.8  +2.8 /  152.0  +9.7 | constcore   56.1  -1.9 /  137.2  -5.0
+STAGE ui layout        main    1.9  +0.0 /    2.3  +0.0 | main again    1.9  +0.0 /    2.2  -0.1 | d9    1.9  -0.0 /    2.0  -0.3 | constcore    1.8  -0.1 /    2.0  -0.3
+STAGE geometry         main   19.8  +0.0 /   20.0  +0.0 | main again   19.7  -0.1 /   19.5  -0.5 | d9   20.2  +0.4 /   20.0  +0.0 | constcore   20.1  +0.4 /   20.0  +0.0
+STAGE wait, copy       main   16.4  +0.0 /   37.4  +0.0 | main again   16.6  +0.2 /   37.3  -0.1 | d9   17.2  +0.8 /   39.7  +2.4 | constcore   16.1  -0.3 /   35.5  -1.8
+STAGE readback         main    4.3  +0.0 /    4.0  +0.0 | main again    4.4  +0.0 /    4.2  +0.2 | d9    3.9  -0.4 /    3.5  -0.5 | constcore    4.3  -0.0 /    4.1  +0.2
+STAGE write            main    1.5  +0.0 /    1.5  +0.0 | main again    1.5  +0.0 /    1.0  -0.5 | d9    1.5  +0.0 /    2.0  +0.5 | constcore    1.5  +0.0 /    1.0  -0.5
+STAGE start, exit      main   18.4  +0.0 /   18.1  +0.0 | main again   18.6  +0.2 /   18.3  +0.2 | d9   18.7  +0.3 /   18.5  +0.4 | constcore   18.0  -0.4 /   17.5  -0.6
+STAGE = whole          main  206.4  +0.0 /  311.6  +0.0 | main again  206.9  +0.5 /  314.0  +2.4 | d9  215.4  +9.0 /  329.6 +18.0 | constcore  194.2 -12.2 /  295.1 -16.5
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['c09fb21f2e2d'], 'constcore': ['c09fb21f2e2d']}
+### fhd-chase16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   41.0  +0.0 /   41.3  +0.0 | main again   41.1  +0.1 /   41.3  +0.0 | d9   41.6  +0.7 /   42.3  +1.0 | constcore   41.7  +0.7 /   42.3  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    1.8  +0.0 /    2.0  +0.0 | main again    1.8  +0.0 /    2.0  +0.0 | d9    4.5  +2.7 /    4.0  +2.0 | constcore    4.5  +2.7 /    5.0  +3.0
+STAGE core pipeline    main   14.6  +0.0 /   15.0  +0.0 | main again   14.6  -0.0 /   15.0  -0.0 | d9   40.6 +26.0 /   41.0 +26.0 | constcore   27.1 +12.6 /   27.0 +12.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   25.2  +0.0 /   25.0  +0.0 | main again   25.2  +0.0 /   25.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.0  +0.0 /    1.0  +0.0 | main again    1.0  -0.0 /    1.0  -0.0 | d9    1.1  +0.0 /    1.0  +0.0 | constcore    1.0  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   54.6  +0.0 /  126.5  +0.0 | main again   54.6  -0.0 /  126.8  +0.3 | d9   57.7  +3.0 /  136.8 +10.2 | constcore   55.1  +0.4 /  128.1  +1.6
+STAGE ui layout        main    1.9  +0.0 /    2.0  +0.0 | main again    1.9  +0.0 /    1.7  -0.3 | d9    2.2  +0.3 /    2.3  +0.3 | constcore    2.1  +0.3 /    2.2  +0.2
+STAGE geometry         main   19.7  +0.0 /   19.0  +0.0 | main again   19.7  -0.0 /   19.5  +0.5 | d9   20.1  +0.4 /   20.0  +1.0 | constcore   20.1  +0.4 /   20.3  +1.3
+STAGE wait, copy       main   15.3  +0.0 /   31.6  +0.0 | main again   15.2  -0.1 /   32.1  +0.5 | d9   16.4  +1.1 /   35.2  +3.6 | constcore   15.9  +0.6 /   32.5  +0.9
+STAGE readback         main    4.1  +0.0 /    3.8  +0.0 | main again    4.1  -0.0 /    3.9  +0.1 | d9    3.7  -0.4 /    3.2  -0.6 | constcore    4.1  +0.0 /    3.5  -0.3
+STAGE write            main    1.4  +0.0 /    1.0  +0.0 | main again    1.5  +0.0 /    1.0  +0.0 | d9    1.5  +0.0 /    2.0  +1.0 | constcore    1.5  +0.0 /    2.0  +1.0
+STAGE start, exit      main   18.3  +0.0 /   18.0  +0.0 | main again   18.6  +0.4 /   18.1  +0.1 | d9   18.7  +0.5 /   18.6  +0.5 | constcore   18.5  +0.2 /   18.1  +0.1
+STAGE = whole          main  199.3  +0.0 /  286.7  +0.0 | main again  199.6  +0.3 /  287.9  +1.2 | d9  208.7  +9.3 /  305.6 +18.8 | constcore  192.4  -7.0 /  281.5  -5.2
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-chase16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   41.0  +0.0 /   41.3  +0.0 | main again   40.9  -0.1 /   41.3  -0.0 | d9   41.6  +0.6 /   42.3  +1.0 | constcore   41.6  +0.6 /   42.3  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    1.8  +0.0 /    2.0  +0.0 | main again    1.8  +0.0 /    2.0  +0.0 | d9    4.5  +2.7 /    5.0  +3.0 | constcore    4.6  +2.8 /    4.0  +2.0
+STAGE core pipeline    main   14.6  +0.0 /   15.0  +0.0 | main again   14.5  -0.0 /   15.0  -0.0 | d9   40.7 +26.2 /   41.0 +26.0 | constcore   27.1 +12.5 /   27.0 +12.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   25.1  +0.0 /   25.0  +0.0 | main again   25.0  -0.1 /   25.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.0  +0.0 /    1.0  +0.0 | main again    1.0  +0.0 /    1.0  +0.0 | d9    1.1  +0.0 /    1.0  +0.0 | constcore    1.1  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   54.2  +0.0 /  126.8  +0.0 | main again   54.3  +0.1 /  126.8  -0.0 | d9   55.7  +1.5 /  132.2  +5.3 | constcore   52.8  -1.3 /  121.9  -5.0
+STAGE ui layout        main    1.9  +0.0 /    1.6  +0.0 | main again    1.9  +0.0 /    1.5  -0.1 | d9    1.8  -0.0 /    1.8  +0.2 | constcore    1.8  -0.0 /    2.2  +0.5
+STAGE geometry         main   19.6  +0.0 /   20.0  +0.0 | main again   19.7  +0.0 /   20.0  -0.0 | d9   20.1  +0.5 /   20.0  +0.0 | constcore   20.1  +0.4 /   20.0  +0.0
+STAGE wait, copy       main   15.2  +0.0 /   31.9  +0.0 | main again   15.4  +0.2 /   31.9  +0.0 | d9   16.0  +0.8 /   33.8  +1.8 | constcore   15.2  -0.0 /   30.9  -1.0
+STAGE readback         main    4.1  +0.0 /    3.8  +0.0 | main again    4.1  -0.0 /    3.7  -0.0 | d9    3.7  -0.4 /    3.4  -0.3 | constcore    4.1  -0.0 /    3.6  -0.1
+STAGE write            main    1.5  +0.0 /    1.0  +0.0 | main again    1.5  -0.0 /    1.0  -0.0 | d9    1.5  +0.0 /    1.0  -0.0 | constcore    1.5  -0.0 /    2.0  +1.0
+STAGE start, exit      main   18.5  +0.0 /   18.2  +0.0 | main again   18.7  +0.2 /   18.1  -0.1 | d9   18.8  +0.3 /   18.4  +0.2 | constcore   18.1  -0.4 /   17.7  -0.5
+STAGE = whole          main  198.8  +0.0 /  287.4  +0.0 | main again  199.0  +0.2 /  287.0  -0.4 | d9  205.8  +6.9 /  298.9 +11.5 | constcore  188.7 -10.2 /  273.1 -14.2
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['bd1a46514b01'], 'constcore': ['bd1a46514b01']}
+##### job 163443629670
+CPU Model name:                              AMD EPYC 9V74 80-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+### whole scene: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  37.29 +0.00% [+0.0..+0.0] | gpu p95  45.61 +0.00% [+0.0..+0.0] | wall p50  37.55 +0.00% [+0.0..+0.0] | wall p95  46.01 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  37.03 +0.52% [-1.5..+1.1] | gpu p95  49.35 +5.31% [-6.7..+34.6] | wall p50  37.31 +0.53% [-1.4..+1.1] | wall p95  49.71 +5.22% [-7.1..+34.4] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  38.00 +2.96% [-2.0..+6.4] | gpu p95  50.83 +1.86% [-24.6..+33.5] | wall p50  38.25 +2.88% [-1.9..+6.2] | wall p95  51.08 +1.50% [-24.5..+33.2] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50  38.36 +3.75% [-3.3..+12.5] | gpu p95  52.33 +8.70% [-11.8..+33.7] | wall p50  38.60 +3.64% [-3.3..+12.3] | wall p95  52.57 +8.30% [-11.8..+33.5] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50  37.10 -0.55% [-4.4..+19.0] | gpu p95  46.84 +3.64% [-23.1..+34.4] | wall p50  37.36 -0.57% [-4.4..+18.8] | wall p95  47.09 +3.51% [-23.1..+34.2] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50  36.95 -0.91% [-6.0..+8.7] | gpu p95  52.35 +2.46% [-8.3..+31.9] | wall p50  37.19 -1.01% [-6.0..+8.7] | wall p95  52.61 +2.37% [-8.7..+31.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  43.54 +16.57% [+9.8..+48.0] | gpu p95  57.19 +20.87% [+9.7..+44.6] | wall p50  43.80 +16.42% [+9.7..+47.8] | wall p95  57.44 +20.82% [+9.5..+44.3] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50  39.33 +6.31% [+1.6..+35.6] | gpu p95  47.62 +8.37% [-15.3..+31.8] | wall p50  39.61 +6.26% [+1.7..+35.4] | wall p95  47.90 +8.13% [-15.2..+31.6] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.95  +0.08  +0.13  -0.01  -0.25  -0.49
+FRAMES d9           difference in ms, frames in groups of 8:  +1.04  +0.98  +0.64  +0.63  +1.30  +2.39
+FRAMES vsconst      difference in ms, frames in groups of 8:  +0.49  +1.08  +0.25  +0.28  +1.97  +1.17
+FRAMES nokeep       difference in ms, frames in groups of 8:  +0.22  +0.26  +0.28  -0.15  -0.29  +0.01
+FRAMES both         difference in ms, frames in groups of 8:  +0.38  +0.54  -0.29  -0.91  -0.85  -0.26
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +7.29  +7.97  +7.41  +7.77  +7.46  +5.50
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +3.02  +2.83  +2.46  +2.18  +4.47  +3.23
+### one pixel visible (vertex work): tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50   8.66 +0.00% [+0.0..+0.0] | gpu p95  11.37 +0.00% [+0.0..+0.0] | wall p50   8.90 +0.00% [+0.0..+0.0] | wall p95  11.62 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50   8.68 +0.31% [-1.2..+0.8] | gpu p95  11.38 -0.13% [-0.6..+1.1] | wall p50   8.92 +0.22% [-1.3..+0.8] | wall p95  11.63 -0.06% [-0.9..+1.3] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50   8.92 +2.96% [+2.3..+4.4] | gpu p95  12.16 +6.61% [+5.9..+9.0] | wall p50   9.16 +2.69% [+2.2..+3.8] | wall p95  12.40 +6.42% [+5.6..+8.5] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50   8.45 -2.45% [-3.5..-1.5] | gpu p95  11.65 +2.29% [+2.1..+5.9] | wall p50   8.68 -2.36% [-3.5..-1.4] | wall p95  11.89 +2.12% [+1.9..+5.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50   8.90 +2.78% [+2.1..+6.9] | gpu p95  12.12 +6.51% [+5.7..+30.7] | wall p50   9.14 +2.56% [+1.8..+6.4] | wall p95  12.37 +6.33% [+5.2..+32.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50   8.46 -2.30% [-3.1..-1.6] | gpu p95  11.67 +2.58% [+1.8..+3.2] | wall p50   8.70 -2.20% [-3.2..-1.4] | wall p95  11.91 +2.51% [+1.6..+3.1] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50   8.85 +2.33% [+1.8..+4.5] | gpu p95  12.10 +6.22% [+4.3..+12.7] | wall p50   9.09 +2.03% [+1.3..+4.7] | wall p95  12.34 +6.00% [+4.0..+13.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50   8.88 +2.66% [+1.3..+3.3] | gpu p95  12.07 +5.90% [+5.3..+8.8] | wall p50   9.12 +2.49% [+1.0..+3.6] | wall p95  12.33 +5.77% [+5.3..+8.1] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.01  +0.03  +0.02  +0.01  +0.00  -0.01
+FRAMES d9           difference in ms, frames in groups of 8:  +0.27  +0.26  +0.28  +0.26  +0.23  +0.72
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.23  -0.21  -0.18  -0.19  -0.22  +0.29
+FRAMES nokeep       difference in ms, frames in groups of 8:  +0.26  +0.25  +0.27  +0.26  +0.23  +0.71
+FRAMES both         difference in ms, frames in groups of 8:  -0.24  -0.19  -0.18  -0.18  -0.23  +0.28
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +0.20  +0.20  +0.23  +0.20  +0.18  +0.66
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.24  +0.20  +0.24  +0.23  +0.19  +0.70
+### whole scene: trefoil-orbit-fhd, 8 rounds, GPU ms
+RESULT main         gpu p50  13.17 +0.00% [+0.0..+0.0] | gpu p95  13.88 +0.00% [+0.0..+0.0] | wall p50  13.40 +0.00% [+0.0..+0.0] | wall p95  14.10 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT main again   gpu p50  13.11 +0.42% [-2.3..+1.6] | gpu p95  13.68 -0.61% [-3.7..+2.4] | wall p50  13.33 +0.45% [-2.4..+1.5] | wall p95  13.91 -0.49% [-3.6..+2.5] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT d9           gpu p50  11.90 -8.61% [-11.0..-7.6] | gpu p95  12.75 -7.88% [-10.5..-6.5] | wall p50  12.10 -8.43% [-11.2..-7.6] | wall p95  12.96 -7.66% [-10.6..-6.4] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT vsconst      gpu p50  11.50 -12.62% [-14.1..-9.1] | gpu p95  12.11 -12.65% [-13.9..-7.7] | wall p50  11.71 -12.57% [-14.0..-9.2] | wall p95  12.31 -12.64% [-13.7..-7.6] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT nokeep       gpu p50  11.89 -9.05% [-10.9..-7.6] | gpu p95  12.68 -8.18% [-12.1..-7.3] | wall p50  12.10 -9.01% [-10.9..-7.5] | wall p95  12.89 -8.19% [-12.1..-7.2] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT both         gpu p50  11.48 -12.86% [-20.2..-9.8] | gpu p95  12.12 -12.32% [-17.6..+15.4] | wall p50  11.69 -12.80% [-20.1..-9.7] | wall p95  12.31 -11.99% [-17.4..+16.5] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT d9 shared    gpu p50  14.93 +14.12% [+12.3..+15.1] | gpu p95  15.69 +13.08% [+10.6..+17.4] | wall p50  15.13 +13.77% [+11.9..+15.0] | wall p95  15.92 +13.04% [+10.4..+17.1] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT sh.constcore gpu p50  13.77 +5.25% [+3.7..+6.0] | gpu p95  14.66 +5.10% [+1.5..+23.8] | wall p50  13.99 +5.13% [+3.5..+5.7] | wall p95  14.87 +4.90% [+1.4..+23.4] | programs ['0/56'] geometry ['367705/2206230/393264']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.06  +0.02  -0.00  +0.00  +0.11  -0.04
+FRAMES d9           difference in ms, frames in groups of 8:  -1.08  -1.03  -1.29  -1.24  -1.21  -1.22
+FRAMES vsconst      difference in ms, frames in groups of 8:  -1.56  -1.58  -1.73  -1.65  -1.68  -1.75
+FRAMES nokeep       difference in ms, frames in groups of 8:  -1.22  -1.25  -1.31  -1.24  -1.28  -1.30
+FRAMES both         difference in ms, frames in groups of 8:  -1.64  -1.59  -1.78  -1.64  -1.64  -1.71
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +1.80  +1.75  +1.73  +1.83  +1.88  +1.75
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.63  +0.70  +0.66  +0.72  +0.69  +0.74
+TOTAL fhd-orbit     wall  main  217.3 ( +0.0%) | main again  217.5 ( -0.1%) | d9  232.9 ( +7.2%) | constcore  207.6 ( -4.8%)
+TOTAL fhd-orbit     cpu   main  330.7 ( +0.0%) | main again  331.3 ( +0.1%) | d9  362.0 ( +9.5%) | constcore  326.9 ( -1.4%)
+TOTAL fhd-orbit     user  main  245.1 ( +0.0%) | main again  245.2 ( -0.2%) | d9  274.0 (+12.2%) | constcore  242.9 ( -1.6%)
+TOTAL fhd-orbit     sys   main   86.7 ( +0.0%) | main again   88.3 ( +3.8%) | d9   90.2 ( +4.5%) | constcore   84.2 ( -1.8%)
+TOTAL fhd-orbit     rss   main  149.7 ( +0.0%) | main again  149.7 ( -0.0%) | d9  149.2 ( -0.3%) | constcore  146.6 ( -2.2%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+TOTAL fhd-center16  wall  main  268.7 ( +0.0%) | main again  268.8 ( -0.1%) | d9  287.1 ( +6.1%) | constcore  258.4 ( -3.8%)
+TOTAL fhd-center16  cpu   main  408.0 ( +0.0%) | main again  407.8 ( +0.1%) | d9  434.5 ( +6.6%) | constcore  396.1 ( -3.0%)
+TOTAL fhd-center16  user  main  317.3 ( +0.0%) | main again  318.2 ( +0.1%) | d9  343.2 ( +7.6%) | constcore  307.1 ( -3.7%)
+TOTAL fhd-center16  sys   main   90.0 ( +0.0%) | main again   90.5 ( -0.6%) | d9   92.5 ( +1.1%) | constcore   89.1 ( +1.2%)
+TOTAL fhd-center16  rss   main  155.2 ( +0.0%) | main again  155.2 ( +0.0%) | d9  157.0 ( +1.2%) | constcore  154.1 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+TOTAL fhd-chase16   wall  main  263.9 ( +0.0%) | main again  264.1 ( +0.1%) | d9  280.7 ( +6.4%) | constcore  255.7 ( -3.1%)
+TOTAL fhd-chase16   cpu   main  379.6 ( +0.0%) | main again  379.8 ( +0.0%) | d9  406.5 ( +6.8%) | constcore  371.3 ( -2.0%)
+TOTAL fhd-chase16   user  main  289.7 ( +0.0%) | main again  287.0 ( -1.1%) | d9  311.5 ( +6.9%) | constcore  280.8 ( -3.3%)
+TOTAL fhd-chase16   sys   main   89.7 ( +0.0%) | main again   92.2 ( +0.9%) | d9   94.0 ( +6.6%) | constcore   92.5 ( +2.8%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.1 ( +0.0%) | d9  157.7 ( +1.0%) | constcore  155.1 ( -0.7%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   59.8  +0.0 /   60.3  +0.0 | main again   59.7  -0.1 /   60.1  -0.2 | d9   60.5  +0.7 /   60.5  +0.2 | constcore   58.9  -0.9 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  -0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.5  +0.0 /   20.0  +0.0 | main again   19.4  -0.1 /   19.0  -1.0 | d9   55.2 +35.7 /   55.0 +35.0 | constcore   36.5 +17.0 /   36.1 +16.1
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   34.9  +0.0 /   35.0  +0.0 | main again   34.8  -0.0 /   35.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.3  +0.0 /    1.0  +0.0 | main again    1.2  -0.0 /    1.0  -0.0 | d9    1.4  +0.1 /    1.0  +0.0 | constcore    1.3  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   57.3  +0.0 /  150.9  +0.0 | main again   57.6  +0.2 /  150.8  -0.0 | d9   63.5  +6.2 /  168.5 +17.7 | constcore   59.3  +2.0 /  156.5  +5.6
+STAGE ui layout        main    2.1  +0.0 /    2.1  +0.0 | main again    2.1  -0.0 /    2.0  -0.0 | d9    2.0  -0.1 /    2.2  +0.1 | constcore    2.0  -0.1 /    2.2  +0.1
+STAGE geometry         main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  -0.0 /    1.4  +0.4 | d9    1.3  -0.0 /    1.0  +0.0 | constcore    1.3  +0.0 /    1.0  +0.0
+STAGE wait, copy       main   15.7  +0.0 /   37.5  +0.0 | main again   15.7  +0.0 /   37.7  +0.2 | d9   17.2  +1.5 /   43.1  +5.6 | constcore   16.1  +0.4 /   38.8  +1.3
+STAGE readback         main    4.8  +0.0 /    4.4  +0.0 | main again    4.8  +0.0 /    4.4  -0.1 | d9    4.9  +0.0 /    4.4  -0.0 | constcore    5.3  +0.5 /    4.9  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.1 /    3.0  +0.0 | d9    3.1  +0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   18.3  +0.0 /   17.9  +0.0 | main again   18.3  +0.1 /   17.8  -0.1 | d9   18.1  -0.2 /   17.7  -0.2 | constcore   17.7  -0.5 /   17.2  -0.7
+STAGE = whole          main  221.2  +0.0 /  337.2  +0.0 | main again  220.7  -0.5 /  335.2  -2.0 | d9  233.4 +12.2 /  363.8 +26.6 | constcore  208.5 -12.7 /  327.2 -10.0
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+### fhd-center16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   59.9  +0.0 /   60.3  +0.0 | main again   59.9  +0.0 /   60.3  +0.0 | d9   60.1  +0.3 /   60.3  +0.0 | constcore   58.7  -1.2 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.5  +0.0 /   20.0  +0.0 | main again   19.5  -0.0 /   20.0  -0.0 | d9   55.3 +35.9 /   55.0 +35.0 | constcore   36.6 +17.2 /   37.0 +17.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   34.7  +0.0 /   35.0  +0.0 | main again   34.8  +0.1 /   35.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  +0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.0  +0.0 | constcore    1.3  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   75.7  +0.0 /  187.8  +0.0 | main again   75.6  -0.1 /  188.3  +0.5 | d9   82.3  +6.6 /  203.2 +15.3 | constcore   77.0  +1.2 /  187.6  -0.2
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  +0.0 /    2.3  +0.0 | d9    2.7  +0.4 /    2.5  +0.3 | constcore    2.6  +0.3 /    2.4  +0.2
+STAGE geometry         main   26.6  +0.0 /   26.8  +0.0 | main again   26.7  +0.1 /   27.0  +0.2 | d9   26.5  -0.1 /   26.8  -0.0 | constcore   26.6  +0.0 /   27.0  +0.2
+STAGE wait, copy       main   22.0  +0.0 /   50.0  +0.0 | main again   21.8  -0.2 /   49.9  -0.1 | d9   23.6  +1.7 /   54.5  +4.6 | constcore   22.2  +0.3 /   49.6  -0.4
+STAGE readback         main    5.1  +0.0 /    4.6  +0.0 | main again    5.0  -0.0 /    4.7  +0.1 | d9    5.1  +0.0 /    4.7  +0.2 | constcore    5.6  +0.5 /    5.1  +0.6
+STAGE write            main    3.1  +0.0 /    3.0  +0.0 | main again    3.0  -0.1 /    3.0  +0.0 | d9    3.0  -0.0 /    3.0  +0.0 | constcore    3.0  -0.1 /    3.0  +0.0
+STAGE start, exit      main   19.0  +0.0 /   18.8  +0.0 | main again   18.8  -0.2 /   18.2  -0.6 | d9   19.5  +0.4 /   18.9  +0.1 | constcore   19.1  +0.1 /   18.8  +0.0
+STAGE = whole          main  272.4  +0.0 /  412.9  +0.0 | main again  272.4  -0.0 /  412.1  -0.8 | d9  287.4 +15.0 /  438.0 +25.1 | constcore  259.9 -12.6 /  397.7 -15.2
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+### fhd-center16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.0  +0.0 /   60.3  +0.0 | main again   60.0  +0.0 /   60.3  -0.0 | d9   59.9  -0.1 /   60.3  -0.0 | constcore   58.8  -1.1 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    3.0  +1.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.5  +0.0 /   20.0  +0.0 | main again   19.5  -0.1 /   19.0  -1.0 | d9   55.4 +35.9 /   55.0 +35.0 | constcore   36.5 +17.0 /   37.0 +17.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.0  +0.0 /   35.0  +0.0 | main again   34.9  -0.1 /   35.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  -0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.0  +0.0 | constcore    1.3  -0.1 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   75.9  +0.0 /  187.0  +0.0 | main again   75.8  -0.1 /  186.8  -0.2 | d9   79.1  +3.2 /  196.3  +9.4 | constcore   73.6  -2.3 /  179.7  -7.2
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  +0.0 /    2.3  -0.0 | d9    2.2  -0.0 /    2.2  -0.1 | constcore    2.2  -0.1 /    2.2  -0.1
+STAGE geometry         main   26.6  +0.0 /   26.6  +0.0 | main again   26.6  -0.0 /   26.9  +0.3 | d9   26.6  -0.1 /   26.6  +0.0 | constcore   26.5  -0.1 /   26.6  -0.0
+STAGE wait, copy       main   22.0  +0.0 /   49.7  +0.0 | main again   21.8  -0.3 /   49.7  +0.0 | d9   22.8  +0.8 /   52.3  +2.6 | constcore   21.4  -0.6 /   47.8  -1.9
+STAGE readback         main    5.0  +0.0 /    4.6  +0.0 | main again    5.0  -0.0 /    4.5  -0.2 | d9    5.0  +0.0 /    4.7  +0.0 | constcore    5.5  +0.5 /    5.1  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.0 /    3.0  +0.0 | d9    3.1  +0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   18.8  +0.0 /   18.3  +0.0 | main again   19.1  +0.4 /   18.7  +0.4 | d9   19.4  +0.6 /   18.7  +0.4 | constcore   18.9  +0.1 /   18.4  +0.0
+STAGE = whole          main  273.0  +0.0 /  411.9  +0.0 | main again  272.4  -0.6 /  412.0  +0.1 | d9  281.7  +8.8 /  428.4 +16.5 | constcore  254.5 -18.5 /  386.4 -25.5
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['c09fb21f2e2d'], 'constcore': ['c09fb21f2e2d']}
+### fhd-chase16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.0  +0.0 /   60.3  +0.0 | main again   60.1  +0.0 /   60.3  +0.0 | d9   60.0  -0.0 /   60.3  +0.0 | constcore   58.8  -1.3 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    3.0  +0.0 | main again    2.4  -0.0 /    2.5  -0.5 | d9    5.8  +3.4 /    6.0  +3.0 | constcore    5.8  +3.4 /    6.0  +3.0
+STAGE core pipeline    main   19.5  +0.0 /   19.0  +0.0 | main again   19.5  +0.0 /   19.0  +0.0 | d9   55.2 +35.7 /   55.0 +36.0 | constcore   36.7 +17.1 /   37.0 +18.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  -0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    1.0  +1.0
+STAGE compact pipeline main   34.8  +0.0 /   35.0  +0.0 | main again   34.7  -0.1 /   35.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  -0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.0  +0.0 | constcore    1.3  -0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   72.5  +0.0 /  167.1  +0.0 | main again   72.2  -0.2 /  167.6  +0.5 | d9   77.6  +5.1 /  180.5 +13.5 | constcore   73.9  +1.5 /  169.6  +2.5
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  -0.0 /    2.3  +0.0 | d9    2.7  +0.4 /    2.6  +0.3 | constcore    2.6  +0.3 /    2.5  +0.3
+STAGE geometry         main   26.7  +0.0 /   26.7  +0.0 | main again   26.6  -0.1 /   26.7  -0.0 | d9   26.6  -0.1 /   26.9  +0.1 | constcore   26.5  -0.2 /   26.9  +0.2
+STAGE wait, copy       main   20.4  +0.0 /   43.1  +0.0 | main again   20.5  +0.0 /   43.2  +0.1 | d9   21.9  +1.5 /   47.4  +4.3 | constcore   21.3  +0.9 /   44.0  +0.9
+STAGE readback         main    4.8  +0.0 /    4.4  +0.0 | main again    4.8  +0.0 /    4.4  +0.0 | d9    4.9  +0.1 /    4.7  +0.2 | constcore    5.3  +0.5 /    4.8  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.1 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  -0.1 /    3.0  +0.0
+STAGE start, exit      main   19.4  +0.0 /   19.1  +0.0 | main again   19.4  +0.0 /   18.8  -0.3 | d9   19.7  +0.3 /   19.3  +0.2 | constcore   19.6  +0.2 /   19.2  +0.1
+STAGE = whole          main  268.2  +0.0 /  385.3  +0.0 | main again  267.7  -0.5 /  386.0  +0.7 | d9  280.6 +12.4 /  408.4 +23.2 | constcore  255.5 -12.7 /  374.3 -10.9
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-chase16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   59.9  +0.0 /   60.3  +0.0 | main again   59.8  -0.1 /   60.3  -0.0 | d9   60.0  +0.1 /   60.3  -0.0 | constcore   58.6  -1.2 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  -0.0 /    2.0  -0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.4  +0.0 /   20.0  +0.0 | main again   19.5  +0.1 /   20.0  -0.0 | d9   55.4 +35.9 /   55.0 +35.0 | constcore   36.6 +17.2 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   34.8  +0.0 /   35.0  +0.0 | main again   34.7  -0.1 /   35.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  -0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.5  +0.5 | constcore    1.3  -0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   71.7  +0.0 /  165.9  +0.0 | main again   72.0  +0.3 /  166.4  +0.5 | d9   74.8  +3.1 /  174.5  +8.6 | constcore   70.8  -0.9 /  162.2  -3.7
+STAGE ui layout        main    2.3  +0.0 /    2.4  +0.0 | main again    2.3  -0.0 /    2.3  -0.1 | d9    2.2  -0.1 /    2.3  -0.2 | constcore    2.2  -0.1 /    2.2  -0.2
+STAGE geometry         main   26.7  +0.0 /   27.0  +0.0 | main again   26.7  -0.0 /   26.8  -0.2 | d9   26.7  +0.0 /   26.8  -0.2 | constcore   26.6  -0.1 /   26.2  -0.8
+STAGE wait, copy       main   20.4  +0.0 /   43.0  +0.0 | main again   20.3  -0.1 /   43.0  -0.1 | d9   21.0  +0.6 /   44.9  +1.9 | constcore   20.2  -0.1 /   41.6  -1.4
+STAGE readback         main    4.9  +0.0 /    4.5  +0.0 | main again    4.8  -0.0 /    4.5  -0.1 | d9    4.8  -0.0 /    4.4  -0.2 | constcore    5.3  +0.4 /    4.8  +0.2
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.0 /    3.0  +0.0 | d9    3.0  -0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   19.0  +0.0 /   18.3  +0.0 | main again   19.1  +0.2 /   18.6  +0.3 | d9   19.0  +0.0 /   18.8  +0.5 | constcore   18.8  -0.1 /   18.2  -0.0
+STAGE = whole          main  267.5  +0.0 /  384.6  +0.0 | main again  267.2  -0.3 /  383.5  -1.1 | d9  275.7  +8.2 /  398.6 +14.0 | constcore  250.3 -17.2 /  362.2 -22.3
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['bd1a46514b01'], 'constcore': ['bd1a46514b01']}
+##### job 163443629778
+CPU Model name:                              AMD EPYC 9V74 80-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+### whole scene: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  36.47 +0.00% [+0.0..+0.0] | gpu p95  50.94 +0.00% [+0.0..+0.0] | wall p50  36.74 +0.00% [+0.0..+0.0] | wall p95  51.18 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  36.61 +0.11% [-3.5..+4.2] | gpu p95  52.55 -1.42% [-23.6..+11.7] | wall p50  36.87 +0.08% [-3.4..+4.1] | wall p95  52.82 -1.45% [-23.6..+11.6] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  39.20 +5.84% [+2.7..+15.0] | gpu p95  53.32 -1.46% [-10.6..+35.2] | wall p50  39.49 +5.80% [+2.6..+14.7] | wall p95  53.57 -1.49% [-10.6..+34.9] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50  37.85 +3.19% [-3.8..+7.2] | gpu p95  46.14 -8.34% [-26.1..+23.8] | wall p50  38.11 +3.15% [-3.7..+7.1] | wall p95  46.42 -8.35% [-26.0..+23.5] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50  36.15 -1.75% [-3.5..+17.6] | gpu p95  51.89 -1.17% [-28.4..+34.1] | wall p50  36.41 -1.74% [-3.6..+17.5] | wall p95  52.16 -1.14% [-28.3..+33.9] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50  36.69 -0.16% [-3.0..+7.2] | gpu p95  52.17 +1.37% [-7.2..+10.5] | wall p50  36.94 -0.13% [-3.0..+7.1] | wall p95  52.43 +1.35% [-7.2..+10.3] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  44.39 +21.35% [+10.4..+48.4] | gpu p95  59.02 +16.17% [-15.9..+44.6] | wall p50  44.65 +21.21% [+10.3..+48.0] | wall p95  59.29 +16.19% [-15.8..+44.3] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50  40.09 +8.17% [+2.8..+34.9] | gpu p95  52.05 -3.49% [-19.2..+34.7] | wall p50  40.35 +8.10% [+2.9..+34.7] | wall p95  52.31 -3.53% [-19.2..+34.4] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.39  +0.04  +0.05  +0.31  -1.15  +0.15
+FRAMES d9           difference in ms, frames in groups of 8:  +0.41  +2.36  +1.58  +3.19  +2.05  +2.19
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.15  +0.59  +0.70  +1.72  +1.26  +0.75
+FRAMES nokeep       difference in ms, frames in groups of 8:  -1.43  +0.20  -0.66  -0.21  -1.33  +0.41
+FRAMES both         difference in ms, frames in groups of 8:  -0.23  +0.34  -0.38  -0.03  -1.32  +0.74
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +6.68  +6.52  +8.44 +13.07  +9.06  +8.85
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +2.51  +2.61  +2.36  +6.01  +4.21  +2.56
+### one pixel visible (vertex work): tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50   8.71 +0.00% [+0.0..+0.0] | gpu p95  11.46 +0.00% [+0.0..+0.0] | wall p50   8.97 +0.00% [+0.0..+0.0] | wall p95  11.69 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50   8.70 +0.09% [-0.2..+0.8] | gpu p95  11.42 -0.40% [-1.3..+1.3] | wall p50   8.95 -0.06% [-0.4..+0.8] | wall p95  11.66 -0.26% [-1.4..+1.2] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50   8.94 +2.67% [+2.1..+2.9] | gpu p95  12.16 +6.17% [+5.5..+6.8] | wall p50   9.17 +2.35% [+1.7..+2.9] | wall p95  12.38 +5.83% [+5.2..+6.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50   8.52 -2.18% [-2.9..-1.8] | gpu p95  11.76 +2.80% [+1.2..+3.5] | wall p50   8.76 -2.30% [-3.2..-2.1] | wall p95  12.00 +2.77% [+0.9..+3.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50   8.96 +2.76% [+2.2..+3.7] | gpu p95  12.17 +6.29% [+4.6..+7.1] | wall p50   9.22 +2.73% [+2.0..+3.4] | wall p95  12.41 +6.11% [+4.4..+7.0] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50   8.52 -2.19% [-2.6..-2.0] | gpu p95  11.83 +3.12% [+1.5..+4.5] | wall p50   8.76 -2.33% [-3.0..-1.8] | wall p95  12.05 +2.93% [+1.4..+4.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50   8.95 +2.73% [+1.8..+6.4] | gpu p95  12.11 +6.23% [+4.2..+8.1] | wall p50   9.19 +2.60% [+1.0..+6.2] | wall p95  12.39 +6.43% [+4.1..+8.5] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50   8.89 +2.07% [+1.8..+3.0] | gpu p95  12.12 +5.70% [+4.9..+7.0] | wall p50   9.14 +2.04% [+1.4..+2.7] | wall p95  12.35 +5.49% [+4.6..+6.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.00  +0.01  -0.02  +0.02  +0.01  -0.00
+FRAMES d9           difference in ms, frames in groups of 8:  +0.23  +0.22  +0.22  +0.24  +0.20  +0.69
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.27  -0.20  -0.20  -0.19  -0.22  +0.32
+FRAMES nokeep       difference in ms, frames in groups of 8:  +0.24  +0.24  +0.24  +0.26  +0.24  +0.73
+FRAMES both         difference in ms, frames in groups of 8:  -0.27  -0.20  -0.20  -0.18  -0.19  +0.33
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +0.19  +0.22  +0.23  +0.27  +0.20  +0.68
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.17  +0.22  +0.19  +0.22  +0.18  +0.68
+### whole scene: trefoil-orbit-fhd, 8 rounds, GPU ms
+RESULT main         gpu p50  13.15 +0.00% [+0.0..+0.0] | gpu p95  13.96 +0.00% [+0.0..+0.0] | wall p50  13.35 +0.00% [+0.0..+0.0] | wall p95  14.17 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT main again   gpu p50  13.17 +0.09% [-1.5..+1.8] | gpu p95  13.88 -0.74% [-2.9..+0.7] | wall p50  13.38 +0.03% [-1.5..+1.9] | wall p95  14.09 -0.87% [-2.9..+0.9] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT d9           gpu p50  12.02 -8.61% [-9.7..-7.6] | gpu p95  12.66 -8.78% [-11.7..-4.7] | wall p50  12.22 -8.58% [-9.7..-7.4] | wall p95  12.87 -8.74% [-11.6..-4.8] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT vsconst      gpu p50  11.51 -12.01% [-13.5..-11.2] | gpu p95  12.08 -13.24% [-15.7..-9.5] | wall p50  11.72 -11.87% [-13.4..-11.2] | wall p95  12.30 -13.14% [-15.5..-9.4] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT nokeep       gpu p50  12.00 -9.02% [-9.9..-7.8] | gpu p95  12.62 -10.26% [-13.0..-7.4] | wall p50  12.21 -8.93% [-9.8..-7.7] | wall p95  12.84 -10.06% [-12.7..-7.5] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT both         gpu p50  11.46 -12.47% [-17.7..-11.3] | gpu p95  12.13 -12.73% [-16.8..+28.9] | wall p50  11.66 -12.41% [-17.6..-11.3] | wall p95  12.34 -12.52% [-16.8..+29.1] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT d9 shared    gpu p50  15.00 +14.11% [+13.4..+17.1] | gpu p95  15.60 +11.51% [+8.1..+15.9] | wall p50  15.20 +13.81% [+13.1..+16.7] | wall p95  15.81 +11.35% [+8.1..+15.5] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT sh.constcore gpu p50  13.88 +5.57% [+4.8..+6.6] | gpu p95  14.52 +3.68% [+1.2..+5.7] | wall p50  14.09 +5.37% [+4.8..+6.4] | wall p95  14.75 +3.63% [+1.2..+5.5] | programs ['0/56'] geometry ['367705/2206230/393264']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.03  +0.02  -0.00  -0.01  -0.00  -0.00
+FRAMES d9           difference in ms, frames in groups of 8:  -1.11  -1.12  -1.16  -1.16  -1.17  -1.13
+FRAMES vsconst      difference in ms, frames in groups of 8:  -1.52  -1.60  -1.68  -1.67  -1.68  -1.66
+FRAMES nokeep       difference in ms, frames in groups of 8:  -1.09  -1.19  -1.30  -1.20  -1.25  -1.27
+FRAMES both         difference in ms, frames in groups of 8:  -1.57  -1.64  -1.83  -1.70  -1.72  -1.75
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +1.99  +1.82  +1.82  +1.86  +1.88  +1.84
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.75  +0.73  +0.73  +0.70  +0.73  +0.71
+TOTAL fhd-orbit     wall  main  219.5 ( +0.0%) | main again  219.4 ( +0.1%) | d9  234.5 ( +6.8%) | constcore  210.3 ( -4.5%)
+TOTAL fhd-orbit     cpu   main  335.5 ( +0.0%) | main again  334.5 ( -0.0%) | d9  365.7 ( +9.3%) | constcore  329.5 ( -1.5%)
+TOTAL fhd-orbit     user  main  245.2 ( +0.0%) | main again  245.5 ( -0.6%) | d9  277.7 (+13.1%) | constcore  239.6 ( -2.4%)
+TOTAL fhd-orbit     sys   main   89.1 ( +0.0%) | main again   90.1 ( +0.9%) | d9   88.1 ( +0.8%) | constcore   88.3 ( -1.6%)
+TOTAL fhd-orbit     rss   main  149.7 ( +0.0%) | main again  149.7 ( -0.0%) | d9  149.2 ( -0.3%) | constcore  146.5 ( -2.1%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+TOTAL fhd-center16  wall  main  272.1 ( +0.0%) | main again  272.2 ( +0.0%) | d9  288.7 ( +6.0%) | constcore  261.7 ( -3.9%)
+TOTAL fhd-center16  cpu   main  413.6 ( +0.0%) | main again  414.8 ( -0.1%) | d9  440.5 ( +6.3%) | constcore  399.6 ( -3.4%)
+TOTAL fhd-center16  user  main  321.8 ( +0.0%) | main again  322.7 ( -0.1%) | d9  342.8 ( +6.6%) | constcore  308.8 ( -4.2%)
+TOTAL fhd-center16  sys   main   90.8 ( +0.0%) | main again   91.2 ( +0.4%) | d9   96.3 ( +6.0%) | constcore   90.5 ( -1.1%)
+TOTAL fhd-center16  rss   main  155.2 ( +0.0%) | main again  155.2 ( -0.0%) | d9  157.0 ( +1.2%) | constcore  154.1 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+TOTAL fhd-chase16   wall  main  267.7 ( +0.0%) | main again  268.1 ( -0.1%) | d9  287.6 ( +7.0%) | constcore  259.1 ( -3.3%)
+TOTAL fhd-chase16   cpu   main  385.7 ( +0.0%) | main again  385.5 ( +0.0%) | d9  415.0 ( +7.5%) | constcore  378.0 ( -2.1%)
+TOTAL fhd-chase16   user  main  292.5 ( +0.0%) | main again  293.8 ( -0.4%) | d9  317.5 ( +7.8%) | constcore  285.7 ( -2.5%)
+TOTAL fhd-chase16   sys   main   92.3 ( +0.0%) | main again   92.2 ( +2.9%) | d9   99.5 ( +6.7%) | constcore   90.9 ( -1.4%)
+TOTAL fhd-chase16   rss   main  156.0 ( +0.0%) | main again  156.0 ( -0.0%) | d9  157.7 ( +1.1%) | constcore  155.1 ( -0.6%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.3  +0.0 /   60.3  +0.0 | main again   60.3  -0.0 /   60.3  +0.0 | d9   60.4  +0.1 /   60.4  +0.0 | constcore   59.2  -1.0 /   59.4  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.5  +0.0 | main again    2.4  +0.0 /    3.0  +0.5 | d9    5.8  +3.4 /    6.0  +3.5 | constcore    5.8  +3.5 /    6.0  +3.5
+STAGE core pipeline    main   19.6  +0.0 /   20.0  +0.0 | main again   19.7  +0.1 /   19.0  -1.0 | d9   55.9 +36.3 /   56.0 +36.0 | constcore   37.3 +17.7 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  -0.0 /    0.5  +0.5 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    1.0  +1.0
+STAGE compact pipeline main   35.7  +0.0 /   36.0  +0.0 | main again   35.8  +0.1 /   35.0  -1.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    1.0  -0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   58.2  +0.0 /  152.0  +0.0 | main again   58.1  -0.1 /  152.8  +0.7 | d9   64.9  +6.7 /  172.3 +20.3 | constcore   60.7  +2.5 /  158.5  +6.5
+STAGE ui layout        main    2.1  +0.0 /    2.2  +0.0 | main again    2.1  -0.0 /    2.2  +0.0 | d9    2.1  -0.1 /    2.0  -0.2 | constcore    2.1  -0.1 /    2.2  +0.1
+STAGE geometry         main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  -0.0 /    1.6  +0.6 | d9    1.3  +0.0 /    1.0  -0.0 | constcore    1.3  +0.0 /    1.0  -0.0
+STAGE wait, copy       main   15.8  +0.0 /   38.4  +0.0 | main again   15.7  -0.1 /   38.2  -0.2 | d9   17.4  +1.6 /   43.8  +5.4 | constcore   16.2  +0.4 /   40.2  +1.8
+STAGE readback         main    4.9  +0.0 /    4.5  +0.0 | main again    4.9  +0.0 /    4.3  -0.2 | d9    4.9  +0.0 /    4.6  +0.1 | constcore    5.3  +0.5 /    4.8  +0.3
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   18.5  +0.0 /   17.7  +0.0 | main again   18.5  +0.0 /   18.3  +0.5 | d9   18.6  +0.1 /   18.4  +0.7 | constcore   18.1  -0.5 /   17.5  -0.2
+STAGE = whole          main  224.4  +0.0 /  340.4  +0.0 | main again  224.3  -0.1 /  340.6  +0.2 | d9  236.8 +12.4 /  370.3 +29.9 | constcore  211.9 -12.5 /  332.9  -7.5
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+### fhd-center16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.8  +0.0 /   61.3  +0.0 | main again   60.5  -0.3 /   60.4  -0.9 | d9   60.7  -0.1 /   61.3  +0.0 | constcore   59.2  -1.6 /   59.3  -2.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.7  +0.0 /   20.0  +0.0 | main again   19.7  +0.0 /   20.0  -0.0 | d9   56.1 +36.4 /   56.0 +36.0 | constcore   37.0 +17.4 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.2  +0.0 /   35.0  +0.0 | main again   35.4  +0.2 /   35.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  -0.0 | d9    1.5  +0.1 /    1.5  +0.5 | constcore    1.4  +0.0 /    1.0  -0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   76.6  +0.0 /  190.2  +0.0 | main again   77.0  +0.3 /  190.5  +0.3 | d9   84.0  +7.4 /  205.6 +15.3 | constcore   78.3  +1.7 /  190.0  -0.2
+STAGE ui layout        main    2.3  +0.0 /    2.5  +0.0 | main again    2.3  +0.0 /    2.6  +0.1 | d9    2.7  +0.4 /    2.6  +0.1 | constcore    2.6  +0.3 /    2.7  +0.2
+STAGE geometry         main   26.7  +0.0 /   27.0  +0.0 | main again   26.8  +0.1 /   27.1  +0.1 | d9   26.7  -0.1 /   27.3  +0.3 | constcore   26.7  +0.0 /   27.0  +0.0
+STAGE wait, copy       main   22.1  +0.0 /   50.8  +0.0 | main again   22.3  +0.2 /   51.0  +0.2 | d9   24.1  +2.0 /   55.7  +4.9 | constcore   22.8  +0.7 /   50.9  +0.1
+STAGE readback         main    5.1  +0.0 /    4.6  +0.0 | main again    5.1  +0.0 /    4.7  +0.1 | d9    5.1  +0.0 /    4.8  +0.2 | constcore    5.6  +0.5 /    5.2  +0.6
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   19.4  +0.0 /   19.1  +0.0 | main again   19.7  +0.3 /   18.9  -0.1 | d9   19.9  +0.5 /   19.3  +0.2 | constcore   19.5  +0.1 /   18.7  -0.3
+STAGE = whole          main  276.2  +0.0 /  416.7  +0.0 | main again  275.6  -0.5 /  418.1  +1.4 | d9  291.2 +15.0 /  443.2 +26.5 | constcore  263.3 -12.9 /  402.7 -14.0
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+### fhd-center16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.5  +0.0 /   60.4  +0.0 | main again   60.3  -0.1 /   60.4  +0.0 | d9   60.4  -0.0 /   61.3  +0.9 | constcore   59.2  -1.3 /   59.4  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  -0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.6  +0.0 /   20.0  +0.0 | main again   19.6  +0.0 /   20.0  -0.0 | d9   56.0 +36.4 /   56.0 +36.0 | constcore   37.2 +17.6 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  -0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.3  +0.0 /   35.0  +0.0 | main again   35.2  -0.1 /   35.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    2.0  +0.0 | main again    1.4  +0.0 /    1.0  -1.0 | d9    1.5  +0.1 /    1.0  -1.0 | constcore    1.4  +0.0 /    1.5  -0.5
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   76.7  +0.0 /  190.7  +0.0 | main again   76.8  +0.1 /  189.9  -0.8 | d9   81.3  +4.6 /  199.4  +8.7 | constcore   74.8  -1.9 /  182.2  -8.4
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  -0.0 /    2.5  +0.2 | d9    2.2  -0.1 /    2.4  +0.1 | constcore    2.2  -0.1 /    2.3  -0.0
+STAGE geometry         main   26.7  +0.0 /   27.0  +0.0 | main again   26.7  -0.0 /   27.0  -0.0 | d9   26.7  +0.0 /   27.0  -0.0 | constcore   26.6  -0.1 /   26.6  -0.4
+STAGE wait, copy       main   22.1  +0.0 /   51.1  +0.0 | main again   22.4  +0.2 /   50.6  -0.5 | d9   23.2  +1.0 /   53.4  +2.4 | constcore   22.1  +0.0 /   48.6  -2.5
+STAGE readback         main    5.1  +0.0 /    4.6  +0.0 | main again    5.1  -0.0 /    4.7  +0.1 | d9    5.1  -0.0 /    4.6  +0.0 | constcore    5.6  +0.5 /    5.2  +0.5
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   19.5  +0.0 /   19.1  +0.0 | main again   19.6  +0.1 /   18.9  -0.1 | d9   19.6  +0.1 /   19.0  -0.0 | constcore   19.4  -0.1 /   18.7  -0.4
+STAGE = whole          main  275.3  +0.0 /  418.0  +0.0 | main again  275.8  +0.5 /  416.6  -1.4 | d9  285.8 +10.4 /  434.7 +16.7 | constcore  258.4 -16.9 /  391.3 -26.7
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['c09fb21f2e2d'], 'constcore': ['c09fb21f2e2d']}
+### fhd-chase16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.7  +0.0 /   61.3  +0.0 | main again   60.4  -0.3 /   60.4  -0.9 | d9   60.7  +0.0 /   61.3  -0.0 | constcore   59.6  -1.1 /   60.2  -1.1
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  -0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.8  +0.0 /   20.0  +0.0 | main again   19.7  -0.1 /   20.0  +0.0 | d9   56.2 +36.4 /   56.0 +36.0 | constcore   37.2 +17.4 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    1.0  +1.0
+STAGE compact pipeline main   35.6  +0.0 /   36.0  +0.0 | main again   35.4  -0.2 /   36.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   73.1  +0.0 /  169.3  +0.0 | main again   73.3  +0.2 /  168.5  -0.8 | d9   84.0 +10.9 /  187.5 +18.2 | constcore   75.2  +2.1 /  172.4  +3.1
+STAGE ui layout        main    2.3  +0.0 /    2.4  +0.0 | main again    2.3  +0.0 /    2.6  +0.2 | d9    2.7  +0.4 /    3.3  +0.8 | constcore    2.6  +0.3 /    2.6  +0.2
+STAGE geometry         main   26.8  +0.0 /   27.0  +0.0 | main again   26.8  +0.0 /   26.7  -0.3 | d9   26.8  -0.1 /   26.3  -0.7 | constcore   26.7  -0.1 /   26.8  -0.2
+STAGE wait, copy       main   20.8  +0.0 /   44.3  +0.0 | main again   20.8  -0.0 /   44.2  -0.1 | d9   22.3  +1.4 /   48.0  +3.7 | constcore   21.6  +0.8 /   44.9  +0.6
+STAGE readback         main    4.9  +0.0 /    4.6  +0.0 | main again    4.9  -0.0 /    4.6  +0.0 | d9    4.9  +0.0 /    4.6  -0.0 | constcore    5.3  +0.4 /    5.0  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.0 /    3.0  +0.0 | d9    3.0  -0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   19.9  +0.0 /   19.4  +0.0 | main again   20.0  +0.1 /   19.5  +0.1 | d9   20.1  +0.2 /   19.5  +0.1 | constcore   19.8  -0.2 /   19.2  -0.2
+STAGE = whole          main  271.6  +0.0 /  391.5  +0.0 | main again  271.9  +0.3 /  390.1  -1.4 | d9  288.4 +16.8 /  417.9 +26.4 | constcore  259.6 -12.0 /  379.2 -12.2
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-chase16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.4  +0.0 /   60.4  +0.0 | main again   60.3  -0.0 /   60.4  -0.0 | d9   60.5  +0.1 /   60.4  -0.0 | constcore   59.4  -1.0 /   59.4  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  -0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.7  +0.0 /   20.0  +0.0 | main again   19.7  -0.0 /   20.0  +0.0 | d9   56.0 +36.3 /   56.0 +36.0 | constcore   37.1 +17.4 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  -0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.2  +0.0 /   35.0  +0.0 | main again   35.4  +0.2 /   35.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  +0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.5  +0.5 | constcore    1.4  +0.1 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   73.0  +0.0 /  169.2  +0.0 | main again   73.1  +0.2 /  169.2  +0.0 | d9   77.9  +5.0 /  178.5  +9.3 | constcore   71.9  -1.0 /  164.8  -4.4
+STAGE ui layout        main    2.3  +0.0 /    2.6  +0.0 | main again    2.3  +0.0 /    2.5  -0.1 | d9    2.3  -0.1 /    2.2  -0.5 | constcore    2.2  -0.1 /    2.2  -0.4
+STAGE geometry         main   26.8  +0.0 /   27.0  +0.0 | main again   26.8  +0.0 /   27.0  +0.0 | d9   26.7  -0.0 /   26.8  -0.2 | constcore   26.7  -0.1 /   27.1  +0.1
+STAGE wait, copy       main   20.7  +0.0 /   44.0  +0.0 | main again   20.7  +0.1 /   43.6  -0.4 | d9   21.5  +0.8 /   46.4  +2.3 | constcore   20.6  -0.1 /   42.8  -1.2
+STAGE readback         main    4.8  +0.0 /    4.5  +0.0 | main again    4.9  +0.0 /    4.7  +0.2 | d9    4.9  +0.0 /    4.5  +0.0 | constcore    5.3  +0.5 /    4.8  +0.3
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   19.5  +0.0 /   19.1  +0.0 | main again   19.8  +0.3 /   19.0  -0.1 | d9   19.8  +0.3 /   19.6  +0.5 | constcore   19.5  -0.1 /   19.1  -0.0
+STAGE = whole          main  270.2  +0.0 /  389.9  +0.0 | main again  271.0  +0.8 /  389.7  -0.1 | d9  280.1  +9.9 /  404.8 +15.0 | constcore  253.7 -16.5 /  368.8 -21.0
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['bd1a46514b01'], 'constcore': ['bd1a46514b01']}
+##### job 163443629887
+CPU Model name:                              AMD EPYC 7763 64-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+### whole scene: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  48.84 +0.00% [+0.0..+0.0] | gpu p95  54.41 +0.00% [+0.0..+0.0] | wall p50  49.10 +0.00% [+0.0..+0.0] | wall p95  54.70 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  48.72 +0.42% [-0.9..+1.7] | gpu p95  53.68 -2.02% [-4.3..+14.7] | wall p50  49.00 +0.47% [-0.9..+1.6] | wall p95  54.00 -1.96% [-4.2..+15.5] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  46.92 -3.54% [-4.6..+1.0] | gpu p95  52.25 -4.01% [-10.6..-2.5] | wall p50  47.18 -3.55% [-4.5..+0.9] | wall p95  52.52 -4.03% [-10.6..-2.5] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50  46.60 -4.46% [-6.3..-1.3] | gpu p95  51.85 -5.68% [-7.9..+12.7] | wall p50  46.86 -4.48% [-6.3..-1.4] | wall p95  52.12 -5.71% [-8.0..+12.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50  47.40 -2.83% [-3.9..+7.4] | gpu p95  52.22 -3.16% [-8.8..+22.2] | wall p50  47.66 -2.84% [-3.8..+7.3] | wall p95  52.50 -3.20% [-8.8..+22.0] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50  46.90 -3.97% [-5.7..+23.5] | gpu p95  52.96 -3.59% [-8.8..+18.8] | wall p50  47.15 -3.94% [-5.6..+23.3] | wall p95  53.22 -3.60% [-8.8..+18.6] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  57.94 +19.08% [+17.2..+39.0] | gpu p95  62.05 +13.98% [+9.0..+36.2] | wall p50  58.21 +18.98% [+17.2..+38.7] | wall p95  62.35 +13.86% [+8.9..+35.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50  51.55 +5.63% [+1.9..+29.3] | gpu p95  57.91 +5.33% [+0.6..+25.2] | wall p50  51.82 +5.59% [+2.0..+29.0] | wall p95  58.21 +5.29% [+0.5..+25.1] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.48  -0.10  -0.05  +0.48  -0.14  +0.21
+FRAMES d9           difference in ms, frames in groups of 8:  -2.22  -1.68  -1.79  -1.39  -1.17  +0.62
+FRAMES vsconst      difference in ms, frames in groups of 8:  -3.81  -2.31  -1.89  -2.29  -2.66  +0.06
+FRAMES nokeep       difference in ms, frames in groups of 8:  -2.82  -1.21  -0.95  -0.84  -1.07  -0.21
+FRAMES both         difference in ms, frames in groups of 8:  -2.11  -1.07  -0.94  -1.11  -1.55  +0.60
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +7.88  +8.11  +9.19  +8.87  +7.01  +5.06
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +2.32  +2.90  +3.06  +3.11  +1.94  +3.31
+### one pixel visible (vertex work): tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  11.35 +0.00% [+0.0..+0.0] | gpu p95  14.29 +0.00% [+0.0..+0.0] | wall p50  11.62 +0.00% [+0.0..+0.0] | wall p95  14.56 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  11.35 +0.03% [-1.0..+0.9] | gpu p95  14.23 -0.74% [-1.6..+4.0] | wall p50  11.63 -0.03% [-1.0..+0.7] | wall p95  14.54 -0.77% [-1.4..+3.8] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  11.77 +3.88% [+2.3..+4.8] | gpu p95  15.11 +5.40% [+3.8..+7.3] | wall p50  12.04 +3.72% [+2.0..+4.7] | wall p95  15.35 +5.00% [+3.4..+6.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50  11.17 -1.55% [-3.3..-0.4] | gpu p95  14.63 +2.54% [+0.8..+4.1] | wall p50  11.44 -1.56% [-3.3..-0.2] | wall p95  14.88 +2.05% [+0.6..+3.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50  11.75 +3.68% [+2.0..+4.6] | gpu p95  15.14 +6.03% [+4.7..+7.4] | wall p50  12.01 +3.42% [+1.8..+4.5] | wall p95  15.44 +5.88% [+4.6..+6.9] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50  11.25 -1.31% [-1.6..-0.3] | gpu p95  14.68 +2.37% [+1.2..+4.0] | wall p50  11.51 -1.28% [-1.7..-0.3] | wall p95  14.94 +2.13% [+1.3..+4.0] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  11.52 +1.41% [-0.1..+2.4] | gpu p95  14.86 +3.81% [+2.2..+6.1] | wall p50  11.79 +1.37% [-0.1..+2.2] | wall p95  15.13 +3.63% [+1.9..+5.8] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50  11.58 +2.06% [+0.2..+4.0] | gpu p95  14.98 +4.27% [+4.1..+6.5] | wall p50  11.84 +1.93% [+0.2..+4.0] | wall p95  15.23 +3.96% [+3.8..+5.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.02  -0.01  -0.01  -0.00  -0.04  -0.03
+FRAMES d9           difference in ms, frames in groups of 8:  +0.42  +0.43  +0.41  +0.42  +0.36  +0.85
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.23  -0.18  -0.15  -0.17  -0.22  +0.34
+FRAMES nokeep       difference in ms, frames in groups of 8:  +0.38  +0.36  +0.41  +0.44  +0.42  +0.88
+FRAMES both         difference in ms, frames in groups of 8:  -0.19  -0.12  -0.09  -0.11  -0.17  +0.36
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +0.15  +0.13  +0.19  +0.18  +0.11  +0.61
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.20  +0.19  +0.23  +0.19  +0.14  +0.64
+### whole scene: trefoil-orbit-fhd, 8 rounds, GPU ms
+RESULT main         gpu p50  17.20 +0.00% [+0.0..+0.0] | gpu p95  17.84 +0.00% [+0.0..+0.0] | wall p50  17.43 +0.00% [+0.0..+0.0] | wall p95  18.10 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT main again   gpu p50  17.31 +0.32% [-0.4..+2.6] | gpu p95  18.08 +2.22% [-1.3..+4.0] | wall p50  17.56 +0.41% [-0.5..+2.7] | wall p95  18.31 +2.19% [-1.2..+4.0] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT d9           gpu p50  14.95 -13.37% [-14.9..-11.4] | gpu p95  15.70 -12.12% [-15.6..-10.6] | wall p50  15.17 -13.24% [-15.0..-11.1] | wall p95  15.94 -12.00% [-15.7..-10.5] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT vsconst      gpu p50  14.13 -17.52% [-19.7..-15.7] | gpu p95  15.02 -16.65% [-18.2..-12.9] | wall p50  14.35 -17.45% [-19.6..-15.6] | wall p95  15.25 -16.48% [-18.1..-12.9] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT nokeep       gpu p50  14.63 -14.18% [-16.9..-12.3] | gpu p95  15.25 -13.86% [-17.6..-10.1] | wall p50  14.84 -14.06% [-17.0..-12.1] | wall p95  15.48 -13.74% [-17.4..-10.1] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT both         gpu p50  14.19 -17.28% [-28.7..-16.1] | gpu p95  14.72 -16.53% [-26.4..-15.7] | wall p50  14.39 -17.12% [-28.3..-15.9] | wall p95  14.94 -16.48% [-26.0..-15.6] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT d9 shared    gpu p50  19.61 +14.27% [+13.0..+16.3] | gpu p95  20.60 +14.77% [+11.7..+19.0] | wall p50  19.83 +13.98% [+12.7..+16.1] | wall p95  20.83 +14.53% [+11.5..+18.6] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT sh.constcore gpu p50  18.11 +5.83% [+3.4..+7.9] | gpu p95  18.73 +5.02% [+1.4..+8.2] | wall p50  18.34 +5.69% [+3.2..+7.8] | wall p95  18.99 +4.89% [+1.2..+8.1] | programs ['0/56'] geometry ['367705/2206230/393264']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.05  -0.04  +0.16  +0.25  +0.05  +0.05
+FRAMES d9           difference in ms, frames in groups of 8:  -2.25  -2.33  -2.26  -2.27  -2.20  -2.35
+FRAMES vsconst      difference in ms, frames in groups of 8:  -2.85  -3.06  -3.03  -3.05  -3.03  -3.12
+FRAMES nokeep       difference in ms, frames in groups of 8:  -2.57  -2.47  -2.46  -2.32  -2.51  -2.52
+FRAMES both         difference in ms, frames in groups of 8:  -3.14  -3.05  -3.12  -2.94  -3.00  -3.11
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +2.49  +2.46  +2.49  +2.48  +2.50  +2.51
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.95  +0.88  +0.99  +1.09  +0.89  +0.80
+TOTAL fhd-orbit     wall  main  267.2 ( +0.0%) | main again  267.1 ( +0.2%) | d9  286.8 ( +7.2%) | constcore  256.6 ( -4.0%)
+TOTAL fhd-orbit     cpu   main  424.6 ( +0.0%) | main again  425.4 ( +0.0%) | d9  467.5 (+10.0%) | constcore  420.2 ( -0.9%)
+TOTAL fhd-orbit     user  main  326.6 ( +0.0%) | main again  324.0 ( -0.2%) | d9  366.3 (+12.8%) | constcore  323.2 ( -1.1%)
+TOTAL fhd-orbit     sys   main  100.4 ( +0.0%) | main again  100.3 ( +2.0%) | d9   99.8 ( -0.0%) | constcore   97.4 ( -3.3%)
+TOTAL fhd-orbit     rss   main  149.6 ( +0.0%) | main again  149.6 ( +0.0%) | d9  148.9 ( -0.5%) | constcore  146.1 ( -2.4%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+TOTAL fhd-center16  wall  main  330.2 ( +0.0%) | main again  330.8 ( +0.2%) | d9  351.4 ( +6.5%) | constcore  318.9 ( -3.3%)
+TOTAL fhd-center16  cpu   main  520.6 ( +0.0%) | main again  522.2 ( +0.4%) | d9  555.1 ( +6.8%) | constcore  504.0 ( -3.0%)
+TOTAL fhd-center16  user  main  417.0 ( +0.0%) | main again  418.8 ( +1.4%) | d9  454.2 ( +8.7%) | constcore  404.5 ( -3.1%)
+TOTAL fhd-center16  sys   main  105.8 ( +0.0%) | main again  101.9 ( -2.1%) | d9  102.3 ( -1.1%) | constcore  100.2 ( -4.1%)
+TOTAL fhd-center16  rss   main  154.9 ( +0.0%) | main again  154.9 ( -0.0%) | d9  156.7 ( +1.2%) | constcore  153.9 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+TOTAL fhd-chase16   wall  main  323.1 ( +0.0%) | main again  322.7 ( -0.1%) | d9  343.7 ( +6.1%) | constcore  312.5 ( -3.2%)
+TOTAL fhd-chase16   cpu   main  483.8 ( +0.0%) | main again  482.2 ( -0.2%) | d9  515.7 ( +6.5%) | constcore  471.2 ( -2.6%)
+TOTAL fhd-chase16   user  main  379.5 ( +0.0%) | main again  380.8 ( +0.4%) | d9  412.7 ( +8.6%) | constcore  370.2 ( -1.7%)
+TOTAL fhd-chase16   sys   main  105.4 ( +0.0%) | main again  102.0 ( -3.9%) | d9  102.5 ( -0.8%) | constcore  101.3 ( -4.4%)
+TOTAL fhd-chase16   rss   main  155.8 ( +0.0%) | main again  155.8 ( +0.1%) | d9  157.5 ( +1.1%) | constcore  154.6 ( -0.8%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   70.7  +0.0 /   71.4  +0.0 | main again   70.7  +0.0 /   71.4  -0.1 | d9   71.5  +0.7 /   71.5  +0.0 | constcore   72.2  +1.5 /   72.5  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.8  +0.0 /    3.0  +0.0 | main again    2.8  +0.0 /    3.0  +0.0 | d9    7.1  +4.3 /    7.0  +4.0 | constcore    7.1  +4.3 /    7.0  +4.0
+STAGE core pipeline    main   24.7  +0.0 /   25.0  +0.0 | main again   24.7  +0.0 /   25.0  -0.0 | d9   70.8 +46.1 /   71.0 +46.0 | constcore   47.1 +22.4 /   47.0 +22.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  -0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.4  +0.1 /    0.5  +0.5
+STAGE compact pipeline main   43.8  +0.0 /   44.0  +0.0 | main again   43.9  +0.1 /   44.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    2.0  +1.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   72.1  +0.0 /  200.6  +0.0 | main again   72.5  +0.4 /  200.8  +0.2 | d9   80.3  +8.2 /  226.2 +25.6 | constcore   75.0  +2.9 /  207.2  +6.6
+STAGE ui layout        main    2.4  +0.0 /    2.5  +0.0 | main again    2.3  -0.0 /    2.4  -0.1 | d9    2.3  -0.1 /    2.3  -0.2 | constcore    2.3  -0.1 /    2.4  -0.1
+STAGE geometry         main    1.5  +0.0 /    1.1  +0.0 | main again    1.5  -0.0 /    1.7  +0.6 | d9    1.6  +0.1 /    1.5  +0.4 | constcore    1.6  +0.1 /    1.7  +0.5
+STAGE wait, copy       main   20.2  +0.0 /   52.0  +0.0 | main again   20.5  +0.3 /   51.4  -0.6 | d9   22.5  +2.3 /   59.3  +7.3 | constcore   20.9  +0.7 /   53.7  +1.7
+STAGE readback         main    6.4  +0.0 /    5.8  +0.0 | main again    6.4  +0.0 /    6.0  +0.1 | d9    6.4  +0.1 /    6.0  +0.1 | constcore    6.5  +0.2 /    6.2  +0.3
+STAGE write            main    3.6  +0.0 /    4.0  +0.0 | main again    3.6  -0.0 /    4.0  -0.0 | d9    3.6  -0.0 /    4.0  +0.0 | constcore    3.6  -0.0 /    4.0  +0.0
+STAGE start, exit      main   19.6  +0.0 /   19.0  +0.0 | main again   19.6  +0.0 /   19.2  +0.1 | d9   19.4  -0.2 /   18.8  -0.2 | constcore   19.2  -0.4 /   18.5  -0.6
+STAGE = whole          main  270.5  +0.0 /  430.0  +0.0 | main again  270.8  +0.3 /  429.4  -0.6 | d9  288.0 +17.5 /  469.8 +39.7 | constcore  258.0 -12.5 /  422.1  -8.0
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+### fhd-center16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   70.7  +0.0 /   71.4  +0.0 | main again   70.7  +0.0 /   71.4  +0.0 | d9   71.2  +0.5 /   71.5  +0.0 | constcore   71.8  +1.1 /   72.4  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  +0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.8  +0.0 /    3.0  +0.0 | main again    2.8  -0.0 /    3.0  -0.0 | d9    7.1  +4.2 /    7.0  +4.0 | constcore    7.1  +4.3 /    7.0  +4.0
+STAGE core pipeline    main   24.7  +0.0 /   25.0  +0.0 | main again   24.7  +0.1 /   25.0  +0.0 | d9   70.8 +46.1 /   71.0 +46.0 | constcore   47.2 +22.5 /   47.0 +22.0
+STAGE indices          main    0.3  +0.0 /    1.0  +0.0 | main again    0.3  -0.0 /    0.0  -1.0 | d9    0.3  -0.0 /    0.0  -1.0 | constcore    0.4  +0.1 /    0.0  -1.0
+STAGE compact pipeline main   43.4  +0.0 /   43.0  +0.0 | main again   43.7  +0.3 /   43.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.0  +0.0 | constcore    1.4  -0.0 /    1.0  -0.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   95.6  +0.0 /  247.8  +0.0 | main again   95.7  +0.2 /  247.5  -0.2 | d9  102.2  +6.6 /  263.5 +15.7 | constcore   96.9  +1.3 /  246.5  -1.3
+STAGE ui layout        main    2.6  +0.0 /    3.3  +0.0 | main again    2.5  -0.0 /    2.6  -0.7 | d9    3.0  +0.4 /    3.1  -0.2 | constcore    2.9  +0.4 /    3.3  +0.0
+STAGE geometry         main   31.0  +0.0 /   31.4  +0.0 | main again   30.9  -0.1 /   31.2  -0.2 | d9   33.4  +2.4 /   34.4  +2.9 | constcore   33.4  +2.4 /   33.5  +2.1
+STAGE wait, copy       main   28.5  +0.0 /   67.5  +0.0 | main again   28.2  -0.2 /   67.4  -0.2 | d9   30.1  +1.6 /   72.9  +5.3 | constcore   28.5  +0.1 /   66.9  -0.7
+STAGE readback         main    6.5  +0.0 /    6.1  +0.0 | main again    6.6  +0.1 /    6.3  +0.1 | d9    6.6  +0.1 /    6.3  +0.2 | constcore    6.7  +0.2 /    6.2  +0.1
+STAGE write            main    3.6  +0.0 /    4.0  +0.0 | main again    3.6  -0.0 /    4.0  -0.0 | d9    3.6  -0.0 /    4.0  +0.0 | constcore    3.6  -0.0 /    4.0  +0.0
+STAGE start, exit      main   20.4  +0.0 /   19.9  +0.0 | main again   20.4  -0.0 /   20.2  +0.3 | d9   20.9  +0.5 /   20.4  +0.5 | constcore   20.6  +0.2 /   20.4  +0.5
+STAGE = whole          main  332.6  +0.0 /  523.8  +0.0 | main again  332.1  -0.5 /  523.3  -0.5 | d9  351.8 +19.1 /  554.8 +31.0 | constcore  321.0 -11.6 /  509.3 -14.4
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+### fhd-center16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   70.6  +0.0 /   71.4  +0.0 | main again   70.7  +0.2 /   71.4  -0.0 | d9   71.3  +0.8 /   71.5  +0.1 | constcore   71.8  +1.2 /   72.4  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.8  +0.0 /    3.0  +0.0 | main again    2.8  -0.0 /    3.0  -0.0 | d9    7.1  +4.2 /    7.0  +4.0 | constcore    7.1  +4.3 /    7.0  +4.0
+STAGE core pipeline    main   24.6  +0.0 /   25.0  +0.0 | main again   24.7  +0.1 /   25.0  +0.0 | d9   70.7 +46.0 /   71.0 +46.0 | constcore   47.2 +22.6 /   47.0 +22.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    1.0  +1.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.4  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   43.4  +0.0 /   43.0  +0.0 | main again   43.4  +0.1 /   43.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  -0.0 | d9    1.5  +0.0 /    1.0  +0.0 | constcore    1.4  -0.0 /    1.0  -0.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   95.8  +0.0 /  247.4  +0.0 | main again   95.6  -0.2 /  247.5  +0.1 | d9   98.7  +2.9 /  257.2  +9.9 | constcore   92.6  -3.1 /  236.9 -10.5
+STAGE ui layout        main    2.5  +0.0 /    2.7  +0.0 | main again    2.5  -0.0 /    2.7  +0.0 | d9    2.5  -0.0 /    2.6  -0.1 | constcore    2.5  -0.1 /    2.6  -0.1
+STAGE geometry         main   31.0  +0.0 /   31.4  +0.0 | main again   30.9  -0.0 /   31.0  -0.4 | d9   33.4  +2.4 /   33.0  +1.6 | constcore   33.3  +2.3 /   33.5  +2.2
+STAGE wait, copy       main   28.4  +0.0 /   67.6  +0.0 | main again   28.2  -0.1 /   67.4  -0.2 | d9   29.2  +0.8 /   70.4  +2.8 | constcore   27.5  -0.9 /   64.5  -3.1
+STAGE readback         main    6.5  +0.0 /    6.1  +0.0 | main again    6.5  -0.0 /    6.0  -0.1 | d9    6.5  +0.0 /    6.2  +0.2 | constcore    6.7  +0.1 /    6.3  +0.2
+STAGE write            main    3.6  +0.0 /    4.0  +0.0 | main again    3.6  -0.0 /    4.0  +0.0 | d9    3.6  -0.0 /    4.0  -0.0 | constcore    3.6  -0.0 /    4.0  +0.0
+STAGE start, exit      main   20.6  +0.0 /   20.0  +0.0 | main again   20.5  -0.2 /   19.9  -0.1 | d9   20.7  +0.0 /   20.1  +0.0 | constcore   20.3  -0.4 /   19.7  -0.4
+STAGE = whole          main  332.6  +0.0 /  523.4  +0.0 | main again  332.3  -0.3 /  523.8  +0.4 | d9  346.2 +13.6 /  545.8 +22.5 | constcore  315.0 -17.6 /  495.9 -27.5
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['c09fb21f2e2d'], 'constcore': ['c09fb21f2e2d']}
+### fhd-chase16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   70.9  +0.0 /   71.5  +0.0 | main again   70.8  -0.1 /   71.4  -0.0 | d9   71.4  +0.5 /   71.5  +0.1 | constcore   71.8  +0.9 /   72.4  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.8  +0.0 /    3.0  +0.0 | main again    2.8  +0.0 /    3.0  +0.0 | d9    7.1  +4.3 /    7.0  +4.0 | constcore    7.1  +4.3 /    7.0  +4.0
+STAGE core pipeline    main   24.6  +0.0 /   25.0  +0.0 | main again   24.7  +0.1 /   25.0  +0.0 | d9   71.0 +46.4 /   71.0 +46.0 | constcore   47.1 +22.5 /   47.0 +22.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.4  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   43.7  +0.0 /   44.0  +0.0 | main again   43.5  -0.2 /   44.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    2.0  +1.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   89.6  +0.0 /  217.9  +0.0 | main again   89.7  +0.1 /  218.5  +0.6 | d9   95.5  +5.9 /  233.7 +15.8 | constcore   90.9  +1.3 /  218.4  +0.4
+STAGE ui layout        main    2.5  +0.0 /    2.7  +0.0 | main again    2.5  -0.0 /    2.6  -0.1 | d9    3.0  +0.4 /    3.3  +0.6 | constcore    2.9  +0.4 /    3.3  +0.6
+STAGE geometry         main   31.0  +0.0 /   31.0  +0.0 | main again   31.0  +0.0 /   31.1  +0.1 | d9   33.3  +2.3 /   33.0  +2.0 | constcore   33.4  +2.4 /   34.0  +3.0
+STAGE wait, copy       main   26.1  +0.0 /   57.7  +0.0 | main again   26.2  +0.1 /   57.7  -0.0 | d9   27.8  +1.7 /   62.3  +4.6 | constcore   26.9  +0.7 /   57.0  -0.7
+STAGE readback         main    6.4  +0.0 /    5.9  +0.0 | main again    6.3  -0.0 /    6.0  +0.1 | d9    6.4  +0.0 /    6.1  +0.2 | constcore    6.5  +0.1 /    6.0  +0.1
+STAGE write            main    3.6  +0.0 /    4.0  +0.0 | main again    3.6  -0.0 /    4.0  +0.0 | d9    3.6  +0.0 /    4.0  +0.0 | constcore    3.6  -0.0 /    4.0  +0.0
+STAGE start, exit      main   20.6  +0.0 /   19.9  +0.0 | main again   20.4  -0.2 /   20.2  +0.3 | d9   21.0  +0.4 /   20.6  +0.7 | constcore   20.7  +0.1 /   20.1  +0.2
+STAGE = whole          main  324.9  +0.0 /  483.9  +0.0 | main again  324.3  -0.6 /  484.1  +0.2 | d9  343.2 +18.3 /  515.6 +31.6 | constcore  313.8 -11.1 /  471.8 -12.2
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-chase16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   71.2  +0.0 /   71.5  +0.0 | main again   71.0  -0.2 /   71.5  +0.0 | d9   71.7  +0.5 /   72.4  +1.0 | constcore   72.2  +1.0 /   72.5  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.8  +0.0 /    3.0  +0.0 | main again    2.8  -0.0 /    3.0  -0.0 | d9    7.1  +4.2 /    7.0  +4.0 | constcore    7.1  +4.3 /    7.0  +4.0
+STAGE core pipeline    main   24.7  +0.0 /   25.0  +0.0 | main again   24.8  +0.1 /   25.0  -0.0 | d9   71.0 +46.3 /   71.0 +46.0 | constcore   47.2 +22.4 /   47.0 +22.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.8  +0.8 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.4  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   43.7  +0.0 /   44.0  +0.0 | main again   43.8  +0.0 /   44.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.5  +0.0 /    2.0  +0.0 | main again    1.4  -0.0 /    2.0  +0.0 | d9    1.5  +0.1 /    1.5  -0.5 | constcore    1.5  +0.0 /    2.0  -0.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   90.1  +0.0 /  220.0  +0.0 | main again   90.2  +0.1 /  219.8  -0.2 | d9   92.1  +2.0 /  226.4  +6.4 | constcore   87.6  -2.5 /  212.2  -7.7
+STAGE ui layout        main    2.6  +0.0 /    2.6  +0.0 | main again    2.6  -0.0 /    2.7  +0.1 | d9    2.5  -0.1 /    2.3  -0.4 | constcore    2.5  -0.1 /    2.4  -0.2
+STAGE geometry         main   31.1  +0.0 /   31.0  +0.0 | main again   31.1  +0.0 /   31.0  +0.0 | d9   33.5  +2.4 /   33.7  +2.7 | constcore   33.5  +2.4 /   33.6  +2.6
+STAGE wait, copy       main   26.5  +0.0 /   58.8  +0.0 | main again   26.3  -0.2 /   58.0  -0.9 | d9   27.1  +0.6 /   60.0  +1.1 | constcore   26.0  -0.6 /   56.2  -2.7
+STAGE readback         main    6.3  +0.0 /    6.2  +0.0 | main again    6.4  +0.1 /    6.2  +0.0 | d9    6.4  +0.1 /    6.0  -0.2 | constcore    6.4  +0.1 /    6.1  -0.0
+STAGE write            main    3.7  +0.0 /    4.0  +0.0 | main again    3.6  -0.0 /    4.0  +0.0 | d9    3.7  +0.0 /    4.0  +0.0 | constcore    3.6  -0.0 /    4.0  +0.0
+STAGE start, exit      main   21.0  +0.0 /   20.6  +0.0 | main again   20.9  -0.1 /   20.4  -0.2 | d9   21.1  +0.1 /   20.5  -0.1 | constcore   20.8  -0.2 /   20.2  -0.4
+STAGE = whole          main  326.8  +0.0 /  488.0  +0.0 | main again  326.3  -0.4 /  486.5  -1.5 | d9  339.1 +12.4 /  505.2 +17.3 | constcore  310.0 -16.8 /  463.6 -24.3
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['bd1a46514b01'], 'constcore': ['bd1a46514b01']}
+##### job 163443629936
+CPU Model name:                              AMD EPYC 9V74 80-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+### whole scene: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  36.52 +0.00% [+0.0..+0.0] | gpu p95  42.70 +0.00% [+0.0..+0.0] | wall p50  36.76 +0.00% [+0.0..+0.0] | wall p95  42.99 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  36.38 +0.05% [-2.0..+1.3] | gpu p95  41.96 -2.52% [-22.4..+33.1] | wall p50  36.65 +0.12% [-2.0..+1.2] | wall p95  42.23 -2.49% [-22.2..+32.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  37.04 +0.75% [-1.3..+6.7] | gpu p95  47.99 -0.23% [-27.2..+28.2] | wall p50  37.30 +0.78% [-1.3..+6.7] | wall p95  48.24 -0.27% [-27.0..+27.9] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50  38.01 +3.51% [-2.1..+6.1] | gpu p95  49.48 +9.22% [-24.6..+31.1] | wall p50  38.27 +3.52% [-2.1..+6.0] | wall p95  49.73 +9.05% [-24.5..+30.9] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50  36.44 -0.56% [-3.1..+5.7] | gpu p95  49.38 +3.01% [-6.8..+23.6] | wall p50  36.69 -0.56% [-3.1..+5.6] | wall p95  49.63 +3.03% [-6.8..+23.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50  36.15 -0.34% [-5.1..+3.4] | gpu p95  47.86 +2.04% [-23.1..+25.7] | wall p50  36.41 -0.36% [-5.1..+3.6] | wall p95  48.15 +2.00% [-23.0..+25.5] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  42.98 +17.96% [+10.8..+41.7] | gpu p95  58.52 +15.41% [+4.0..+43.0] | wall p50  43.22 +17.89% [+10.8..+41.5] | wall p95  58.80 +15.33% [+3.9..+42.7] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50  38.92 +6.92% [+2.0..+24.2] | gpu p95  49.48 +8.92% [-13.6..+33.6] | wall p50  39.22 +7.03% [+2.0..+24.1] | wall p95  49.73 +8.84% [-13.6..+33.3] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.06  +0.13  +0.26  -0.25  +0.27  -0.24
+FRAMES d9           difference in ms, frames in groups of 8:  -0.27  +0.81  +0.19  +0.95  +1.00  +0.56
+FRAMES vsconst      difference in ms, frames in groups of 8:  +0.38  +1.40  +1.37  -0.08  +0.24  +1.23
+FRAMES nokeep       difference in ms, frames in groups of 8:  -0.95  +0.66  +1.09  +0.28  +0.29  +0.60
+FRAMES both         difference in ms, frames in groups of 8:  -1.36  +0.18  +0.26  -0.36  -0.70  -0.26
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +6.32  +7.20  +6.76  +5.34  +4.46  +4.63
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +2.34  +3.68  +4.17  +2.39  +3.40  +2.86
+### one pixel visible (vertex work): tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50   8.68 +0.00% [+0.0..+0.0] | gpu p95  11.42 +0.00% [+0.0..+0.0] | wall p50   8.93 +0.00% [+0.0..+0.0] | wall p95  11.67 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50   8.69 +0.15% [-1.2..+3.6] | gpu p95  11.41 +0.17% [-1.6..+26.6] | wall p50   8.94 +0.11% [-1.2..+3.7] | wall p95  11.68 +0.30% [-1.8..+26.1] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50   8.93 +2.89% [+2.2..+3.8] | gpu p95  12.16 +6.68% [+2.7..+8.5] | wall p50   9.16 +2.63% [+2.1..+3.4] | wall p95  12.38 +6.37% [+2.3..+8.2] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50   8.49 -1.98% [-3.1..-1.3] | gpu p95  11.72 +2.42% [+0.5..+10.3] | wall p50   8.73 -2.12% [-3.0..-1.3] | wall p95  11.98 +2.37% [-0.1..+12.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50   8.95 +3.21% [+2.5..+5.1] | gpu p95  12.17 +6.15% [+2.8..+57.1] | wall p50   9.19 +2.99% [+2.2..+5.1] | wall p95  12.40 +5.96% [+2.8..+59.9] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50   8.49 -2.04% [-3.1..-1.2] | gpu p95  11.71 +2.30% [-1.3..+4.3] | wall p50   8.74 -2.04% [-3.1..-1.3] | wall p95  11.95 +2.22% [-1.1..+4.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50   8.90 +2.59% [+1.9..+3.2] | gpu p95  12.18 +6.02% [+4.5..+8.2] | wall p50   9.14 +2.46% [+1.6..+3.2] | wall p95  12.44 +5.97% [+4.2..+7.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50   8.89 +2.47% [+1.7..+4.9] | gpu p95  12.14 +5.85% [+2.3..+34.3] | wall p50   9.13 +2.12% [+1.4..+5.1] | wall p95  12.36 +5.28% [+2.0..+35.3] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.03  +0.02  +0.02  +0.01  +0.03  -0.03
+FRAMES d9           difference in ms, frames in groups of 8:  +0.25  +0.24  +0.24  +0.26  +0.24  +0.70
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.24  -0.19  -0.20  -0.19  -0.21  +0.29
+FRAMES nokeep       difference in ms, frames in groups of 8:  +0.25  +0.27  +0.26  +0.28  +0.26  +0.73
+FRAMES both         difference in ms, frames in groups of 8:  -0.22  -0.20  -0.17  -0.17  -0.18  +0.32
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +0.21  +0.23  +0.22  +0.22  +0.21  +0.70
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.21  +0.20  +0.22  +0.23  +0.20  +0.67
+### whole scene: trefoil-orbit-fhd, 8 rounds, GPU ms
+RESULT main         gpu p50  13.26 +0.00% [+0.0..+0.0] | gpu p95  13.95 +0.00% [+0.0..+0.0] | wall p50  13.49 +0.00% [+0.0..+0.0] | wall p95  14.19 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT main again   gpu p50  13.28 +0.31% [-0.2..+1.0] | gpu p95  14.06 +0.88% [-0.7..+20.5] | wall p50  13.51 +0.33% [-0.2..+1.0] | wall p95  14.30 +0.89% [-0.9..+20.3] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT d9           gpu p50  12.05 -8.90% [-9.8..-6.9] | gpu p95  12.77 -8.66% [-10.4..+39.0] | wall p50  12.26 -8.83% [-9.6..-6.8] | wall p95  12.98 -8.65% [-10.6..+40.1] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT vsconst      gpu p50  11.60 -12.45% [-13.4..-9.5] | gpu p95  12.13 -12.53% [-15.0..-9.6] | wall p50  11.83 -12.22% [-13.3..-9.4] | wall p95  12.37 -12.49% [-15.0..-9.5] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT nokeep       gpu p50  12.10 -8.97% [-9.4..-7.6] | gpu p95  12.83 -8.15% [-9.3..-6.6] | wall p50  12.32 -8.90% [-9.2..-7.6] | wall p95  13.03 -8.25% [-9.4..-6.6] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT both         gpu p50  11.61 -12.49% [-22.5..-11.8] | gpu p95  12.13 -12.91% [-21.6..-11.4] | wall p50  11.83 -12.36% [-22.1..-11.7] | wall p95  12.34 -12.76% [-21.4..-11.2] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT d9 shared    gpu p50  15.15 +14.22% [+12.5..+14.8] | gpu p95  15.68 +12.62% [+9.8..+19.9] | wall p50  15.37 +13.88% [+12.1..+14.8] | wall p95  15.92 +12.23% [+9.5..+19.3] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT sh.constcore gpu p50  13.98 +5.32% [+4.1..+6.7] | gpu p95  14.62 +4.54% [+3.8..+8.7] | wall p50  14.20 +5.36% [+4.0..+6.5] | wall p95  14.84 +4.27% [+3.4..+8.4] | programs ['0/56'] geometry ['367705/2206230/393264']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  -0.02  -0.04  +0.06  +0.08  +0.14  +0.07
+FRAMES d9           difference in ms, frames in groups of 8:  -1.09  -1.22  -1.14  -1.11  -1.25  -1.27
+FRAMES vsconst      difference in ms, frames in groups of 8:  -1.64  -1.61  -1.65  -1.69  -1.65  -1.72
+FRAMES nokeep       difference in ms, frames in groups of 8:  -1.08  -1.21  -1.10  -1.13  -1.08  -1.29
+FRAMES both         difference in ms, frames in groups of 8:  -1.56  -1.60  -1.70  -1.77  -1.79  -1.73
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +1.86  +1.79  +1.89  +1.81  +1.90  +1.82
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.74  +0.74  +0.78  +0.79  +0.73  +0.64
+TOTAL fhd-orbit     wall  main  223.0 ( +0.0%) | main again  223.4 ( -0.1%) | d9  237.9 ( +6.7%) | constcore  212.5 ( -4.8%)
+TOTAL fhd-orbit     cpu   main  337.9 ( +0.0%) | main again  339.1 ( -0.1%) | d9  370.0 ( +9.2%) | constcore  332.7 ( -1.8%)
+TOTAL fhd-orbit     user  main  249.4 ( +0.0%) | main again  248.6 ( -0.3%) | d9  279.1 (+12.3%) | constcore  246.9 ( -1.9%)
+TOTAL fhd-orbit     sys   main   90.2 ( +0.0%) | main again   89.6 ( -0.2%) | d9   89.0 ( -1.3%) | constcore   87.2 ( -1.5%)
+TOTAL fhd-orbit     rss   main  149.7 ( +0.0%) | main again  149.7 ( -0.0%) | d9  149.3 ( -0.3%) | constcore  146.5 ( -2.1%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+TOTAL fhd-center16  wall  main  275.2 ( +0.0%) | main again  276.0 ( +0.2%) | d9  295.0 ( +6.8%) | constcore  264.9 ( -4.0%)
+TOTAL fhd-center16  cpu   main  416.6 ( +0.0%) | main again  417.3 ( +0.2%) | d9  446.8 ( +7.1%) | constcore  404.1 ( -2.8%)
+TOTAL fhd-center16  user  main  324.3 ( +0.0%) | main again  324.5 ( +0.4%) | d9  351.0 ( +7.8%) | constcore  310.6 ( -4.2%)
+TOTAL fhd-center16  sys   main   91.8 ( +0.0%) | main again   92.6 ( +0.6%) | d9   94.8 ( +4.7%) | constcore   94.2 ( +1.5%)
+TOTAL fhd-center16  rss   main  155.2 ( +0.0%) | main again  155.2 ( +0.0%) | d9  157.0 ( +1.2%) | constcore  154.1 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+TOTAL fhd-chase16   wall  main  270.4 ( +0.0%) | main again  269.1 ( -0.5%) | d9  288.9 ( +6.6%) | constcore  260.5 ( -3.6%)
+TOTAL fhd-chase16   cpu   main  389.3 ( +0.0%) | main again  388.2 ( -0.5%) | d9  418.6 ( +7.1%) | constcore  379.4 ( -2.8%)
+TOTAL fhd-chase16   user  main  296.1 ( +0.0%) | main again  297.2 ( -0.0%) | d9  319.8 ( +7.5%) | constcore  288.4 ( -2.8%)
+TOTAL fhd-chase16   sys   main   93.7 ( +0.0%) | main again   91.2 ( -2.6%) | d9   98.6 ( +6.2%) | constcore   90.6 ( -2.3%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.1 ( -0.0%) | d9  157.7 ( +1.1%) | constcore  155.1 ( -0.6%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.4  +0.0 /   61.3  +0.0 | main again   60.6  +0.3 /   61.3  +0.0 | d9   61.1  +0.7 /   61.4  +0.0 | constcore   59.4  -1.0 /   60.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.5  +0.0 | main again    2.4  +0.0 /    2.0  -0.5 | d9    5.8  +3.5 /    6.0  +3.5 | constcore    5.9  +3.5 /    6.0  +3.5
+STAGE core pipeline    main   20.1  +0.0 /   20.0  +0.0 | main again   20.0  -0.1 /   20.0  +0.0 | d9   56.6 +36.5 /   57.0 +37.0 | constcore   37.9 +17.8 /   38.0 +18.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   36.2  +0.0 /   36.0  +0.0 | main again   36.2  +0.0 /   36.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    2.0  +0.0 | main again    1.4  +0.0 /    1.0  -1.0 | d9    1.5  +0.1 /    2.0  +0.0 | constcore    1.4  +0.0 /    1.5  -0.5
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   58.5  +0.0 /  153.8  +0.0 | main again   58.5  +0.0 /  154.0  +0.2 | d9   65.1  +6.6 /  173.7 +19.9 | constcore   61.3  +2.9 /  159.2  +5.4
+STAGE ui layout        main    2.1  +0.0 /    2.1  +0.0 | main again    2.2  +0.0 /    2.3  +0.1 | d9    2.1  -0.1 /    2.0  -0.1 | constcore    2.1  -0.1 /    2.2  +0.1
+STAGE geometry         main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  -0.0 /    1.0  +0.0 | d9    1.3  +0.0 /    1.0  +0.0 | constcore    1.3  +0.0 /    1.0  +0.0
+STAGE wait, copy       main   15.9  +0.0 /   38.6  +0.0 | main again   16.1  +0.2 /   38.8  +0.2 | d9   17.6  +1.7 /   44.4  +5.8 | constcore   16.4  +0.5 /   40.5  +1.9
+STAGE readback         main    4.9  +0.0 /    4.5  +0.0 | main again    4.9  -0.0 /    4.5  -0.0 | d9    4.9  +0.0 /    4.8  +0.2 | constcore    5.3  +0.4 /    4.7  +0.2
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  -0.0 /    3.0  +0.0 | d9    3.0  -0.0 /    3.0  +0.0 | constcore    3.0  -0.0 /    3.0  +0.0
+STAGE start, exit      main   19.2  +0.0 /   18.6  +0.0 | main again   19.2  +0.0 /   18.6  +0.0 | d9   19.1  -0.0 /   18.4  -0.2 | constcore   18.3  -0.8 /   17.9  -0.7
+STAGE = whole          main  226.1  +0.0 /  344.1  +0.0 | main again  226.8  +0.7 /  343.7  -0.4 | d9  238.8 +12.7 /  372.9 +28.8 | constcore  213.3 -12.8 /  335.5  -8.6
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+### fhd-center16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.8  +0.0 /   61.3  +0.0 | main again   60.7  -0.1 /   61.3  -0.1 | d9   61.0  +0.2 /   61.3  -0.0 | constcore   59.4  -1.4 /   59.4  -2.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.5  +0.0 | main again    2.4  +0.0 /    2.1  -0.4 | d9    5.8  +3.4 /    6.0  +3.5 | constcore    5.8  +3.5 /    6.0  +3.5
+STAGE core pipeline    main   20.0  +0.0 /   20.0  +0.0 | main again   20.0  +0.0 /   20.0  -0.0 | d9   56.8 +36.8 /   57.0 +37.0 | constcore   37.9 +17.9 /   38.0 +18.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.8  +0.0 /   36.0  +0.0 | main again   36.0  +0.2 /   36.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  +0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   77.9  +0.0 /  190.9  +0.0 | main again   78.1  +0.2 /  191.9  +1.0 | d9   89.0 +11.1 /  211.4 +20.6 | constcore   79.0  +1.2 /  191.3  +0.4
+STAGE ui layout        main    2.3  +0.0 /    2.5  +0.0 | main again    2.4  +0.0 /    2.4  -0.2 | d9    2.7  +0.4 /    2.4  -0.1 | constcore    2.7  +0.3 /    2.6  +0.1
+STAGE geometry         main   26.7  +0.0 /   27.0  +0.0 | main again   26.8  +0.0 /   27.0  -0.0 | d9   26.7  -0.0 /   26.7  -0.3 | constcore   26.7  -0.1 /   26.5  -0.5
+STAGE wait, copy       main   22.4  +0.0 /   51.6  +0.0 | main again   22.7  +0.3 /   51.6  +0.0 | d9   24.1  +1.7 /   56.3  +4.7 | constcore   23.0  +0.5 /   51.6  -0.0
+STAGE readback         main    5.1  +0.0 /    4.7  +0.0 | main again    5.1  -0.0 /    4.7  +0.0 | d9    5.1  +0.0 /    4.8  +0.1 | constcore    5.6  +0.5 /    5.1  +0.5
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   20.3  +0.0 /   19.6  +0.0 | main again   20.0  -0.3 /   19.5  -0.0 | d9   20.5  +0.2 /   20.1  +0.5 | constcore   20.2  -0.1 /   19.8  +0.2
+STAGE = whole          main  279.2  +0.0 /  421.1  +0.0 | main again  280.1  +0.9 /  421.6  +0.5 | d9  296.7 +17.5 /  450.6 +29.5 | constcore  265.5 -13.7 /  406.0 -15.1
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+### fhd-center16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.8  +0.0 /   61.3  +0.0 | main again   60.5  -0.3 /   60.9  -0.5 | d9   60.9  +0.1 /   61.3  -0.0 | constcore   59.2  -1.6 /   59.4  -2.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  -0.0 /    2.0  -0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.5 /    6.0  +4.0
+STAGE core pipeline    main   20.0  +0.0 /   20.0  +0.0 | main again   20.0  -0.1 /   20.0  +0.0 | d9   56.6 +36.5 /   56.0 +36.0 | constcore   37.9 +17.9 /   38.0 +18.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.8  +0.0 /   36.0  +0.0 | main again   35.8  +0.0 /   36.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   77.3  +0.0 /  191.7  +0.0 | main again   77.8  +0.5 /  191.7  -0.1 | d9   83.0  +5.7 /  199.7  +8.0 | constcore   74.9  -2.4 /  183.0  -8.8
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  -0.0 /    2.3  -0.0 | d9    2.3  -0.1 /    2.4  +0.0 | constcore    2.2  -0.1 /    2.1  -0.2
+STAGE geometry         main   26.7  +0.0 /   26.5  +0.0 | main again   26.8  +0.0 /   27.0  +0.5 | d9   26.7  -0.0 /   27.0  +0.5 | constcore   26.5  -0.2 /   26.7  +0.1
+STAGE wait, copy       main   22.3  +0.0 /   51.4  +0.0 | main again   22.4  +0.1 /   51.7  +0.2 | d9   23.3  +1.0 /   53.9  +2.5 | constcore   22.0  -0.3 /   49.5  -1.9
+STAGE readback         main    5.1  +0.0 /    4.7  +0.0 | main again    5.1  +0.0 /    4.6  -0.2 | d9    5.1  +0.0 /    4.6  -0.1 | constcore    5.3  +0.3 /    4.8  +0.0
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   19.7  +0.0 /   19.1  +0.0 | main again   19.5  -0.2 /   19.3  +0.2 | d9   19.7  -0.0 /   19.0  -0.1 | constcore   19.4  -0.4 /   18.7  -0.4
+STAGE = whole          main  278.0  +0.0 /  420.1  +0.0 | main again  278.6  +0.6 /  421.1  +1.0 | d9  287.6  +9.6 /  436.5 +16.4 | constcore  259.1 -18.9 /  393.2 -26.9
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['c09fb21f2e2d'], 'constcore': ['c09fb21f2e2d']}
+### fhd-chase16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.6  +0.0 /   61.3  +0.0 | main again   60.5  -0.1 /   61.2  -0.2 | d9   60.6  -0.0 /   61.3  -0.0 | constcore   59.4  -1.2 /   59.4  -2.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.5  +0.5 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.9  +3.5 /    6.0  +4.0
+STAGE core pipeline    main   20.0  +0.0 /   20.0  +0.0 | main again   20.0  -0.0 /   20.0  +0.0 | d9   56.9 +36.9 /   57.0 +37.0 | constcore   38.0 +17.9 /   38.0 +18.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   36.0  +0.0 /   36.0  +0.0 | main again   36.0  +0.1 /   36.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  +0.0 /    1.0  -0.0 | d9    1.5  +0.1 /    1.0  -0.0 | constcore    1.4  +0.0 /    1.5  +0.5
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   73.6  +0.0 /  170.4  +0.0 | main again   73.6  +0.1 /  170.5  +0.1 | d9   84.1 +10.5 /  186.8 +16.4 | constcore   75.7  +2.2 /  173.9  +3.5
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  +0.0 /    2.5  +0.2 | d9    2.7  +0.4 /    2.4  +0.1 | constcore    2.7  +0.3 /    2.6  +0.3
+STAGE geometry         main   26.8  +0.0 /   27.0  +0.0 | main again   26.8  +0.0 /   26.6  -0.4 | d9   26.7  -0.1 /   27.0  +0.0 | constcore   26.7  -0.0 /   27.0  +0.0
+STAGE wait, copy       main   21.0  +0.0 /   44.6  +0.0 | main again   20.9  -0.1 /   44.7  +0.1 | d9   22.5  +1.5 /   48.7  +4.0 | constcore   21.9  +0.9 /   45.4  +0.8
+STAGE readback         main    4.9  +0.0 /    4.5  +0.0 | main again    4.9  -0.0 /    4.5  -0.0 | d9    4.9  +0.0 /    4.5  +0.0 | constcore    5.3  +0.5 /    5.0  +0.5
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   20.1  +0.0 /   19.2  +0.0 | main again   20.2  +0.1 /   19.5  +0.3 | d9   20.5  +0.5 /   20.2  +1.0 | constcore   20.0  -0.0 /   19.6  +0.4
+STAGE = whole          main  272.8  +0.0 /  392.7  +0.0 | main again  272.9  +0.1 /  392.7  +0.0 | d9  288.5 +15.7 /  420.3 +27.7 | constcore  261.3 -11.5 /  381.9 -10.8
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-chase16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.6  +0.0 /   61.3  +0.0 | main again   60.6  +0.0 /   61.3  +0.0 | d9   60.6  +0.1 /   60.7  -0.6 | constcore   59.1  -1.5 /   59.4  -2.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    3.0  +0.0 | main again    2.4  +0.0 /    2.0  -1.0 | d9    5.8  +3.5 /    6.0  +3.0 | constcore    5.8  +3.5 /    6.0  +3.0
+STAGE core pipeline    main   20.1  +0.0 /   20.0  +0.0 | main again   19.9  -0.1 /   20.0  -0.0 | d9   56.6 +36.6 /   57.0 +37.0 | constcore   37.8 +17.8 /   38.0 +18.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.9  +0.0 /   36.0  +0.0 | main again   35.8  -0.1 /   36.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.5  +0.5 | d9    1.5  +0.1 /    2.0  +1.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   73.4  +0.0 /  169.6  +0.0 | main again   73.4  +0.1 /  170.9  +1.3 | d9   78.8  +5.4 /  179.5 +10.0 | constcore   72.2  -1.1 /  166.6  -3.0
+STAGE ui layout        main    2.3  +0.0 /    2.4  +0.0 | main again    2.3  +0.0 /    2.4  -0.0 | d9    2.3  -0.1 /    2.4  -0.1 | constcore    2.2  -0.1 /    2.1  -0.3
+STAGE geometry         main   26.8  +0.0 /   27.0  +0.0 | main again   26.8  +0.0 /   27.0  +0.0 | d9   26.7  -0.0 /   26.0  -1.0 | constcore   26.6  -0.1 /   27.0  +0.0
+STAGE wait, copy       main   20.9  +0.0 /   44.4  +0.0 | main again   20.9  +0.1 /   44.6  +0.1 | d9   21.7  +0.8 /   46.5  +2.1 | constcore   20.9  +0.0 /   43.5  -0.9
+STAGE readback         main    4.9  +0.0 /    4.5  +0.0 | main again    4.9  -0.0 /    4.5  -0.0 | d9    4.9  -0.0 /    4.4  -0.1 | constcore    5.3  +0.4 /    4.8  +0.2
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   19.7  +0.0 /   19.4  +0.0 | main again   20.1  +0.4 /   19.5  +0.1 | d9   20.1  +0.4 /   19.7  +0.3 | constcore   19.4  -0.2 /   19.0  -0.4
+STAGE = whole          main  272.7  +0.0 /  392.0  +0.0 | main again  272.4  -0.3 /  393.1  +1.1 | d9  282.2  +9.4 /  407.1 +15.1 | constcore  254.8 -17.9 /  371.4 -20.6
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['bd1a46514b01'], 'constcore': ['bd1a46514b01']}
+##### job 163443629967
+CPU Model name:                              AMD EPYC 9V74 80-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+### whole scene: tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50  37.05 +0.00% [+0.0..+0.0] | gpu p95  44.40 +0.00% [+0.0..+0.0] | wall p50  37.31 +0.00% [+0.0..+0.0] | wall p95  44.67 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50  37.01 -0.74% [-8.0..+4.4] | gpu p95  48.70 +4.94% [-24.4..+30.3] | wall p50  37.42 -0.77% [-7.2..+4.4] | wall p95  48.94 +4.98% [-24.3..+30.2] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50  38.26 +1.56% [-4.7..+5.6] | gpu p95  53.01 +7.47% [-9.3..+30.4] | wall p50  38.52 +1.55% [-4.7..+5.7] | wall p95  53.29 +7.49% [-9.2..+30.2] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50  37.32 +0.24% [-9.7..+5.8] | gpu p95  43.36 -5.71% [-20.3..+20.7] | wall p50  37.58 +0.25% [-9.7..+5.8] | wall p95  43.65 -5.75% [-20.2..+20.6] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50  38.08 +0.92% [-3.3..+13.2] | gpu p95  51.31 +7.95% [-6.0..+24.8] | wall p50  38.33 +0.85% [-3.3..+13.1] | wall p95  51.57 +7.85% [-6.0..+24.6] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50  36.41 -1.14% [-9.5..+19.3] | gpu p95  43.56 -0.26% [-26.4..+23.7] | wall p50  36.68 -1.11% [-9.5..+19.2] | wall p95  43.83 -0.27% [-26.2..+23.5] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50  44.11 +18.38% [+5.7..+46.1] | gpu p95  58.80 +20.46% [+3.0..+60.3] | wall p50  44.35 +18.24% [+5.7..+45.9] | wall p95  59.05 +20.35% [+3.0..+59.9] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50  39.89 +7.58% [-5.1..+25.4] | gpu p95  52.29 +20.54% [-21.0..+31.2] | wall p50  40.15 +7.50% [-5.1..+25.3] | wall p95  52.56 +20.45% [-20.9..+31.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.25  +0.07  +0.23  +0.06  -0.07  -0.42
+FRAMES d9           difference in ms, frames in groups of 8:  +0.45  +0.82  +0.14  +1.31  +2.71  +2.06
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.17  +0.85  +0.37  -0.40  -0.49  +0.03
+FRAMES nokeep       difference in ms, frames in groups of 8:  +1.28  +1.49  -0.25  +0.13  +0.82  +2.23
+FRAMES both         difference in ms, frames in groups of 8:  -0.13  +0.21  -0.26  -0.63  -0.52  -0.09
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +6.51  +6.58  +5.98  +8.07  +8.97  +7.34
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +3.34  +2.82  +2.42  +2.14  +4.44  +4.06
+### one pixel visible (vertex work): tree-chase3-wide, 8 rounds, GPU ms
+RESULT main         gpu p50   8.64 +0.00% [+0.0..+0.0] | gpu p95  11.33 +0.00% [+0.0..+0.0] | wall p50   8.89 +0.00% [+0.0..+0.0] | wall p95  11.58 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT main again   gpu p50   8.63 -0.20% [-0.7..+0.9] | gpu p95  11.34 +0.03% [-0.7..+0.5] | wall p50   8.86 -0.28% [-1.2..+1.2] | wall p95  11.57 +0.10% [-0.9..+0.6] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT d9           gpu p50   8.89 +2.95% [+2.4..+3.5] | gpu p95  12.05 +6.21% [+5.4..+7.7] | wall p50   9.12 +2.80% [+1.9..+3.2] | wall p95  12.28 +5.87% [+4.9..+8.2] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT vsconst      gpu p50   8.48 -2.06% [-2.4..-1.6] | gpu p95  11.63 +2.64% [+0.9..+3.9] | wall p50   8.72 -2.09% [-2.6..-1.5] | wall p95  11.87 +2.75% [+0.6..+4.4] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT nokeep       gpu p50   8.90 +2.85% [+2.2..+3.9] | gpu p95  12.05 +6.15% [+5.0..+8.3] | wall p50   9.13 +2.42% [+1.8..+4.1] | wall p95  12.28 +5.94% [+5.2..+7.6] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT both         gpu p50   8.44 -2.24% [-3.4..-1.7] | gpu p95  11.67 +3.16% [+1.0..+4.4] | wall p50   8.68 -2.33% [-3.7..-1.3] | wall p95  11.92 +3.14% [+0.9..+4.7] | programs ['56/56'] geometry ['2174362/8697448/5505072']
+RESULT d9 shared    gpu p50   8.87 +2.85% [+1.5..+3.6] | gpu p95  12.02 +6.11% [+4.5..+6.9] | wall p50   9.10 +2.42% [+1.1..+3.5] | wall p95  12.28 +6.19% [+4.1..+7.1] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+RESULT sh.constcore gpu p50   8.88 +2.64% [+2.1..+3.5] | gpu p95  12.04 +5.86% [+4.9..+7.1] | wall p50   9.13 +2.68% [+1.6..+4.0] | wall p95  12.25 +5.74% [+4.8..+7.4] | programs ['0/56'] geometry ['2174362/8697448/5505072']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.00  -0.01  +0.00  -0.02  -0.00  -0.01
+FRAMES d9           difference in ms, frames in groups of 8:  +0.24  +0.25  +0.25  +0.23  +0.22  +0.69
+FRAMES vsconst      difference in ms, frames in groups of 8:  -0.25  -0.18  -0.19  -0.20  -0.20  +0.29
+FRAMES nokeep       difference in ms, frames in groups of 8:  +0.24  +0.26  +0.24  +0.24  +0.20  +0.68
+FRAMES both         difference in ms, frames in groups of 8:  -0.23  -0.19  -0.20  -0.18  -0.21  +0.29
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +0.20  +0.22  +0.23  +0.21  +0.19  +0.68
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.21  +0.23  +0.24  +0.22  +0.19  +0.66
+### whole scene: trefoil-orbit-fhd, 8 rounds, GPU ms
+RESULT main         gpu p50  12.96 +0.00% [+0.0..+0.0] | gpu p95  13.74 +0.00% [+0.0..+0.0] | wall p50  13.17 +0.00% [+0.0..+0.0] | wall p95  13.98 +0.00% [+0.0..+0.0] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT main again   gpu p50  12.99 +0.06% [-1.0..+1.4] | gpu p95  13.63 -0.97% [-15.1..+2.0] | wall p50  13.19 +0.06% [-0.9..+1.4] | wall p95  13.84 -1.11% [-15.3..+2.2] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT d9           gpu p50  11.80 -8.84% [-10.5..-7.6] | gpu p95  12.50 -8.91% [-22.0..-0.1] | wall p50  12.01 -8.75% [-10.3..-7.3] | wall p95  12.71 -8.93% [-21.8..-0.1] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT vsconst      gpu p50  11.40 -11.77% [-13.3..-10.6] | gpu p95  12.09 -12.69% [-20.7..-9.6] | wall p50  11.60 -11.72% [-13.3..-10.5] | wall p95  12.26 -12.80% [-20.7..-9.5] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT nokeep       gpu p50  11.76 -8.47% [-11.4..-7.8] | gpu p95  12.41 -11.01% [-19.3..-6.8] | wall p50  11.96 -8.23% [-11.3..-7.8] | wall p95  12.61 -10.99% [-19.1..-6.6] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT both         gpu p50  11.30 -12.65% [-22.4..-10.7] | gpu p95  11.88 -14.50% [-25.7..-7.0] | wall p50  11.49 -12.66% [-22.0..-10.1] | wall p95  12.08 -14.49% [-25.6..-6.6] | programs ['56/56'] geometry ['367705/2206230/393264']
+RESULT d9 shared    gpu p50  14.76 +13.97% [+11.9..+15.3] | gpu p95  15.35 +10.70% [-2.9..+13.7] | wall p50  14.96 +13.70% [+11.6..+15.0] | wall p95  15.57 +10.33% [-2.9..+13.3] | programs ['0/56'] geometry ['367705/2206230/393264']
+RESULT sh.constcore gpu p50  13.71 +5.80% [+4.0..+7.5] | gpu p95  14.43 +4.98% [-10.8..+11.4] | wall p50  13.93 +5.85% [+3.9..+7.5] | wall p95  14.64 +4.72% [-10.9..+11.5] | programs ['0/56'] geometry ['367705/2206230/393264']
+FRAMES main         difference in ms, frames in groups of 8:  +0.00  +0.00  +0.00  +0.00  +0.00  +0.00
+FRAMES main again   difference in ms, frames in groups of 8:  +0.10  -0.02  +0.04  -0.00  -0.02  -0.02
+FRAMES d9           difference in ms, frames in groups of 8:  -0.98  -1.14  -1.20  -1.22  -1.19  -1.18
+FRAMES vsconst      difference in ms, frames in groups of 8:  -1.46  -1.49  -1.62  -1.70  -1.64  -1.44
+FRAMES nokeep       difference in ms, frames in groups of 8:  -1.00  -1.15  -1.31  -1.30  -1.30  -1.28
+FRAMES both         difference in ms, frames in groups of 8:  -1.65  -1.69  -1.72  -1.73  -1.61  -1.66
+FRAMES d9 shared    difference in ms, frames in groups of 8:  +1.84  +1.78  +1.74  +1.79  +1.59  +1.69
+FRAMES sh.constcore difference in ms, frames in groups of 8:  +0.76  +0.63  +0.74  +0.64  +0.68  +0.79
+TOTAL fhd-orbit     wall  main  218.7 ( +0.0%) | main again  219.5 ( +0.3%) | d9  236.6 ( +8.4%) | constcore  210.0 ( -4.3%)
+TOTAL fhd-orbit     cpu   main  333.7 ( +0.0%) | main again  334.1 ( -0.1%) | d9  369.6 (+10.7%) | constcore  329.7 ( -1.6%)
+TOTAL fhd-orbit     user  main  245.8 ( +0.0%) | main again  245.4 ( -0.0%) | d9  282.7 (+14.9%) | constcore  243.0 ( -1.0%)
+TOTAL fhd-orbit     sys   main   88.7 ( +0.0%) | main again   88.4 ( -0.1%) | d9   86.6 ( -0.6%) | constcore   86.2 ( -3.5%)
+TOTAL fhd-orbit     rss   main  149.8 ( +0.0%) | main again  149.7 ( -0.0%) | d9  149.2 ( -0.3%) | constcore  146.5 ( -2.2%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+TOTAL fhd-center16  wall  main  272.1 ( +0.0%) | main again  271.2 ( -0.3%) | d9  292.8 ( +8.0%) | constcore  262.0 ( -3.6%)
+TOTAL fhd-center16  cpu   main  412.6 ( +0.0%) | main again  413.0 ( -0.1%) | d9  443.9 ( +8.0%) | constcore  399.2 ( -2.7%)
+TOTAL fhd-center16  user  main  321.0 ( +0.0%) | main again  320.6 ( -0.7%) | d9  345.1 ( +7.7%) | constcore  309.9 ( -3.8%)
+TOTAL fhd-center16  sys   main   91.5 ( +0.0%) | main again   93.4 ( +3.0%) | d9   95.9 ( +7.0%) | constcore   91.4 ( +1.5%)
+TOTAL fhd-center16  rss   main  155.2 ( +0.0%) | main again  155.2 ( +0.0%) | d9  157.1 ( +1.2%) | constcore  154.1 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+TOTAL fhd-chase16   wall  main  266.1 ( +0.0%) | main again  265.8 ( -0.5%) | d9  284.4 ( +6.8%) | constcore  256.2 ( -3.8%)
+TOTAL fhd-chase16   cpu   main  382.8 ( +0.0%) | main again  381.5 ( -0.3%) | d9  412.3 ( +7.8%) | constcore  373.2 ( -2.4%)
+TOTAL fhd-chase16   user  main  290.5 ( +0.0%) | main again  289.8 ( +0.1%) | d9  319.8 ( +9.5%) | constcore  284.6 ( -1.8%)
+TOTAL fhd-chase16   sys   main   91.6 ( +0.0%) | main again   91.9 ( -0.6%) | d9   92.0 ( +1.8%) | constcore   89.9 ( -2.8%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.0 ( -0.0%) | d9  157.7 ( +1.0%) | constcore  155.0 ( -0.7%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   59.7  +0.0 /   60.3  +0.0 | main again   60.0  +0.2 /   60.3  -0.0 | d9   60.2  +0.5 /   60.3  -0.0 | constcore   59.0  -0.8 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.9  +3.5 /    6.0  +4.0
+STAGE core pipeline    main   19.6  +0.0 /   20.0  +0.0 | main again   19.7  +0.0 /   20.0  +0.0 | d9   55.7 +36.0 /   56.0 +36.0 | constcore   37.2 +17.6 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.7  +0.0 /   36.0  +0.0 | main again   35.5  -0.1 /   36.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   57.6  +0.0 /  152.4  +0.0 | main again   57.9  +0.3 /  152.2  -0.2 | d9   64.2  +6.6 /  171.9 +19.5 | constcore   60.2  +2.7 /  156.4  +4.0
+STAGE ui layout        main    2.1  +0.0 /    2.1  +0.0 | main again    2.1  -0.0 /    2.3  +0.2 | d9    2.1  -0.1 /    1.6  -0.5 | constcore    2.1  -0.1 /    2.2  +0.1
+STAGE geometry         main    1.3  +0.0 /    1.3  +0.0 | main again    1.3  -0.0 /    1.0  -0.3 | d9    1.3  -0.0 /    1.0  -0.3 | constcore    1.3  +0.0 /    1.0  -0.3
+STAGE wait, copy       main   15.7  +0.0 /   38.1  +0.0 | main again   15.8  +0.1 /   38.1  -0.0 | d9   17.4  +1.7 /   43.8  +5.7 | constcore   16.2  +0.4 /   39.2  +1.2
+STAGE readback         main    4.8  +0.0 /    4.4  +0.0 | main again    4.8  +0.0 /    4.5  +0.1 | d9    4.9  +0.1 /    4.7  +0.3 | constcore    5.3  +0.5 /    4.9  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  -0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   18.3  +0.0 /   18.0  +0.0 | main again   18.6  +0.3 /   18.0  -0.0 | d9   18.5  +0.1 /   18.0  -0.1 | constcore   18.2  -0.2 /   17.6  -0.4
+STAGE = whole          main  223.1  +0.0 /  339.3  +0.0 | main again  223.3  +0.3 /  340.1  +0.8 | d9  235.3 +12.3 /  368.7 +29.4 | constcore  211.3 -11.7 /  330.6  -8.7
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'constcore': ['215f2ba7264b']}
+### fhd-center16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.3  +0.0 /   60.3  +0.0 | main again   60.1  -0.1 /   60.3  +0.0 | d9   60.3  +0.0 /   60.3  +0.0 | constcore   59.0  -1.3 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.5 /    6.0  +4.0
+STAGE core pipeline    main   19.6  +0.0 /   20.0  +0.0 | main again   19.7  +0.1 /   20.0  -0.0 | d9   56.1 +36.5 /   56.0 +36.0 | constcore   37.1 +17.4 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.4  +0.0 /   35.0  +0.0 | main again   35.4  -0.1 /   35.0  +0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  -0.0 | d9    1.4  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   76.9  +0.0 /  189.9  +0.0 | main again   76.3  -0.6 /  189.5  -0.3 | d9   87.4 +10.6 /  207.4 +17.5 | constcore   77.6  +0.8 /  189.3  -0.6
+STAGE ui layout        main    2.3  +0.0 /    2.7  +0.0 | main again    2.3  -0.0 /    2.4  -0.2 | d9    2.7  +0.4 /    3.3  +0.7 | constcore    2.6  +0.3 /    2.4  -0.3
+STAGE geometry         main   26.7  +0.0 /   27.0  +0.0 | main again   26.7  -0.1 /   27.0  +0.0 | d9   26.6  -0.2 /   26.6  -0.3 | constcore   26.5  -0.2 /   26.5  -0.5
+STAGE wait, copy       main   22.0  +0.0 /   50.9  +0.0 | main again   22.2  +0.2 /   50.2  -0.7 | d9   24.1  +2.0 /   54.3  +3.4 | constcore   22.4  +0.4 /   50.6  -0.3
+STAGE readback         main    5.0  +0.0 /    4.7  +0.0 | main again    5.0  -0.0 /    4.8  +0.1 | d9    5.1  +0.0 /    4.7  +0.1 | constcore    5.5  +0.5 /    5.0  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.1 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   19.5  +0.0 /   19.0  +0.0 | main again   19.5  -0.1 /   19.0  -0.0 | d9   20.0  +0.5 /   19.4  +0.4 | constcore   19.0  -0.6 /   18.8  -0.3
+STAGE = whole          main  275.3  +0.0 /  417.0  +0.0 | main again  275.3  +0.0 /  416.6  -0.5 | d9  293.5 +18.3 /  444.0 +26.9 | constcore  261.1 -14.1 /  400.2 -16.9
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'constcore': ['5d28b19f98b7']}
+### fhd-center16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.2  +0.0 /   60.4  +0.0 | main again   60.1  -0.1 /   60.3  -0.0 | d9   60.4  +0.2 /   60.3  -0.0 | constcore   58.7  -1.5 /   59.3  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  -0.0 /    2.0  -0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   19.7  +0.0 /   20.0  +0.0 | main again   19.7  +0.0 /   20.0  +0.0 | d9   56.2 +36.5 /   56.0 +36.0 | constcore   37.2 +17.5 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.3  +0.0 /   35.0  +0.0 | main again   35.5  +0.2 /   36.0  +1.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  +0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    2.0  +1.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   76.3  +0.0 /  189.8  +0.0 | main again   76.6  +0.3 /  190.2  +0.4 | d9   82.8  +6.5 /  201.3 +11.5 | constcore   75.0  -1.4 /  182.6  -7.3
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.4  +0.0 /    2.6  +0.3 | d9    2.2  -0.1 /    2.1  -0.2 | constcore    2.2  -0.1 /    2.4  +0.1
+STAGE geometry         main   26.6  +0.0 /   27.0  +0.0 | main again   26.7  +0.1 /   27.0  -0.0 | d9   26.6  -0.1 /   26.0  -1.0 | constcore   26.5  -0.1 /   26.1  -0.9
+STAGE wait, copy       main   22.1  +0.0 /   50.8  +0.0 | main again   22.2  +0.1 /   50.8  -0.1 | d9   23.1  +1.0 /   53.4  +2.6 | constcore   21.8  -0.3 /   49.0  -1.8
+STAGE readback         main    5.0  +0.0 /    4.5  +0.0 | main again    5.0  +0.0 /    4.5  +0.0 | d9    5.1  +0.0 /    4.7  +0.1 | constcore    5.5  +0.5 /    4.9  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  -0.0 /    3.0  +0.0 | constcore    3.0  +0.0 /    3.0  +0.0
+STAGE start, exit      main   19.5  +0.0 /   19.0  +0.0 | main again   19.5  +0.0 /   19.3  +0.3 | d9   19.3  -0.1 /   19.0  +0.0 | constcore   18.8  -0.7 /   18.4  -0.6
+STAGE = whole          main  274.7  +0.0 /  417.2  +0.0 | main again  275.6  +0.9 /  417.3  +0.1 | d9  286.1 +11.4 /  434.7 +17.5 | constcore  256.6 -18.1 /  391.3 -26.0
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['c09fb21f2e2d'], 'constcore': ['c09fb21f2e2d']}
+### fhd-chase16 : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.5  +0.0 /   60.4  +0.0 | main again   60.6  +0.1 /   61.2  +0.9 | d9   60.7  +0.2 /   61.3  +1.0 | constcore   59.0  -1.5 /   59.4  -1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  -0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.4 /    6.0  +4.0
+STAGE core pipeline    main   20.0  +0.0 /   20.0  +0.0 | main again   19.9  -0.1 /   20.0  -0.0 | d9   56.4 +36.4 /   56.0 +36.0 | constcore   37.3 +17.4 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.5  +0.0 /   35.5  +0.0 | main again   35.6  +0.1 /   36.0  +0.5 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  +0.0 /    1.0  +0.0 | d9    1.4  +0.1 /    1.5  +0.5 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   73.1  +0.0 /  170.2  +0.0 | main again   73.2  +0.1 /  169.6  -0.5 | d9   78.8  +5.7 /  184.9 +14.8 | constcore   74.7  +1.6 /  171.9  +1.7
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  +0.0 /    2.3  -0.0 | d9    2.7  +0.4 /    2.5  +0.2 | constcore    2.6  +0.3 /    2.7  +0.4
+STAGE geometry         main   26.7  +0.0 /   27.0  +0.0 | main again   26.8  +0.0 /   27.0  +0.0 | d9   26.7  -0.1 /   26.4  -0.6 | constcore   26.7  -0.0 /   26.7  -0.3
+STAGE wait, copy       main   20.9  +0.0 /   44.2  +0.0 | main again   20.9  +0.0 /   44.2  -0.0 | d9   22.3  +1.4 /   48.3  +4.1 | constcore   21.7  +0.8 /   45.0  +0.9
+STAGE readback         main    4.9  +0.0 /    4.5  +0.0 | main again    4.8  -0.0 /    4.5  -0.1 | d9    4.9  +0.0 /    4.5  -0.0 | constcore    5.3  +0.5 /    4.9  +0.4
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.1  +0.1 /    3.0  +0.0
+STAGE start, exit      main   19.5  +0.0 /   19.4  +0.0 | main again   20.1  +0.6 /   19.7  +0.3 | d9   20.5  +1.0 /   19.9  +0.5 | constcore   20.0  +0.5 /   19.6  +0.2
+STAGE = whole          main  271.7  +0.0 /  391.7  +0.0 | main again  272.0  +0.2 /  392.2  +0.4 | d9  285.2 +13.5 /  415.1 +23.4 | constcore  259.2 -12.6 /  379.6 -12.2
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'constcore': ['6b72f60978ac']}
+### fhd-chase16 clock not painted: wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | constcore    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   60.6  +0.0 /   61.3  +0.0 | main again   60.5  -0.2 /   60.4  -0.9 | d9   60.7  +0.0 /   61.3  -0.0 | constcore   59.4  -1.3 /   59.4  -1.9
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | constcore    0.2  -0.0 /    0.5  +0.5
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  +0.0 | d9    5.8  +3.4 /    6.0  +4.0 | constcore    5.8  +3.5 /    6.0  +4.0
+STAGE core pipeline    main   19.9  +0.0 /   20.0  +0.0 | main again   19.8  -0.1 /   20.0  +0.0 | d9   56.5 +36.6 /   56.0 +36.0 | constcore   37.3 +17.5 /   37.0 +17.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | constcore    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.7  +0.0 /   36.0  +0.0 | main again   35.5  -0.2 /   36.0  -0.0 | d9                           - | constcore                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    1.0  +0.0 | constcore    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | constcore    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   73.4  +0.0 /  169.9  +0.0 | main again   73.6  +0.2 /  171.0  +1.1 | d9   78.3  +5.0 /  178.0  +8.1 | constcore   72.0  -1.3 /  164.7  -5.2
+STAGE ui layout        main    2.3  +0.0 /    2.3  +0.0 | main again    2.3  +0.0 /    2.3  -0.0 | d9    2.2  -0.1 /    2.3  -0.1 | constcore    2.3  -0.1 /    2.4  +0.1
+STAGE geometry         main   26.8  +0.0 /   27.0  +0.0 | main again   26.8  +0.0 /   26.8  -0.2 | d9   26.7  -0.0 /   27.0  -0.0 | constcore   26.7  -0.1 /   27.1  +0.1
+STAGE wait, copy       main   20.8  +0.0 /   44.2  +0.0 | main again   21.0  +0.1 /   44.2  -0.1 | d9   21.7  +0.8 /   46.2  +2.0 | constcore   20.9  +0.1 /   43.1  -1.1
+STAGE readback         main    4.8  +0.0 /    4.3  +0.0 | main again    4.9  +0.0 /    4.6  +0.2 | d9    4.9  +0.0 /    4.4  +0.1 | constcore    5.3  +0.5 /    4.9  +0.5
+STAGE write            main    3.0  +0.0 /    3.0  +0.0 | main again    3.0  +0.0 /    3.0  +0.0 | d9    3.0  +0.0 /    3.0  +0.0 | constcore    3.1  +0.0 /    3.0  +0.0
+STAGE start, exit      main   20.2  +0.0 /   19.6  +0.0 | main again   20.0  -0.2 /   19.6  +0.0 | d9   20.1  -0.1 /   19.8  +0.2 | constcore   19.9  -0.3 /   19.2  -0.3
+STAGE = whole          main  271.9  +0.0 /  392.9  +0.0 | main again  272.2  +0.3 /  391.6  -1.3 | d9  281.6  +9.7 /  405.4 +12.5 | constcore  255.0 -16.9 /  369.3 -23.6
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['bd1a46514b01'], 'constcore': ['bd1a46514b01']}
