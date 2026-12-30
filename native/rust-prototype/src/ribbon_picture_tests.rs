@@ -146,7 +146,9 @@ impl Lab {
                 depth_or_array_layers: 1,
             },
         );
-        self.queue.submit(Some(enc.finish()));
+        let submission = self.queue.submit(Some(enc.finish()));
+        self.device
+            .poll(wgpu::Maintain::WaitForSubmissionIndex(submission));
         self.read(&buffer)
     }
     fn prepare(

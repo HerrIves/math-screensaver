@@ -73,13 +73,13 @@ def stage(binary, output, metadata, revision, target, toolchain, minimum, root=R
     if len(local) != 1 or not re.fullmatch(r'\d+\.\d+\.\d+', local[0]['version']):
         raise ValueError('Cannot establish manifest version')
     version = local[0]['version']
-    verify_build_stamp(binary.read_bytes(), revision, version)
+    verified_binary = verify_build_stamp(binary, revision, version)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         bundle = Path(tmp) / output.name
         exe = bundle / 'Contents/MacOS/MathSaver'
         exe.parent.mkdir(parents=True)
-        shutil.copyfile(binary, exe)
+        exe.write_bytes(verified_binary)
         exe.chmod(0o755)
         res = bundle / 'Contents/Resources'
         res.mkdir()

@@ -35,7 +35,6 @@ def main():
     parser.add_argument("--evidence-dir", type=Path, help="Optional actual offscreen-render PNGs")
     parser.add_argument("--static-crt-import-report", type=Path, help="Owner Windows static CRT PE import inspection receipt")
     args = parser.parse_args()
-    binary = args.binary.read_bytes()
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--offline", "--format-version", "1",
          "--filter-platform", args.target], cwd=HERE
@@ -45,7 +44,7 @@ def main():
         parser.error("Cannot establish manifest version")
     package_version = local[0]["version"]
     try:
-        verify_build_stamp(binary, args.revision, package_version)
+        binary = verify_build_stamp(args.binary, args.revision, package_version)
     except ValueError as error:
         parser.error(str(error))
     windows = "windows" in args.target
