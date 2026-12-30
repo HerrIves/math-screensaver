@@ -26,12 +26,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/train-evidence/formatted"
-          git worktree add --detach "$RUNNER_TEMP/train-candidate" 021f8f0d48378f7a3ae63b0153a56430a3dec489
+          git worktree add --detach "$RUNNER_TEMP/train-candidate" 3555c7d782d560d2a2a932368490fed68639fb4d
           export CARGO_TARGET_DIR="$RUNNER_TEMP/train-target"
           (
             cd "$RUNNER_TEMP/train-candidate/native/rust-prototype"
-            test "$(git rev-parse HEAD)" = "021f8f0d48378f7a3ae63b0153a56430a3dec489"
-            cargo +1.101.0 fmt
+            test "$(git rev-parse HEAD)" = "3555c7d782d560d2a2a932368490fed68639fb4d"
+            cargo +1.101.0 fmt --check > "$RUNNER_TEMP/train-evidence/fmt-check.txt" 2>&1 || { cat "$RUNNER_TEMP/train-evidence/fmt-check.txt"; cargo +1.101.0 fmt; }
             cargo +1.101.0 fmt --check
             for f in app camera main host holiday train_clock train_art; do
               cp "src/$f.rs" "$RUNNER_TEMP/train-evidence/formatted/"
@@ -54,7 +54,7 @@ jobs:
           )
       - name: Capture actual scene and video
         run: |
-          python3 ci/train-lab/capture.py "$RUNNER_TEMP/train-baseline" "$RUNNER_TEMP/train-fixed" "$RUNNER_TEMP/train-evidence"
+          /usr/bin/python3 ci/train-lab/capture.py "$RUNNER_TEMP/train-baseline" "$RUNNER_TEMP/train-fixed" "$RUNNER_TEMP/train-evidence"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

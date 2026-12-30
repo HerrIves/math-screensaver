@@ -71,6 +71,9 @@ for size in ("1920x1080","3456x1440"):
     a=Image.open(out/(size+"-baseline.png")).convert("RGB")
     b=Image.open(out/(size+"-done.png")).convert("RGB")
     assert ImageChops.difference(a,b).getbbox() is None, ("completed scene not restored",size)
+# The station overlays use the existing full scene viewport in close tracking.
+capture("center16-stop",fixed,"Yellow Arrow","Sin-Cos Map","1920x1080",["--capture-yz","--follow","--capture-zoom","16","--capture-idle-seconds","5","--capture-train-age","12.5"])
+capture("orbit64-stop",fixed,"Yellow Arrow","Sin-Cos Map","3456x1440",["--capture-yz","--capture-zoom","64","--capture-idle-seconds","5","--capture-train-age","12.5"])
 # 360 real application frames at 20fps, 18s. Explicit capture timeline, no user prefs changed.
 profile=profiles/"video"
 profile.mkdir(parents=True)
