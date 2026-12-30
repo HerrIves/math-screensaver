@@ -28,7 +28,8 @@ jobs:
           git config --global user.name lab; git config --global user.email lab@example.invalid
           command -v python3 >/dev/null || ln -s "$(command -v python)" /usr/bin/python3; python3 --version
       - name: portable tests of the packager
-        run: python3 -B -m unittest discover -s macos -p 'test_package_app.py' 2>&1 | sed "s/^/R160B unit: /"
+        run: |
+          python3 -B -m unittest discover -s macos -p 'test_package_app.py' 2>&1 | sed "s/^/R160B unit: /"
       - name: stamp cases on this system
         continue-on-error: true
         run: |
