@@ -1448,6 +1448,15 @@ impl App {
             && self
                 .clock_preferences
                 .get(self.palette.label())
+                .or_else(|| {
+                    // Preserve the retired Gap clock choice without rewriting it.
+                    // An explicit Corona choice, including false, takes precedence.
+                    if self.palette == Palette::ElectricCorona {
+                        self.clock_preferences.get("Electric Gap")
+                    } else {
+                        None
+                    }
+                })
                 .copied()
                 .unwrap_or(self.palette == Palette::Garland)
     }
@@ -5742,6 +5751,66 @@ mod tests {
             assert_eq!(saved.point_effect, old.point_effect);
             assert_eq!(saved.match_particle_palette, old.match_particle_palette);
             assert_eq!(saved.display, old.display);
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+
+    #[test]
+    fn retired_electric_clock_preference_is_read_only_fallback_to_corona() {
+        for (i, (alias, gap, corona, expected)) in [
+            ("Electric Gap", true, None, true),
+            ("19", false, None, false),
+            ("Electric Gap", true, Some(false), false),
+            ("19", false, Some(true), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = std::env::temp_dir().join(format!(
+                "mathsaver-retired-electric-clock-{}-{i}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            let mut a = App::new(Some(path.clone()), false).unwrap();
+            a.choose_named("Christmas tree").unwrap();
+            let mut old = a.data();
+            old.palette = Some(alias.into());
+            a.store.save(&old).unwrap();
+            a.store.set_clock_preference("Electric Gap", gap).unwrap();
+            a.store.set_clock_preference("Garland", false).unwrap();
+            if let Some(value) = corona {
+                a.store
+                    .set_clock_preference("Electric Corona", value)
+                    .unwrap();
+            }
+            let clock_path = path.join("tree-clock-preferences.json");
+            let before = std::fs::read(&clock_path).unwrap();
+            drop(a);
+            let mut reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, Palette::ElectricCorona);
+            assert_eq!(reopened.clock_enabled(), expected);
+            assert_eq!(reopened.store.load().unwrap(), old);
+            assert_eq!(std::fs::read(&clock_path).unwrap(), before);
+            reopened.remember_settings("palette migration");
+            assert_eq!(
+                reopened.store.load().unwrap().palette.as_deref(),
+                Some("Electric Corona")
+            );
+            assert_eq!(std::fs::read(&clock_path).unwrap(), before);
+            drop(reopened);
+            let mut reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.clock_enabled(), expected);
+            reopened.settings = true;
+            let ctx = crate::fonts::context();
+            App::apply_style(&ctx);
+            let mut time = 0.;
+            click_label(&mut reopened, &ctx, &mut time, "Show clock");
+            assert_eq!(reopened.clock_enabled(), !expected);
+            let saved = reopened.store.clock_preferences().unwrap();
+            assert_eq!(saved.get("Electric Corona"), Some(&!expected));
+            assert_eq!(saved.get("Electric Gap"), Some(&gap));
+            assert_eq!(saved.get("Garland"), Some(&false));
+            drop(reopened);
             let _ = std::fs::remove_dir_all(path);
         }
     }
