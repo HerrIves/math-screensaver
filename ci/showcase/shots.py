@@ -19,7 +19,7 @@ for f in (120, 240, 360, 480):
 add("tree-clock", "Christmas tree", "Garland", 0, 0, 1, effect="Christmas Star", focus=False, extra=(*REST, "--capture-local-time", "2026-12-31T23:57:00"))
 rest = dict(focus=False, extra=REST, size=TILE)
 VIEWS = {"Chase along a knot": ("Star knot", "Electric Corona", 0, 0, 1.2, "--chase", 700), "Inside a Gosper curve": ("Spatial Gosper", "Fire Ember", 0, 0, 4, "--chase", 700),
-         "Under the garland": ("Christmas tree", "Garland", 0, 0, 1, "--chase", 700), "Close to lightning": ("Trefoil", "Electric Lightning", 0.5, 0.4, 4, "--follow", 300)}
+         "Close to fire": ("Star knot", "Fire Ember", 0.4, 0.3, 4, "--follow", 460), "Close to lightning": ("Trefoil", "Electric Lightning", 0.5, 0.4, 4, "--follow", 300)}
 for name, (shape, palette, yaw, pitch, zoom, mode, phase) in VIEWS.items():
     add(f"view-{name}", shape, palette, yaw, pitch, zoom, mode, phase=phase, frames=20, **{**rest, "size": HD})
 ui = dict(focus=False, effect="Christmas Star")
@@ -29,7 +29,7 @@ SHAPES = {"Trefoil": ("Neon Tube", 0, 0, 1.2), "Star knot": ("Neon Arc", 0, 0, 1
           "Christmas tree": ("Garland", 0, 0, 1.15), "Three-body orbit": ("Electric Corona", 0, 0, 1.2), "Heighway dragon": ("Fire Ember", -0.7, 0.7, 1.9), "Spatial Gosper": ("Water Current", 0, 0, 1.3), "Recursive Nebula": ("Stardust Nebula", 0, 0, 1.9),
           "Changing Attractor": ("Silver", 0, 0, 1.05)}
 for name, (palette, *view) in SHAPES.items():
-    add(f"shape-{name}", name, palette, *view, phase=700, **rest)
+    add(f"shape-{name}", name, palette, *view, phase=700, **({**rest, "focus": True} if name == "Christmas tree" else rest))
 MATERIALS = ["Electric Corona", "Fire Ember", "Neon Arc", "Electric Lightning", "Garland", "Water Current", "Neon Tube", "Stardust Nebula", "Yellow Arrow", "Silver Mercury", "Gold Satin", "Fire Molten"]
 for m in MATERIALS:
     add(f"mat-{m}", "Orbit", m, 0, 0, 3, "--follow", phase=460, frames=20, **rest)
