@@ -6,7 +6,7 @@ use egui::{
     Align2, Color32, FontId, LayerId, Pos2, Rect, Shape, Vec2,
 };
 
-const DURATION: f32 = 18.0;
+use crate::train_clock::LENGTH;
 const CAR: f32 = 172.0;
 const GAP: f32 = 5.0;
 const TRAIN_LENGTH: f32 = 3.0 * CAR + 2.0 * GAP;
@@ -433,16 +433,49 @@ fn car(ink: &mut Ink, origin: Pos2, front: bool, rear: bool, open: f32) {
     }
 }
 
+// At activation the real clock stands alone. The visitor appears, speaks
+// in three separate beats, then boards at the end of the eased arrival.
+fn actor_alpha(age: f32) -> f32 {
+    smooth((age - 3.0) / 2.0) * (1.0 - smooth((age - 34.2) / 1.4))
+}
+
+fn caption_span(age: f32) -> Option<(&'static str, f32, f32)> {
+    if (5.0..12.0).contains(&age) {
+        Some(("Damn it. This stupid train is late again.", 5.0, 12.0))
+    } else if (13.0..19.0).contains(&age) {
+        Some(("And of course, not a single bench.", 13.0, 19.0))
+    } else if (20.0..26.0).contains(&age) {
+        Some(("Time to move to Malaysia.", 20.0, 26.0))
+    } else {
+        None
+    }
+}
+
+// Reuse the approved original gesture curves, retimed to longer beats.
+fn actor_pose(age: f32) -> f32 {
+    if (5.0..12.0).contains(&age) {
+        (age - 5.0) * 3.0 / 7.0
+    } else if (13.0..19.0).contains(&age) {
+        3.0 + (age - 13.0) * 0.5
+    } else if (20.0..26.0).contains(&age) {
+        6.0 + (age - 20.0) * 0.5
+    } else if age >= 33.0 {
+        12.0 + (age - 33.0) * 2.0 / 3.0
+    } else {
+        9.0 + (age - 27.0).clamp(0.0, 6.0) * 0.5
+    }
+}
+
 fn train_x(screen: Rect, scale: f32, stop: f32, age: f32) -> f32 {
-    if age < 12.0 {
-        mix(screen.right() + 8.0, stop, smooth((age - 9.0) / 3.0))
-    } else if age < 14.0 {
+    if age < 33.0 {
+        mix(screen.right() + 8.0, stop, smooth((age - 27.0) / 6.0))
+    } else if age < 36.0 {
         stop
     } else {
         mix(
             stop,
             screen.left() - TRAIN_LENGTH * scale - 12.0,
-            smooth((age - 14.0) / 4.0),
+            smooth((age - 36.0) / 6.0),
         )
     }
 }
@@ -471,7 +504,7 @@ impl Artwork {
         &self.clock.as_ref().unwrap().1
     }
 
-    /// Draw the armed live clock, and optionally the bounded 18-second scene.
+    /// Draw the armed live clock, and optionally the bounded 42-second scene.
     /// Y is the actual graph line, not a separately drawn platform. The observer
     /// supplies its projected endpoints; limit the artwork to the visible span
     /// in case a user has zoomed the graph beyond the display.
@@ -482,7 +515,7 @@ impl Artwork {
         time: (u8, u8, u8),
         age: Option<f32>,
     ) {
-        if age.is_some_and(|t| !(0.0..DURATION).contains(&t)) {
+        if age.is_some_and(|t| !(0.0..LENGTH).contains(&t)) {
             self.clock = None;
             return;
         }
@@ -513,6 +546,9 @@ impl Artwork {
         let Some(t) = age else {
             return;
         };
+        if t < 3.0 {
+            return;
+        }
         let mut ink = Ink::new(scale, t);
         let mut caption = None;
         let mut route = None;
@@ -520,22 +556,20 @@ impl Artwork {
         {
             let man = left + width * 0.47;
             let stop = man - 72.0 * scale;
-            if t < 13.6 {
-                let boarding = smooth((t - 12.0) / 1.6);
-                ink.alpha = 1.0 - smooth((t - 12.75) / 0.85);
-                stickman(&mut ink, Pos2::new(man - 16.5 * scale * boarding, y), t);
+            let alpha = actor_alpha(t);
+            if alpha > 0.0 {
+                let boarding = smooth((t - 33.0) / 2.6);
+                ink.alpha = alpha;
+                stickman(
+                    &mut ink,
+                    Pos2::new(man - 16.5 * scale * boarding, y),
+                    actor_pose(t),
+                );
                 ink.alpha = 1.0;
             }
-            if t < 9.0 {
-                let (line, start) = if t < 3.0 {
-                    ("Damn it. This stupid train is late again.", 0.0)
-                } else if t < 6.0 {
-                    ("And of course, not a single bench.", 3.0)
-                } else {
-                    ("Time to move to Malaysia.", 6.0)
-                };
-                let phase = t - start;
-                let visibility = smooth(phase / 0.18) * (1.0 - smooth((phase - 2.72) / 0.28));
+            if let Some((line, start, end)) = caption_span(t) {
+                let visibility =
+                    smooth((t - start) / 0.35) * (1.0 - smooth((t - end + 0.45) / 0.45));
                 ink.alpha = visibility;
                 let origin = Pos2::new(man + 12.0 * scale, y - 81.0 * scale);
                 ink.path(
@@ -550,9 +584,10 @@ impl Artwork {
                     line,
                     visibility,
                 ));
-            } else {
+            }
+            if t >= 27.0 {
                 let nose = train_x(screen, scale, stop, t);
-                let open = smooth((t - 12.0) / 0.35) * (1.0 - smooth((t - 13.55) / 0.45));
+                let open = smooth((t - 33.0) / 0.6) * (1.0 - smooth((t - 35.4) / 0.6));
                 for i in 0..3 {
                     let x = nose + i as f32 * (CAR + GAP) * scale;
                     if x < screen.right() + 4.0 && x + CAR * scale > screen.left() - 4.0 {
@@ -614,16 +649,39 @@ mod tests {
     }
 
     #[test]
+    fn clock_only_then_gradual_actor_and_extended_dialogue() {
+        assert_eq!(LENGTH, 42.0);
+        for age in [0.0, 1.5, 2.99, 3.0] {
+            assert_eq!(actor_alpha(age), 0.0);
+            assert!(caption_span(age).is_none());
+        }
+        assert!(actor_alpha(3.5) > 0.0 && actor_alpha(3.5) < actor_alpha(4.5));
+        assert_eq!(actor_alpha(5.0), 1.0);
+        for (age, expected) in [
+            (8.0, "Damn it. This stupid train is late again."),
+            (16.0, "And of course, not a single bench."),
+            (23.0, "Time to move to Malaysia."),
+        ] {
+            assert_eq!(caption_span(age).unwrap().0, expected);
+        }
+        for age in [4.5, 12.5, 19.5, 26.5, 33.0, 42.0] {
+            assert!(caption_span(age).is_none());
+        }
+        assert!(actor_alpha(34.8) < 1.0 && actor_alpha(34.8) > 0.0);
+        assert_eq!(actor_alpha(36.0), 0.0);
+    }
+
+    #[test]
     fn train_enters_stops_and_leaves_completely_in_both_aspects() {
         for width in [1920.0, 3440.0] {
             let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 1080.0));
             let stop = screen.center().x - 130.0;
             let scale = 1.45;
-            assert!(train_x(screen, scale, stop, 9.0) > screen.right());
-            assert!(train_x(screen, scale, stop, 10.5) < screen.right());
-            assert_eq!(train_x(screen, scale, stop, 12.0), stop);
-            assert_eq!(train_x(screen, scale, stop, 13.9), stop);
-            assert!(train_x(screen, scale, stop, 18.0) + TRAIN_LENGTH * scale < screen.left());
+            assert!(train_x(screen, scale, stop, 27.0) > screen.right());
+            assert!(train_x(screen, scale, stop, 30.0) < screen.right());
+            assert_eq!(train_x(screen, scale, stop, 33.0), stop);
+            assert_eq!(train_x(screen, scale, stop, 35.9), stop);
+            assert!(train_x(screen, scale, stop, LENGTH) + TRAIN_LENGTH * scale < screen.left());
         }
     }
 }

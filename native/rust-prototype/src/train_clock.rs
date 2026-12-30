@@ -1,7 +1,7 @@
 use crate::holiday::{native_local_time, LocalTime};
 use std::time::{Duration, Instant};
 
-pub const LENGTH: f32 = 18.;
+pub const LENGTH: f32 = 42.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Run {
@@ -110,12 +110,12 @@ mod tests {
         c.preview();
         assert!(!c.preview_active());
         assert!(!c.tick(0., false));
-        for n in 1..72 {
+        for n in 1..168 {
             assert!(!c.tick(f64::from(n) * 0.25, false));
         }
-        assert!(c.tick(18., false));
+        assert!(c.tick(42., false));
         assert!(c.presented().is_none());
-        assert!(!c.tick(19., false));
+        assert!(!c.tick(43., false));
         c.start();
         assert_eq!(c.presented().unwrap().1, Some(0.));
     }
@@ -142,15 +142,15 @@ mod tests {
         c.sample_capture(local("2026-12-30T10:20:30"), None);
         c.preview();
         assert!(c.preview_active());
-        for n in 0..=73 {
+        for n in 0..=169 {
             assert!(!c.tick(f64::from(n) * 0.25, false));
         }
         assert!(!c.preview_active() && c.presented().is_none());
         c.preview();
         c.cancel_preview();
         assert!(c.presented().is_none());
-        c.sample_capture(local("2026-12-30T10:20:30"), Some(17.5));
-        assert_eq!(c.presented().unwrap().1, Some(17.5));
+        c.sample_capture(local("2026-12-30T10:20:30"), Some(41.5));
+        assert_eq!(c.presented().unwrap().1, Some(41.5));
         c.sample_capture(local("2026-12-30T10:20:30"), Some(LENGTH));
         assert!(c.presented().is_none());
     }

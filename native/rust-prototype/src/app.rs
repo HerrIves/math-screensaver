@@ -3700,10 +3700,15 @@ mod tests {
         assert_eq!(a.store.clock_preferences().unwrap(), clock_before);
         assert_eq!(std::fs::read(a.store.profile_path()).ok(), before);
         a.update_train_capture(LocalTime::parse("2026-12-30T14:32:45").unwrap(), None);
-        let art = frame(&mut a, &ctx, &mut time, vec![]);
+        let mut art = frame(&mut a, &ctx, &mut time, vec![]);
         assert!(a.train.as_ref().unwrap().presented().unwrap().1.unwrap() < 2.);
+        assert!(visible_label(&art, "Damn it. This stupid train is late again.").is_none());
+        for _ in 0..24 {
+            time += 0.25;
+            art = frame(&mut a, &ctx, &mut time, vec![]);
+        }
         assert!(visible_label(&art, "Damn it. This stupid train is late again.").is_some());
-        for _ in 0..80 {
+        for _ in 0..180 {
             time += 0.25;
             frame(&mut a, &ctx, &mut time, vec![]);
         }
@@ -3716,7 +3721,7 @@ mod tests {
         assert!(!a.settings && a.train.as_ref().unwrap().preview_active() && !a.train_armed());
         a.update_train_capture(LocalTime::parse("2026-12-30T14:32:45").unwrap(), None);
         a.train.as_mut().unwrap().capture = false;
-        for _ in 0..80 {
+        for _ in 0..180 {
             time += 0.25;
             frame(&mut a, &ctx, &mut time, vec![]);
         }
@@ -3760,12 +3765,12 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        a.update_train_capture(local, Some(5.));
+        a.update_train_capture(local, Some(16.));
         let out = settle(&mut a, &ctx, &mut time);
         assert!(a.train.as_ref().unwrap().presented().is_some());
         assert_eq!(a.store.clock_preferences().unwrap(), before);
         assert!(visible_label(&out, "And of course, not a single bench.").is_some());
-        a.update_train_capture(local, Some(18.));
+        a.update_train_capture(local, Some(42.));
         settle(&mut a, &ctx, &mut time);
         assert!(a.train.as_ref().unwrap().presented().is_none());
         assert_eq!(a.store.clock_preferences().unwrap(), before);
@@ -3788,18 +3793,23 @@ mod tests {
             time: Some(time),
             ..Default::default()
         };
+        for n in 0..=24 {
+            let _ = ctx.run(input(f64::from(n) * 0.25), |ctx| a.ui(ctx));
+        }
         let mut keys = vec![egui::Key::F];
-        let hidden = ctx.run(input(1.), |ctx| a.ui_with_station_shortcuts(ctx, &mut keys));
+        let hidden = ctx.run(input(6.25), |ctx| {
+            a.ui_with_station_shortcuts(ctx, &mut keys)
+        });
         assert!(a.focus && a.train_armed() && keys.is_empty());
         assert!(visible_label(&hidden, "Damn it. This stupid train is late again.").is_none());
         let mut keys = vec![egui::Key::F];
-        let shown = ctx.run(input(1.25), |ctx| {
+        let shown = ctx.run(input(6.5), |ctx| {
             a.ui_with_station_shortcuts(ctx, &mut keys)
         });
         assert!(!a.focus && a.train_armed());
         assert!(visible_label(&shown, "Damn it. This stupid train is late again.").is_some());
         let mut keys = vec![egui::Key::G, egui::Key::G];
-        let changed = ctx.run(input(1.5), |ctx| {
+        let changed = ctx.run(input(6.75), |ctx| {
             a.ui_with_station_shortcuts(ctx, &mut keys)
         });
         assert_eq!(a.camera.follow, Follow::Chase);

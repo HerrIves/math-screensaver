@@ -188,7 +188,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     .ok_or("Missing capture frame count")?
                     .parse::<u32>()
                     .map_err(|_| "Invalid capture frame count")?;
-                if !(1..=360).contains(&n) {
+                if !(1..=900).contains(&n) {
                     return Err("Invalid capture frame count".into());
                 }
                 opt.capture_frames = n;
@@ -247,8 +247,8 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     .ok_or("Missing train capture age")?
                     .parse::<f32>()
                     .map_err(|_| "Invalid train capture age")?;
-                if !age.is_finite() || !(-1. ..=18.).contains(&age) {
-                    return Err("Train capture age must be -1..18 seconds".into());
+                if !age.is_finite() || !(-1. ..=crate::train_clock::LENGTH).contains(&age) {
+                    return Err("Train capture age must be -1..42 seconds".into());
                 }
                 opt.capture_train_age = Some(age);
             }
@@ -363,6 +363,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         && (opt.capture.is_none() || opt.experiment_fps != ExperimentFps::Display)
     {
         return Err("Capture refresh rate requires --capture and --experiment-fps display".into());
+    }
+    if opt.capture_frames > 360 && opt.capture_train_age.is_none() {
+        return Err("Ordinary capture frame count must be 1..360".into());
     }
     if opt.capture_frames > 1 && opt.capture.is_none() {
         return Err("Capture frames requires --capture".into());
@@ -1082,14 +1085,25 @@ mod tests {
     fn train_capture_age_is_bounded_and_exclusive_to_capture() {
         let parse =
             |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        for (text, age) in [("-1", -1.), ("4.4", 4.4), ("18", 18.)] {
+        for (text, age) in [("-1", -1.), ("4.4", 4.4), ("42", 42.)] {
             let got = parse(&["--capture", "f.ppm", "--capture-train-age", text]).unwrap();
             assert_eq!(got.capture_train_age, Some(age));
         }
-        for invalid in ["NaN", "inf", "-1.1", "18.1"] {
+        for invalid in ["NaN", "inf", "-1.1", "42.1"] {
             assert!(parse(&["--capture", "f.ppm", "--capture-train-age", invalid]).is_err());
         }
         assert!(parse(&["--capture-train-age", "1"]).is_err());
+        let long = parse(&[
+            "--capture",
+            "f.ppm",
+            "--capture-train-age",
+            "0",
+            "--capture-frames",
+            "840",
+        ])
+        .unwrap();
+        assert_eq!(long.capture_frames, 840);
+        assert!(parse(&["--capture", "f.ppm", "--capture-frames", "840"]).is_err());
         assert!(parse(&[
             "--capture",
             "f.ppm",
