@@ -72,6 +72,16 @@ impl LocalTime {
         out
     }
 
+    pub(crate) fn hour_key(self) -> (u16, u8, u8, u8) {
+        (self.year, self.month, self.day, self.hour)
+    }
+    pub(crate) fn second_of_hour(self) -> u16 {
+        u16::from(self.minute) * 60 + u16::from(self.second)
+    }
+    pub(crate) fn ms_to_next_second(self) -> u64 {
+        1000 - u64::from(self.millisecond)
+    }
+
     fn event_age(self) -> Option<f32> {
         (self.month == 1 && self.day == 1).then_some(
             f32::from(self.hour) * 3600.
@@ -81,13 +91,13 @@ impl LocalTime {
         )
     }
 
-    fn digits(self) -> (u8, u8, u8) {
+    pub(crate) fn digits(self) -> (u8, u8, u8) {
         (self.hour, self.minute, self.second)
     }
 }
 
 #[cfg(windows)]
-fn native_local_time() -> Option<LocalTime> {
+pub(crate) fn native_local_time() -> Option<LocalTime> {
     use windows::Win32::System::SystemInformation::GetLocalTime;
     // GetLocalTime fills the returned SYSTEMTIME with local civil time.
     let time = unsafe { GetLocalTime() };
@@ -103,7 +113,7 @@ fn native_local_time() -> Option<LocalTime> {
 }
 
 #[cfg(unix)]
-fn native_local_time() -> Option<LocalTime> {
+pub(crate) fn native_local_time() -> Option<LocalTime> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;

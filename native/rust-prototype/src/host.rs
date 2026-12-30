@@ -83,6 +83,7 @@ pub struct Options {
     pub capture_idle: Option<f64>,
     pub capture_local_time: Option<crate::holiday::LocalTime>,
     pub capture_new_year_preview: bool,
+    pub capture_train_age: Option<f32>,
     pub garland: bool,
     pub curve: Option<String>,
     pub chase: bool,
@@ -114,6 +115,7 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         capture_idle: None,
         capture_local_time: None,
         capture_new_year_preview: false,
+        capture_train_age: None,
         garland: false,
         curve: None,
         chase: false,
@@ -238,6 +240,15 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                 opt.capture_idle = Some(seconds);
             }
             "--capture-new-year-preview" => opt.capture_new_year_preview = true,
+            "--capture-train-age" => {
+                i += 1;
+                let age = args.get(i).ok_or("Missing train capture age")?
+                    .parse::<f32>().map_err(|_| "Invalid train capture age")?;
+                if !age.is_finite() || !(-1. ..=18.).contains(&age) {
+                    return Err("Train capture age must be -1..18 seconds".into());
+                }
+                opt.capture_train_age = Some(age);
+            }
             "--capture-local-time" => {
                 i += 1;
                 opt.capture_local_time = Some(
@@ -319,6 +330,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
     }
     if (opt.capture_local_time.is_some() || opt.capture_new_year_preview) && opt.capture.is_none() {
         return Err("Capture local time requires --capture".into());
+    }
+    if opt.capture_train_age.is_some() && (opt.capture.is_none() || opt.capture_new_year_preview) {
+        return Err("Train preview requires --capture and cannot combine with New Year preview".into());
     }
     if opt.capture_zoom.is_some() && opt.capture.is_none() {
         return Err("Capture zoom requires --capture".into());
