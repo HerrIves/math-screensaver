@@ -6150,8 +6150,7 @@ mod tests {
             // Reproduce the original 90% viewport's center at y=0.45H.
             let projected_y = offset.y * zoom * vp.w.min(vp.h) / (3.65 * vp.h);
             assert!((projected_y - 0.1).abs() < 1e-6);
-            let (_, greeting) =
-                holiday_framing(&tree, &camera, vp, None, (false, true)).unwrap();
+            let (_, greeting) = holiday_framing(&tree, &camera, vp, None, (false, true)).unwrap();
             assert_eq!(offset, -greeting);
             assert!(holiday_framing(&tree, &camera, vp, None, (false, false)).is_none());
             let vp_hidden = Viewport::for_scene(w, h, false, true, 1.);
