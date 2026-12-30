@@ -2,7 +2,7 @@
 
 **Mathematical curves drawn as glowing threads of light.** Every shape is a formula. Pick one, fly along it, change what it is made of, or write your own.
 
-![A seven-petal orbit drawn in violet electric light](docs/images/hero.png)
+![A star knot drawn in blue and violet neon light, with its formula and three flat projections](docs/images/hero.png)
 
 A native program in Rust and wgpu for Windows, macOS and Linux. It needs no browser, account or internet connection.
 
