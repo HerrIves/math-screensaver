@@ -1,0 +1,16 @@
+name: Format of 159, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: [".github/workflows/format-159.yml"]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, ref: 4d3a2cc27483b0e85bf28a7cf2ed95dec401c8c7}
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt
+      - run: cd native/rust-prototype && cargo +1.101.0 fmt && cargo +1.101.0 fmt --check && git diff --stat && echo PATCH_BEGIN && git diff | base64 -w0 && echo && echo PATCH_END
