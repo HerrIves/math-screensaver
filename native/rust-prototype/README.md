@@ -49,6 +49,8 @@ cargo build --locked --release
 cargo run --locked --release -- --window --seconds 10
 ```
 
+Ordinary builds, including CI resource comparisons, display `Build unstamped` in Settings so a documentation-only commit does not change the executable. For an identifiable local build, set `MATHSAVER_BUILD_STAMP=1` when running Cargo (PowerShell: `$env:MATHSAVER_BUILD_STAMP = "1"`; Bash: `MATHSAVER_BUILD_STAMP=1 cargo build --locked --release`). The label then shows the actual short checkout SHA, `+local` for modified/untracked native build inputs (not documentation or staging alone), or `unknown` when Git provenance is unavailable. Package jobs opt in and verify the actual clean embedded source SHA and package version against the manifest; rebuild with this flag before packaging. Run `python -B test_build_stamp.py` from this directory for the offline build-stamp freshness regression fixture.
+
 Windows build on Windows: `cargo build --locked --release --target x86_64-pc-windows-msvc`. On Linux cross-build used `x86_64-pc-windows-gnullvm` with LLVM-MinGW clang as `CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER` and `CC_x86_64_pc_windows_gnullvm` (Rust target installed). Optional build-time Python packager includes the executable, matching .scr, exact lock file, dependency/font licenses and SHA-256:
 
 ```text

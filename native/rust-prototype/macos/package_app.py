@@ -9,10 +9,13 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from build_stamp import verify_build_stamp
 TARGETS = {'aarch64-apple-darwin': 'arm64', 'x86_64-apple-darwin': 'x86_64'}
 
 
@@ -70,6 +73,7 @@ def stage(binary, output, metadata, revision, target, toolchain, minimum, root=R
     if len(local) != 1 or not re.fullmatch(r'\d+\.\d+\.\d+', local[0]['version']):
         raise ValueError('Cannot establish manifest version')
     version = local[0]['version']
+    verify_build_stamp(binary.read_bytes(), revision, version)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         bundle = Path(tmp) / output.name

@@ -20,7 +20,7 @@ const BUILD_LABEL: &str = concat!(
     " · Build ",
     env!("MATHSAVER_BUILD_SHORT")
 );
-const BUILD_REVISION: &str = env!("MATHSAVER_BUILD_REVISION");
+const BUILD_REVISION: &str = concat!("Source revision: ", env!("MATHSAVER_BUILD_REVISION"), ".");
 pub(crate) const TEXT: Color32 = Color32::from_rgb(219, 224, 230);
 pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(27, 30, 34, 200);
 pub(crate) const BORDER: Color32 = Color32::from_rgb(65, 73, 80);
@@ -6505,9 +6505,17 @@ mod tests {
         assert!(BUILD_LABEL.starts_with(concat!("v", env!("CARGO_PKG_VERSION"), " · Build ")));
         let short = env!("MATHSAVER_BUILD_SHORT");
         if short == "unknown" {
-            assert_eq!(BUILD_REVISION, "Unknown source revision");
+            assert_eq!(BUILD_REVISION, "Source revision: Unknown source revision.");
+        } else if short == "unstamped" {
+            assert_eq!(
+                BUILD_REVISION,
+                "Source revision: Unstamped build (opt in with MATHSAVER_BUILD_STAMP=1)."
+            );
         } else {
-            assert_eq!(short.split('+').next(), BUILD_REVISION.get(..8));
+            assert_eq!(
+                short.split('+').next(),
+                env!("MATHSAVER_BUILD_REVISION").get(..8)
+            );
         }
         a.open_collection();
         assert!(!has_label(&settle(&mut a, &ctx, &mut t), BUILD_LABEL));

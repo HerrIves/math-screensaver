@@ -7,6 +7,7 @@ import unittest
 import zipfile
 
 from package_app import stage, check_zip
+from build_stamp import verify_build_stamp
 
 
 class Stage(unittest.TestCase):
@@ -19,7 +20,7 @@ class Stage(unittest.TestCase):
             for name in ('Hack-Regular.txt', 'UFL.txt'):
                 (root / 'fonts' / name).write_text(name)
             binary = base / 'binary'
-            binary.write_bytes(b'fake portable packaging test only')
+            binary.write_bytes((f'fake portable packaging test only v0.2.0 · Build {"a"*8} Source revision: {"a"*40}.').encode())
             crate = base / 'crate'
             crate.mkdir()
             (crate / 'LICENSE').write_text('dependency')
@@ -37,6 +38,14 @@ class Stage(unittest.TestCase):
             self.assertEqual(json.loads((res / 'BUILD-INFO.json').read_text())['source_revision'], 'a'*40)
             with self.assertRaises(ValueError):
                 stage(*args)
+
+    def test_build_stamp_rejects_unstamped_dirty_and_wrong_version_or_revision(self):
+        rev = 'a' * 40
+        label = f'v0.2.0 · Build {rev[:8]}'
+        verify_build_stamp(f'{label} Source revision: {rev}.'.encode(), rev, '0.2.0')
+        for binary in (b'unstamped', f'{label} Source revision: {rev} (local source changes).'.encode(), f'{label} Source revision: {"b"*40}.'.encode(), f'v0.3.0 · Build {rev[:8]} Source revision: {rev}.'.encode()):
+            with self.assertRaises(ValueError):
+                verify_build_stamp(binary, rev, '0.2.0')
 
     def test_reject_unsafe_zip_and_missing_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
