@@ -17,9 +17,11 @@ def take(item):
     ppm, jpg = out / f"{n:03}.ppm", out / f"{n:03}.jpg"
     env = {**os.environ, "SHOT_YAW": str(yaw), "SHOT_PITCH": str(pitch), "SHOT_PALETTE": palette, "SHOT_EFFECT": effect, "LP_NUM_THREADS": "1"}
     r = subprocess.run([exe, "--profile", out / f"p{n}", "--focus", "--curve", shape, *{"orbit": [], "follow": ["--follow"], "chase": ["--chase"]}[mode], "--capture", ppm, "--capture-phase", str(phase),
-                        "--capture-zoom", str(zoom), "--capture-size", "1920x1080", "--capture-frames", "30"], env=env, capture_output=True, text=True)
+                        "--capture-zoom", str(zoom), "--capture-size", "1920x1080", "--capture-frames", "2" if mode == "orbit" else "20"], env=env, capture_output=True, text=True)
     if r.returncode:
         return print("FAIL", n, label, r.stderr[-300:], flush=True)
+    for old in sorted(out.glob(f"{n:03}-*.ppm"))[:-1]: old.unlink()
+    ppm = next(out.glob(f"{n:03}-*.ppm"))
     subprocess.check_call(["convert", ppm, "-resize", "620x", "-gravity", "south", "-fill", "white", "-undercolor", "#000a", "-pointsize", "17", "-annotate", "+0+4", f"{n} {label}", "-quality", "90", jpg])
     ppm.unlink()
 with ThreadPoolExecutor(4) as pool:
