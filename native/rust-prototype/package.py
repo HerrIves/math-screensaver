@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import zipfile
 
+from build_stamp import verify_build_stamp
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -38,11 +40,19 @@ def main():
         ["cargo", "metadata", "--locked", "--offline", "--format-version", "1",
          "--filter-platform", args.target], cwd=HERE
     ))
+    local = [p for p in metadata["packages"] if p["name"] == "math-saver-native" and not p["source"]]
+    if len(local) != 1:
+        parser.error("Cannot establish manifest version")
+    package_version = local[0]["version"]
+    try:
+        verify_build_stamp(binary, args.revision, package_version)
+    except ValueError as error:
+        parser.error(str(error))
     windows = "windows" in args.target
     names = ["math-saver-native.exe", "MathSaver.scr"] if windows else ["math-saver-native"]
     version = subprocess.check_output(["rustc", "--version"], text=True).strip()
     manifest = {
-        "source_revision": args.revision, "target": args.target,
+        "source_revision": args.revision, "version": package_version, "target": args.target,
         "rustc_version": version, "binary_sha256": sha(binary),
         "binary_bytes": len(binary), "binary_files": names,
         "note": "Experimental native parity build, unsigned and not an OS acceptance claim.",

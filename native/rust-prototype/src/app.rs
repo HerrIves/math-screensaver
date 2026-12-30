@@ -14,6 +14,13 @@ use crate::{
 };
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
+const BUILD_LABEL: &str = concat!(
+    "v",
+    env!("CARGO_PKG_VERSION"),
+    " · Build ",
+    env!("MATHSAVER_BUILD_SHORT")
+);
+const BUILD_REVISION: &str = concat!("Source revision: ", env!("MATHSAVER_BUILD_REVISION"), ".");
 pub(crate) const TEXT: Color32 = Color32::from_rgb(219, 224, 230);
 pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(27, 30, 34, 200);
 pub(crate) const BORDER: Color32 = Color32::from_rgb(65, 73, 80);
@@ -2240,6 +2247,10 @@ impl App {
                                     .add_sized([146., 30.], link("Donate via PayPal"))
                                     .on_hover_text("Opens your browser")
                                     .clicked();
+                            });
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(BUILD_LABEL).size(12.).color(MUTED))
+                                    .on_hover_text(BUILD_REVISION);
                             });
                         });
                 });
@@ -6452,7 +6463,7 @@ mod tests {
         for settings in [true, false, true] {
             let last = if settings {
                 a.open_settings_tab();
-                "Donate via PayPal"
+                BUILD_LABEL
             } else {
                 a.open_collection();
                 "Propose to collection"
@@ -6483,6 +6494,38 @@ mod tests {
             assert!(panel.bottom() <= b.menu_bottom + 0.5);
             assert!(!panel.intersects(b.track) && !panel.intersects(b.fade));
         }
+    }
+
+    #[test]
+    fn build_version_is_reachable_in_settings_tab_and_absent_in_collection() {
+        let mut a = app();
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut t = 0.;
+        assert!(BUILD_LABEL.starts_with(concat!("v", env!("CARGO_PKG_VERSION"), " · Build ")));
+        let short = env!("MATHSAVER_BUILD_SHORT");
+        if short == "unknown" {
+            assert_eq!(BUILD_REVISION, "Source revision: Unknown source revision.");
+        } else if short == "unstamped" {
+            assert_eq!(
+                BUILD_REVISION,
+                "Source revision: Unstamped build (opt in with MATHSAVER_BUILD_STAMP=1)."
+            );
+        } else {
+            assert_eq!(
+                short.split('+').next(),
+                env!("MATHSAVER_BUILD_REVISION").get(..8)
+            );
+        }
+        a.open_collection();
+        assert!(!has_label(&settle(&mut a, &ctx, &mut t), BUILD_LABEL));
+        click_label(&mut a, &ctx, &mut t, "Settings");
+        let version = reveal_label(&mut a, &ctx, &mut t, BUILD_LABEL);
+        let out = settle(&mut a, &ctx, &mut t);
+        assert!(version.y > label_position(&out, "Donate via PayPal").y);
+        assert!(version.y < 720.);
+        click_label(&mut a, &ctx, &mut t, "Collections");
+        assert!(!has_label(&settle(&mut a, &ctx, &mut t), BUILD_LABEL));
     }
 
     #[test]
@@ -6524,7 +6567,7 @@ mod tests {
                 }
             })
         };
-        assert!(visible("GitHub") && visible("Donate via PayPal"));
+        assert!(visible("GitHub") && visible("Donate via PayPal") && visible(BUILD_LABEL));
     }
     /// Makes every write to the profile fail for real: a plain file takes the
     /// folder's place until `unblock` puts the folder back.

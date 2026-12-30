@@ -23,6 +23,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       REVISION: ${{ github.event.pull_request.head.sha }}
+      MATHSAVER_BUILD_STAMP: "1"
     defaults:
       run:
         working-directory: native/rust-prototype
@@ -118,6 +119,7 @@ jobs:
     timeout-minutes: 45
     env:
       REVISION: ${{ github.event.pull_request.head.sha }}
+      MATHSAVER_BUILD_STAMP: "1"
       # Scope static CRT to this owner TEST package and its tests only.
       RUSTFLAGS: '-C target-feature=+crt-static'
       RUST_BACKTRACE: full
@@ -192,6 +194,7 @@ jobs:
     timeout-minutes: 60
     env:
       REVISION: ${{ github.event.pull_request.head.sha }}
+      MATHSAVER_BUILD_STAMP: "1"
       RUST_BACKTRACE: full
     defaults:
       run:
