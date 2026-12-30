@@ -1,0 +1,49 @@
+name: Startup growth, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: ["ci/startup-lab/**", ".github/workflows/startup-lab.yml"]
+permissions:
+  contents: read
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix: {mode: [marks, pairs]}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+          python3 -u ci/startup-lab/run.py ${{ matrix.mode }} "$RUNNER_TEMP/out"
+  windows:
+    strategy:
+      fail-fast: false
+      matrix: {variant: [min, all]}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    env: {RUSTFLAGS: "-C target-feature=+crt-static", PYTHONUTF8: "1", CARGO_TERM_COLOR: never}
+    defaults: {run: {shell: bash}}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: |
+          set -eu
+          rustup toolchain install 1.101.0 --profile minimal
+          mkdir -p "$RUNNER_TEMP/out/trees"
+          git worktree add --detach "$RUNNER_TEMP/v" 36db7f1da9ed4ae06ec34161ff066d96dddd4e26
+          python ci/startup-lab/patch.py "$RUNNER_TEMP/v" ${{ matrix.variant }} read
+          git -C "$RUNNER_TEMP/v" -c user.name=lab -c user.email=lab@example.invalid commit -qam "lab ${{ matrix.variant }}"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          python ci/iris-lab/build.py "$RUNNER_TEMP/out" $(git -C "$RUNNER_TEMP/v" rev-parse HEAD)
+          mkdir send; cp "$RUNNER_TEMP"/out/*.exe "$RUNNER_TEMP/out/builds.json" send/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with: {name: "one-${{ matrix.variant }}", path: send/, retention-days: 14, if-no-files-found: error}
+      - run: |
+          for f in send/*-tests.exe; do (cd "$RUNNER_TEMP/v/native/rust-prototype" && "$GITHUB_WORKSPACE/$f" --test-threads=2 2>&1 | grep -aE 'test result|FAILED|failed|panicked' | tail -30); done
