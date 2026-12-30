@@ -328,9 +328,15 @@ fn vertex(i:u32)->VertexOut{
     // Exact cache indices make adjacent endpoints share a deterministic
     // normal. A bounded bevel at a genuine projected reversal reduces the
     // ribbon footprint rather than flipping one adjacent triangle.
-    let knots=i32(seg)+i32(endpoint);
-    let before=camera(sample_at(knots-1));
-    let after=camera(sample_at(knots+1));
+    // Interior endpoints already have one adjacent sample in va or vb.
+    // The clipped branch does not consume these normals; tail/head
+    // replacements must use the original sample on the modified side.
+    let at_end=endpoint==1.0;
+    let far=camera(sample_at(select(i32(seg)-1,i32(seg)+2,at_end)));
+    var before=select(far,va,at_end);
+    var after=select(vb,far,at_end);
+    if at_end && seg==0u {before=camera(sample_at(i32(seg)));}
+    if !at_end && seg==segments {after=camera(sample_at(i32(seg)+1));}
     var chord=(vb-va).xy;
     if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
     var t=chord;

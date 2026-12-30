@@ -259,7 +259,7 @@ fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
     );
     replace(
         &mut shader,
-        r#"    let after=camera(sample_at(knots+1));
+        r#"    if !at_end && seg==segments {after=camera(sample_at(i32(seg)+1));}
     var chord=(vb-va).xy;
     if p.camera.z>1.5 {chord=vb.xy/vb.z-va.xy/va.z;}
     var t=chord;
@@ -274,7 +274,7 @@ fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
         }
         let il=length(incoming);
 "#,
-        r#"    let after=camera(sample_at(knots+1));
+        r#"    if !at_end && seg==segments {after=camera(sample_at(i32(seg)+1));}
     var chord=(vb-va).xy;
     if perspective_projection() {chord=vb.xy/projection_w(vb)-va.xy/projection_w(va);}
     var t=chord;
