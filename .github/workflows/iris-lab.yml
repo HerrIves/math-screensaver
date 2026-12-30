@@ -1,0 +1,26 @@
+name: Scene programs for a physical card, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: ["ci/iris-lab/**", ".github/workflows/iris-lab.yml"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env: {PYTHONUTF8: "1", CARGO_TERM_COLOR: never, RUSTFLAGS: "-C target-feature=+crt-static"}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - shell: bash
+        run: |
+          set -eu
+          rustup toolchain install 1.101.0 --profile minimal
+          mkdir -p "$RUNNER_TEMP/out/trees"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          python ci/iris-lab/build.py "$RUNNER_TEMP/out" $(cat ci/iris-lab/refs.txt)
+          mkdir send; cp "$RUNNER_TEMP"/out/*.exe "$RUNNER_TEMP/out/builds.json" send/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with: {name: scene-programs, path: send/, retention-days: 14, if-no-files-found: error}
