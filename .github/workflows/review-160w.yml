@@ -1,0 +1,70 @@
+name: Second review of 160 on Windows, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: [".github/workflows/review-160w.yml"]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, target: x86_64-pc-windows-msvc}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env: {CARGO_TERM_COLOR: never, REV: ba489246be06681f84e96b96c163e047816cc6e2, T: "${{ matrix.target }}", MACOSX_DEPLOYMENT_TARGET: "11.0"}
+    defaults: {run: {shell: bash, working-directory: native/rust-prototype}}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, ref: ba489246be06681f84e96b96c163e047816cc6e2}
+      - run: |
+          rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libwayland-dev; fi
+          git config --global user.name lab; git config --global user.email lab@example.invalid
+          command -v python3 >/dev/null || ln -s "$(command -v python)" /usr/bin/python3; python3 --version
+      - name: portable tests of the packager
+        if: runner.os != 'Windows' # tests of the Mac packager
+        run: |
+          python3 -B -m unittest discover -s macos -p 'test_package_app.py' 2>&1 | sed "s/^/R160B unit: /"
+      - name: stamp cases on this system
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 -B test_build_stamp.py > "$RUNNER_TEMP/cases.txt" 2>&1 && r=ok || r=FAILED
+          echo "R160B cases: $r, $(grep -c ' expected ' "$RUNNER_TEMP/cases.txt") lines"; [ $r = ok ] || { tail -25 "$RUNNER_TEMP/cases.txt" | sed "s/^/R160B cases| /"; exit 1; }
+      - name: real program
+        run: |
+          set -eu
+          say() { echo "R160B $*"; }
+          x=; [ "$RUNNER_OS" = Windows ] && x=.exe
+          bin=target/$T/release/math-saver-native$x
+          pack() { rm -rf p; mkdir p
+            if [ "$RUNNER_OS" = macOS ]; then python3 -B macos/package_app.py --target $T --revision "$1" --binary $bin --output p/a.zip
+            else python3 -B package.py --target $T --revision "$1" --binary $bin --output p/a.zip; fi; }
+          export MATHSAVER_BUILD_STAMP=1
+          cargo build --release --locked --target $T 2>&1 | tail -1
+          say "changed files seen by git: [$(git status --porcelain | head -5 | tr '\n' ' ')]"
+          python3 - "$bin" "$REV" <<'P'
+          import sys
+          b=open(sys.argv[1],'rb').read(); r=sys.argv[2]
+          for name,s in (("label",f"v0.2.0 · Build {r[:8]}"),("marker",f"Source revision: {r}."),("bare revision",r)):
+              print("R160B old byte search:",name,"found" if s.encode() in b else "NOT FOUND")
+          P
+          home="$RUNNER_TEMP/home"; mkdir "$home"
+          out="$RUNNER_TEMP/info.txt"
+          HOME="$home" APPDATA="$home" LOCALAPPDATA="$home" $bin --build-info "$out"; say "report: $(tr '\n' '|' < "$out")"
+          for args in "--build-info" "--build-info $out" "--build-info $RUNNER_TEMP/n1 extra" "--build-info $RUNNER_TEMP/none/n2"; do
+            HOME="$home" APPDATA="$home" LOCALAPPDATA="$home" $bin $args >/dev/null 2>&1 && say "ACCEPTED bad call: $args" || say "refused with $?: ${args//$RUNNER_TEMP/}"; done
+          say "report unchanged: $(tr '\n' '|' < "$out")"; say "files left in the home folder: $(find "$home" -type f | wc -l), extra outputs: $(ls "$RUNNER_TEMP" | grep -c '^n[12]$' || true)"
+          pack $REV > "$RUNNER_TEMP/pack.txt" 2>&1 && say "package: OK $(ls -l p/a.zip | awk '{print $5}') bytes" || { say "package: FAILED"; tail -6 "$RUNNER_TEMP/pack.txt" | sed 's/^/R160B | /'; bad=1; }
+          pack ffffffffffffffffffffffffffffffffffffffff >/dev/null 2>&1 && say "WRONG REVISION PACKAGED" || say "wrong revision refused"
+          echo "// local" >> src/build_info.rs; cargo build --release --locked --target $T 2>&1 | tail -1
+          pack $REV > "$RUNNER_TEMP/pack.txt" 2>&1 && say "CHANGED SOURCE PACKAGED" || say "changed source refused: $(grep -o 'reported.*' "$RUNNER_TEMP/pack.txt" | tail -1 | cut -c1-150)"
+          git checkout -q src/build_info.rs; unset MATHSAVER_BUILD_STAMP; cargo build --release --locked --target $T 2>&1 | tail -1
+          pack $REV > "$RUNNER_TEMP/pack.txt" 2>&1 && say "UNSTAMPED PACKAGED" || say "unstamped refused: $(grep -o 'reported.*' "$RUNNER_TEMP/pack.txt" | tail -1 | cut -c1-150)"
+          cp $bin "$RUNNER_TEMP/one"; echo doc >> README.md; git commit -qam "documentation only"
+          cargo clean --release --target $T -p math-saver-native 2>/dev/null; cargo build --release --locked --target $T 2>&1 | tail -1
+          cmp -s $bin "$RUNNER_TEMP/one" && say "real program identical after a documentation commit and a clean rebuild" || say "real program DIFFERS after a documentation commit"
+          [ -z "${bad:-}" ]
