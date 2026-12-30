@@ -3487,7 +3487,7 @@ mod tests {
         assert!(!reopened.clock_enabled());
     }
     #[test]
-    fn train_clock_checkbox_is_available_only_on_yellow_map_yz() {
+    fn train_clock_checkbox_is_available_only_on_builtin_map() {
         let mut a = app();
         a.choose_named("Sin-Cos Map").unwrap();
         a.choose_palette(Palette::YellowArrow);
@@ -3500,9 +3500,12 @@ mod tests {
         assert!(visible_label(&before, "Show clock").is_some());
         a.camera.choose_projection(View::Yz);
         let other = settle(&mut a, &ctx, &mut time);
-        assert!(visible_label(&other, "Show clock").is_none());
+        assert!(visible_label(&other, "Show clock").is_some());
         a.camera.choose_projection(View::Yz);
         a.choose_palette(Palette::Gold);
+        let other = settle(&mut a, &ctx, &mut time);
+        assert!(visible_label(&other, "Show clock").is_some());
+        a.choose_named("Trefoil").unwrap();
         let other = settle(&mut a, &ctx, &mut time);
         assert!(visible_label(&other, "Show clock").is_none());
     }
