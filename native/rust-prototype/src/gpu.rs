@@ -1637,17 +1637,6 @@ fn is_vulkan(device: &wgpu::Device) -> bool {
         false
     }
 }
-fn is_metal(device: &wgpu::Device) -> bool {
-    // SAFETY: presence only, never use or destroy the raw handle.
-    #[cfg(target_os = "macos")]
-    return unsafe { device.as_hal::<wgpu::hal::api::Metal, _, _>(|d| d.is_some()) }
-        .unwrap_or(false);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = device;
-        false
-    }
-}
 /// Only the fragment program is specialized. A specialized vertex program also
 /// rounds positions differently, which changed Fire Molten by 2 of 255 on
 /// Intel Iris Xe with Vulkan. See also `ribbon_program::KEEP_INPUTS`.
@@ -1675,7 +1664,7 @@ pub struct SceneGpu {
     specialized_enabled: bool,
     ribbon_key: Option<RibbonKey>,
     specialized: RibbonCache<wgpu::RenderPipeline>,
-    shared_shader: Option<Arc<wgpu::ShaderModule>>,
+    shared_shader: Arc<wgpu::ShaderModule>,
     core: wgpu::RenderPipeline,
     compact_core: wgpu::RenderPipeline,
     pipeline_layout: Arc<wgpu::PipelineLayout>,
@@ -1853,10 +1842,7 @@ impl SceneGpu {
                 .map_or(true, |v| v != "0"),
             ribbon_key: None,
             specialized: RibbonCache::new(),
-            // Metal specialization failed picture parity on the hosted
-            // Apple adapter; retain the exact shared renderer and do not
-            // keep an extra shader module or start a worker on Metal.
-            shared_shader: (!is_metal(device)).then(|| Arc::new(shader)),
+            shared_shader: Arc::new(shader),
             core,
             compact_core,
             pipeline_layout: pl,
@@ -2055,11 +2041,7 @@ impl SceneGpu {
         let Some(key) = self.specialized_key() else {
             return;
         };
-        let layout = &self.pipeline_layout;
-        let shared = self
-            .shared_shader
-            .as_ref()
-            .expect("specialized key requires shared shader");
+        let (layout, shared) = (&self.pipeline_layout, &self.shared_shader);
         let format = self.format;
         self.specialized
             .poll(key, std::time::Instant::now(), |key| {
@@ -2080,9 +2062,7 @@ impl SceneGpu {
     }
     /// A frame draws nearly all of its ribbon with one vertex program.
     fn specialized_key(&self) -> Option<RibbonKey> {
-        let key = self
-            .ribbon_key
-            .filter(|_| self.specialized_enabled && self.shared_shader.is_some())?;
+        let key = self.ribbon_key.filter(|_| self.specialized_enabled)?;
         Some(RibbonKey {
             compact: self.packed_enabled || self.indexed_enabled,
             ..key

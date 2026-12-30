@@ -114,10 +114,13 @@ jobs:
           if-no-files-found: error
   windows-package:
     if: (github.head_ref == 'release/r130-owner-candidate' || github.head_ref == 'release/r130-specialized-candidate') && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     timeout-minutes: 45
     env:
       REVISION: ${{ github.event.pull_request.head.sha }}
+      # Scope static CRT to this owner TEST package and its tests only.
+      RUSTFLAGS: '-C target-feature=+crt-static'
+      RUST_BACKTRACE: full
     defaults:
       run:
         working-directory: native/rust-prototype
@@ -143,23 +146,36 @@ jobs:
           cargo test --release --locked --target x86_64-pc-windows-msvc gpu::ribbon_picture_tests -- --test-threads=1
           $pictureTestExit = $LASTEXITCODE
           if ($otherTestExit -ne 0 -or $pictureTestExit -ne 0) { throw "Windows tests failed: other=$otherTestExit picture=$pictureTestExit" }
-      - name: Build exact Windows TEST package and inspect imports
+      - name: Build exact static-CRT Windows TEST executable, inspect imports and capture
         run: |
           $ErrorActionPreference = 'Stop'
           cargo build --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $bin = 'target/x86_64-pc-windows-msvc/release/math-saver-native.exe'
           New-Item -ItemType Directory -Force owner-package | Out-Null
-          python package.py --target x86_64-pc-windows-msvc --binary $bin --output owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip --revision $env:REVISION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import zipfile; assert zipfile.ZipFile('owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip').testzip() is None"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') | Sort-Object FullName -Descending | Select-Object -First 1
           if (!$dumpbin) { throw 'dumpbin not found' }
-          & $dumpbin.FullName /DEPENDENTS /IMPORTS $bin | Out-File owner-package/windows-imports.txt
+          & $dumpbin.FullName /DEPENDENTS /IMPORTS $bin | Out-File owner-package/windows-imports.txt -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw 'Import inspection failed' }
+          if (Select-String -Quiet -Path owner-package/windows-imports.txt -Pattern '(?i)VCRUNTIME\d+[^.]*\.DLL|MSVCP\d+[^.]*\.DLL|CONCRT\d+[^.]*\.DLL|MSVCR\d+[^.]*\.DLL') { throw 'Static executable retains direct Visual C++ runtime DLL import' }
+          # Same seeded capture that passed the independent Windows 2025 cohort.
+          # The exact executable packaged below must itself render both frames.
+          $profile = Join-Path $env:RUNNER_TEMP 'owner-package-static-crt-seed'
+          New-Item -ItemType Directory -Force $profile | Out-Null
+          '{"palette":"Stardust Nebula","point_effect":"Comet","speed":0.6}' | Set-Content -Encoding utf8 -NoNewline (Join-Path $profile 'curves.json')
+          '1' | Set-Content -NoNewline (Join-Path $profile 'tour-seen')
+          & $bin --backend auto --profile $profile --curve Trefoil --capture-size 1280x720 --capture-phase 1370 --capture-frames 2 --capture-local-time '2026-12-29T14:30:07' --capture owner-package/seeded.ppm 2>&1 | Out-File owner-package/seeded-smoke.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Package executable seeded capture failed' }
+          python -c "import pathlib; paths=[pathlib.Path('owner-package/seeded-000.ppm'),pathlib.Path('owner-package/seeded-001.ppm')]; data=[p.read_bytes() for p in paths]; header=bytes([10]).join([b'P6',b'1280 720',b'255',b'']); assert all(d.startswith(header) and len(d)==len(header)+1280*720*3 for d in data); assert all(sum(any(rgb) for rgb in zip(d[len(header)::3],d[len(header)+1::3],d[len(header)+2::3]))>1000 for d in data), 'empty seeded capture'; assert data[0]!=data[1], 'seeded frames did not change'"
+          if ($LASTEXITCODE -ne 0) { throw 'Missing, malformed, empty or identical seeded capture' }
+          Get-FileHash owner-package/seeded-000.ppm,owner-package/seeded-001.ppm -Algorithm SHA256 | Format-List | Out-File owner-package/seeded-sha.txt
+          # Packaging happens only after tests, import check and actual smoke passed.
+          python package.py --target x86_64-pc-windows-msvc --binary $bin --output owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip --revision $env:REVISION --static-crt-import-report owner-package/windows-imports.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import zipfile,json; z=zipfile.ZipFile('owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip'); assert z.testzip() is None; p=json.loads(z.read('BUILD-INFO.json')); assert p['crt_mode']=='msvc-static' and p['source_revision']==__import__('os').environ['REVISION']"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-AuthenticodeSignature $bin | Select-Object Status | Format-List | Tee-Object owner-package/signature.txt
           Get-FileHash owner-package/MathSaver-TEST-x86_64-pc-windows-msvc.zip -Algorithm SHA256 | Format-List | Tee-Object owner-package/package-sha.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -172,10 +188,11 @@ jobs:
           if-no-files-found: error
   windows-crt-diagnostic:
     if: (github.head_ref == 'release/r130-owner-candidate' || github.head_ref == 'release/r130-specialized-candidate') && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     timeout-minutes: 60
     env:
       REVISION: ${{ github.event.pull_request.head.sha }}
+      RUST_BACKTRACE: full
     defaults:
       run:
         working-directory: native/rust-prototype

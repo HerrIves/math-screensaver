@@ -2,7 +2,11 @@
 //! program. No window.
 //! `WGPU_BACKEND` selects the API, `WGPU_POWER_PREF` the graphics card.
 use super::*;
+use picture_check::{Film, Picture, Still};
 use std::time::{Duration, Instant};
+
+#[path = "picture_check.rs"]
+mod picture_check;
 
 struct Lab {
     device: Arc<wgpu::Device>,
@@ -12,7 +16,7 @@ struct Lab {
     depth: wgpu::TextureView,
     size: [u32; 2],
     timed: bool,
-    metal: bool,
+    adapter: String,
 }
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 impl Lab {
@@ -41,15 +45,7 @@ impl Lab {
         let (device, queue) =
             pollster::block_on(request_device_features(&adapter, features)).unwrap();
         let info = adapter.get_info();
-        let metal = info.backend == wgpu::Backend::Metal;
-        eprintln!(
-            "RIBBON adapter={info:?} policy={}",
-            if metal {
-                "shared-only Metal fallback"
-            } else {
-                "specialize eligible ribbons"
-            }
-        );
+        eprintln!("RIBBON adapter={info:?}");
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -74,7 +70,7 @@ impl Lab {
             depth,
             size,
             timed: !features.is_empty(),
-            metal,
+            adapter: format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend),
         })
     }
     fn viewport(&self) -> Viewport {
@@ -225,41 +221,18 @@ impl Lab {
         image
     }
     /// Draw the prepared frame with the original, the shared and the specialized program.
-    fn compare(&self, scene: &mut SceneGpu, original: &mut Original) -> Comparison {
+    fn compare(&self, scene: &mut SceneGpu, original: &mut Original) -> [Picture; 3] {
         let original = self.original_image(scene, original);
         let shared = self.image(scene);
         self.specialize(scene);
-        let selected = self.image(scene);
-        let specialized_drawn = scene.specialized_ribbon().is_some();
-        assert_eq!(scene.shared_shader.is_some(), !self.metal, "backend policy");
-        if self.metal {
-            assert!(!specialized_drawn, "Metal must retain the shared program");
-            assert!(original == shared, "Metal original vs shared");
-            assert!(shared == selected, "Metal shared fallback vs selected");
-        } else {
-            assert_eq!(
-                specialized_drawn,
-                scene.specialized_key().is_some(),
-                "eligible specialist must actually draw"
-            );
-        }
-        Comparison {
-            specialized_drawn,
-            original_to_shared: Difference::between(&original, &shared),
-            shared_to_selected: Difference::between(&shared, &selected),
-            original_to_selected: Difference::between(&original, &selected),
-        }
+        [original, shared, self.image(scene)].map(|bgra| Picture {
+            width: self.size[0] as usize,
+            bgra,
+        })
     }
     /// The path of the running program: poll until the worker has delivered.
     fn specialize(&self, scene: &mut SceneGpu) {
         scene.specialized_enabled = true;
-        if self.metal {
-            assert!(scene.shared_shader.is_none());
-            assert!(scene.specialized_key().is_none());
-            scene.poll_specialized_ribbon(&self.device);
-            assert!(scene.specialized_ribbon().is_none());
-            return;
-        }
         let deadline = Instant::now() + Duration::from_secs(60);
         if scene.specialized_key().is_none() {
             assert!(scene.specialized_ribbon().is_none());
@@ -275,51 +248,98 @@ impl Lab {
 }
 /// The direct and the compact pipeline of the renderer before specialization.
 type Original = [wgpu::RenderPipeline; 2];
-#[derive(Debug)]
-struct Comparison {
-    specialized_drawn: bool,
-    original_to_shared: Difference,
-    shared_to_selected: Difference,
-    original_to_selected: Difference,
+const STEPS: [(&str, [usize; 2]); 3] = [
+    ("original to shared", [0, 1]),
+    ("shared to specialized", [1, 2]),
+    ("original to specialized", [0, 2]),
+];
+/// Compares the pictures of one test in all three steps and reports the worst.
+#[derive(Default)]
+struct Check {
+    pictures: usize,
+    notable: usize,
+    films: [Film; 3],
+    worst: [(Still, String); 3],
+    /// Jumping points that touch and in a chain, frames in a row and of 60 at one
+    /// place, additional jumps per frame.
+    motion: [([usize; 4], f64); 3],
+    last: String,
+    failed: Vec<String>,
 }
-impl Comparison {
-    fn lit(&self) -> usize {
-        self.original_to_shared.lit
-    }
-    /// The same limit for each step and for the whole change.
-    fn too_much(&self) -> bool {
-        self.original_to_shared.too_much()
-            || self.shared_to_selected.too_much()
-            || self.original_to_selected.too_much()
-    }
-}
-#[derive(Debug)]
-struct Difference {
-    /// Pixels that are not black.
-    lit: usize,
-    max: u8,
-    /// Colour values that differ at all.
-    count: usize,
-}
-impl Difference {
-    fn between(before: &[u8], after: &[u8]) -> Self {
-        let mut difference = Self {
-            lit: before.chunks(4).filter(|p| p[..3] != [0; 3]).count(),
-            max: 0,
-            count: 0,
-        };
-        for (a, b) in before.iter().zip(after) {
-            let d = a.abs_diff(*b);
-            difference.max = difference.max.max(d);
-            difference.count += usize::from(d > 0);
+impl Check {
+    /// The next frame of a film. Returns the lit points.
+    fn add(&mut self, picture: String, images: &[Picture; 3]) -> usize {
+        self.pictures += 1;
+        let mut notable = false;
+        let mut lit = 0;
+        for (i, (step, [before, after])) in STEPS.into_iter().enumerate() {
+            let still = self.films[i].add(&images[before], &images[after]);
+            eprintln!("PIXELS {step}: {picture} {still:?}");
+            if still.too_much() {
+                self.failed.push(format!("{step}: {picture} {still:?}"));
+            }
+            notable |= still.notable();
+            lit = still.lit;
+            if still.rank() > self.worst[i].0.rank() {
+                self.worst[i] = (still, picture.clone());
+            }
         }
-        difference
+        self.notable += usize::from(notable);
+        self.last = picture;
+        lit
     }
-    /// Compilers may round differently once a branch is gone: a few values by
-    /// the smallest step. More than that is a change.
-    fn too_much(&self) -> bool {
-        self.max > 1 || self.count * 1000 > self.lit * 3
+    /// The next picture belongs to another film.
+    fn cut(&mut self) {
+        for (i, film) in std::mem::take(&mut self.films).into_iter().enumerate() {
+            let added = film.added_jumps();
+            if film.too_much() {
+                self.failed.push(format!(
+                    "{}: motion until {}: {}",
+                    STEPS[i].0,
+                    self.last,
+                    motion(film.motion(), added)
+                ));
+            }
+            let most = &mut self.motion[i];
+            for (most, value) in most.0.iter_mut().zip(film.motion()) {
+                *most = value.max(*most);
+            }
+            most.1 = most.1.max(added);
+        }
     }
+    fn finish(mut self, lab: &Lab, test: &str) {
+        self.cut();
+        let mut report = format!(
+            "{test} on {}: {} pictures, {} with more than a rounding difference.",
+            lab.adapter, self.pictures, self.notable
+        );
+        for (i, (step, _)) in STEPS.iter().enumerate() {
+            let (still, picture) = &self.worst[i];
+            let (counts, added) = self.motion[i];
+            report += &if picture.is_empty() {
+                format!(" {step}: identical.")
+            } else {
+                format!(
+                    " {step}: worst {picture}, largest colour difference {:.1}, {} touching points at {:?}, chain of {} at {:?}, mean light {:.1}, {} of {} points clear, RGB values changed {}, by more than 8 {}, at most {}; motion: {}.",
+                    still.delta_e, still.group, still.place, still.chain, still.chain_place, still.tile, still.clear, still.lit,
+                    still.rgb[0], still.rgb[1], still.rgb[2], motion(counts, added)
+                )
+            };
+        }
+        let level = if self.notable > 0 {
+            "warning"
+        } else {
+            "notice"
+        };
+        // Not `eprintln`, which stays hidden while the test passes.
+        // GitHub shows a line with this prefix with the check.
+        let line = format!("\n::{level} title=Picture check::{report}\n");
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+        assert!(self.failed.is_empty(), "{:#?}", self.failed);
+    }
+}
+fn motion([group, chain, row, repeat]: [usize; 4], added: f64) -> String {
+    format!("{group} touching points and a chain of {chain} jump, one place differs in {row} frames in a row and {repeat} of 60, {added:.1} more jumps per frame")
 }
 /// Which of the three ribbon draws of `SceneGpu::paint` runs, if any.
 fn draw_path(scene: &SceneGpu) -> Option<&'static str> {
@@ -372,7 +392,7 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
         20,
         "18 original materials, Garland and Electric Gap fallback"
     );
-    let mut changed_too_much = Vec::new();
+    let mut check = Check::default();
     let mut vertex_programs = Vec::new();
     for (palette, (follow, zoom)) in cases {
         for (c, curve) in curves.iter().enumerate() {
@@ -386,35 +406,28 @@ fn specialized_ribbon_draws_the_same_picture_for_every_material() {
                 palette,
                 effect,
             );
-            let difference = lab.compare(&mut scene, &mut original);
+            let images = lab.compare(&mut scene, &mut original);
             if let Some(key) = scene.specialized_key() {
                 assert_ne!(palette, Palette::ElectricGap);
-                assert!(difference.specialized_drawn);
                 if !vertex_programs.contains(&key.compact) {
                     vertex_programs.push(key.compact);
                 }
             } else {
-                assert!(lab.metal || palette == Palette::ElectricGap);
-                assert!(!difference.specialized_drawn);
+                assert_eq!(palette, Palette::ElectricGap);
                 assert!(scene.specialized_ribbon().is_none());
+                assert_eq!(images[0].bgra, images[1].bgra, "Gap original/shared fallback");
+                assert_eq!(images[0].bgra, images[2].bgra, "Gap original/candidate fallback");
             }
+            let picture = format!("{palette:?} {follow:?} curve={c}");
             assert!(
-                difference.lit() > 1000,
+                check.add(picture, &images) > 1000,
                 "{palette:?} {follow:?} drew nothing"
             );
-            let picture = format!("{palette:?} {follow:?} curve={c} {difference:?}");
-            eprintln!("PIXELS {picture}");
-            if difference.too_much() {
-                changed_too_much.push(picture);
-            }
+            check.cut();
         }
     }
-    assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
-    assert_eq!(
-        vertex_programs.len(),
-        if lab.metal { 0 } else { 2 },
-        "policy-enabled plain and compact draws"
-    );
+    check.finish(&lab, "every material");
+    assert_eq!(vertex_programs.len(), 2, "plain and compact draws");
 }
 
 #[test]
@@ -424,7 +437,7 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
     };
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let mut original = lab.original(&scene);
-    let mut changed_too_much = Vec::new();
+    let mut check = Check::default();
     let mut paths = std::collections::BTreeSet::new();
     for (follow, zoom) in [
         (Follow::Orbit, 1.),
@@ -451,24 +464,74 @@ fn specialized_ribbon_keeps_the_picture_on_every_draw_path_in_motion() {
                     );
                     let path = draw_path(&scene);
                     paths.extend(path);
-                    let difference = lab.compare(&mut scene, &mut original);
+                    let images = lab.compare(&mut scene, &mut original);
                     let picture = format!(
-                        "{} {palette:?} {follow:?} {zoom}x frame={frame} {path:?} {difference:?}",
+                        "{} {palette:?} {follow:?} {zoom}x frame={frame} {path:?}",
                         formula.name
                     );
-                    eprintln!("PIXELS {picture}");
-                    if difference.too_much() {
-                        changed_too_much.push(picture);
-                    }
+                    check.add(picture, &images);
                 }
+                check.cut();
             }
         }
     }
-    assert!(changed_too_much.is_empty(), "{changed_too_much:#?}");
+    check.finish(&lab, "every draw path");
     assert_eq!(
         paths.into_iter().collect::<Vec<_>>(),
         ["direct", "indexed", "packed"]
     );
+}
+
+/// The scenes of the four films that the owner accepted, one second of each.
+#[test]
+fn specialized_ribbon_adds_no_flicker_to_the_accepted_films() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let mut check = Check::default();
+    for (name, palette, follow, zoom, phase) in [
+        (
+            "Heighway dragon",
+            Palette::FireMolten,
+            Follow::Center,
+            32.,
+            320.,
+        ),
+        ("Trefoil", Palette::FireMolten, Follow::Chase, 64., 320.),
+        ("Rose", Palette::FireMolten, Follow::Orbit, 1., 20333.7),
+        (
+            "Trefoil",
+            Palette::ElectricLightning,
+            Follow::Center,
+            6.,
+            20333.7,
+        ),
+    ] {
+        let mut scene = SceneGpu::new(&lab.device, FORMAT);
+        let mut original = lab.original(&scene);
+        let curve = curve(name);
+        let mut camera = Camera::default();
+        camera.set_follow(follow);
+        camera.capture_zoom(zoom);
+        camera.phase = phase;
+        for frame in 1..=60 {
+            camera.advance(1. / 60., true);
+            lab.prepare_camera(
+                &mut scene,
+                &curve,
+                1,
+                &mut camera,
+                palette,
+                PointEffect::Comet,
+                frame as f32 / 60.,
+            );
+            let images = lab.compare(&mut scene, &mut original);
+            let picture = format!("{name} {palette:?} {follow:?} {zoom}x film frame={frame}");
+            assert!(check.add(picture, &images) > 1000, "{name} drew nothing");
+        }
+        check.cut();
+    }
+    check.finish(&lab, "accepted films");
 }
 
 #[test]
@@ -490,9 +553,11 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
         PointEffect::Comet,
     );
     lab.specialize(&mut scene);
-    assert_eq!(scene.specialized_ribbon().is_some(), !lab.metal);
-    let d = lab.compare(&mut scene, &mut original);
-    assert!(!d.too_much());
+    assert!(scene.specialized_ribbon().is_some());
+    let mut check = Check::default();
+    let images = lab.compare(&mut scene, &mut original);
+    check.add("Gold before fallback".into(), &images);
+    check.cut();
     lab.prepare(
         &mut scene,
         &trefoil,
@@ -504,8 +569,11 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
     );
     assert!(scene.electric.is_some());
     assert!(scene.specialized_key().is_none());
-    let d = lab.compare(&mut scene, &mut original);
-    assert_eq!(d.original_to_selected.count, 0);
+    let images = lab.compare(&mut scene, &mut original);
+    assert_eq!(images[0].bgra, images[1].bgra);
+    assert_eq!(images[0].bgra, images[2].bgra);
+    check.add("Electric Gap fallback".into(), &images);
+    check.cut();
     lab.prepare(
         &mut scene,
         &cloud,
@@ -517,8 +585,11 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
     );
     assert!(scene.attractor.is_some());
     assert!(scene.specialized_key().is_none());
-    let d = lab.compare(&mut scene, &mut original);
-    assert_eq!(d.original_to_selected.count, 0);
+    let images = lab.compare(&mut scene, &mut original);
+    assert_eq!(images[0].bgra, images[1].bgra);
+    assert_eq!(images[0].bgra, images[2].bgra);
+    check.add("Changing Attractor fallback".into(), &images);
+    check.cut();
     lab.prepare(
         &mut scene,
         &trefoil,
@@ -530,8 +601,10 @@ fn new_pipelines_fall_back_without_reusing_a_stale_ribbon() {
     );
     assert!(scene.attractor.is_none());
     assert!(scene.electric.is_none());
-    assert_eq!(scene.specialized_ribbon().is_some(), !lab.metal);
-    assert!(!lab.compare(&mut scene, &mut original).too_much());
+    assert!(scene.specialized_ribbon().is_some());
+    let images = lab.compare(&mut scene, &mut original);
+    check.add("Restored Gold specialization".into(), &images);
+    check.finish(&lab, "new pipeline fallback");
 }
 
 #[test]
@@ -547,6 +620,7 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
     camera.set_auto_interval(5);
     camera.enable_auto_tracking();
     let (mut flights, mut landed, mut flying) = (0, Vec::new(), false);
+    let mut check = Check::default();
     for frame in 1..=170 {
         camera.advance(0.1, true);
         lab.prepare_camera(
@@ -570,14 +644,14 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
                 assert!(special == lab.image(&scene), "frame {frame} of a flight");
             }
         } else if flying || frame == 1 {
-            let difference = lab.compare(&mut scene, &mut original);
-            let picture = format!("{:?} frame={frame} {difference:?}", camera.follow);
-            eprintln!("PIXELS landed {picture}");
-            assert!(!difference.too_much(), "{picture}");
+            let images = lab.compare(&mut scene, &mut original);
+            check.add(format!("landed {:?} frame={frame}", camera.follow), &images);
+            check.cut();
             landed.push(camera.follow);
         }
         flying = scene.transition_active;
     }
+    check.finish(&lab, "after a flight");
     assert_eq!(flights, 3);
     assert_eq!(
         landed,
@@ -591,10 +665,6 @@ fn frames_continue_while_a_ribbon_program_compiles() {
     let Some(lab) = Lab::new([1920, 1080]) else {
         return;
     };
-    if lab.metal {
-        eprintln!("Metal shared-only policy: specialization timing not applicable");
-        return;
-    }
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let curve = curve("Trefoil");
     let frame = |scene: &mut SceneGpu, palette| {
@@ -657,10 +727,6 @@ fn specialized_ribbon_gpu_time() {
     let Some(lab) = Lab::new([1920, 1080]) else {
         return;
     };
-    if lab.metal {
-        eprintln!("Metal shared-only policy: specialization timing not applicable");
-        return;
-    }
     let started = Instant::now();
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     eprintln!("RIBBON shared_compile_ms={}", started.elapsed().as_millis());
