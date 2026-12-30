@@ -1,0 +1,33 @@
+name: Second mapping of the read-back copy, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: [".github/workflows/warp-fix.yml"]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix: {n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    env: {RUSTFLAGS: "-C target-feature=+crt-static", PYTHONUTF8: "1", CARGO_TERM_COLOR: never}
+    defaults: {run: {shell: bash, working-directory: native/rust-prototype}}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, ref: 36db7f1da9ed4ae06ec34161ff066d96dddd4e26}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, path: lab}
+      - run: |
+          set -eu
+          rustup toolchain install 1.101.0 --profile minimal; rustup default 1.101.0
+          F=src/ribbon_picture_tests.rs; L=../../lab/ci/warp-lab
+          make() { cargo test --release --locked --bin math-saver-native --no-run 2>&1 | grep -E '^error|Finished' || true; cp "$(ls -t target/release/deps/math_saver_native-*.exe | head -1)" "$RUNNER_TEMP/$1.exe"; }
+          make plain; python $L/patch2.py fix $F; make fix; git checkout -q $F
+          sed -i 's/\r$//' $F; python $L/patch.py $F; python $L/patch2.py look $F; make look
+          cpu=$(powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name" | tr -d '\r' | head -1)
+          for v in plain look fix; do ok=0; for i in 1 2 3 4 5; do
+            "$RUNNER_TEMP/$v.exe" automatic_camera_flights --test-threads=1 --nocapture > "$RUNNER_TEMP/$v$i.txt" 2>&1 && ok=$((ok+1)); done
+            echo "RUN ${{ matrix.n }} [$cpu] $v passed $ok of 5"; grep -ahE 'WARPLAB (OLD|MAPPED)' "$RUNNER_TEMP"/$v*.txt | sort | uniq -c | sed "s/^/RUN ${{ matrix.n }} $v /" || true; done
+          "$RUNNER_TEMP/fix.exe" gpu::ribbon_picture_tests --test-threads=1 2>&1 | grep -E 'test result|FAILED' | sed "s/^/RUN ${{ matrix.n }} fix suite: /"
