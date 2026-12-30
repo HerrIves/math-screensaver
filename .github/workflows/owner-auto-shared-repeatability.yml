@@ -1,0 +1,158 @@
+name: Owner-only Auto shared-frame diagnostic
+on:
+  push:
+    branches: [experiment/r130-auto-shared-repeatability]
+    paths: ['.github/workflows/owner-auto-shared-repeatability.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r130-auto-shared-repeatability'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: '-C target-feature=+crt-static'
+      RUST_BACKTRACE: full
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 355aa4bef91c79c3853ff10e884ac0234156f6ef
+          persist-credentials: false
+      - name: Pinned snapshot and diagnostic-only test instrumentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '355aa4bef91c79c3853ff10e884ac0234156f6ef') { throw 'Wrong checkout' }
+          New-Item -ItemType Directory -Force flight-evidence | Out-Null
+          @'
+          --- a/native/rust-prototype/src/ribbon_picture_tests.rs
+          +++ b/native/rust-prototype/src/ribbon_picture_tests.rs
+          @@ -146,8 +146,11 @@
+                           depth_or_array_layers: 1,
+                       },
+                   );
+          +        eprintln!("FLIGHT_QUEUE submit image copy");
+                   self.queue.submit(Some(enc.finish()));
+          -        self.read(&buffer)
+          +        let pixels = self.read(&buffer);
+          +        eprintln!("FLIGHT_QUEUE readback mapped and unmapped");
+          +        pixels
+               }
+               fn prepare(
+                   &self,
+          @@ -613,6 +616,41 @@
+               check.finish(&lab, "new pipeline fallback");
+           }
+           
+          +// Isolated diagnostic only. The original strict shared/shared assertion remains.
+          +fn flight_pair_diagnostic(lab: &Lab, frame: u32, label: &str, a: &[u8], b: &[u8]) -> bool {
+          +    assert_eq!(a.len(), b.len());
+          +    let width = lab.size[0] as usize;
+          +    let mut changed_channels = 0usize;
+          +    let mut changed_pixels = 0usize;
+          +    let mut max_delta = 0u8;
+          +    let mut first = None;
+          +    for (i, (x, y)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+          +        if x != y {
+          +            changed_pixels += 1;
+          +            first.get_or_insert((i % width, i / width, x.to_vec(), y.to_vec()));
+          +        }
+          +        for (&u, &v) in x.iter().zip(y) {
+          +            changed_channels += usize::from(u != v);
+          +            max_delta = max_delta.max(u.abs_diff(v));
+          +        }
+          +    }
+          +    let before = Picture { width, bgra: a.to_vec() };
+          +    let after = Picture { width, bgra: b.to_vec() };
+          +    let still = Film::default().add(&before, &after);
+          +    eprintln!(
+          +        "FLIGHT_PAIR frame={frame} {label} changed_pixels={changed_pixels} changed_channels={changed_channels} max_delta={max_delta} first={first:?} fce={still:?}"
+          +    );
+          +    if changed_pixels != 0 {
+          +        if let Some(dir) = std::env::var_os("MATHSAVER_AUTO_DIAG_DIR") {
+          +            let dir = std::path::PathBuf::from(dir);
+          +            std::fs::create_dir_all(&dir).unwrap();
+          +            std::fs::write(dir.join(format!("frame-{frame}-{label}-a.bgra")), a).unwrap();
+          +            std::fs::write(dir.join(format!("frame-{frame}-{label}-b.bgra")), b).unwrap();
+          +        }
+          +    }
+          +    a == b
+          +}
+          +
+           #[test]
+           fn automatic_camera_flights_use_the_shared_program_until_they_land() {
+               let Some(lab) = Lab::new([1280, 720]) else {
+          @@ -645,9 +683,37 @@
+                       flights += usize::from(!flying);
+                       assert!(scene.specialized_ribbon().is_none(), "frame {frame}");
+                       if frame % 4 == 0 {
+          +                let key = scene.specialized_key();
+          +                let ready = key.and_then(|key| scene.specialized.get(key)).is_some();
+          +                eprintln!("FLIGHT_DRAW frame={frame} follow={:?} phase={} zoom={} transition={} enabled={} key={key:?} ready={ready} packed={} packed_count={} indexed={} mesh={} ranges={:?} context_ranges={:?} head={} ambient={} adapter={}", camera.follow, camera.phase, camera.zoom, scene.transition_active, scene.specialized_enabled, scene.packed_enabled, scene.packed_count, scene.indexed_enabled, scene.mesh, scene.ranges, scene.context_ranges, scene.head_count, scene.ambient_count, lab.adapter);
+          +                eprintln!("FLIGHT_DRAW frame={frame} original enabled");
+                           let special = lab.image(&scene);
+                           scene.specialized_enabled = false;
+          -                assert!(special == lab.image(&scene), "frame {frame} of a flight");
+          +                assert!(scene.specialized_ribbon().is_none(), "shared disabled frame {frame}");
+          +                eprintln!("FLIGHT_DRAW frame={frame} original disabled");
+          +                let shared = lab.image(&scene);
+          +                // Predeclared controls at frame 56, or once at a failing frame.
+          +                // Keep the first two draws in the original order; no extra prep/poll.
+          +                if frame == 56 || special != shared {
+          +                    let mut controls_equal = flight_pair_diagnostic(&lab, frame, "enabled-disabled", &special, &shared);
+          +                    eprintln!("FLIGHT_DRAW frame={frame} repeat disabled");
+          +                    let disabled_again = lab.image(&scene);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "disabled-disabled", &shared, &disabled_again);
+          +                    scene.specialized_enabled = true;
+          +                    assert!(scene.specialized_ribbon().is_none(), "shared reenabled frame {frame}");
+          +                    eprintln!("FLIGHT_DRAW frame={frame} reenabled");
+          +                    let enabled_again = lab.image(&scene);
+          +                    eprintln!("FLIGHT_DRAW frame={frame} repeat enabled");
+          +                    let enabled_twice = lab.image(&scene);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "enabled-enabled", &enabled_again, &enabled_twice);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "disabled-reenabled", &disabled_again, &enabled_again);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "enabled-reenabled", &special, &enabled_again);
+          +                    // Restore the original test's post-draw state before further frames.
+          +                    scene.specialized_enabled = false;
+          +                    assert!(special == shared, "frame {frame} of a flight");
+          +                    assert!(controls_equal, "repeatability control differs at frame {frame}");
+          +                }
+          +                assert!(special == shared, "frame {frame} of a flight");
+                       }
+                   } else if flying || frame == 1 {
+                       let images = lab.compare(&mut scene, &mut original);
+          '@ | Set-Content -Encoding utf8 flight-evidence/auto-flight.patch
+          git apply --check flight-evidence/auto-flight.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic patch check failed' }
+          git apply flight-evidence/auto-flight.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic patch application failed' }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic diff check failed' }
+          $paths = @(git diff --name-only)
+          if ($paths.Count -ne 1 -or $paths[0] -ne 'native/rust-prototype/src/ribbon_picture_tests.rs') { throw 'Unexpected source changes' }
+          git diff -- native/rust-prototype/src/ribbon_picture_tests.rs | Out-File flight-evidence/actual-instrumentation.diff
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.101.0
+          rustc --version | Out-File flight-evidence/rust.txt
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-List | Out-File flight-evidence/video.txt
+          Get-Item "$env:SystemRoot/System32/d3d12.dll", "$env:SystemRoot/System32/d3d10warp.dll" | Select-Object Name,@{Name='Version';Expression={$_.VersionInfo.FileVersion}} | Format-List | Out-File flight-evidence/d3d-versions.txt
+      - name: Run Auto test once, strict same-program equality retained
+        shell: pwsh
+        working-directory: native/rust-prototype
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = (Resolve-Path ../../flight-evidence).Path
+          $env:MATHSAVER_AUTO_DIAG_DIR = $evidence
+          cargo +1.101.0 test --release --locked --target x86_64-pc-windows-msvc gpu::ribbon_picture_tests::automatic_camera_flights_use_the_shared_program_until_they_land -- --test-threads=1 --nocapture 2>&1 | Tee-Object "$evidence/auto-flight.log"
+          $code = $LASTEXITCODE
+          [ordered]@{ source = '355aa4bef91c79c3853ff10e884ac0234156f6ef'; rustflags = $env:RUSTFLAGS; exit = $code; interpretation = 'One predeclared diagnostic experiment. If passing, the previous failure is not reproduced, not resolved.' } | ConvertTo-Json | Out-File "$evidence/status.json"
+          exit $code
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: auto-shared-frame-diagnostic
+          path: flight-evidence/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
