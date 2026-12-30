@@ -20,7 +20,7 @@ for v in before after broken; do
 done
 shasum -a 256 "$W"/bin/*; df -h "$W" | tail -1
 export BA_DIR="$W/frames"
-draw() { echo "=== $1"; (cd "$W/before/native/rust-prototype"; time "$W/bin/$1" --exact gpu::ribbon_picture_tests::before_after --ignored --nocapture --test-threads=1 2>&1 | grep -aE '^BA |panicked|assertion|left:|right:|test result|RIBBON'); }
+draw() { echo "=== $1"; (cd "$W/before/native/rust-prototype"; time "$W/bin/$1" --exact gpu::ribbon_picture_tests::before_after --ignored --nocapture --test-threads=1 2>&1 | grep -aE -A6 '^BA |panicked|assertion|left:|right:|test result|RIBBON' | cut -c1-900); }
 BA_WRITE=1 draw before
 rc=0
 for v in before after after broken; do draw $v || rc=1; done

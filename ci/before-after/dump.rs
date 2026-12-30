@@ -147,7 +147,11 @@ fn before_after() {
         })
     };
     let vertices = module(include_str!("trefoil.wgsl"));
-    let fragment = module("@fragment fn fs()->@location(0) vec4<f32>{return vec4<f32>(0.0);}");
+    // The same program, but the picture width is never negative: always black.
+    let entry = "fn fs(v:VertexOut)->@location(0) vec4<f32>{\n";
+    let text = include_str!("trefoil.wgsl");
+    assert_eq!(text.matches(entry).count(), 1);
+    let fragment = module(&text.replace(entry, &format!("{entry}    if p.scene.y>=0.0 {{return vec4<f32>(0.0);}}\n")));
     let mut black = ["vs", "compact_vs"].map(|vertex| {
         ribbon_pipeline(&lab.device, &scene.pipeline_layout, [&vertices, &fragment], FORMAT, "Black", vertex)
     });
