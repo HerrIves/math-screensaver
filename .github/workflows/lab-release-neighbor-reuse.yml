@@ -1,0 +1,60 @@
+name: Lab exact neighbor reuse (not a release gate)
+on:
+  push:
+    branches:
+      - lab/release-exact-neighbor-reuse
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and signed graphics packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Compare exact trusted workloads and first images
+        run: python3 ci/neighbor-reuse-lab.py "$RUNNER_TEMP/neighbor-evidence"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: neighbor-reuse-targeted
+          path: ${{ runner.temp }}/neighbor-evidence
+          retention-days: 3
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and signed graphics packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Compare old and new exact shared and specialized pictures
+        working-directory: native/rust-prototype
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -m 700 "$RUNNER_TEMP/xdg"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          export WGPU_BACKEND=vulkan
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          export VK_DRIVER_FILES="$VK_ICD_FILENAMES"
+          export LP_NUM_THREADS=2
+          cargo +1.101.0 test --locked --release ribbon_picture_tests -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/neighbor-pictures.log"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: neighbor-reuse-pictures
+          path: ${{ runner.temp }}/neighbor-pictures.log
+          retention-days: 3

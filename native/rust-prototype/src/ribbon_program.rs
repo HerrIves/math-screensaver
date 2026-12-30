@@ -40,6 +40,11 @@ pub(super) fn source(key: RibbonKey, vulkan: bool) -> String {
     source_from(include_str!("trefoil.wgsl"), key, vulkan)
 }
 
+#[cfg(test)]
+pub(super) fn lab_source_from(steady: &str, key: RibbonKey, vulkan: bool) -> String {
+    source_from(steady, key, vulkan)
+}
+
 fn source_from(steady: &str, key: RibbonKey, vulkan: bool) -> String {
     let steady = steady.replace("\r\n", "\n");
     assert_eq!(

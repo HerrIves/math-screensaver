@@ -17,6 +17,8 @@ struct Lab {
     size: [u32; 2],
     timed: bool,
     adapter: String,
+    old_shader: wgpu::ShaderModule,
+    old_specialized: std::cell::RefCell<RibbonCache<wgpu::RenderPipeline>>,
 }
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 impl Lab {
@@ -62,7 +64,13 @@ impl Lab {
         });
         let view = color.create_view(&Default::default());
         let depth = depth_texture(&device, size[0], size[1]);
+        let old_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Lab d9 baseline vertex"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("lab_d9_original.wgsl").into()),
+        });
         Some(Self {
+            old_shader,
+            old_specialized: std::cell::RefCell::new(RibbonCache::new()),
             device: Arc::new(device),
             queue,
             color,
@@ -201,7 +209,7 @@ impl Lab {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Original ribbon shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(include_str!("lab_d9_original.wgsl").into()),
             });
         ["vs"].map(|vertex| {
             ribbon_pipeline(
@@ -229,8 +237,37 @@ impl Lab {
     fn compare(&self, scene: &mut SceneGpu, original: &mut Original) -> [Picture; 3] {
         let original = self.original_image(scene, original);
         let shared = self.image(scene);
+        assert!(original == shared, "cross-revision shared pixels differ");
         self.specialize(scene);
-        [original, shared, self.image(scene)].map(|bgra| Picture {
+        let special = self.image(scene);
+        if let Some(key) = scene.specialized_key().filter(|_| !scene.transition_active) {
+            let mut cache = self.old_specialized.borrow_mut();
+            cache.poll(key, Instant::now(), |key| {
+                let shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Lab d9 baseline specialized fragment"),
+                    source: wgpu::ShaderSource::Wgsl(ribbon_program::lab_source_from(
+                        include_str!("lab_d9_original.wgsl"), key, is_vulkan(&self.device)).into()),
+                });
+                let pipeline = ribbon_pipeline(
+                    &self.device, &scene.pipeline_layout, [&self.old_shader, &shader],
+                    FORMAT, "Lab d9 baseline specialized",
+                    if key.compact {"compact_vs"} else {"vs"});
+                let (tx, rx) = mpsc::channel();
+                tx.send(pipeline).unwrap();
+                Ok(rx)
+            });
+            cache.poll(key, Instant::now(), |_| panic!("old pipeline not ready"));
+            assert!(cache.get(key).is_some());
+            std::mem::swap(&mut scene.specialized, &mut *cache);
+            // The first capture above was of the old core, whose pipeline is
+            // still in the caller's Original. Compare old/new ribbon output
+            // with identical current particles (separately proven shared
+            // whole-frame exact above).
+            let old_special = self.image(scene);
+            std::mem::swap(&mut scene.specialized, &mut *cache);
+            assert!(old_special == special, "cross-revision specialized pixels differ");
+        }
+        [original, shared, special].map(|bgra| Picture {
             width: self.size[0] as usize,
             bgra,
         })
@@ -253,6 +290,8 @@ impl Lab {
 }
 /// The direct and the compact pipeline of the renderer before specialization.
 type Original = [wgpu::RenderPipeline; 1];
+#[path = "lab_d9_transition_program.rs"]
+mod lab_d9_transition_program;
 const STEPS: [(&str, [usize; 2]); 3] = [
     ("original to shared", [0, 1]),
     ("shared to specialized", [1, 2]),
@@ -626,6 +665,14 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let mut original = lab.original(&scene);
     scene.prepare_auto_capture(&lab.device);
+    let old_auto_shader = lab.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Lab baseline auto transition"),
+        source: wgpu::ShaderSource::Wgsl(lab_d9_transition_program::source().into()),
+    });
+    let mut old_auto = Some((
+        ribbon_pipeline(&lab.device, &scene.pipeline_layout, [&old_auto_shader; 2], FORMAT, "Lab baseline auto", "vs"),
+        ribbon_pipeline(&lab.device, &scene.pipeline_layout, [&old_auto_shader; 2], FORMAT, "Lab baseline auto compact", "compact_vs"),
+    ));
     let curve = curve("Christmas tree");
     let mut camera = Camera::default();
     camera.set_auto_interval(5);
@@ -653,6 +700,10 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
                 let special = lab.image(&scene);
                 scene.specialized_enabled = false;
                 assert!(special == lab.image(&scene), "frame {frame} of a flight");
+                std::mem::swap(&mut scene.transition_core, &mut old_auto);
+                let old_transition = lab.image(&scene);
+                std::mem::swap(&mut scene.transition_core, &mut old_auto);
+                assert!(old_transition == special, "cross-revision Auto flight frame {frame}");
             }
         } else if flying || frame == 1 {
             let images = lab.compare(&mut scene, &mut original);

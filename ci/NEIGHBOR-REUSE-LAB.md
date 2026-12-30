@@ -1,0 +1,3 @@
+# Isolated release blocker lab (not for merging)
+
+Exact d9ed2ec base, unchanged gate (main 8a0c76c). Product-only experiment 4e2273c8952c1d7b3d70d3af8fcf5983ba9826d1: reuse one already-projected neighbor for shared interior ribbon endpoints; special-case trimmed head/tail and keep the original near-clipping condition. No color/geometry changes. The test-only lab compares old/new shared and specialized and Auto-transition images, and the targeted benchmark feeds the unchanged trusted gate's functions both first-image paths and the currently failing wide Tree Chase workload, plus orbit. No official verdict is inferred from this subset. Never merge this branch; only the product-only patch may be considered after real evidence and review.
