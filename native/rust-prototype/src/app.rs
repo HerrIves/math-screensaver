@@ -3793,11 +3793,15 @@ mod tests {
         assert!(a.focus && a.train_armed() && keys.is_empty());
         assert!(visible_label(&hidden, "Damn it. This stupid train is late again.").is_none());
         let mut keys = vec![egui::Key::F];
-        let shown = ctx.run(input(1.25), |ctx| a.ui_with_station_shortcuts(ctx, &mut keys));
+        let shown = ctx.run(input(1.25), |ctx| {
+            a.ui_with_station_shortcuts(ctx, &mut keys)
+        });
         assert!(!a.focus && a.train_armed());
         assert!(visible_label(&shown, "Damn it. This stupid train is late again.").is_some());
         let mut keys = vec![egui::Key::G, egui::Key::G];
-        let changed = ctx.run(input(1.5), |ctx| a.ui_with_station_shortcuts(ctx, &mut keys));
+        let changed = ctx.run(input(1.5), |ctx| {
+            a.ui_with_station_shortcuts(ctx, &mut keys)
+        });
         assert_eq!(a.camera.follow, Follow::Chase);
         assert!(!a.train_armed() && a.train.is_none());
         assert!(visible_label(&changed, "Damn it. This stupid train is late again.").is_none());
