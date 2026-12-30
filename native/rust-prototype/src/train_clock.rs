@@ -30,9 +30,8 @@ impl TrainClock {
         let next = native_local_time();
         let changed = self.sample != next;
         self.sample = next;
-        self.next_sample = Some(now + Duration::from_millis(
-            next.map_or(1000, |time| time.ms_to_next_second()),
-        ));
+        self.next_sample =
+            Some(now + Duration::from_millis(next.map_or(1000, |time| time.ms_to_next_second())));
         changed
     }
 
@@ -86,7 +85,7 @@ impl TrainClock {
         false
     }
 
-    pub fn presented(&self) -> Option<((u8,u8,u8), Option<f32>)> {
+    pub fn presented(&self) -> Option<((u8, u8, u8), Option<f32>)> {
         let local = self.sample?;
         if let Some(age) = self.capture_age {
             return (age < LENGTH).then_some((local.digits(), (age >= 0.).then_some(age)));
@@ -98,7 +97,9 @@ impl TrainClock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn local(value: &str) -> LocalTime { LocalTime::parse(value).unwrap() }
+    fn local(value: &str) -> LocalTime {
+        LocalTime::parse(value).unwrap()
+    }
     #[test]
     fn one_shot_starts_on_input_completes_once_and_can_rearm() {
         let mut c = TrainClock::default();
@@ -128,7 +129,7 @@ mod tests {
         c.sample_capture(local("2027-01-01T00:00:00"), None);
         c.tick(1.0, true);
         c.tick(100., false);
-        assert_eq!(c.presented().unwrap(), ((0,0,0),Some(0.25)));
+        assert_eq!(c.presented().unwrap(), ((0, 0, 0), Some(0.25)));
         c.tick(100.25, false);
         assert_eq!(c.presented().unwrap().1, Some(0.5));
         c.sample_capture(local("2026-12-31T23:59:59"), None);

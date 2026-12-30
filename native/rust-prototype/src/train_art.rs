@@ -80,7 +80,8 @@ impl Ink {
                             + 0.31 * (q * 0.291 + strand * 4.3 + j as f32 * 0.15).sin()
                             + (strand - 1.5) * 0.62
                     };
-                    let pos = origin + (a + (b - a) * t + perpendicular * (spread * wave)) * self.scale;
+                    let pos =
+                        origin + (a + (b - a) * t + perpendicular * (spread * wave)) * self.scale;
                     let current = self.mesh.vertices.len() as u32;
                     for (offset, col) in [
                         (-edge, Color32::TRANSPARENT),
@@ -133,9 +134,14 @@ impl Ink {
         self.path(
             origin,
             &[
-                (x + r, y), (x + w - r, y), (x + w, y + r),
-                (x + w, y + h - r), (x + w - r, y + h),
-                (x + r, y + h), (x, y + h - r), (x, y + r),
+                (x + r, y),
+                (x + w - r, y),
+                (x + w, y + r),
+                (x + w, y + h - r),
+                (x + w - r, y + h),
+                (x + r, y + h),
+                (x, y + h - r),
+                (x, y + r),
                 (x + r, y),
             ],
             0.72,
@@ -152,7 +158,12 @@ fn clock(ink: &mut Ink, foot: Pos2, time: (u8, u8, u8)) {
         let a = std::f32::consts::TAU * hour as f32 / 12.0;
         let (s, c) = a.sin_cos();
         let r = if hour % 3 == 0 { 13.8 } else { 15.4 };
-        ink.path(center, &[(s * r, -c * r), (s * 16.4, -c * 16.4)], 0.54, 0.04);
+        ink.path(
+            center,
+            &[(s * r, -c * r), (s * 16.4, -c * 16.4)],
+            0.54,
+            0.04,
+        );
     }
     let hour = f32::from(time.0 % 12) + f32::from(time.1) / 60.0;
     let minute = f32::from(time.1) + f32::from(time.2) / 60.0;
@@ -162,7 +173,12 @@ fn clock(ink: &mut Ink, foot: Pos2, time: (u8, u8, u8)) {
         (f32::from(time.2) * std::f32::consts::TAU / 60.0, 16.0, 0.38),
     ] {
         let (s, c) = angle.sin_cos();
-        ink.path(center, &[(0.0, 0.0), (s * length, -c * length)], weight, 0.08);
+        ink.path(
+            center,
+            &[(0.0, 0.0), (s * length, -c * length)],
+            weight,
+            0.08,
+        );
     }
     ink.ellipse(center, 1.25, 1.25, 0.0, 0.62, 0.08);
 }
@@ -191,35 +207,93 @@ fn stickman(ink: &mut Ink, foot: Pos2, age: f32) {
     let head = ink.at(foot, bend + turn, -63.0 + 1.2 * (age * 2.7).sin());
     ink.path(
         torso,
-        &[(-2.0, -19.0), (-8.0, -16.0), (-10.0, -6.0), (-9.0, 9.0),
-          (-5.0, 13.0), (6.0, 12.0), (10.0, 6.0), (9.0, -7.0),
-          (5.0, -17.0), (-2.0, -19.0)],
+        &[
+            (-2.0, -19.0),
+            (-8.0, -16.0),
+            (-10.0, -6.0),
+            (-9.0, 9.0),
+            (-5.0, 13.0),
+            (6.0, 12.0),
+            (10.0, 6.0),
+            (9.0, -7.0),
+            (5.0, -17.0),
+            (-2.0, -19.0),
+        ],
         0.95,
         0.86,
     );
     ink.ellipse(head, 12.0, 8.1, 0.36 + turn * 0.04, 1.0, 0.85);
     ink.path(head, &[(-9.0, 5.5), (-1.0, 7.6), (11.0, 6.3)], 0.74, 0.46);
-    ink.path(foot, &[(bend - 4.0, -20.0), (-8.0 + walk, -10.0), (-13.0 + walk, -1.0)], 0.92, 0.70);
-    ink.path(foot, &[(bend + 4.0, -20.0), (8.0 - walk, -9.0), (14.0 - walk, -1.0)], 0.92, 0.70);
+    ink.path(
+        foot,
+        &[
+            (bend - 4.0, -20.0),
+            (-8.0 + walk, -10.0),
+            (-13.0 + walk, -1.0),
+        ],
+        0.92,
+        0.70,
+    );
+    ink.path(
+        foot,
+        &[(bend + 4.0, -20.0), (8.0 - walk, -9.0), (14.0 - walk, -1.0)],
+        0.92,
+        0.70,
+    );
 
     let shoulder_l = (-7.0, -13.0);
     let shoulder_r = (7.0, -13.0);
     let wave = 2.6 * (age * 4.4).sin();
     match age {
         t if t < 3.0 => {
-            ink.path(torso, &[shoulder_l, (-20.0, -20.0), (-31.0, -31.0 + wave)], 0.86, 0.70);
-            ink.path(torso, &[shoulder_r, (20.0, -19.0), (31.0, -29.0 - wave)], 0.86, 0.70);
+            ink.path(
+                torso,
+                &[shoulder_l, (-20.0, -20.0), (-31.0, -31.0 + wave)],
+                0.86,
+                0.70,
+            );
+            ink.path(
+                torso,
+                &[shoulder_r, (20.0, -19.0), (31.0, -29.0 - wave)],
+                0.86,
+                0.70,
+            );
         }
         t if t < 6.0 => {
-            ink.path(torso, &[shoulder_l, (-18.0, -12.0), (-24.0, -19.0 + turn)], 0.86, 0.70);
-            ink.path(torso, &[shoulder_r, (18.0, -12.0), (24.0, -18.0 - turn)], 0.86, 0.70);
+            ink.path(
+                torso,
+                &[shoulder_l, (-18.0, -12.0), (-24.0, -19.0 + turn)],
+                0.86,
+                0.70,
+            );
+            ink.path(
+                torso,
+                &[shoulder_r, (18.0, -12.0), (24.0, -18.0 - turn)],
+                0.86,
+                0.70,
+            );
         }
         t if t < 9.0 => {
-            ink.path(torso, &[shoulder_l, (-12.0, 0.0), (-11.0, 11.0)], 0.86, 0.70);
-            ink.path(torso, &[shoulder_r, (19.0, -20.0), (27.0, -32.0 + wave)], 0.86, 0.70);
+            ink.path(
+                torso,
+                &[shoulder_l, (-12.0, 0.0), (-11.0, 11.0)],
+                0.86,
+                0.70,
+            );
+            ink.path(
+                torso,
+                &[shoulder_r, (19.0, -20.0), (27.0, -32.0 + wave)],
+                0.86,
+                0.70,
+            );
         }
         _ => {
-            ink.path(torso, &[shoulder_l, (-12.0, 0.0), (-11.0, 11.0)], 0.86, 0.70);
+            ink.path(
+                torso,
+                &[shoulder_l, (-12.0, 0.0), (-11.0, 11.0)],
+                0.86,
+                0.70,
+            );
             ink.path(torso, &[shoulder_r, (13.0, -1.0), (13.0, 10.0)], 0.86, 0.70);
         }
     }
@@ -236,39 +310,108 @@ fn car(ink: &mut Ink, origin: Pos2, front: bool, rear: bool, open: f32) {
     ink.path(
         origin,
         &[
-            (left, -13.0), (left, -39.0), (top_left - 7.0, -65.0),
-            (top_left, -73.0), (top_left + 12.0, -75.0),
-            (top_right - 12.0, -75.0), (top_right, -73.0),
-            (top_right + 7.0, -65.0), (right, -39.0), (right, -13.0),
-            (right - 6.0, -6.0), (left + 6.0, -6.0), (left, -13.0),
+            (left, -13.0),
+            (left, -39.0),
+            (top_left - 7.0, -65.0),
+            (top_left, -73.0),
+            (top_left + 12.0, -75.0),
+            (top_right - 12.0, -75.0),
+            (top_right, -73.0),
+            (top_right + 7.0, -65.0),
+            (right, -39.0),
+            (right, -13.0),
+            (right - 6.0, -6.0),
+            (left + 6.0, -6.0),
+            (left, -13.0),
         ],
         1.18,
         1.18,
     );
-    ink.path(origin, &[(left + 2.0, -12.0), (right - 2.0, -12.0)], 0.72, 0.62);
-    ink.path(origin, &[(left + 3.0, -32.0), (right - 3.0, -32.0)], 0.58, 0.65);
+    ink.path(
+        origin,
+        &[(left + 2.0, -12.0), (right - 2.0, -12.0)],
+        0.72,
+        0.62,
+    );
+    ink.path(
+        origin,
+        &[(left + 3.0, -32.0), (right - 3.0, -32.0)],
+        0.58,
+        0.65,
+    );
     if !front {
-        ink.path(origin, &[(top_left + 10.0, -70.0), (top_right - 10.0, -70.0)], 0.60, 0.77);
+        ink.path(
+            origin,
+            &[(top_left + 10.0, -70.0), (top_right - 10.0, -70.0)],
+            0.60,
+            0.77,
+        );
     }
 
     if front {
-        ink.path(origin, &[(10.0, -39.0), (18.0, -61.0), (37.0, -61.0),
-            (37.0, -42.0), (10.0, -39.0)], 0.82, 0.55);
+        ink.path(
+            origin,
+            &[
+                (10.0, -39.0),
+                (18.0, -61.0),
+                (37.0, -61.0),
+                (37.0, -42.0),
+                (10.0, -39.0),
+            ],
+            0.82,
+            0.55,
+        );
         ink.path(origin, &[(7.0, -20.0), (15.0, -20.0)], 1.12, 0.12);
         ink.path(origin, &[(4.0, -10.0), (-3.0, -10.0)], 0.7, 0.1);
     }
     if rear {
-        ink.path(origin, &[(CAR - 10.0, -39.0), (CAR - 18.0, -61.0), (CAR - 37.0, -61.0),
-            (CAR - 37.0, -42.0), (CAR - 10.0, -39.0)], 0.82, 0.55);
-        ink.path(origin, &[(CAR - 7.0, -20.0), (CAR - 15.0, -20.0)], 1.12, 0.12);
+        ink.path(
+            origin,
+            &[
+                (CAR - 10.0, -39.0),
+                (CAR - 18.0, -61.0),
+                (CAR - 37.0, -61.0),
+                (CAR - 37.0, -42.0),
+                (CAR - 10.0, -39.0),
+            ],
+            0.82,
+            0.55,
+        );
+        ink.path(
+            origin,
+            &[(CAR - 7.0, -20.0), (CAR - 15.0, -20.0)],
+            1.12,
+            0.12,
+        );
     }
 
-    for x in if front { [43.0, 112.0] } else if rear { [36.0, 105.0] } else { [36.0, 108.0] } {
-        ink.path(origin, &[(x, -14.0), (x, -61.5), (x + 25.0, -61.5), (x + 25.0, -14.0)], 0.72, 0.54);
+    for x in if front {
+        [43.0, 112.0]
+    } else if rear {
+        [36.0, 105.0]
+    } else {
+        [36.0, 108.0]
+    } {
+        ink.path(
+            origin,
+            &[(x, -14.0), (x, -61.5), (x + 25.0, -61.5), (x + 25.0, -14.0)],
+            0.72,
+            0.54,
+        );
         let shift = if front && x == 43.0 { open * 8.0 } else { 0.0 };
-        ink.path(origin, &[(x + 12.5 - shift, -15.0), (x + 12.5 - shift, -61.0)], 0.62, 0.35);
+        ink.path(
+            origin,
+            &[(x + 12.5 - shift, -15.0), (x + 12.5 - shift, -61.0)],
+            0.62,
+            0.35,
+        );
         if shift > 0.1 {
-            ink.path(origin, &[(x + 12.5 + shift, -15.0), (x + 12.5 + shift, -61.0)], 0.62, 0.35);
+            ink.path(
+                origin,
+                &[(x + 12.5 + shift, -15.0), (x + 12.5 + shift, -61.0)],
+                0.62,
+                0.35,
+            );
         }
         for dx in [3.0, 15.0] {
             ink.window(origin, x + dx, -56.0, 7.0, 17.0);
@@ -296,7 +439,11 @@ fn train_x(screen: Rect, scale: f32, stop: f32, age: f32) -> f32 {
     } else if age < 14.0 {
         stop
     } else {
-        mix(stop, screen.left() - TRAIN_LENGTH * scale - 12.0, smooth((age - 14.0) / 4.0))
+        mix(
+            stop,
+            screen.left() - TRAIN_LENGTH * scale - 12.0,
+            smooth((age - 14.0) / 4.0),
+        )
     }
 }
 
@@ -328,7 +475,13 @@ impl Artwork {
     /// Y is the actual graph line, not a separately drawn platform. The observer
     /// supplies its projected endpoints; limit the artwork to the visible span
     /// in case a user has zoomed the graph beyond the display.
-    pub fn paint(&mut self, ctx: &egui::Context, platform: Rect, time: (u8, u8, u8), age: Option<f32>) {
+    pub fn paint(
+        &mut self,
+        ctx: &egui::Context,
+        platform: Rect,
+        time: (u8, u8, u8),
+        age: Option<f32>,
+    ) {
         if age.is_some_and(|t| !(0.0..DURATION).contains(&t)) {
             self.clock = None;
             return;
@@ -337,12 +490,17 @@ impl Artwork {
         let left = platform.left().max(screen.left() + 16.0);
         let right = platform.right().min(screen.right() - 16.0);
         let y = platform.center().y;
-        if !y.is_finite() || !(screen.top() + 60.0..screen.bottom()).contains(&y) || right - left < 80.0 {
+        if !y.is_finite()
+            || !(screen.top() + 60.0..screen.bottom()).contains(&y)
+            || right - left < 80.0
+        {
             self.clock = None;
             return;
         }
         let width = right - left;
-        let scale = (width / 500.0).min(screen.height() / 640.0).min((y - screen.top()) / 185.0);
+        let scale = (width / 500.0)
+            .min(screen.height() / 640.0)
+            .min((y - screen.top()) / 185.0);
         if scale < 0.16 || !scale.is_finite() {
             self.clock = None;
             return;
@@ -380,9 +538,18 @@ impl Artwork {
                 let visibility = smooth(phase / 0.18) * (1.0 - smooth((phase - 2.72) / 0.28));
                 ink.alpha = visibility;
                 let origin = Pos2::new(man + 12.0 * scale, y - 81.0 * scale);
-                ink.path(origin, &[(0.0, 0.0), (8.0, -8.0), (14.0, -17.0), (18.0, -29.0)], 0.58, 0.36);
+                ink.path(
+                    origin,
+                    &[(0.0, 0.0), (8.0, -8.0), (14.0, -17.0), (18.0, -29.0)],
+                    0.58,
+                    0.36,
+                );
                 ink.alpha = 1.0;
-                caption = Some((Pos2::new(man + 18.0 * scale, y - 133.0 * scale), line, visibility));
+                caption = Some((
+                    Pos2::new(man + 18.0 * scale, y - 133.0 * scale),
+                    line,
+                    visibility,
+                ));
             } else {
                 let nose = train_x(screen, scale, stop, t);
                 let open = smooth((t - 12.0) / 0.35) * (1.0 - smooth((t - 13.55) / 0.45));
@@ -403,18 +570,26 @@ impl Artwork {
             let font = FontId::proportional((16.0 * scale).clamp(11.0, 29.0));
             let galley = painter.layout_no_wrap(line.to_owned(), font, color);
             let half = galley.size().x * 0.5;
-            let x = pos.x.clamp(screen.left() + half + 4.0, (screen.right() - half - 4.0).max(screen.left() + half + 4.0));
-            painter.galley(Pos2::new(x - half, pos.y - galley.size().y * 0.5), galley, color);
+            let x = pos.x.clamp(
+                screen.left() + half + 4.0,
+                (screen.right() - half - 4.0).max(screen.left() + half + 4.0),
+            );
+            painter.galley(
+                Pos2::new(x - half, pos.y - galley.size().y * 0.5),
+                galley,
+                color,
+            );
         }
         if let Some(pos) = route {
             painter.text(
-                pos, Align2::CENTER_CENTER, "S1 Flughafen",
+                pos,
+                Align2::CENTER_CENTER,
+                "S1 Flughafen",
                 FontId::proportional((8.2 * scale).clamp(6.0, 17.0)),
                 Color32::from_rgb(255, 229, 96),
             );
         }
     }
-
 }
 
 #[cfg(test)]
@@ -452,4 +627,3 @@ mod tests {
         }
     }
 }
-

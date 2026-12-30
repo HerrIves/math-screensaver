@@ -7,14 +7,14 @@ mod curve;
 mod fonts;
 mod gpu;
 mod holiday;
-mod train_art;
-mod train_clock;
 mod host;
 mod load;
 mod load_panel;
 mod math_layout;
 mod storage;
 mod tour;
+mod train_art;
+mod train_clock;
 
 use app::App;
 use camera::{Camera, Follow};
@@ -962,8 +962,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             );
                         }
                         app.update_holiday_live(now);
-                        let mut output = if !shortcuts.is_empty() && app.station_shortcut_context() {
-                            context.run(input, |ctx| app.ui_with_station_shortcuts(ctx, &mut shortcuts))
+                        let mut output = if !shortcuts.is_empty() && app.station_shortcut_context()
+                        {
+                            context.run(input, |ctx| {
+                                app.ui_with_station_shortcuts(ctx, &mut shortcuts)
+                            })
                         } else {
                             context.run(input, |ctx| app.ui(ctx))
                         };

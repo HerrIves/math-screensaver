@@ -1504,7 +1504,10 @@ impl App {
             train.start();
             self.train = Some(train);
         } else if !self.train_armed
-            && self.train.as_ref().is_some_and(|t| !t.preview_active() && !t.capture)
+            && self
+                .train
+                .as_ref()
+                .is_some_and(|t| !t.preview_active() && !t.capture)
         {
             self.train = None;
         }
@@ -1545,7 +1548,9 @@ impl App {
             });
             let screen = ctx.screen_rect();
             let scale = screen.width().min(screen.height()) * self.camera.zoom / (2. * 3.65);
-            let target = self.camera.center_target(self.curve.track(self.camera.phase));
+            let target = self
+                .camera
+                .center_target(self.curve.track(self.camera.phase));
             let x = screen.center().x;
             let y = screen.center().y - (z - target.z) * scale;
             let platform = Rect::from_min_max(
@@ -3670,11 +3675,14 @@ mod tests {
     }
     #[test]
     fn train_clock_real_controls_start_now_and_reset_without_profile_changes() {
-        let path = std::env::temp_dir().join(format!(
-            "mathsaver-station-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ).replace(['(', ')'], ""));
+        let path = std::env::temp_dir().join(
+            format!(
+                "mathsaver-station-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
         let mut a = App::new(Some(path.clone()), false).unwrap();
         a.choose_named("Sin-Cos Map").unwrap();
         a.choose_palette(Palette::Gold);
@@ -3719,6 +3727,7 @@ mod tests {
         a.camera.choose_projection(View::Yz);
         settle(&mut a, &ctx, &mut time);
         assert!(!a.train_armed() && a.train.is_none());
+        a.settings = true;
         click_label(&mut a, &ctx, &mut time, "Show clock");
         assert!(a.train_armed() && a.train.is_none());
         a.camera.choose_projection(View::Yz);
@@ -3743,7 +3752,7 @@ mod tests {
         a.update_train_capture(local, Some(5.));
         assert!(a.train.is_none());
         a.choose_named("Sin-Cos Map").unwrap();
-        a.camera.choose_projection(View::Yz);
+        a.camera.view = View::Xy;
         a.update_train_capture(local, Some(5.));
         assert!(a.train.is_none());
         a.camera.choose_projection(View::Yz);
@@ -3763,6 +3772,35 @@ mod tests {
         a.choose_named("Trefoil").unwrap();
         settle(&mut a, &ctx, &mut time);
         assert!(a.train.is_none());
+    }
+    #[test]
+    fn train_native_shortcuts_hide_or_cancel_before_painting() {
+        let mut a = app();
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.camera.choose_projection(View::Yz);
+        a.choose_train_clock(true);
+        let local = LocalTime::parse("2026-12-30T14:30:07").unwrap();
+        a.update_train_capture(local, None);
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let input = |time| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.))),
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut keys = vec![egui::Key::F];
+        let hidden = ctx.run(input(1.), |ctx| a.ui_with_station_shortcuts(ctx, &mut keys));
+        assert!(a.focus && a.train_armed() && keys.is_empty());
+        assert!(visible_label(&hidden, "Damn it. This stupid train is late again.").is_none());
+        let mut keys = vec![egui::Key::F];
+        let shown = ctx.run(input(1.25), |ctx| a.ui_with_station_shortcuts(ctx, &mut keys));
+        assert!(!a.focus && a.train_armed());
+        assert!(visible_label(&shown, "Damn it. This stupid train is late again.").is_some());
+        let mut keys = vec![egui::Key::G, egui::Key::G];
+        let changed = ctx.run(input(1.5), |ctx| a.ui_with_station_shortcuts(ctx, &mut keys));
+        assert_eq!(a.camera.follow, Follow::Chase);
+        assert!(!a.train_armed() && a.train.is_none());
+        assert!(visible_label(&changed, "Damn it. This stupid train is late again.").is_none());
     }
     #[test]
     fn permanent_tree_clock_and_advanced_preview_real_button() {

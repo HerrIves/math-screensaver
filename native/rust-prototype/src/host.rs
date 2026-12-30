@@ -242,8 +242,11 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
             "--capture-new-year-preview" => opt.capture_new_year_preview = true,
             "--capture-train-age" => {
                 i += 1;
-                let age = args.get(i).ok_or("Missing train capture age")?
-                    .parse::<f32>().map_err(|_| "Invalid train capture age")?;
+                let age = args
+                    .get(i)
+                    .ok_or("Missing train capture age")?
+                    .parse::<f32>()
+                    .map_err(|_| "Invalid train capture age")?;
                 if !age.is_finite() || !(-1. ..=18.).contains(&age) {
                     return Err("Train capture age must be -1..18 seconds".into());
                 }
@@ -332,7 +335,9 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
         return Err("Capture local time requires --capture".into());
     }
     if opt.capture_train_age.is_some() && (opt.capture.is_none() || opt.capture_new_year_preview) {
-        return Err("Train preview requires --capture and cannot combine with New Year preview".into());
+        return Err(
+            "Train preview requires --capture and cannot combine with New Year preview".into(),
+        );
     }
     if opt.capture_zoom.is_some() && opt.capture.is_none() {
         return Err("Capture zoom requires --capture".into());
@@ -1070,6 +1075,27 @@ mod tests {
             "f.ppm",
             "--capture-refresh-hz",
             "100"
+        ])
+        .is_err());
+    }
+    #[test]
+    fn train_capture_age_is_bounded_and_exclusive_to_capture() {
+        let parse =
+            |args: &[&str]| parse_options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        for (text, age) in [("-1", -1.), ("4.4", 4.4), ("18", 18.)] {
+            let got = parse(&["--capture", "f.ppm", "--capture-train-age", text]).unwrap();
+            assert_eq!(got.capture_train_age, Some(age));
+        }
+        for invalid in ["NaN", "inf", "-1.1", "18.1"] {
+            assert!(parse(&["--capture", "f.ppm", "--capture-train-age", invalid]).is_err());
+        }
+        assert!(parse(&["--capture-train-age", "1"]).is_err());
+        assert!(parse(&[
+            "--capture",
+            "f.ppm",
+            "--capture-train-age",
+            "1",
+            "--capture-new-year-preview",
         ])
         .is_err());
     }
