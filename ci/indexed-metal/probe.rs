@@ -7,7 +7,18 @@ fn indexed_probe() {
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let lit = |bgra: &[u8]| bgra.chunks(4).filter(|p| p[..3] != [0; 3]).count();
     let out = std::path::PathBuf::from(std::env::var_os("PROBE_DIR").unwrap());
-    let mut text = format!("\nPROBE adapter {}\n", lab.adapter);
+    let flags = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::util::backend_bits_from_env().unwrap(),
+        ..Default::default()
+    })
+    .enumerate_adapters(wgpu::Backends::all())
+    .into_iter()
+    .map(|a| {
+        let flags = a.get_downlevel_capabilities().flags;
+        format!("{} base vertex {} all flags {}", a.get_info().name, flags.contains(wgpu::DownlevelFlags::BASE_VERTEX), flags.is_all())
+    })
+    .collect::<Vec<_>>();
+    let mut text = format!("\nPROBE adapter {} {flags:?}\n", lab.adapter);
     for (follow, zoom) in [(Follow::Orbit, 1.), (Follow::Center, 32.), (Follow::Chase, 64.), (Follow::Center, 6.)] {
         for (c, formula) in crate::curve::builtin_formulas().unwrap().iter().enumerate() {
             let curve = crate::curve::compile(formula).unwrap();
@@ -30,8 +41,10 @@ fn indexed_probe() {
             scene.indexed_enabled = true;
             let differ = shared.chunks(4).zip(direct.chunks(4)).filter(|(a, b)| a != b).count();
             text += &format!(
-                "PROBE {} {follow:?} {zoom}x ranges {:?} lit indexed {} specialized {} direct {} points indexed/direct differ {differ}\n",
-                formula.name, scene.ranges, lit(&shared), lit(&special), lit(&direct)
+                "PROBE {} {follow:?} {zoom}x groups {:?} lit indexed {} specialized {} direct {} points indexed/direct differ {differ}\n",
+                formula.name,
+                scene.ranges.first().unwrap().start / INDEX_SEGMENTS..=scene.ranges.last().unwrap().end / INDEX_SEGMENTS,
+                lit(&shared), lit(&special), lit(&direct)
             );
             for (kind, image) in [("indexed", shared), ("direct", direct)] {
                 let name = format!("{}-{follow:?}-{zoom}-{kind}.ppm", formula.name.replace(' ', "_"));

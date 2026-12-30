@@ -30,7 +30,7 @@ jobs:
           cat ci/indexed-metal/probe.rs >> "$W/cand/native/rust-prototype/src/ribbon_picture_tests.rs"
           (cd "$W/cand/native/rust-prototype" && cargo +1.101.0 test --release --locked --bin math-saver-native -- --exact gpu::ribbon_picture_tests::indexed_probe --ignored --nocapture 2>&1 | grep -aE '^PROBE|^error|panicked|test result' | tee "$W/probe.txt")
           # The same scenes in the program itself, on main.
-          (cd "$W/main/native/rust-prototype" && cargo +1.101.0 build --release --locked 2>&1 | grep -aE '^error' ; true)
+          (cd "$W/main/native/rust-prototype" && cargo +1.101.0 build --release --locked 2>&1 | tail -2)
           grep -aE '^PROBE .* (Orbit|Center|Chase) ' "$W/probe.txt" | sed -E 's/^PROBE (.*) (Orbit|Center|Chase) ([0-9.]+)x .*/\1|\2|\3/' | while IFS='|' read -r name view zoom; do
             case $view in Orbit) v=;; Center) v=--follow;; Chase) v=--chase;; esac
             f="$PROBE_DIR/main-${name// /_}-$view-$zoom.ppm"
