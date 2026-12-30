@@ -9,3 +9,9 @@ Laboratory, never merge. Raw frame times are in the artifacts of both runs. Medi
 
 `gate-52792913148-frames.txt` compares the 20 base and 20 candidate runs of the gate itself, frame by frame.
 "d9 shared" and all variants (vsconst, nokeep, both, constcore, d9split) are controls, not proposals.
+
+## Capture control "plain": material 0 as a constant in the fragment part only
+
+Run [52824350399](https://github.com/HerrIves/math-screensaver/actions/runs/52824350399), lab commit c559880, table `results/plain-six-machines.txt`.
+The vertex text is the one of d9ed2ec. This is a control of the capture path. It is not a product change and not a pass of the resource gate.
+It can draw material 0 only and has no way to change to another material.

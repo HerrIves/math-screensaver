@@ -1,0 +1,814 @@
+AMD EPYC 9V74 80-Core Processor | AMD EPYC 7763 64-Core Processor | Intel(R) Xeon(R) 6975P-C | AMD EPYC 7763 64-Core Processor | AMD EPYC 9V45 96-Core Processor | AMD EPYC 9V45 96-Core Processor
+fhd-orbit wall main again / main           -0.11(22)  -0.01(20)  -0.43(24)  -0.08(23)  -0.04(21)  -1.01(22)
+fhd-orbit wall d9 again / d9               +0.18(16)  +0.29(13)  +0.23(18)  +0.06(18)  +0.54(15)  -0.53(24)
+fhd-orbit wall d9 / main                   +6.48(0)  +7.06(0)  +5.19(0)  +7.03(0)  +6.10(1)  +6.43(1)
+fhd-orbit wall plain / main                -3.95(40)  -3.78(39)  -5.64(39)  -4.01(40)  -4.65(38)  -4.12(39)
+fhd-orbit wall plain / main again          -3.67(39)  -3.95(39)  -5.55(38)  -4.03(40)  -4.46(37)  -3.52(35)
+fhd-orbit wall plain / d9                  -9.73(40)  -10.21(40)  -10.59(40)  -10.55(40)  -9.64(39)  -9.83(39)
+fhd-orbit wall plain / d9 again            -9.96(40)  -10.53(40)  -10.39(40)  -10.64(40)  -10.18(39)  -9.77(39)
+fhd-orbit cpu main again / main            -0.02(20)  -0.03(21)  +0.00(20)  +0.19(19)  -0.06(21)  -0.50(22)
+fhd-orbit cpu d9 again / d9                -0.19(21)  -0.13(21)  -0.02(20)  -0.16(23)  -0.04(21)  -0.89(22)
+fhd-orbit cpu d9 / main                    +9.31(0)  +9.98(0)  +7.85(0)  +10.24(0)  +8.53(1)  +8.46(1)
+fhd-orbit cpu plain / main                 -1.02(33)  -1.11(37)  -2.07(37)  -1.14(37)  -1.74(36)  -2.35(28)
+fhd-orbit cpu plain / main again           -1.45(30)  -1.09(36)  -1.75(33)  -1.08(35)  -1.72(32)  -1.99(24)
+fhd-orbit cpu plain / d9                   -10.04(40)  -10.08(40)  -8.90(40)  -10.22(40)  -9.67(40)  -9.97(39)
+fhd-orbit cpu plain / d9 again             -9.74(40)  -10.04(40)  -8.85(40)  -10.25(40)  -10.04(40)  -9.21(40)
+fhd-orbit rss main again / main            +0.01(20)  +0.04(16)  +0.04(15)  +0.03(16)  -0.01(21)  -0.00(20)
+fhd-orbit rss d9 again / d9                -0.05(25)  -0.02(22)  -0.02(21)  +0.01(18)  +0.01(19)  -0.02(21)
+fhd-orbit rss d9 / main                    -0.26(40)  -0.44(39)  -0.30(39)  -0.49(39)  -0.31(39)  -0.30(38)
+fhd-orbit rss plain / main                 -1.96(40)  -1.94(40)  -2.03(40)  -1.99(40)  -2.03(40)  -2.05(40)
+fhd-orbit rss plain / main again           -1.99(40)  -1.98(40)  -2.06(40)  -2.00(40)  -2.00(40)  -2.02(40)
+fhd-orbit rss plain / d9                   -1.68(40)  -1.50(40)  -1.74(40)  -1.52(40)  -1.73(40)  -1.73(40)
+fhd-orbit rss plain / d9 again             -1.69(40)  -1.47(40)  -1.72(40)  -1.54(40)  -1.72(40)  -1.72(40)
+fhd-center16 wall main again / main        +0.25(17)  -0.18(24)  +0.12(18)  -0.02(20)  -0.07(20)  +0.38(18)
+fhd-center16 wall d9 again / d9            -0.85(25)  +0.07(18)  -0.64(26)  -0.04(21)  +0.28(17)  +0.27(18)
+fhd-center16 wall d9 / main                +7.42(0)  +5.98(0)  +4.66(0)  +6.13(0)  +5.81(2)  +6.14(0)
+fhd-center16 wall plain / main             -3.29(40)  -3.43(40)  -3.53(39)  -3.14(39)  -4.26(36)  -4.11(38)
+fhd-center16 wall plain / main again       -3.40(39)  -3.40(40)  -3.27(38)  -3.23(39)  -3.87(35)  -3.54(38)
+fhd-center16 wall plain / d9               -10.06(40)  -8.90(40)  -7.56(40)  -8.87(40)  -9.52(40)  -9.68(39)
+fhd-center16 wall plain / d9 again         -9.58(40)  -8.73(40)  -7.10(40)  -8.79(40)  -9.27(40)  -9.15(40)
+fhd-center16 cpu main again / main         +0.09(19)  +0.10(18)  -0.21(22)  +0.16(18)  -0.30(23)  +0.04(19)
+fhd-center16 cpu d9 again / d9             -0.47(25)  -0.32(24)  -0.68(27)  +0.04(19)  +0.08(19)  -0.13(20)
+fhd-center16 cpu d9 / main                 +7.44(1)  +6.32(0)  +4.06(0)  +6.37(0)  +6.62(2)  +7.61(0)
+fhd-center16 cpu plain / main              -2.91(39)  -2.84(40)  -3.38(39)  -2.57(39)  -3.39(39)  -3.11(35)
+fhd-center16 cpu plain / main again        -3.01(38)  -3.00(40)  -3.37(38)  -2.59(39)  -3.36(35)  -2.64(36)
+fhd-center16 cpu plain / d9                -9.59(40)  -8.95(40)  -7.26(40)  -8.53(40)  -9.53(40)  -10.03(40)
+fhd-center16 cpu plain / d9 again          -9.37(39)  -8.47(40)  -6.86(40)  -8.61(40)  -9.08(40)  -9.33(40)
+fhd-center16 rss main again / main         -0.02(22)  -0.01(21)  -0.03(23)  -0.05(23)  -0.05(23)  -0.03(24)
+fhd-center16 rss d9 again / d9             +0.01(16)  -0.05(24)  +0.05(16)  -0.01(21)  +0.03(17)  +0.02(18)
+fhd-center16 rss d9 / main                 +1.21(0)  +1.21(0)  +1.30(0)  +1.19(0)  +1.17(2)  +1.21(0)
+fhd-center16 rss plain / main              -0.59(40)  -0.66(40)  -0.52(40)  -0.68(40)  -0.63(40)  -0.57(40)
+fhd-center16 rss plain / main again        -0.59(40)  -0.61(40)  -0.50(40)  -0.64(40)  -0.61(40)  -0.54(40)
+fhd-center16 rss plain / d9                -1.74(40)  -1.83(40)  -1.75(40)  -1.82(40)  -1.76(40)  -1.74(40)
+fhd-center16 rss plain / d9 again          -1.77(40)  -1.78(40)  -1.80(40)  -1.82(40)  -1.79(40)  -1.76(40)
+fhd-chase16 wall main again / main         -0.06(20)  -0.12(21)  -0.28(22)  +0.06(19)  -0.06(22)  +0.09(20)
+fhd-chase16 wall d9 again / d9             -0.16(25)  +0.06(18)  -0.03(21)  -0.18(22)  -0.30(23)  -0.20(24)
+fhd-chase16 wall d9 / main                 +7.32(0)  +6.07(0)  +3.80(0)  +6.30(0)  +6.19(1)  +5.62(2)
+fhd-chase16 wall plain / main              -3.42(39)  -2.85(40)  -4.01(40)  -3.19(40)  -3.18(39)  -3.87(35)
+fhd-chase16 wall plain / main again        -3.36(40)  -2.88(39)  -4.00(40)  -3.19(40)  -3.04(39)  -3.12(34)
+fhd-chase16 wall plain / d9                -9.85(40)  -8.45(40)  -7.50(40)  -8.98(40)  -8.86(40)  -8.86(39)
+fhd-chase16 wall plain / d9 again          -9.55(40)  -8.58(40)  -7.42(40)  -8.69(40)  -8.97(40)  -8.35(39)
+fhd-chase16 cpu main again / main          +0.09(20)  +0.08(18)  -0.22(23)  +0.15(16)  +0.39(16)  -0.48(22)
+fhd-chase16 cpu d9 again / d9              -0.63(25)  +0.11(18)  +0.07(20)  +0.08(18)  -0.32(23)  -0.06(20)
+fhd-chase16 cpu d9 / main                  +7.60(0)  +6.88(0)  +3.93(0)  +6.32(0)  +7.00(1)  +6.67(2)
+fhd-chase16 cpu plain / main               -2.09(38)  -2.35(39)  -3.45(40)  -2.30(39)  -2.22(39)  -3.44(35)
+fhd-chase16 cpu plain / main again         -2.25(39)  -2.38(40)  -3.22(40)  -2.48(40)  -2.27(39)  -2.92(28)
+fhd-chase16 cpu plain / d9                 -8.92(40)  -8.37(40)  -6.97(40)  -8.18(40)  -9.07(40)  -9.76(39)
+fhd-chase16 cpu plain / d9 again           -8.99(40)  -8.40(40)  -6.95(40)  -8.36(40)  -8.52(40)  -8.66(39)
+fhd-chase16 rss main again / main          -0.02(22)  +0.03(15)  +0.00(16)  +0.03(18)  -0.01(21)  -0.01(22)
+fhd-chase16 rss d9 again / d9              +0.03(19)  -0.02(23)  -0.05(25)  -0.03(23)  -0.02(22)  +0.05(18)
+fhd-chase16 rss d9 / main                  +1.07(0)  +1.09(0)  +1.26(0)  +1.08(0)  +1.08(0)  +1.03(0)
+fhd-chase16 rss plain / main               -0.58(40)  -0.72(40)  -0.50(40)  -0.77(40)  -0.60(40)  -0.61(40)
+fhd-chase16 rss plain / main again         -0.54(40)  -0.78(40)  -0.54(40)  -0.78(40)  -0.63(40)  -0.56(40)
+fhd-chase16 rss plain / d9                 -1.65(40)  -1.84(40)  -1.75(40)  -1.86(40)  -1.69(40)  -1.60(40)
+fhd-chase16 rss plain / d9 again           -1.63(40)  -1.83(40)  -1.79(40)  -1.80(40)  -1.69(40)  -1.65(40)
+# (plain, 1) job 163517806338 completed success
+CPU Model name:                              AMD EPYC 9V74 80-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+  Downloaded static_assertions v1.1.0
+   Compiling static_assertions v1.1.0
+BUILD main 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1
+   Compiling static_assertions v1.1.0
+  --> src/load.rs:32:5
+BUILD d9 d9ed2ec823af975179e683c6e0badd398e3a687a
+  --> src/load.rs:32:5
+BUILD plain f0bb872364c4638744cfd89be1bc1616776ae9eb
+BUILD main-marks 7e6af8593a3d978e0cc86e2065506550c9420a5d
+  --> src/load.rs:32:5
+BUILD d9-marks 2e93c7440466b360a867f4b946c970ce2b2ac1be
+  --> src/load.rs:32:5
+BUILD plain-marks c62f9eb641ded67bda5603d308d68285d0897d34
+PICTURE fhd-orbit d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 430511
+PICTURE fhd-orbit main against d9: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+PICTURE fhd-orbit main against plain: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+RESULT fhd-orbit wall main again / main: median -0.11% quarter -1.15..+1.22 lower in 22 of 40
+RESULT fhd-orbit wall d9 again / d9: median +0.18% quarter -0.85..+0.82 lower in 16 of 40
+RESULT fhd-orbit wall d9 / main: median +6.48% quarter +5.65..+8.25 lower in 0 of 40
+RESULT fhd-orbit wall plain / main: median -3.95% quarter -4.75..-3.07 lower in 40 of 40
+RESULT fhd-orbit wall plain / main again: median -3.67% quarter -5.22..-2.37 lower in 39 of 40
+RESULT fhd-orbit wall plain / d9: median -9.73% quarter -10.64..-9.10 lower in 40 of 40
+RESULT fhd-orbit wall plain / d9 again: median -9.96% quarter -10.57..-9.00 lower in 40 of 40
+RESULT fhd-orbit cpu main again / main: median -0.02% quarter -0.79..+1.34 lower in 20 of 40
+RESULT fhd-orbit cpu d9 again / d9: median -0.19% quarter -0.97..+1.37 lower in 21 of 40
+RESULT fhd-orbit cpu d9 / main: median +9.31% quarter +8.42..+11.03 lower in 0 of 40
+RESULT fhd-orbit cpu plain / main: median -1.02% quarter -2.08..-0.50 lower in 33 of 40
+RESULT fhd-orbit cpu plain / main again: median -1.45% quarter -2.87..+0.36 lower in 30 of 40
+RESULT fhd-orbit cpu plain / d9: median -10.04% quarter -10.79..-8.57 lower in 40 of 40
+RESULT fhd-orbit cpu plain / d9 again: median -9.74% quarter -10.67..-9.05 lower in 40 of 40
+RESULT fhd-orbit rss main again / main: median +0.01% quarter -0.08..+0.11 lower in 20 of 40
+RESULT fhd-orbit rss d9 again / d9: median -0.05% quarter -0.13..+0.06 lower in 25 of 40
+RESULT fhd-orbit rss d9 / main: median -0.26% quarter -0.39..-0.19 lower in 40 of 40
+RESULT fhd-orbit rss plain / main: median -1.96% quarter -2.10..-1.86 lower in 40 of 40
+RESULT fhd-orbit rss plain / main again: median -1.99% quarter -2.07..-1.90 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9: median -1.68% quarter -1.81..-1.63 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9 again: median -1.69% quarter -1.77..-1.58 lower in 40 of 40
+TOTAL fhd-orbit     wall  main  222.2 ( +0.0%) | main again  221.8 ( -0.1%) | d9  236.7 ( +6.5%) | d9 again  236.3 ( +6.7%) | plain  213.4 ( -3.9%)
+TOTAL fhd-orbit     cpu   main  337.5 ( +0.0%) | main again  336.7 ( -0.0%) | d9  369.6 ( +9.3%) | d9 again  369.6 ( +9.5%) | plain  333.2 ( -1.0%)
+TOTAL fhd-orbit     user  main  247.8 ( +0.0%) | main again  247.6 ( -0.4%) | d9  282.0 (+14.2%) | d9 again  280.0 (+13.3%) | plain  246.4 ( -1.6%)
+TOTAL fhd-orbit     sys   main   90.1 ( +0.0%) | main again   89.6 ( +1.2%) | d9   87.1 ( -2.4%) | d9 again   88.2 ( +0.1%) | plain   88.4 ( -0.5%)
+TOTAL fhd-orbit     rss   main  149.7 ( +0.0%) | main again  149.7 ( +0.0%) | d9  149.2 ( -0.3%) | d9 again  149.2 ( -0.3%) | plain  146.7 ( -2.0%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+PICTURE fhd-center16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 680718
+PICTURE fhd-center16 main against d9: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+PICTURE fhd-center16 main against plain: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+RESULT fhd-center16 wall main again / main: median +0.25% quarter -0.37..+1.09 lower in 17 of 40
+RESULT fhd-center16 wall d9 again / d9: median -0.85% quarter -2.11..+0.83 lower in 25 of 40
+RESULT fhd-center16 wall d9 / main: median +7.42% quarter +6.06..+9.19 lower in 0 of 40
+RESULT fhd-center16 wall plain / main: median -3.29% quarter -3.75..-2.31 lower in 40 of 40
+RESULT fhd-center16 wall plain / main again: median -3.40% quarter -4.27..-2.88 lower in 39 of 40
+RESULT fhd-center16 wall plain / d9: median -10.06% quarter -11.01..-8.75 lower in 40 of 40
+RESULT fhd-center16 wall plain / d9 again: median -9.58% quarter -10.09..-8.48 lower in 40 of 40
+RESULT fhd-center16 cpu main again / main: median +0.09% quarter -0.90..+0.85 lower in 19 of 40
+RESULT fhd-center16 cpu d9 again / d9: median -0.47% quarter -1.60..+1.25 lower in 25 of 40
+RESULT fhd-center16 cpu d9 / main: median +7.44% quarter +6.31..+8.61 lower in 1 of 40
+RESULT fhd-center16 cpu plain / main: median -2.91% quarter -3.93..-2.06 lower in 39 of 40
+RESULT fhd-center16 cpu plain / main again: median -3.01% quarter -3.50..-1.76 lower in 38 of 40
+RESULT fhd-center16 cpu plain / d9: median -9.59% quarter -10.84..-8.30 lower in 40 of 40
+RESULT fhd-center16 cpu plain / d9 again: median -9.37% quarter -10.27..-8.42 lower in 39 of 40
+RESULT fhd-center16 rss main again / main: median -0.02% quarter -0.08..+0.17 lower in 22 of 40
+RESULT fhd-center16 rss d9 again / d9: median +0.01% quarter -0.07..+0.15 lower in 16 of 40
+RESULT fhd-center16 rss d9 / main: median +1.21% quarter +1.12..+1.31 lower in 0 of 40
+RESULT fhd-center16 rss plain / main: median -0.59% quarter -0.73..-0.44 lower in 40 of 40
+RESULT fhd-center16 rss plain / main again: median -0.59% quarter -0.69..-0.51 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9: median -1.74% quarter -1.85..-1.61 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9 again: median -1.77% quarter -1.86..-1.71 lower in 40 of 40
+TOTAL fhd-center16  wall  main  274.1 ( +0.0%) | main again  274.8 ( +0.2%) | d9  295.4 ( +7.4%) | d9 again  292.5 ( +6.7%) | plain  265.7 ( -3.3%)
+TOTAL fhd-center16  cpu   main  415.7 ( +0.0%) | main again  416.4 ( +0.1%) | d9  448.9 ( +7.4%) | d9 again  445.3 ( +6.9%) | plain  404.2 ( -2.9%)
+TOTAL fhd-center16  user  main  324.4 ( +0.0%) | main again  324.1 ( -0.6%) | d9  347.4 ( +7.2%) | d9 again  348.3 ( +7.3%) | plain  313.2 ( -3.9%)
+TOTAL fhd-center16  sys   main   91.3 ( +0.0%) | main again   91.4 ( +0.9%) | d9  100.0 ( +8.2%) | d9 again   98.0 ( +7.4%) | plain   92.6 ( +0.6%)
+TOTAL fhd-center16  rss   main  155.1 ( +0.0%) | main again  155.2 ( -0.0%) | d9  157.0 ( +1.2%) | d9 again  157.1 ( +1.2%) | plain  154.3 ( -0.6%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'd9 again': ['5d28b19f98b7'], 'plain': ['5d28b19f98b7']}
+PICTURE fhd-chase16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 449585
+PICTURE fhd-chase16 main against d9: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+PICTURE fhd-chase16 main against plain: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+RESULT fhd-chase16 wall main again / main: median -0.06% quarter -0.97..+0.65 lower in 20 of 40
+RESULT fhd-chase16 wall d9 again / d9: median -0.16% quarter -0.78..+0.67 lower in 25 of 40
+RESULT fhd-chase16 wall d9 / main: median +7.32% quarter +6.22..+7.87 lower in 0 of 40
+RESULT fhd-chase16 wall plain / main: median -3.42% quarter -3.83..-2.74 lower in 39 of 40
+RESULT fhd-chase16 wall plain / main again: median -3.36% quarter -3.73..-2.70 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9: median -9.85% quarter -10.26..-8.88 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9 again: median -9.55% quarter -10.22..-8.48 lower in 40 of 40
+RESULT fhd-chase16 cpu main again / main: median +0.09% quarter -0.56..+0.85 lower in 20 of 40
+RESULT fhd-chase16 cpu d9 again / d9: median -0.63% quarter -0.93..+0.77 lower in 25 of 40
+RESULT fhd-chase16 cpu d9 / main: median +7.60% quarter +6.66..+8.35 lower in 0 of 40
+RESULT fhd-chase16 cpu plain / main: median -2.09% quarter -3.13..-1.38 lower in 38 of 40
+RESULT fhd-chase16 cpu plain / main again: median -2.25% quarter -2.88..-1.67 lower in 39 of 40
+RESULT fhd-chase16 cpu plain / d9: median -8.92% quarter -10.10..-8.12 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9 again: median -8.99% quarter -9.50..-7.83 lower in 40 of 40
+RESULT fhd-chase16 rss main again / main: median -0.02% quarter -0.10..+0.07 lower in 22 of 40
+RESULT fhd-chase16 rss d9 again / d9: median +0.03% quarter -0.09..+0.13 lower in 19 of 40
+RESULT fhd-chase16 rss d9 / main: median +1.07% quarter +0.98..+1.19 lower in 0 of 40
+RESULT fhd-chase16 rss plain / main: median -0.58% quarter -0.67..-0.48 lower in 40 of 40
+RESULT fhd-chase16 rss plain / main again: median -0.54% quarter -0.71..-0.47 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9: median -1.65% quarter -1.73..-1.50 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9 again: median -1.63% quarter -1.76..-1.55 lower in 40 of 40
+TOTAL fhd-chase16   wall  main  273.4 ( +0.0%) | main again  273.3 ( -0.1%) | d9  293.3 ( +7.3%) | d9 again  292.4 ( +6.9%) | plain  264.2 ( -3.4%)
+TOTAL fhd-chase16   cpu   main  393.5 ( +0.0%) | main again  394.8 ( +0.1%) | d9  424.1 ( +7.6%) | d9 again  422.8 ( +7.4%) | plain  385.7 ( -2.1%)
+TOTAL fhd-chase16   user  main  300.1 ( +0.0%) | main again  301.1 ( +0.3%) | d9  324.9 ( +8.0%) | d9 again  322.4 ( +7.4%) | plain  291.5 ( -2.2%)
+TOTAL fhd-chase16   sys   main   94.6 ( +0.0%) | main again   93.5 ( +0.2%) | d9  100.2 ( +7.4%) | d9 again   99.5 ( +6.4%) | plain   94.6 ( +0.1%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.1 ( -0.0%) | d9  157.8 ( +1.1%) | d9 again  157.8 ( +1.1%) | plain  155.2 ( -0.6%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'd9 again': ['6b72f60978ac'], 'plain': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | d9 again    0.0  +0.0 /    0.0  +0.0 | plain    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   61.1  +0.0 /   61.3  +0.0 | main again   61.0  -0.2 /   61.3  -0.0 | d9   61.5  +0.4 /   61.9  +0.5 | d9 again   61.3  +0.2 /   61.4  +0.0 | plain   61.7  +0.6 /   62.3  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.4  +0.0 /    2.0  +0.0 | main again    2.4  +0.0 /    2.0  +0.0 | d9    6.0  +3.6 /    6.0  +4.0 | d9 again    6.0  +3.6 /    6.0  +4.0 | plain    5.9  +3.5 /    6.0  +4.0
+STAGE core pipeline    main   20.6  +0.0 /   21.0  +0.0 | main again   20.7  +0.0 /   21.0  -0.0 | d9   57.0 +36.4 /   57.0 +36.0 | d9 again   57.2 +36.6 /   57.5 +36.5 | plain   38.9 +18.3 /   39.0 +18.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  -0.0 /    0.0  +0.0 | d9 again    0.3  -0.0 /    0.0  +0.0 | plain    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   36.5  +0.0 /   36.5  +0.0 | main again   36.9  +0.4 /   37.0  +0.5 | d9                           - | d9 again                           - | plain                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  +0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  +0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    2.0  +1.0 | d9 again    1.5  +0.1 /    1.0  +0.0 | plain    1.5  +0.0 /    2.0  +1.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   60.1  +0.0 /  156.2  +0.0 | main again   59.4  -0.7 /  155.3  -1.0 | d9   66.3  +6.2 /  175.5 +19.2 | d9 again   66.4  +6.3 /  175.3 +19.0 | plain   62.3  +2.2 /  162.7  +6.5
+STAGE ui layout        main    2.2  +0.0 /    2.2  +0.0 | main again    2.2  +0.0 /    2.2  +0.0 | d9    2.1  -0.0 /    1.9  -0.3 | d9 again    2.1  -0.1 /    1.6  -0.5 | plain    2.1  -0.1 /    2.4  +0.2
+STAGE geometry         main    1.3  +0.0 /    1.0  +0.0 | main again    1.3  +0.0 /    1.0  +0.0 | d9    1.3  +0.0 /    1.0  -0.0 | d9 again    1.3  +0.0 /    1.0  -0.0 | plain    1.3  +0.0 /    1.0  +0.0
+STAGE wait, copy       main   16.2  +0.0 /   38.9  +0.0 | main again   16.0  -0.2 /   38.8  -0.1 | d9   17.7  +1.5 /   45.0  +6.1 | d9 again   17.6  +1.4 /   44.7  +5.8 | plain   16.6  +0.4 /   40.6  +1.7
+STAGE readback         main    4.9  +0.0 /    4.4  +0.0 | main again    4.9  +0.0 /    4.4  -0.0 | d9    4.9  +0.1 /    4.7  +0.3 | d9 again    4.9  +0.1 /    4.5  +0.2 | plain    4.9  +0.1 /    4.5  +0.1
+STAGE write            main    3.1  +0.0 /    3.0  +0.0 | main again    3.1  +0.0 /    3.0  +0.0 | d9    3.0  -0.0 /    3.0  +0.0 | d9 again    3.1  +0.0 /    3.0  +0.0 | plain    3.1  -0.0 /    3.0  +0.0
+STAGE start, exit      main   19.1  +0.0 /   18.4  +0.0 | main again   19.2  +0.0 /   18.7  +0.3 | d9   19.3  +0.1 /   18.8  +0.3 | d9 again   19.4  +0.3 /   18.9  +0.5 | plain   19.0  -0.2 /   18.4  -0.0
+STAGE = whole          main  230.4  +0.0 /  348.4  +0.0 | main again  229.4  -1.0 /  347.7  -0.7 | d9  242.0 +11.5 /  378.6 +30.2 | d9 again  242.5 +12.1 /  377.6 +29.2 | plain  217.8 -12.6 /  341.3  -7.1
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+# (plain, 2) job 163517806489 completed success
+CPU Model name:                              AMD EPYC 7763 64-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+  Downloaded static_assertions v1.1.0
+   Compiling static_assertions v1.1.0
+BUILD main 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1
+   Compiling static_assertions v1.1.0
+  --> src/load.rs:32:5
+BUILD d9 d9ed2ec823af975179e683c6e0badd398e3a687a
+  --> src/load.rs:32:5
+BUILD plain 3cf585d890f91e5b738270a2f1ace9ea79d7a334
+BUILD main-marks 1b693fbee88f17c476b3cd99943203026f09a0a8
+  --> src/load.rs:32:5
+BUILD d9-marks 724e956e9e5bbcf35435e808c9dab0975ea3a28b
+  --> src/load.rs:32:5
+BUILD plain-marks 1807a07a6a07637c0ebb934876135edc360680ad
+PICTURE fhd-orbit d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 430511
+PICTURE fhd-orbit main against d9: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+PICTURE fhd-orbit main against plain: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+RESULT fhd-orbit wall main again / main: median -0.01% quarter -0.42..+0.76 lower in 20 of 40
+RESULT fhd-orbit wall d9 again / d9: median +0.29% quarter -0.29..+0.96 lower in 13 of 40
+RESULT fhd-orbit wall d9 / main: median +7.06% quarter +6.65..+7.79 lower in 0 of 40
+RESULT fhd-orbit wall plain / main: median -3.78% quarter -4.38..-3.07 lower in 39 of 40
+RESULT fhd-orbit wall plain / main again: median -3.95% quarter -4.55..-3.13 lower in 39 of 40
+RESULT fhd-orbit wall plain / d9: median -10.21% quarter -10.72..-9.59 lower in 40 of 40
+RESULT fhd-orbit wall plain / d9 again: median -10.53% quarter -11.19..-9.88 lower in 40 of 40
+RESULT fhd-orbit cpu main again / main: median -0.03% quarter -0.47..+0.63 lower in 21 of 40
+RESULT fhd-orbit cpu d9 again / d9: median -0.13% quarter -0.66..+0.93 lower in 21 of 40
+RESULT fhd-orbit cpu d9 / main: median +9.98% quarter +8.93..+10.61 lower in 0 of 40
+RESULT fhd-orbit cpu plain / main: median -1.11% quarter -1.81..-0.70 lower in 37 of 40
+RESULT fhd-orbit cpu plain / main again: median -1.09% quarter -1.82..-0.24 lower in 36 of 40
+RESULT fhd-orbit cpu plain / d9: median -10.08% quarter -10.47..-9.47 lower in 40 of 40
+RESULT fhd-orbit cpu plain / d9 again: median -10.04% quarter -10.83..-9.15 lower in 40 of 40
+RESULT fhd-orbit rss main again / main: median +0.04% quarter -0.08..+0.16 lower in 16 of 40
+RESULT fhd-orbit rss d9 again / d9: median -0.02% quarter -0.14..+0.06 lower in 22 of 40
+RESULT fhd-orbit rss d9 / main: median -0.44% quarter -0.51..-0.36 lower in 39 of 40
+RESULT fhd-orbit rss plain / main: median -1.94% quarter -2.00..-1.88 lower in 40 of 40
+RESULT fhd-orbit rss plain / main again: median -1.98% quarter -2.08..-1.89 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9: median -1.50% quarter -1.56..-1.45 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9 again: median -1.47% quarter -1.55..-1.41 lower in 40 of 40
+TOTAL fhd-orbit     wall  main  269.8 ( +0.0%) | main again  270.3 ( -0.0%) | d9  288.9 ( +7.1%) | d9 again  289.3 ( +7.4%) | plain  259.8 ( -3.8%)
+TOTAL fhd-orbit     cpu   main  428.9 ( +0.0%) | main again  428.2 ( -0.0%) | d9  470.8 (+10.0%) | d9 again  470.9 ( +9.8%) | plain  423.6 ( -1.1%)
+TOTAL fhd-orbit     user  main  328.7 ( +0.0%) | main again  328.3 ( -0.4%) | d9  368.4 (+12.4%) | d9 again  372.2 (+13.1%) | plain  323.7 ( -1.7%)
+TOTAL fhd-orbit     sys   main  101.0 ( +0.0%) | main again  100.6 ( +0.1%) | d9  103.1 ( +1.6%) | d9 again   98.3 ( -2.0%) | plain  100.9 ( -1.7%)
+TOTAL fhd-orbit     rss   main  149.6 ( +0.0%) | main again  149.6 ( +0.0%) | d9  148.9 ( -0.4%) | d9 again  148.8 ( -0.5%) | plain  146.7 ( -1.9%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+PICTURE fhd-center16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 680718
+PICTURE fhd-center16 main against d9: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+PICTURE fhd-center16 main against plain: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+RESULT fhd-center16 wall main again / main: median -0.18% quarter -0.79..+0.49 lower in 24 of 40
+RESULT fhd-center16 wall d9 again / d9: median +0.07% quarter -0.39..+0.57 lower in 18 of 40
+RESULT fhd-center16 wall d9 / main: median +5.98% quarter +5.49..+6.80 lower in 0 of 40
+RESULT fhd-center16 wall plain / main: median -3.43% quarter -3.86..-2.96 lower in 40 of 40
+RESULT fhd-center16 wall plain / main again: median -3.40% quarter -3.81..-2.59 lower in 40 of 40
+RESULT fhd-center16 wall plain / d9: median -8.90% quarter -9.28..-8.46 lower in 40 of 40
+RESULT fhd-center16 wall plain / d9 again: median -8.73% quarter -9.51..-8.37 lower in 40 of 40
+RESULT fhd-center16 cpu main again / main: median +0.10% quarter -0.47..+0.84 lower in 18 of 40
+RESULT fhd-center16 cpu d9 again / d9: median -0.32% quarter -0.58..+0.54 lower in 24 of 40
+RESULT fhd-center16 cpu d9 / main: median +6.32% quarter +5.99..+7.17 lower in 0 of 40
+RESULT fhd-center16 cpu plain / main: median -2.84% quarter -3.52..-2.31 lower in 40 of 40
+RESULT fhd-center16 cpu plain / main again: median -3.00% quarter -3.50..-2.46 lower in 40 of 40
+RESULT fhd-center16 cpu plain / d9: median -8.95% quarter -9.33..-8.43 lower in 40 of 40
+RESULT fhd-center16 cpu plain / d9 again: median -8.47% quarter -9.39..-7.97 lower in 40 of 40
+RESULT fhd-center16 rss main again / main: median -0.01% quarter -0.09..+0.09 lower in 21 of 40
+RESULT fhd-center16 rss d9 again / d9: median -0.05% quarter -0.12..+0.05 lower in 24 of 40
+RESULT fhd-center16 rss d9 / main: median +1.21% quarter +1.15..+1.30 lower in 0 of 40
+RESULT fhd-center16 rss plain / main: median -0.66% quarter -0.70..-0.54 lower in 40 of 40
+RESULT fhd-center16 rss plain / main again: median -0.61% quarter -0.71..-0.51 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9: median -1.83% quarter -1.89..-1.76 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9 again: median -1.78% quarter -1.89..-1.70 lower in 40 of 40
+TOTAL fhd-center16  wall  main  333.8 ( +0.0%) | main again  333.8 ( -0.2%) | d9  353.8 ( +6.0%) | d9 again  354.5 ( +6.0%) | plain  322.5 ( -3.4%)
+TOTAL fhd-center16  cpu   main  525.8 ( +0.0%) | main again  526.7 ( +0.1%) | d9  560.7 ( +6.3%) | d9 again  559.4 ( +6.3%) | plain  510.8 ( -2.8%)
+TOTAL fhd-center16  user  main  421.6 ( +0.0%) | main again  424.1 ( +0.3%) | d9  456.6 ( +8.0%) | d9 again  453.9 ( +7.8%) | plain  408.3 ( -3.4%)
+TOTAL fhd-center16  sys   main  103.7 ( +0.0%) | main again  103.3 ( +0.1%) | d9  105.4 ( +1.7%) | d9 again  105.3 ( +2.3%) | plain  103.4 ( -2.1%)
+TOTAL fhd-center16  rss   main  154.9 ( +0.0%) | main again  154.8 ( -0.0%) | d9  156.8 ( +1.2%) | d9 again  156.7 ( +1.2%) | plain  153.9 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'd9 again': ['5d28b19f98b7'], 'plain': ['5d28b19f98b7']}
+PICTURE fhd-chase16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 449585
+PICTURE fhd-chase16 main against d9: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+PICTURE fhd-chase16 main against plain: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+RESULT fhd-chase16 wall main again / main: median -0.12% quarter -0.32..+0.78 lower in 21 of 40
+RESULT fhd-chase16 wall d9 again / d9: median +0.06% quarter -0.22..+0.55 lower in 18 of 40
+RESULT fhd-chase16 wall d9 / main: median +6.07% quarter +5.68..+6.62 lower in 0 of 40
+RESULT fhd-chase16 wall plain / main: median -2.85% quarter -3.22..-2.23 lower in 40 of 40
+RESULT fhd-chase16 wall plain / main again: median -2.88% quarter -3.39..-2.52 lower in 39 of 40
+RESULT fhd-chase16 wall plain / d9: median -8.45% quarter -8.91..-7.85 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9 again: median -8.58% quarter -9.01..-8.29 lower in 40 of 40
+RESULT fhd-chase16 cpu main again / main: median +0.08% quarter -0.47..+0.72 lower in 18 of 40
+RESULT fhd-chase16 cpu d9 again / d9: median +0.11% quarter -0.65..+0.44 lower in 18 of 40
+RESULT fhd-chase16 cpu d9 / main: median +6.88% quarter +6.06..+7.33 lower in 0 of 40
+RESULT fhd-chase16 cpu plain / main: median -2.35% quarter -2.80..-1.95 lower in 39 of 40
+RESULT fhd-chase16 cpu plain / main again: median -2.38% quarter -2.85..-1.63 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9: median -8.37% quarter -8.75..-7.97 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9 again: median -8.40% quarter -8.82..-7.92 lower in 40 of 40
+RESULT fhd-chase16 rss main again / main: median +0.03% quarter -0.10..+0.14 lower in 15 of 40
+RESULT fhd-chase16 rss d9 again / d9: median -0.02% quarter -0.12..+0.08 lower in 23 of 40
+RESULT fhd-chase16 rss d9 / main: median +1.09% quarter +1.00..+1.26 lower in 0 of 40
+RESULT fhd-chase16 rss plain / main: median -0.72% quarter -0.88..-0.62 lower in 40 of 40
+RESULT fhd-chase16 rss plain / main again: median -0.78% quarter -0.88..-0.68 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9: median -1.84% quarter -1.92..-1.74 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9 again: median -1.83% quarter -1.94..-1.70 lower in 40 of 40
+TOTAL fhd-chase16   wall  main  324.5 ( +0.0%) | main again  325.3 ( -0.1%) | d9  344.4 ( +6.1%) | d9 again  344.7 ( +6.2%) | plain  315.4 ( -2.9%)
+TOTAL fhd-chase16   cpu   main  484.2 ( +0.0%) | main again  485.2 ( +0.1%) | d9  518.0 ( +6.9%) | d9 again  517.6 ( +6.6%) | plain  474.2 ( -2.4%)
+TOTAL fhd-chase16   user  main  380.4 ( +0.0%) | main again  379.2 ( -0.0%) | d9  412.4 ( +8.2%) | d9 again  414.6 ( +9.2%) | plain  369.4 ( -2.3%)
+TOTAL fhd-chase16   sys   main  105.0 ( +0.0%) | main again  105.9 ( -0.2%) | d9  106.2 ( +2.2%) | d9 again  102.8 ( -1.3%) | plain  106.3 ( -1.3%)
+TOTAL fhd-chase16   rss   main  155.8 ( +0.0%) | main again  155.8 ( +0.0%) | d9  157.5 ( +1.1%) | d9 again  157.5 ( +1.1%) | plain  154.6 ( -0.7%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'd9 again': ['6b72f60978ac'], 'plain': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | d9 again    0.0  +0.0 /    0.0  +0.0 | plain    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   71.1  +0.0 /   71.5  +0.0 | main again   71.2  +0.0 /   71.5  +0.0 | d9   72.0  +0.9 /   72.5  +1.0 | d9 again   71.9  +0.7 /   72.5  +1.0 | plain   72.8  +1.6 /   73.4  +2.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.8  +0.0 /    3.0  +0.0 | main again    2.8  +0.0 /    3.0  -0.0 | d9    7.2  +4.3 /    7.0  +4.0 | d9 again    7.1  +4.3 /    7.0  +4.0 | plain    6.9  +4.1 /    7.0  +4.0
+STAGE core pipeline    main   24.7  +0.0 /   25.0  +0.0 | main again   24.7  -0.0 /   25.0  +0.0 | d9   70.7 +46.0 /   71.0 +46.0 | d9 again   71.0 +46.3 /   71.0 +46.0 | plain   47.9 +23.2 /   48.0 +23.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | d9 again    0.3  +0.0 /    0.0  +0.0 | plain    0.4  +0.1 /    0.5  +0.5
+STAGE compact pipeline main   43.9  +0.0 /   44.0  +0.0 | main again   44.0  +0.1 /   44.0  +0.0 | d9                           - | d9 again                           - | plain                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.5  +0.0 /    1.0  +0.0 | main again    1.5  -0.0 /    1.0  +0.0 | d9    1.5  +0.1 /    1.0  -0.0 | d9 again    1.5  +0.1 /    1.0  +0.0 | plain    1.5  +0.1 /    2.0  +1.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.2  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   72.9  +0.0 /  200.6  +0.0 | main again   72.8  -0.1 /  201.1  +0.5 | d9   81.0  +8.1 /  227.4 +26.8 | d9 again   81.4  +8.5 /  227.5 +26.9 | plain   76.1  +3.2 /  208.7  +8.1
+STAGE ui layout        main    2.4  +0.0 /    2.5  +0.0 | main again    2.4  -0.0 /    2.5  -0.0 | d9    2.3  -0.1 /    2.3  -0.2 | d9 again    2.3  -0.1 /    2.3  -0.2 | plain    2.3  -0.1 /    2.4  -0.1
+STAGE geometry         main    1.5  +0.0 /    2.0  +0.0 | main again    1.5  -0.0 /    2.0  -0.0 | d9    1.6  +0.1 /    2.0  -0.0 | d9 again    1.6  +0.1 /    1.5  -0.5 | plain    1.6  +0.1 /    1.0  -1.0
+STAGE wait, copy       main   20.5  +0.0 /   51.8  +0.0 | main again   20.5  -0.0 /   51.9  +0.1 | d9   22.5  +2.0 /   59.8  +8.0 | d9 again   22.6  +2.1 /   59.7  +8.0 | plain   21.1  +0.6 /   53.5  +1.8
+STAGE readback         main    6.4  +0.0 /    6.3  +0.0 | main again    6.4  -0.0 /    6.0  -0.3 | d9    6.4  +0.0 /    5.9  -0.3 | d9 again    6.4  -0.0 /    6.0  -0.3 | plain    6.4  +0.0 /    6.1  -0.2
+STAGE write            main    3.6  +0.0 /    3.5  +0.0 | main again    3.7  +0.0 /    4.0  +0.5 | d9    3.7  +0.0 /    4.0  +0.5 | d9 again    3.7  +0.0 /    4.0  +0.5 | plain    3.7  +0.0 /    4.0  +0.5
+STAGE start, exit      main   20.0  +0.0 /   19.5  +0.0 | main again   20.2  +0.2 /   19.4  -0.1 | d9   20.2  +0.2 /   19.7  +0.2 | d9 again   20.3  +0.4 /   19.7  +0.2 | plain   19.6  -0.3 /   19.0  -0.4
+STAGE = whole          main  272.6  +0.0 /  432.2  +0.0 | main again  272.8  +0.2 /  432.5  +0.2 | d9  290.4 +17.7 /  473.7 +41.5 | d9 again  290.5 +17.8 /  473.1 +40.9 | plain  261.2 -11.5 /  425.6  -6.7
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+# (plain, 3) job 163517806303 completed success
+CPU Model name:                              Intel(R) Xeon(R) 6975P-C | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+  Downloaded static_assertions v1.1.0
+   Compiling static_assertions v1.1.0
+BUILD main 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1
+   Compiling static_assertions v1.1.0
+  --> src/load.rs:32:5
+BUILD d9 d9ed2ec823af975179e683c6e0badd398e3a687a
+  --> src/load.rs:32:5
+BUILD plain 60fdae17ee9552df626a2f08a87676610288080e
+BUILD main-marks 7e8175e4559d9375893b5115063dbf8af80d6644
+  --> src/load.rs:32:5
+BUILD d9-marks 345b87c51c9fc0595666cf6c4b4e3ae7446da7a3
+  --> src/load.rs:32:5
+BUILD plain-marks 72f614153814ac72656a9a7f398e6df686b51e0c
+PICTURE fhd-orbit d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 430511
+PICTURE fhd-orbit main against d9: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+PICTURE fhd-orbit main against plain: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+RESULT fhd-orbit wall main again / main: median -0.43% quarter -1.43..+1.21 lower in 24 of 40
+RESULT fhd-orbit wall d9 again / d9: median +0.23% quarter -1.37..+1.73 lower in 18 of 40
+RESULT fhd-orbit wall d9 / main: median +5.19% quarter +3.98..+7.03 lower in 0 of 40
+RESULT fhd-orbit wall plain / main: median -5.64% quarter -6.41..-3.81 lower in 39 of 40
+RESULT fhd-orbit wall plain / main again: median -5.55% quarter -6.91..-3.47 lower in 38 of 40
+RESULT fhd-orbit wall plain / d9: median -10.59% quarter -11.30..-8.66 lower in 40 of 40
+RESULT fhd-orbit wall plain / d9 again: median -10.39% quarter -11.33..-9.12 lower in 40 of 40
+RESULT fhd-orbit cpu main again / main: median +0.00% quarter -1.54..+1.54 lower in 20 of 40
+RESULT fhd-orbit cpu d9 again / d9: median -0.02% quarter -1.02..+1.38 lower in 20 of 40
+RESULT fhd-orbit cpu d9 / main: median +7.85% quarter +6.12..+8.48 lower in 0 of 40
+RESULT fhd-orbit cpu plain / main: median -2.07% quarter -2.67..-1.37 lower in 37 of 40
+RESULT fhd-orbit cpu plain / main again: median -1.75% quarter -3.39..-0.59 lower in 33 of 40
+RESULT fhd-orbit cpu plain / d9: median -8.90% quarter -9.76..-7.41 lower in 40 of 40
+RESULT fhd-orbit cpu plain / d9 again: median -8.85% quarter -9.57..-8.09 lower in 40 of 40
+RESULT fhd-orbit rss main again / main: median +0.04% quarter -0.03..+0.09 lower in 15 of 40
+RESULT fhd-orbit rss d9 again / d9: median -0.02% quarter -0.09..+0.09 lower in 21 of 40
+RESULT fhd-orbit rss d9 / main: median -0.30% quarter -0.40..-0.22 lower in 39 of 40
+RESULT fhd-orbit rss plain / main: median -2.03% quarter -2.13..-1.90 lower in 40 of 40
+RESULT fhd-orbit rss plain / main again: median -2.06% quarter -2.14..-1.97 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9: median -1.74% quarter -1.80..-1.61 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9 again: median -1.72% quarter -1.78..-1.62 lower in 40 of 40
+TOTAL fhd-orbit     wall  main  175.6 ( +0.0%) | main again  176.1 ( -0.4%) | d9  185.6 ( +5.2%) | d9 again  184.5 ( +5.2%) | plain  166.2 ( -5.6%)
+TOTAL fhd-orbit     cpu   main  275.9 ( +0.0%) | main again  274.6 ( +0.0%) | d9  294.8 ( +7.8%) | d9 again  295.3 ( +7.3%) | plain  268.5 ( -2.1%)
+TOTAL fhd-orbit     user  main  223.4 ( +0.0%) | main again  223.1 ( -0.5%) | d9  243.8 ( +8.5%) | d9 again  244.2 ( +8.9%) | plain  218.3 ( -2.7%)
+TOTAL fhd-orbit     sys   main   52.3 ( +0.0%) | main again   52.8 ( +1.2%) | d9   53.4 ( +1.6%) | d9 again   49.6 ( -2.2%) | plain   52.9 ( +0.6%)
+TOTAL fhd-orbit     rss   main  149.9 ( +0.0%) | main again  149.9 ( +0.0%) | d9  149.4 ( -0.3%) | d9 again  149.4 ( -0.3%) | plain  146.8 ( -2.0%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+PICTURE fhd-center16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 680718
+PICTURE fhd-center16 main against d9: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+PICTURE fhd-center16 main against plain: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+RESULT fhd-center16 wall main again / main: median +0.12% quarter -0.81..+1.29 lower in 18 of 40
+RESULT fhd-center16 wall d9 again / d9: median -0.64% quarter -1.56..+0.46 lower in 26 of 40
+RESULT fhd-center16 wall d9 / main: median +4.66% quarter +3.10..+6.34 lower in 0 of 40
+RESULT fhd-center16 wall plain / main: median -3.53% quarter -4.46..-1.64 lower in 39 of 40
+RESULT fhd-center16 wall plain / main again: median -3.27% quarter -4.69..-1.66 lower in 38 of 40
+RESULT fhd-center16 wall plain / d9: median -7.56% quarter -9.35..-6.12 lower in 40 of 40
+RESULT fhd-center16 wall plain / d9 again: median -7.10% quarter -8.01..-6.04 lower in 40 of 40
+RESULT fhd-center16 cpu main again / main: median -0.21% quarter -1.11..+1.00 lower in 22 of 40
+RESULT fhd-center16 cpu d9 again / d9: median -0.68% quarter -1.66..+1.39 lower in 27 of 40
+RESULT fhd-center16 cpu d9 / main: median +4.06% quarter +3.07..+5.83 lower in 0 of 40
+RESULT fhd-center16 cpu plain / main: median -3.38% quarter -4.22..-2.02 lower in 39 of 40
+RESULT fhd-center16 cpu plain / main again: median -3.37% quarter -4.43..-1.66 lower in 38 of 40
+RESULT fhd-center16 cpu plain / d9: median -7.26% quarter -8.29..-5.86 lower in 40 of 40
+RESULT fhd-center16 cpu plain / d9 again: median -6.86% quarter -7.64..-5.20 lower in 40 of 40
+RESULT fhd-center16 rss main again / main: median -0.03% quarter -0.11..+0.11 lower in 23 of 40
+RESULT fhd-center16 rss d9 again / d9: median +0.05% quarter -0.05..+0.15 lower in 16 of 40
+RESULT fhd-center16 rss d9 / main: median +1.30% quarter +1.18..+1.43 lower in 0 of 40
+RESULT fhd-center16 rss plain / main: median -0.52% quarter -0.61..-0.38 lower in 40 of 40
+RESULT fhd-center16 rss plain / main again: median -0.50% quarter -0.57..-0.40 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9: median -1.75% quarter -1.87..-1.69 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9 again: median -1.80% quarter -1.90..-1.73 lower in 40 of 40
+TOTAL fhd-center16  wall  main  230.2 ( +0.0%) | main again  231.0 ( +0.1%) | d9  240.7 ( +4.7%) | d9 again  238.4 ( +3.6%) | plain  223.0 ( -3.5%)
+TOTAL fhd-center16  cpu   main  350.9 ( +0.0%) | main again  351.5 ( -0.2%) | d9  365.4 ( +4.1%) | d9 again  363.4 ( +3.4%) | plain  340.8 ( -3.4%)
+TOTAL fhd-center16  user  main  295.1 ( +0.0%) | main again  292.4 ( -0.7%) | d9  305.8 ( +3.6%) | d9 again  306.4 ( +3.9%) | plain  282.2 ( -4.9%)
+TOTAL fhd-center16  sys   main   57.0 ( +0.0%) | main again   58.9 ( +4.0%) | d9   61.3 ( +9.7%) | d9 again   59.1 ( +1.2%) | plain   60.2 ( +4.2%)
+TOTAL fhd-center16  rss   main  155.3 ( +0.0%) | main again  155.3 ( -0.0%) | d9  157.4 ( +1.3%) | d9 again  157.4 ( +1.3%) | plain  154.5 ( -0.5%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'd9 again': ['5d28b19f98b7'], 'plain': ['5d28b19f98b7']}
+PICTURE fhd-chase16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 449585
+PICTURE fhd-chase16 main against d9: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+PICTURE fhd-chase16 main against plain: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+RESULT fhd-chase16 wall main again / main: median -0.28% quarter -0.61..+0.57 lower in 22 of 40
+RESULT fhd-chase16 wall d9 again / d9: median -0.03% quarter -0.51..+0.48 lower in 21 of 40
+RESULT fhd-chase16 wall d9 / main: median +3.80% quarter +3.14..+4.55 lower in 0 of 40
+RESULT fhd-chase16 wall plain / main: median -4.01% quarter -4.73..-3.07 lower in 40 of 40
+RESULT fhd-chase16 wall plain / main again: median -4.00% quarter -4.59..-3.29 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9: median -7.50% quarter -8.08..-6.83 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9 again: median -7.42% quarter -8.06..-6.92 lower in 40 of 40
+RESULT fhd-chase16 cpu main again / main: median -0.22% quarter -0.79..+0.49 lower in 23 of 40
+RESULT fhd-chase16 cpu d9 again / d9: median +0.07% quarter -1.48..+0.78 lower in 20 of 40
+RESULT fhd-chase16 cpu d9 / main: median +3.93% quarter +3.22..+4.85 lower in 0 of 40
+RESULT fhd-chase16 cpu plain / main: median -3.45% quarter -4.07..-2.35 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / main again: median -3.22% quarter -4.23..-2.48 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9: median -6.97% quarter -7.95..-6.21 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9 again: median -6.95% quarter -7.87..-5.98 lower in 40 of 40
+RESULT fhd-chase16 rss main again / main: median +0.00% quarter -0.07..+0.06 lower in 16 of 40
+RESULT fhd-chase16 rss d9 again / d9: median -0.05% quarter -0.17..+0.16 lower in 25 of 40
+RESULT fhd-chase16 rss d9 / main: median +1.26% quarter +1.16..+1.37 lower in 0 of 40
+RESULT fhd-chase16 rss plain / main: median -0.50% quarter -0.68..-0.42 lower in 40 of 40
+RESULT fhd-chase16 rss plain / main again: median -0.54% quarter -0.61..-0.44 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9: median -1.75% quarter -1.92..-1.61 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9 again: median -1.79% quarter -1.86..-1.62 lower in 40 of 40
+TOTAL fhd-chase16   wall  main  235.8 ( +0.0%) | main again  235.2 ( -0.3%) | d9  244.7 ( +3.8%) | d9 again  244.1 ( +3.8%) | plain  225.5 ( -4.0%)
+TOTAL fhd-chase16   cpu   main  340.5 ( +0.0%) | main again  340.5 ( -0.2%) | d9  354.8 ( +3.9%) | d9 again  353.9 ( +3.8%) | plain  328.2 ( -3.5%)
+TOTAL fhd-chase16   user  main  277.7 ( +0.0%) | main again  276.3 ( -0.8%) | d9  289.3 ( +3.7%) | d9 again  287.5 ( +4.0%) | plain  264.5 ( -4.5%)
+TOTAL fhd-chase16   sys   main   63.5 ( +0.0%) | main again   64.0 ( +2.9%) | d9   64.3 ( +5.3%) | d9 again   67.3 ( +5.1%) | plain   65.0 ( +3.2%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.1 ( +0.0%) | d9  158.1 ( +1.3%) | d9 again  158.1 ( +1.2%) | plain  155.3 ( -0.5%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'd9 again': ['6b72f60978ac'], 'plain': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | d9 again    0.0  +0.0 /    0.0  +0.0 | plain    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   47.0  +0.0 /   47.8  +0.0 | main again   47.1  +0.1 /   47.7  -0.1 | d9   46.2  -0.8 /   46.7  -1.0 | d9 again   46.0  -1.0 /   46.7  -1.0 | plain   46.3  -0.7 /   46.8  -1.0
+STAGE buffers          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.0  +0.0 /    2.0  +0.0 | main again    2.0  +0.0 /    2.0  +0.0 | d9    5.5  +3.5 /    5.0  +3.0 | d9 again    5.4  +3.5 /    5.0  +3.0 | plain    5.3  +3.3 /    5.0  +3.0
+STAGE core pipeline    main   20.0  +0.0 /   20.0  +0.0 | main again   20.0  -0.0 /   20.0  +0.0 | d9   53.7 +33.7 /   54.0 +34.0 | d9 again   53.5 +33.6 /   54.0 +34.0 | plain   37.9 +17.9 /   38.0 +18.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.2  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   35.3  +0.0 /   35.0  +0.0 | main again   35.4  +0.1 /   35.0  +0.0 | d9                           - | d9 again                           - | plain                           -
+STAGE options          main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  -0.0 /    0.0  +0.0 | d9 again    0.0  -0.0 /    0.0  +0.0 | plain    0.0  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.5  +0.0 /    2.0  +0.0 | main again    1.5  -0.0 /    1.5  -0.5 | d9    1.5  +0.0 /    2.0  -0.0 | d9 again    1.5  +0.0 /    1.0  -1.0 | plain    1.5  +0.0 /    1.0  -1.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  +0.0 /    0.0  +0.0
+STAGE encode, submit   main   52.9  +0.0 /  136.7  +0.0 | main again   52.8  -0.1 /  137.3  +0.6 | d9   57.5  +4.6 /  148.8 +12.1 | d9 again   57.5  +4.5 /  149.4 +12.8 | plain   55.0  +2.1 /  140.8  +4.2
+STAGE ui layout        main    1.9  +0.0 /    1.6  +0.0 | main again    1.9  -0.0 /    1.7  +0.0 | d9    1.8  -0.1 /    2.0  +0.4 | d9 again    1.8  -0.1 /    2.0  +0.4 | plain    1.8  -0.1 /    2.0  +0.4
+STAGE geometry         main    1.0  +0.0 /    1.0  +0.0 | main again    1.0  -0.0 /    1.0  +0.0 | d9    1.0  +0.0 /    1.0  -0.0 | d9 again    1.0  -0.0 /    1.0  -0.0 | plain    1.0  -0.0 /    1.0  -0.0
+STAGE wait, copy       main   14.5  +0.0 /   37.1  +0.0 | main again   14.4  -0.1 /   37.1  +0.0 | d9   15.7  +1.1 /   41.2  +4.0 | d9 again   15.6  +1.0 /   41.1  +4.0 | plain   14.9  +0.3 /   38.3  +1.1
+STAGE readback         main    5.7  +0.0 /    5.3  +0.0 | main again    5.7  +0.0 /    5.3  +0.0 | d9    5.6  -0.0 /    5.2  -0.1 | d9 again    5.6  -0.0 /    5.2  -0.1 | plain    5.7  +0.1 /    5.2  -0.0
+STAGE write            main    1.8  +0.0 /    2.0  +0.0 | main again    1.8  +0.0 /    2.0  +0.0 | d9    1.8  -0.0 /    2.0  +0.0 | d9 again    1.8  +0.0 /    2.0  +0.0 | plain    1.8  +0.0 /    2.0  +0.0
+STAGE start, exit      main   12.5  +0.0 /   12.2  +0.0 | main again   12.6  +0.0 /   12.0  -0.1 | d9   12.8  +0.3 /   12.4  +0.3 | d9 again   12.8  +0.3 /   12.3  +0.1 | plain   12.4  -0.1 /   11.7  -0.4
+STAGE = whole          main  196.5  +0.0 /  302.5  +0.0 | main again  197.0  +0.5 /  303.6  +1.0 | d9  203.8  +7.3 /  320.6 +18.1 | d9 again  203.6  +7.1 /  320.4 +17.8 | plain  183.7 -12.8 /  293.5  -9.1
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+# (plain, 4) job 163517806555 completed success
+CPU Model name:                              AMD EPYC 7763 64-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+  Downloaded static_assertions v1.1.0
+   Compiling static_assertions v1.1.0
+BUILD main 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1
+   Compiling static_assertions v1.1.0
+  --> src/load.rs:32:5
+BUILD d9 d9ed2ec823af975179e683c6e0badd398e3a687a
+  --> src/load.rs:32:5
+BUILD plain 59dbbc6f8c060721273444de420c25e959df2a08
+BUILD main-marks 3d3283686dc03eb2702d927ba8531d2134d1feea
+  --> src/load.rs:32:5
+BUILD d9-marks d32e4915b5ab900f18663d4035c721258ee6e16b
+  --> src/load.rs:32:5
+BUILD plain-marks fab77ad9f6da8ac6fd3ef1292e3e602c518b7886
+PICTURE fhd-orbit d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 430511
+PICTURE fhd-orbit main against d9: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+PICTURE fhd-orbit main against plain: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+RESULT fhd-orbit wall main again / main: median -0.08% quarter -0.53..+0.46 lower in 23 of 40
+RESULT fhd-orbit wall d9 again / d9: median +0.06% quarter -0.28..+0.61 lower in 18 of 40
+RESULT fhd-orbit wall d9 / main: median +7.03% quarter +6.77..+7.71 lower in 0 of 40
+RESULT fhd-orbit wall plain / main: median -4.01% quarter -4.52..-3.65 lower in 40 of 40
+RESULT fhd-orbit wall plain / main again: median -4.03% quarter -4.59..-3.49 lower in 40 of 40
+RESULT fhd-orbit wall plain / d9: median -10.55% quarter -10.80..-10.18 lower in 40 of 40
+RESULT fhd-orbit wall plain / d9 again: median -10.64% quarter -11.07..-10.18 lower in 40 of 40
+RESULT fhd-orbit cpu main again / main: median +0.19% quarter -0.75..+0.75 lower in 19 of 40
+RESULT fhd-orbit cpu d9 again / d9: median -0.16% quarter -0.61..+0.44 lower in 23 of 40
+RESULT fhd-orbit cpu d9 / main: median +10.24% quarter +9.51..+11.01 lower in 0 of 40
+RESULT fhd-orbit cpu plain / main: median -1.14% quarter -1.65..-0.59 lower in 37 of 40
+RESULT fhd-orbit cpu plain / main again: median -1.08% quarter -1.96..-0.25 lower in 35 of 40
+RESULT fhd-orbit cpu plain / d9: median -10.22% quarter -10.84..-9.76 lower in 40 of 40
+RESULT fhd-orbit cpu plain / d9 again: median -10.25% quarter -10.73..-9.56 lower in 40 of 40
+RESULT fhd-orbit rss main again / main: median +0.03% quarter -0.05..+0.08 lower in 16 of 40
+RESULT fhd-orbit rss d9 again / d9: median +0.01% quarter -0.07..+0.13 lower in 18 of 40
+RESULT fhd-orbit rss d9 / main: median -0.49% quarter -0.54..-0.41 lower in 39 of 40
+RESULT fhd-orbit rss plain / main: median -1.99% quarter -2.08..-1.92 lower in 40 of 40
+RESULT fhd-orbit rss plain / main again: median -2.00% quarter -2.06..-1.94 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9: median -1.52% quarter -1.57..-1.43 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9 again: median -1.54% quarter -1.59..-1.46 lower in 40 of 40
+TOTAL fhd-orbit     wall  main  261.9 ( +0.0%) | main again  262.0 ( -0.1%) | d9  280.7 ( +7.0%) | d9 again  281.3 ( +7.3%) | plain  251.4 ( -4.0%)
+TOTAL fhd-orbit     cpu   main  417.2 ( +0.0%) | main again  417.3 ( +0.2%) | d9  459.5 (+10.2%) | d9 again  458.9 (+10.1%) | plain  412.7 ( -1.1%)
+TOTAL fhd-orbit     user  main  318.5 ( +0.0%) | main again  315.5 ( -0.9%) | d9  362.5 (+13.0%) | d9 again  361.7 (+13.5%) | plain  316.2 ( -0.1%)
+TOTAL fhd-orbit     sys   main   99.0 ( +0.0%) | main again  101.9 ( +2.2%) | d9   96.8 ( -0.4%) | d9 again   97.4 ( -2.7%) | plain   96.1 ( -5.4%)
+TOTAL fhd-orbit     rss   main  149.6 ( +0.0%) | main again  149.6 ( +0.0%) | d9  148.8 ( -0.5%) | d9 again  148.9 ( -0.5%) | plain  146.6 ( -2.0%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+PICTURE fhd-center16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 680718
+PICTURE fhd-center16 main against d9: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+PICTURE fhd-center16 main against plain: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+RESULT fhd-center16 wall main again / main: median -0.02% quarter -0.44..+0.55 lower in 20 of 40
+RESULT fhd-center16 wall d9 again / d9: median -0.04% quarter -0.38..+0.53 lower in 21 of 40
+RESULT fhd-center16 wall d9 / main: median +6.13% quarter +5.69..+6.52 lower in 0 of 40
+RESULT fhd-center16 wall plain / main: median -3.14% quarter -3.80..-2.76 lower in 39 of 40
+RESULT fhd-center16 wall plain / main again: median -3.23% quarter -3.72..-2.91 lower in 39 of 40
+RESULT fhd-center16 wall plain / d9: median -8.87% quarter -9.09..-8.43 lower in 40 of 40
+RESULT fhd-center16 wall plain / d9 again: median -8.79% quarter -9.20..-8.44 lower in 40 of 40
+RESULT fhd-center16 cpu main again / main: median +0.16% quarter -0.43..+0.69 lower in 18 of 40
+RESULT fhd-center16 cpu d9 again / d9: median +0.04% quarter -0.40..+0.52 lower in 19 of 40
+RESULT fhd-center16 cpu d9 / main: median +6.37% quarter +5.90..+7.00 lower in 0 of 40
+RESULT fhd-center16 cpu plain / main: median -2.57% quarter -3.17..-2.15 lower in 39 of 40
+RESULT fhd-center16 cpu plain / main again: median -2.59% quarter -3.46..-2.12 lower in 39 of 40
+RESULT fhd-center16 cpu plain / d9: median -8.53% quarter -9.07..-8.01 lower in 40 of 40
+RESULT fhd-center16 cpu plain / d9 again: median -8.61% quarter -8.92..-8.18 lower in 40 of 40
+RESULT fhd-center16 rss main again / main: median -0.05% quarter -0.12..+0.07 lower in 23 of 40
+RESULT fhd-center16 rss d9 again / d9: median -0.01% quarter -0.05..+0.07 lower in 21 of 40
+RESULT fhd-center16 rss d9 / main: median +1.19% quarter +1.08..+1.29 lower in 0 of 40
+RESULT fhd-center16 rss plain / main: median -0.68% quarter -0.80..-0.56 lower in 40 of 40
+RESULT fhd-center16 rss plain / main again: median -0.64% quarter -0.75..-0.55 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9: median -1.82% quarter -1.93..-1.70 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9 again: median -1.82% quarter -1.92..-1.73 lower in 40 of 40
+TOTAL fhd-center16  wall  main  324.5 ( +0.0%) | main again  324.5 ( -0.0%) | d9  344.1 ( +6.1%) | d9 again  344.2 ( +6.2%) | plain  313.5 ( -3.1%)
+TOTAL fhd-center16  cpu   main  511.3 ( +0.0%) | main again  511.1 ( +0.2%) | d9  544.4 ( +6.4%) | d9 again  544.8 ( +6.5%) | plain  497.6 ( -2.6%)
+TOTAL fhd-center16  user  main  409.6 ( +0.0%) | main again  412.4 ( +0.7%) | d9  443.7 ( +8.2%) | d9 again  443.4 ( +9.1%) | plain  397.4 ( -2.9%)
+TOTAL fhd-center16  sys   main  101.5 ( +0.0%) | main again  100.7 ( -1.4%) | d9  101.1 ( -0.1%) | d9 again  101.9 ( -1.7%) | plain  100.5 ( -1.0%)
+TOTAL fhd-center16  rss   main  155.0 ( +0.0%) | main again  154.9 ( -0.0%) | d9  156.7 ( +1.2%) | d9 again  156.7 ( +1.2%) | plain  153.9 ( -0.7%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'd9 again': ['5d28b19f98b7'], 'plain': ['5d28b19f98b7']}
+PICTURE fhd-chase16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 449585
+PICTURE fhd-chase16 main against d9: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+PICTURE fhd-chase16 main against plain: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+RESULT fhd-chase16 wall main again / main: median +0.06% quarter -0.21..+0.36 lower in 19 of 40
+RESULT fhd-chase16 wall d9 again / d9: median -0.18% quarter -0.66..+0.29 lower in 22 of 40
+RESULT fhd-chase16 wall d9 / main: median +6.30% quarter +6.05..+6.72 lower in 0 of 40
+RESULT fhd-chase16 wall plain / main: median -3.19% quarter -3.44..-2.80 lower in 40 of 40
+RESULT fhd-chase16 wall plain / main again: median -3.19% quarter -3.54..-2.88 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9: median -8.98% quarter -9.22..-8.61 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9 again: median -8.69% quarter -9.13..-8.48 lower in 40 of 40
+RESULT fhd-chase16 cpu main again / main: median +0.15% quarter -0.71..+0.61 lower in 16 of 40
+RESULT fhd-chase16 cpu d9 again / d9: median +0.08% quarter -0.48..+0.89 lower in 18 of 40
+RESULT fhd-chase16 cpu d9 / main: median +6.32% quarter +5.98..+6.88 lower in 0 of 40
+RESULT fhd-chase16 cpu plain / main: median -2.30% quarter -2.69..-1.77 lower in 39 of 40
+RESULT fhd-chase16 cpu plain / main again: median -2.48% quarter -2.75..-1.90 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9: median -8.18% quarter -8.71..-7.79 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9 again: median -8.36% quarter -8.74..-7.95 lower in 40 of 40
+RESULT fhd-chase16 rss main again / main: median +0.03% quarter -0.12..+0.19 lower in 18 of 40
+RESULT fhd-chase16 rss d9 again / d9: median -0.03% quarter -0.14..+0.07 lower in 23 of 40
+RESULT fhd-chase16 rss d9 / main: median +1.08% quarter +1.00..+1.19 lower in 0 of 40
+RESULT fhd-chase16 rss plain / main: median -0.77% quarter -0.88..-0.66 lower in 40 of 40
+RESULT fhd-chase16 rss plain / main again: median -0.78% quarter -0.88..-0.68 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9: median -1.86% quarter -1.93..-1.77 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9 again: median -1.80% quarter -1.93..-1.69 lower in 40 of 40
+TOTAL fhd-chase16   wall  main  316.0 ( +0.0%) | main again  316.0 ( +0.1%) | d9  336.0 ( +6.3%) | d9 again  335.1 ( +6.1%) | plain  305.8 ( -3.2%)
+TOTAL fhd-chase16   cpu   main  473.1 ( +0.0%) | main again  473.4 ( +0.1%) | d9  503.1 ( +6.3%) | d9 again  504.4 ( +6.6%) | plain  462.0 ( -2.3%)
+TOTAL fhd-chase16   user  main  370.4 ( +0.0%) | main again  373.8 ( +0.4%) | d9  401.5 ( +7.6%) | d9 again  402.1 ( +8.4%) | plain  363.3 ( -1.9%)
+TOTAL fhd-chase16   sys   main  100.8 ( +0.0%) | main again  100.1 ( -0.8%) | d9  101.6 ( +0.6%) | d9 again  100.2 ( +0.7%) | plain   99.5 ( -3.2%)
+TOTAL fhd-chase16   rss   main  155.8 ( +0.0%) | main again  155.8 ( +0.0%) | d9  157.5 ( +1.1%) | d9 again  157.4 ( +1.1%) | plain  154.6 ( -0.8%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'd9 again': ['6b72f60978ac'], 'plain': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | d9 again    0.0  +0.0 /    0.0  +0.0 | plain    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   69.8  +0.0 /   70.4  +0.0 | main again   69.7  -0.0 /   70.4  +0.0 | d9   70.6  +0.8 /   71.3  +0.9 | d9 again   70.7  +0.9 /   71.4  +1.0 | plain   71.1  +1.3 /   71.4  +1.0
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.8  +0.0 /    3.0  +0.0 | main again    2.8  -0.0 /    3.0  +0.0 | d9    7.1  +4.2 /    7.0  +4.0 | d9 again    7.0  +4.2 /    7.0  +4.0 | plain    6.9  +4.1 /    7.0  +4.0
+STAGE core pipeline    main   24.1  +0.0 /   24.0  +0.0 | main again   24.1  -0.0 /   24.0  +0.0 | d9   69.0 +44.9 /   69.0 +45.0 | d9 again   68.9 +44.8 /   69.0 +45.0 | plain   46.4 +22.3 /   46.0 +22.0
+STAGE indices          main    0.3  +0.0 /    0.0  +0.0 | main again    0.3  +0.0 /    0.0  +0.0 | d9    0.3  +0.0 /    0.0  +0.0 | d9 again    0.3  +0.0 /    0.0  +0.0 | plain    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   42.4  +0.0 /   42.0  +0.0 | main again   42.5  +0.0 /   43.0  +1.0 | d9                           - | d9 again                           - | plain                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  +0.0 /    0.0  +0.0 | d9 again    0.1  +0.0 /    0.0  +0.0 | plain    0.1  +0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.2  +0.0 /    1.0  +0.0 | main again    1.2  +0.0 /    1.0  +0.0 | d9    1.3  +0.1 /    1.0  +0.0 | d9 again    1.3  +0.1 /    1.0  +0.0 | plain    1.3  +0.1 /    1.0  +0.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   70.9  +0.0 /  197.4  +0.0 | main again   70.7  -0.2 /  198.8  +1.4 | d9   78.9  +8.0 /  221.9 +24.5 | d9 again   78.9  +8.1 /  222.4 +25.0 | plain   73.9  +3.0 /  205.5  +8.1
+STAGE ui layout        main    2.3  +0.0 /    2.4  +0.0 | main again    2.3  +0.0 /    2.5  +0.1 | d9    2.3  -0.0 /    2.5  +0.1 | d9 again    2.2  -0.0 /    2.4  -0.1 | plain    2.2  -0.0 /    2.2  -0.2
+STAGE geometry         main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.0  -0.0 | d9    1.6  +0.1 /    1.0  -0.0 | d9 again    1.6  +0.1 /    1.0  -0.0 | plain    1.6  +0.1 /    1.5  +0.4
+STAGE wait, copy       main   20.0  +0.0 /   50.2  +0.0 | main again   19.9  -0.1 /   51.0  +0.8 | d9   22.0  +2.1 /   57.7  +7.5 | d9 again   22.0  +2.1 /   57.9  +7.7 | plain   20.6  +0.6 /   52.2  +2.0
+STAGE readback         main    6.3  +0.0 /    5.9  +0.0 | main again    6.3  -0.0 /    5.9  -0.0 | d9    6.3  +0.0 /    6.1  +0.1 | d9 again    6.4  +0.1 /    6.0  +0.0 | plain    6.4  +0.1 /    5.9  -0.0
+STAGE write            main    3.6  +0.0 /    4.0  +0.0 | main again    3.6  +0.0 /    4.0  +0.0 | d9    3.6  +0.0 /    4.0  -0.0 | d9 again    3.6  -0.0 /    4.0  -0.0 | plain    3.6  +0.0 /    4.0  +0.0
+STAGE start, exit      main   19.1  +0.0 /   18.6  +0.0 | main again   19.2  +0.1 /   18.6  -0.0 | d9   19.0  -0.1 /   18.6  +0.0 | d9 again   19.2  +0.1 /   18.8  +0.1 | plain   19.0  -0.1 /   18.4  -0.2
+STAGE = whole          main  265.4  +0.0 /  421.5  +0.0 | main again  264.8  -0.7 /  423.5  +2.0 | d9  282.9 +17.4 /  461.9 +40.4 | d9 again  282.8 +17.4 /  461.9 +40.4 | plain  253.5 -11.9 /  416.6  -4.9
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+# (plain, 5) job 163517806206 completed success
+CPU Model name:                              AMD EPYC 9V45 96-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+  Downloaded static_assertions v1.1.0
+   Compiling static_assertions v1.1.0
+BUILD main 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1
+   Compiling static_assertions v1.1.0
+  --> src/load.rs:32:5
+BUILD d9 d9ed2ec823af975179e683c6e0badd398e3a687a
+  --> src/load.rs:32:5
+BUILD plain 97f54af6367d3c894fc1a77e2a8d468caba33d43
+BUILD main-marks f38f849fce74be771c022ad63fcd06d1e39cd02a
+  --> src/load.rs:32:5
+BUILD d9-marks 2682b9f9c41ef7aeb1b7bcaf51e59b362b4046f3
+  --> src/load.rs:32:5
+BUILD plain-marks e9ff6d6eb30ecdce3e3b0307c2b16c37c0663c2b
+PICTURE fhd-orbit d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 430511
+PICTURE fhd-orbit main against d9: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+PICTURE fhd-orbit main against plain: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+RESULT fhd-orbit wall main again / main: median -0.04% quarter -1.35..+0.62 lower in 21 of 40
+RESULT fhd-orbit wall d9 again / d9: median +0.54% quarter -0.77..+1.84 lower in 15 of 40
+RESULT fhd-orbit wall d9 / main: median +6.10% quarter +3.78..+6.66 lower in 1 of 40
+RESULT fhd-orbit wall plain / main: median -4.65% quarter -5.48..-4.14 lower in 38 of 40
+RESULT fhd-orbit wall plain / main again: median -4.46% quarter -5.39..-3.61 lower in 37 of 40
+RESULT fhd-orbit wall plain / d9: median -9.64% quarter -10.79..-8.74 lower in 39 of 40
+RESULT fhd-orbit wall plain / d9 again: median -10.18% quarter -10.78..-9.28 lower in 39 of 40
+RESULT fhd-orbit cpu main again / main: median -0.06% quarter -1.16..+0.96 lower in 21 of 40
+RESULT fhd-orbit cpu d9 again / d9: median -0.04% quarter -0.67..+1.86 lower in 21 of 40
+RESULT fhd-orbit cpu d9 / main: median +8.53% quarter +7.14..+10.07 lower in 1 of 40
+RESULT fhd-orbit cpu plain / main: median -1.74% quarter -2.37..-0.88 lower in 36 of 40
+RESULT fhd-orbit cpu plain / main again: median -1.72% quarter -2.36..-0.41 lower in 32 of 40
+RESULT fhd-orbit cpu plain / d9: median -9.67% quarter -10.48..-8.29 lower in 40 of 40
+RESULT fhd-orbit cpu plain / d9 again: median -10.04% quarter -10.77..-8.78 lower in 40 of 40
+RESULT fhd-orbit rss main again / main: median -0.01% quarter -0.14..+0.08 lower in 21 of 40
+RESULT fhd-orbit rss d9 again / d9: median +0.01% quarter -0.08..+0.09 lower in 19 of 40
+RESULT fhd-orbit rss d9 / main: median -0.31% quarter -0.40..-0.19 lower in 39 of 40
+RESULT fhd-orbit rss plain / main: median -2.03% quarter -2.09..-1.94 lower in 40 of 40
+RESULT fhd-orbit rss plain / main again: median -2.00% quarter -2.06..-1.92 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9: median -1.73% quarter -1.79..-1.63 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9 again: median -1.72% quarter -1.78..-1.65 lower in 40 of 40
+TOTAL fhd-orbit     wall  main  193.8 ( +0.0%) | main again  193.5 ( -0.0%) | d9  204.4 ( +6.1%) | d9 again  205.9 ( +5.7%) | plain  185.2 ( -4.7%)
+TOTAL fhd-orbit     cpu   main  295.4 ( +0.0%) | main again  296.4 ( -0.1%) | d9  322.3 ( +8.5%) | d9 again  323.6 ( +8.9%) | plain  291.8 ( -1.7%)
+TOTAL fhd-orbit     user  main  215.1 ( +0.0%) | main again  215.7 ( -0.2%) | d9  242.6 (+11.1%) | d9 again  240.8 (+11.3%) | plain  210.0 ( -2.1%)
+TOTAL fhd-orbit     sys   main   80.6 ( +0.0%) | main again   80.1 ( -1.7%) | d9   81.1 ( -0.1%) | d9 again   81.0 ( +1.0%) | plain   79.9 ( +0.1%)
+TOTAL fhd-orbit     rss   main  149.7 ( +0.0%) | main again  149.7 ( -0.0%) | d9  149.2 ( -0.3%) | d9 again  149.2 ( -0.3%) | plain  146.7 ( -2.0%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+PICTURE fhd-center16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 680718
+PICTURE fhd-center16 main against d9: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+PICTURE fhd-center16 main against plain: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+RESULT fhd-center16 wall main again / main: median -0.07% quarter -1.37..+0.88 lower in 20 of 40
+RESULT fhd-center16 wall d9 again / d9: median +0.28% quarter -1.46..+1.69 lower in 17 of 40
+RESULT fhd-center16 wall d9 / main: median +5.81% quarter +4.85..+6.93 lower in 2 of 40
+RESULT fhd-center16 wall plain / main: median -4.26% quarter -5.11..-2.60 lower in 36 of 40
+RESULT fhd-center16 wall plain / main again: median -3.87% quarter -5.12..-2.94 lower in 35 of 40
+RESULT fhd-center16 wall plain / d9: median -9.52% quarter -10.50..-7.99 lower in 40 of 40
+RESULT fhd-center16 wall plain / d9 again: median -9.27% quarter -10.40..-8.29 lower in 40 of 40
+RESULT fhd-center16 cpu main again / main: median -0.30% quarter -0.96..+0.67 lower in 23 of 40
+RESULT fhd-center16 cpu d9 again / d9: median +0.08% quarter -1.06..+1.12 lower in 19 of 40
+RESULT fhd-center16 cpu d9 / main: median +6.62% quarter +5.55..+7.60 lower in 2 of 40
+RESULT fhd-center16 cpu plain / main: median -3.39% quarter -4.29..-2.21 lower in 39 of 40
+RESULT fhd-center16 cpu plain / main again: median -3.36% quarter -3.91..-2.20 lower in 35 of 40
+RESULT fhd-center16 cpu plain / d9: median -9.53% quarter -10.48..-8.35 lower in 40 of 40
+RESULT fhd-center16 cpu plain / d9 again: median -9.08% quarter -9.69..-8.38 lower in 40 of 40
+RESULT fhd-center16 rss main again / main: median -0.05% quarter -0.17..+0.15 lower in 23 of 40
+RESULT fhd-center16 rss d9 again / d9: median +0.03% quarter -0.02..+0.09 lower in 17 of 40
+RESULT fhd-center16 rss d9 / main: median +1.17% quarter +1.09..+1.31 lower in 2 of 40
+RESULT fhd-center16 rss plain / main: median -0.63% quarter -0.73..-0.43 lower in 40 of 40
+RESULT fhd-center16 rss plain / main again: median -0.61% quarter -0.70..-0.50 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9: median -1.76% quarter -1.83..-1.69 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9 again: median -1.79% quarter -1.86..-1.67 lower in 40 of 40
+TOTAL fhd-center16  wall  main  237.6 ( +0.0%) | main again  237.5 ( -0.1%) | d9  252.1 ( +5.8%) | d9 again  252.4 ( +6.1%) | plain  228.1 ( -4.3%)
+TOTAL fhd-center16  cpu   main  362.2 ( +0.0%) | main again  362.8 ( -0.3%) | d9  387.7 ( +6.6%) | d9 again  385.4 ( +6.7%) | plain  350.2 ( -3.4%)
+TOTAL fhd-center16  user  main  279.0 ( +0.0%) | main again  279.2 ( -0.2%) | d9  300.2 ( +7.2%) | d9 again  295.9 ( +5.9%) | plain  265.0 ( -4.9%)
+TOTAL fhd-center16  sys   main   83.4 ( +0.0%) | main again   84.6 ( +0.4%) | d9   89.2 ( +6.1%) | d9 again   90.1 ( +8.3%) | plain   85.5 ( +3.1%)
+TOTAL fhd-center16  rss   main  155.2 ( +0.0%) | main again  155.2 ( -0.0%) | d9  157.1 ( +1.2%) | d9 again  157.1 ( +1.2%) | plain  154.3 ( -0.6%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'd9 again': ['5d28b19f98b7'], 'plain': ['5d28b19f98b7']}
+PICTURE fhd-chase16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 449585
+PICTURE fhd-chase16 main against d9: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+PICTURE fhd-chase16 main against plain: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+RESULT fhd-chase16 wall main again / main: median -0.06% quarter -0.81..+1.37 lower in 22 of 40
+RESULT fhd-chase16 wall d9 again / d9: median -0.30% quarter -1.09..+0.61 lower in 23 of 40
+RESULT fhd-chase16 wall d9 / main: median +6.19% quarter +4.91..+7.71 lower in 1 of 40
+RESULT fhd-chase16 wall plain / main: median -3.18% quarter -3.81..-2.38 lower in 39 of 40
+RESULT fhd-chase16 wall plain / main again: median -3.04% quarter -4.18..-1.83 lower in 39 of 40
+RESULT fhd-chase16 wall plain / d9: median -8.86% quarter -9.98..-7.67 lower in 40 of 40
+RESULT fhd-chase16 wall plain / d9 again: median -8.97% quarter -9.68..-7.27 lower in 40 of 40
+RESULT fhd-chase16 cpu main again / main: median +0.39% quarter -1.15..+1.46 lower in 16 of 40
+RESULT fhd-chase16 cpu d9 again / d9: median -0.32% quarter -1.61..+1.18 lower in 23 of 40
+RESULT fhd-chase16 cpu d9 / main: median +7.00% quarter +5.65..+8.55 lower in 1 of 40
+RESULT fhd-chase16 cpu plain / main: median -2.22% quarter -3.27..-1.22 lower in 39 of 40
+RESULT fhd-chase16 cpu plain / main again: median -2.27% quarter -3.33..-1.56 lower in 39 of 40
+RESULT fhd-chase16 cpu plain / d9: median -9.07% quarter -9.79..-7.57 lower in 40 of 40
+RESULT fhd-chase16 cpu plain / d9 again: median -8.52% quarter -9.55..-7.36 lower in 40 of 40
+RESULT fhd-chase16 rss main again / main: median -0.01% quarter -0.06..+0.09 lower in 21 of 40
+RESULT fhd-chase16 rss d9 again / d9: median -0.02% quarter -0.13..+0.16 lower in 22 of 40
+RESULT fhd-chase16 rss d9 / main: median +1.08% quarter +0.96..+1.21 lower in 0 of 40
+RESULT fhd-chase16 rss plain / main: median -0.60% quarter -0.74..-0.53 lower in 40 of 40
+RESULT fhd-chase16 rss plain / main again: median -0.63% quarter -0.71..-0.53 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9: median -1.69% quarter -1.79..-1.59 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9 again: median -1.69% quarter -1.77..-1.58 lower in 40 of 40
+TOTAL fhd-chase16   wall  main  229.0 ( +0.0%) | main again  228.7 ( -0.1%) | d9  243.4 ( +6.2%) | d9 again  242.9 ( +6.1%) | plain  222.1 ( -3.2%)
+TOTAL fhd-chase16   cpu   main  332.7 ( +0.0%) | main again  332.6 ( +0.4%) | d9  355.9 ( +7.0%) | d9 again  355.8 ( +6.7%) | plain  325.2 ( -2.2%)
+TOTAL fhd-chase16   user  main  248.3 ( +0.0%) | main again  248.4 ( +0.1%) | d9  269.6 ( +8.5%) | d9 again  269.2 ( +7.8%) | plain  240.3 ( -3.1%)
+TOTAL fhd-chase16   sys   main   83.7 ( +0.0%) | main again   83.9 ( -0.7%) | d9   87.4 ( +4.9%) | d9 again   87.0 ( +3.6%) | plain   84.5 ( +0.4%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.1 ( -0.0%) | d9  157.8 ( +1.1%) | d9 again  157.8 ( +1.1%) | plain  155.1 ( -0.6%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'd9 again': ['6b72f60978ac'], 'plain': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | d9 again    0.0  +0.0 /    0.0  +0.0 | plain    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   45.4  +0.0 /   45.8  +0.0 | main again   45.1  -0.3 /   45.3  -0.5 | d9   46.1  +0.7 /   46.3  +0.5 | d9 again   46.0  +0.6 /   46.3  +0.5 | plain   46.5  +1.0 /   46.4  +0.5
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.0  +0.0 /    2.0  +0.0 | main again    2.0  -0.0 /    2.0  +0.0 | d9    4.9  +2.9 /    5.0  +3.0 | d9 again    4.9  +2.9 /    5.0  +3.0 | plain    4.9  +2.9 /    5.0  +3.0
+STAGE core pipeline    main   16.1  +0.0 /   16.0  +0.0 | main again   16.1  -0.0 /   16.0  +0.0 | d9   44.5 +28.4 /   44.5 +28.5 | d9 again   44.3 +28.3 /   44.5 +28.5 | plain   30.7 +14.7 /   31.0 +15.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   28.1  +0.0 /   28.0  +0.0 | main again   28.2  +0.1 /   28.0  -0.0 | d9                           - | d9 again                           - | plain                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  -0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.5  +0.5 | d9    1.5  +0.0 /    1.0  +0.0 | d9 again    1.4  +0.0 /    2.0  +1.0 | plain    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  +0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  +0.0 /    0.0  +0.0
+STAGE encode, submit   main   50.1  +0.0 /  130.1  +0.0 | main again   50.3  +0.2 /  129.5  -0.6 | d9   55.5  +5.4 /  146.2 +16.2 | d9 again   55.5  +5.4 /  146.8 +16.7 | plain   52.2  +2.1 /  135.8  +5.7
+STAGE ui layout        main    1.9  +0.0 /    2.1  +0.0 | main again    1.9  +0.0 /    2.1  +0.0 | d9    1.9  -0.0 /    1.6  -0.5 | d9 again    1.8  -0.1 /    2.1  -0.0 | plain    1.9  -0.0 /    2.1  -0.1
+STAGE geometry         main    1.0  +0.0 /    1.0  +0.0 | main again    1.0  +0.0 /    1.0  +0.0 | d9    1.1  +0.0 /    1.0  +0.0 | d9 again    1.1  +0.0 /    1.0  +0.0 | plain    1.1  +0.0 /    1.0  +0.0
+STAGE wait, copy       main   13.6  +0.0 /   32.6  +0.0 | main again   13.7  +0.1 /   32.3  -0.3 | d9   14.9  +1.3 /   37.2  +4.6 | d9 again   15.0  +1.4 /   37.1  +4.5 | plain   13.9  +0.2 /   33.7  +1.1
+STAGE readback         main    4.4  +0.0 /    4.0  +0.0 | main again    4.4  +0.0 /    4.0  +0.0 | d9    4.0  -0.4 /    3.6  -0.4 | d9 again    4.0  -0.4 /    3.6  -0.4 | plain    4.0  -0.4 /    3.7  -0.2
+STAGE write            main    1.6  +0.0 /    2.0  +0.0 | main again    1.6  +0.0 /    2.0  +0.0 | d9    1.6  +0.0 /    2.0  +0.0 | d9 again    1.6  +0.0 /    2.0  +0.0 | plain    1.6  +0.0 /    2.0  -0.0
+STAGE start, exit      main   19.5  +0.0 /   18.7  +0.0 | main again   19.2  -0.2 /   19.0  +0.3 | d9   19.3  -0.1 /   18.9  +0.2 | d9 again   19.5  -0.0 /   19.0  +0.3 | plain   19.2  -0.2 /   18.7  +0.0
+STAGE = whole          main  186.1  +0.0 /  284.9  +0.0 | main again  185.2  -0.9 /  282.6  -2.3 | d9  196.0  +9.9 /  309.3 +24.4 | d9 again  196.3 +10.2 /  309.8 +24.9 | plain  177.6  -8.5 /  280.1  -4.8
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+# (plain, 6) job 163517805893 completed success
+CPU Model name:                              AMD EPYC 9V45 96-Core Processor | threads 4 | mesa 25.2.8-0ubuntu0.24.04.5
+  Downloaded static_assertions v1.1.0
+   Compiling static_assertions v1.1.0
+BUILD main 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1
+   Compiling static_assertions v1.1.0
+  --> src/load.rs:32:5
+BUILD d9 d9ed2ec823af975179e683c6e0badd398e3a687a
+  --> src/load.rs:32:5
+BUILD plain 96cf69a2f5d3e08e6d6b305f365ceecd0c094af5
+BUILD main-marks 10e19a6f3e14c2614d479d523ae00ed996725b28
+  --> src/load.rs:32:5
+BUILD d9-marks c358b75b56e46db1728afb0db7179f6303cdb19b
+  --> src/load.rs:32:5
+BUILD plain-marks f374bc569cd198c7edd0a8672878ecce32154933
+PICTURE fhd-orbit d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 430511
+PICTURE fhd-orbit main against d9: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+PICTURE fhd-orbit main against plain: bytes equal False, different values 21972 of 6220800, largest 255 of 255, lit values 430511
+RESULT fhd-orbit wall main again / main: median -1.01% quarter -2.10..+1.30 lower in 22 of 40
+RESULT fhd-orbit wall d9 again / d9: median -0.53% quarter -2.14..+2.05 lower in 24 of 40
+RESULT fhd-orbit wall d9 / main: median +6.43% quarter +3.96..+7.92 lower in 1 of 40
+RESULT fhd-orbit wall plain / main: median -4.12% quarter -5.95..-2.88 lower in 39 of 40
+RESULT fhd-orbit wall plain / main again: median -3.52% quarter -5.94..-1.08 lower in 35 of 40
+RESULT fhd-orbit wall plain / d9: median -9.83% quarter -10.96..-8.12 lower in 39 of 40
+RESULT fhd-orbit wall plain / d9 again: median -9.77% quarter -10.75..-7.51 lower in 39 of 40
+RESULT fhd-orbit cpu main again / main: median -0.50% quarter -1.74..+0.97 lower in 22 of 40
+RESULT fhd-orbit cpu d9 again / d9: median -0.89% quarter -2.47..+1.36 lower in 22 of 40
+RESULT fhd-orbit cpu d9 / main: median +8.46% quarter +7.34..+11.40 lower in 1 of 40
+RESULT fhd-orbit cpu plain / main: median -2.35% quarter -3.56..+0.21 lower in 28 of 40
+RESULT fhd-orbit cpu plain / main again: median -1.99% quarter -3.58..+1.50 lower in 24 of 40
+RESULT fhd-orbit cpu plain / d9: median -9.97% quarter -11.39..-8.09 lower in 39 of 40
+RESULT fhd-orbit cpu plain / d9 again: median -9.21% quarter -11.22..-7.68 lower in 40 of 40
+RESULT fhd-orbit rss main again / main: median -0.00% quarter -0.06..+0.08 lower in 20 of 40
+RESULT fhd-orbit rss d9 again / d9: median -0.02% quarter -0.11..+0.12 lower in 21 of 40
+RESULT fhd-orbit rss d9 / main: median -0.30% quarter -0.42..-0.20 lower in 38 of 40
+RESULT fhd-orbit rss plain / main: median -2.05% quarter -2.11..-1.94 lower in 40 of 40
+RESULT fhd-orbit rss plain / main again: median -2.02% quarter -2.10..-1.95 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9: median -1.73% quarter -1.81..-1.64 lower in 40 of 40
+RESULT fhd-orbit rss plain / d9 again: median -1.72% quarter -1.77..-1.67 lower in 40 of 40
+TOTAL fhd-orbit     wall  main  178.1 ( +0.0%) | main again  177.0 ( -1.0%) | d9  188.6 ( +6.4%) | d9 again  187.8 ( +5.5%) | plain  170.3 ( -4.1%)
+TOTAL fhd-orbit     cpu   main  271.3 ( +0.0%) | main again  270.2 ( -0.5%) | d9  295.2 ( +8.5%) | d9 again  294.1 ( +9.1%) | plain  265.1 ( -2.3%)
+TOTAL fhd-orbit     user  main  194.9 ( +0.0%) | main again  194.3 ( -0.0%) | d9  219.7 (+12.9%) | d9 again  218.7 (+11.2%) | plain  190.1 ( -2.4%)
+TOTAL fhd-orbit     sys   main   76.0 ( +0.0%) | main again   74.8 ( -2.6%) | d9   74.7 ( -0.5%) | d9 again   76.0 ( -2.4%) | plain   74.9 ( -0.7%)
+TOTAL fhd-orbit     rss   main  149.7 ( +0.0%) | main again  149.7 ( -0.0%) | d9  149.2 ( -0.3%) | d9 again  149.2 ( -0.3%) | plain  146.6 ( -2.1%)
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
+PICTURE fhd-center16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 680718
+PICTURE fhd-center16 main against d9: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+PICTURE fhd-center16 main against plain: bytes equal False, different values 1170429 of 6220800, largest 255 of 255, lit values 680718
+RESULT fhd-center16 wall main again / main: median +0.38% quarter -1.47..+1.62 lower in 18 of 40
+RESULT fhd-center16 wall d9 again / d9: median +0.27% quarter -2.37..+3.35 lower in 18 of 40
+RESULT fhd-center16 wall d9 / main: median +6.14% quarter +5.20..+8.93 lower in 0 of 40
+RESULT fhd-center16 wall plain / main: median -4.11% quarter -4.48..-2.01 lower in 38 of 40
+RESULT fhd-center16 wall plain / main again: median -3.54% quarter -5.17..-1.85 lower in 38 of 40
+RESULT fhd-center16 wall plain / d9: median -9.68% quarter -11.74..-7.79 lower in 39 of 40
+RESULT fhd-center16 wall plain / d9 again: median -9.15% quarter -11.23..-8.18 lower in 40 of 40
+RESULT fhd-center16 cpu main again / main: median +0.04% quarter -1.41..+1.52 lower in 19 of 40
+RESULT fhd-center16 cpu d9 again / d9: median -0.13% quarter -1.48..+2.06 lower in 20 of 40
+RESULT fhd-center16 cpu d9 / main: median +7.61% quarter +5.79..+9.09 lower in 0 of 40
+RESULT fhd-center16 cpu plain / main: median -3.11% quarter -3.87..-1.06 lower in 35 of 40
+RESULT fhd-center16 cpu plain / main again: median -2.64% quarter -4.15..-0.88 lower in 36 of 40
+RESULT fhd-center16 cpu plain / d9: median -10.03% quarter -11.19..-7.66 lower in 40 of 40
+RESULT fhd-center16 cpu plain / d9 again: median -9.33% quarter -10.53..-7.28 lower in 40 of 40
+RESULT fhd-center16 rss main again / main: median -0.03% quarter -0.12..+0.06 lower in 24 of 40
+RESULT fhd-center16 rss d9 again / d9: median +0.02% quarter -0.07..+0.06 lower in 18 of 40
+RESULT fhd-center16 rss d9 / main: median +1.21% quarter +1.11..+1.27 lower in 0 of 40
+RESULT fhd-center16 rss plain / main: median -0.57% quarter -0.69..-0.46 lower in 40 of 40
+RESULT fhd-center16 rss plain / main again: median -0.54% quarter -0.62..-0.44 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9: median -1.74% quarter -1.81..-1.63 lower in 40 of 40
+RESULT fhd-center16 rss plain / d9 again: median -1.76% quarter -1.84..-1.64 lower in 40 of 40
+TOTAL fhd-center16  wall  main  216.2 ( +0.0%) | main again  217.1 ( +0.4%) | d9  231.0 ( +6.1%) | d9 again  231.6 ( +6.7%) | plain  209.0 ( -4.1%)
+TOTAL fhd-center16  cpu   main  329.8 ( +0.0%) | main again  329.7 ( +0.0%) | d9  355.8 ( +7.6%) | d9 again  354.8 ( +7.2%) | plain  320.2 ( -3.1%)
+TOTAL fhd-center16  user  main  253.4 ( +0.0%) | main again  254.6 ( +0.6%) | d9  274.1 ( +9.4%) | d9 again  272.8 ( +8.2%) | plain  241.6 ( -3.8%)
+TOTAL fhd-center16  sys   main   78.0 ( +0.0%) | main again   76.9 ( -2.7%) | d9   81.4 ( +3.2%) | d9 again   83.0 ( +5.7%) | plain   79.5 ( +2.5%)
+TOTAL fhd-center16  rss   main  155.2 ( +0.0%) | main again  155.1 ( -0.0%) | d9  157.0 ( +1.2%) | d9 again  157.0 ( +1.2%) | plain  154.3 ( -0.6%)
+PICTURE fhd-center16 {'main': ['f798257b14e9'], 'main again': ['f798257b14e9'], 'd9': ['5d28b19f98b7'], 'd9 again': ['5d28b19f98b7'], 'plain': ['5d28b19f98b7']}
+PICTURE fhd-chase16 d9 against plain: bytes equal True, different values 0 of 6220800, largest 0 of 255, lit values 449585
+PICTURE fhd-chase16 main against d9: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+PICTURE fhd-chase16 main against plain: bytes equal False, different values 786045 of 6220800, largest 255 of 255, lit values 449585
+RESULT fhd-chase16 wall main again / main: median +0.09% quarter -2.26..+1.35 lower in 20 of 40
+RESULT fhd-chase16 wall d9 again / d9: median -0.20% quarter -2.15..+0.86 lower in 24 of 40
+RESULT fhd-chase16 wall d9 / main: median +5.62% quarter +3.53..+7.92 lower in 2 of 40
+RESULT fhd-chase16 wall plain / main: median -3.87% quarter -4.79..-2.24 lower in 35 of 40
+RESULT fhd-chase16 wall plain / main again: median -3.12% quarter -4.95..-1.51 lower in 34 of 40
+RESULT fhd-chase16 wall plain / d9: median -8.86% quarter -11.06..-6.87 lower in 39 of 40
+RESULT fhd-chase16 wall plain / d9 again: median -8.35% quarter -9.19..-6.13 lower in 39 of 40
+RESULT fhd-chase16 cpu main again / main: median -0.48% quarter -2.67..+1.21 lower in 22 of 40
+RESULT fhd-chase16 cpu d9 again / d9: median -0.06% quarter -1.77..+1.09 lower in 20 of 40
+RESULT fhd-chase16 cpu d9 / main: median +6.67% quarter +5.25..+8.46 lower in 2 of 40
+RESULT fhd-chase16 cpu plain / main: median -3.44% quarter -4.75..-1.01 lower in 35 of 40
+RESULT fhd-chase16 cpu plain / main again: median -2.92% quarter -4.98..+0.60 lower in 28 of 40
+RESULT fhd-chase16 cpu plain / d9: median -9.76% quarter -11.12..-6.42 lower in 39 of 40
+RESULT fhd-chase16 cpu plain / d9 again: median -8.66% quarter -10.56..-7.41 lower in 39 of 40
+RESULT fhd-chase16 rss main again / main: median -0.01% quarter -0.14..+0.14 lower in 22 of 40
+RESULT fhd-chase16 rss d9 again / d9: median +0.05% quarter -0.06..+0.15 lower in 18 of 40
+RESULT fhd-chase16 rss d9 / main: median +1.03% quarter +0.92..+1.18 lower in 0 of 40
+RESULT fhd-chase16 rss plain / main: median -0.61% quarter -0.71..-0.52 lower in 40 of 40
+RESULT fhd-chase16 rss plain / main again: median -0.56% quarter -0.68..-0.46 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9: median -1.60% quarter -1.72..-1.50 lower in 40 of 40
+RESULT fhd-chase16 rss plain / d9 again: median -1.65% quarter -1.76..-1.54 lower in 40 of 40
+TOTAL fhd-chase16   wall  main  212.0 ( +0.0%) | main again  210.9 ( +0.1%) | d9  224.3 ( +5.6%) | d9 again  223.0 ( +5.1%) | plain  204.3 ( -3.9%)
+TOTAL fhd-chase16   cpu   main  306.4 ( +0.0%) | main again  305.1 ( -0.5%) | d9  326.3 ( +6.7%) | d9 again  325.8 ( +6.3%) | plain  296.0 ( -3.4%)
+TOTAL fhd-chase16   user  main  228.2 ( +0.0%) | main again  225.0 ( -1.3%) | d9  245.2 ( +7.4%) | d9 again  245.6 ( +7.7%) | plain  217.8 ( -4.7%)
+TOTAL fhd-chase16   sys   main   78.5 ( +0.0%) | main again   78.1 ( -0.2%) | d9   82.1 ( +3.4%) | d9 again   79.3 ( +1.0%) | plain   78.6 ( +1.4%)
+TOTAL fhd-chase16   rss   main  156.1 ( +0.0%) | main again  156.1 ( -0.0%) | d9  157.7 ( +1.0%) | d9 again  157.8 ( +1.1%) | plain  155.2 ( -0.6%)
+PICTURE fhd-chase16 {'main': ['6fb8dc08001f'], 'main again': ['6fb8dc08001f'], 'd9': ['6b72f60978ac'], 'd9 again': ['6b72f60978ac'], 'plain': ['6b72f60978ac']}
+### fhd-orbit : wall ms / cpu ms; difference to main
+STAGE args             main    0.0  +0.0 /    0.0  +0.0 | main again    0.0  +0.0 /    0.0  +0.0 | d9    0.0  +0.0 /    0.0  +0.0 | d9 again    0.0  +0.0 /    0.0  +0.0 | plain    0.0  +0.0 /    0.0  +0.0
+STAGE app, device      main   45.3  +0.0 /   45.8  +0.0 | main again   45.3  -0.1 /   45.3  -0.5 | d9   46.2  +0.9 /   46.3  +0.5 | d9 again   46.2  +0.8 /   46.3  +0.5 | plain   46.4  +1.0 /   46.3  +0.5
+STAGE buffers          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.2  -0.0 /    0.0  +0.0
+STAGE wgsl modules     main    2.0  +0.0 /    2.0  +0.0 | main again    2.0  +0.0 /    2.0  +0.0 | d9    4.8  +2.9 /    5.0  +3.0 | d9 again    4.8  +2.9 /    5.0  +3.0 | plain    4.8  +2.9 /    5.0  +3.0
+STAGE core pipeline    main   16.0  +0.0 /   16.0  +0.0 | main again   15.8  -0.1 /   16.0  -0.0 | d9   43.9 +28.0 /   44.0 +28.0 | d9 again   43.8 +27.8 /   44.0 +28.0 | plain   30.0 +14.0 /   30.0 +14.0
+STAGE indices          main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  +0.0 /    0.0  +0.0 | d9 again    0.2  +0.0 /    0.0  +0.0 | plain    0.3  +0.1 /    0.0  +0.0
+STAGE compact pipeline main   28.1  +0.0 /   28.0  +0.0 | main again   27.8  -0.3 /   28.0  -0.0 | d9                           - | d9 again                           - | plain                           -
+STAGE options          main    0.1  +0.0 /    0.0  +0.0 | main again    0.1  +0.0 /    0.0  +0.0 | d9    0.1  -0.0 /    0.0  +0.0 | d9 again    0.1  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE ui renderer      main    1.4  +0.0 /    1.0  +0.0 | main again    1.4  -0.0 /    1.5  +0.5 | d9    1.5  +0.0 /    1.0  +0.0 | d9 again    1.4  +0.0 /    1.0  +0.0 | plain    1.4  +0.0 /    1.0  +0.0
+STAGE targets, fonts   main    0.2  +0.0 /    0.0  +0.0 | main again    0.2  -0.0 /    0.0  +0.0 | d9    0.2  -0.0 /    0.0  +0.0 | d9 again    0.2  -0.0 /    0.0  +0.0 | plain    0.1  -0.0 /    0.0  +0.0
+STAGE encode, submit   main   49.5  +0.0 /  128.0  +0.0 | main again   49.8  +0.2 /  127.9  -0.0 | d9   55.4  +5.9 /  144.1 +16.2 | d9 again   55.0  +5.5 /  144.6 +16.6 | plain   51.3  +1.8 /  132.9  +4.9
+STAGE ui layout        main    1.9  +0.0 /    2.2  +0.0 | main again    1.9  -0.0 /    1.9  -0.3 | d9    1.9  -0.1 /    2.1  -0.1 | d9 again    1.9  -0.1 /    2.0  -0.3 | plain    1.9  -0.1 /    2.2  -0.0
+STAGE geometry         main    1.1  +0.0 /    1.0  +0.0 | main again    1.1  -0.0 /    1.0  -0.0 | d9    1.1  +0.0 /    1.0  -0.0 | d9 again    1.1  +0.0 /    1.0  +0.0 | plain    1.1  +0.0 /    1.0  +0.0
+STAGE wait, copy       main   13.3  +0.0 /   31.6  +0.0 | main again   13.5  +0.2 /   31.7  +0.2 | d9   14.9  +1.6 /   36.4  +4.9 | d9 again   14.7  +1.4 /   36.8  +5.2 | plain   13.6  +0.3 /   32.0  +0.5
+STAGE readback         main    4.4  +0.0 /    4.0  +0.0 | main again    4.4  -0.0 /    4.1  +0.1 | d9    4.0  -0.4 /    3.5  -0.5 | d9 again    4.0  -0.4 /    3.6  -0.4 | plain    4.0  -0.4 /    3.5  -0.5
+STAGE write            main    1.6  +0.0 /    2.0  +0.0 | main again    1.6  -0.0 /    2.0  +0.0 | d9    1.6  -0.0 /    2.0  +0.0 | d9 again    1.6  -0.0 /    2.0  +0.0 | plain    1.6  -0.0 /    2.0  +0.0
+STAGE start, exit      main   19.4  +0.0 /   19.0  +0.0 | main again   19.5  +0.1 /   19.0  +0.1 | d9   19.3  -0.1 /   19.0  +0.0 | d9 again   19.6  +0.2 /   18.9  -0.1 | plain   19.5  +0.2 /   19.1  +0.1
+STAGE = whole          main  185.1  +0.0 /  281.9  +0.0 | main again  185.1  -0.0 /  281.6  -0.4 | d9  195.3 +10.2 /  306.4 +24.5 | d9 again  194.6  +9.5 /  307.3 +25.4 | plain  176.9  -8.2 /  277.3  -4.7
+PICTURE fhd-orbit {'main': ['bdc52bc1ad87'], 'main again': ['bdc52bc1ad87'], 'd9': ['215f2ba7264b'], 'd9 again': ['215f2ba7264b'], 'plain': ['215f2ba7264b']}
