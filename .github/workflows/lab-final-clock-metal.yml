@@ -1,0 +1,64 @@
+name: Final clock Metal isolation (one-time laboratory)
+on:
+  push:
+    branches: [lab/final-clock-metal-isolation]
+    paths: ["ci/final-clock-metal/**", ".github/workflows/lab-final-clock-metal.yml"]
+permissions:
+  contents: read
+jobs:
+  intel-metal:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      WGPU_BACKEND: metal
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - name: Compare exact revisions with diagnostic-only test and actual capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/clock-metal"
+          mkdir -p "$W/out"
+          export CARGO_TARGET_DIR="$W/target"
+          for entry in "d9:d9ed2ec823af975179e683c6e0badd398e3a687a" "final:4488706d0dcd5051e9fd31e9a35933fe3acdb63c" "main:8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1"; do
+            label="${entry%%:*}"
+            rev="${entry#*:}"
+            git worktree add -q --detach "$W/$label" "$rev"
+            mkdir -p "$W/out/$label"
+            echo "CLOCK_PROBE revision $label $(git -C "$W/$label" rev-parse HEAD)" | tee "$W/out/$label/revision.txt"
+            if [[ "$label" != main ]]; then
+              cat ci/final-clock-metal/probe.rs >> "$W/$label/native/rust-prototype/src/ribbon_picture_tests.rs"
+              export CLOCK_PROBE_DIR="$W/out/$label"
+              (cd "$W/$label/native/rust-prototype" && cargo +1.101.0 test --release --locked --bin math-saver-native -- --exact gpu::ribbon_picture_tests::clock_orbit16_probe --ignored --nocapture --test-threads=1) 2>&1 | tee "$W/out/$label/diagnostic.log"
+              git -C "$W/$label" restore native/rust-prototype/src/ribbon_picture_tests.rs
+            fi
+            (cd "$W/$label/native/rust-prototype" && cargo +1.101.0 build --release --locked) 2>&1 | tee "$W/out/$label/build.log"
+            for clock in false true; do
+              profile="$W/profile-$label-$clock"; mkdir -p "$profile"
+              printf '{"palette":"Garland","point_effect":"Christmas Star","speed":0.6}\n' > "$profile/curves.json"
+              printf '{"Garland":%s}\n' "$clock" > "$profile/tree-clock-preferences.json"
+              "$W/target/release/math-saver-native" --profile "$profile" --capture "$W/out/$label/native-$clock.ppm" --capture-frames 1 --curve "Christmas tree" --garland --capture-zoom 16 --capture-phase 20333.7 --capture-size 1280x720 2>&1 | tee "$W/out/$label/native-$clock.log"
+            done
+          done
+          python3 - <<'PY' | tee "$W/out/summary.txt"
+          import hashlib, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "clock-metal/out"
+          for f in sorted(root.glob("*/*.ppm")):
+              b = f.read_bytes()[-1280*720*3:]
+              assert len(b) == 1280*720*3
+              nonzero = sum(any(b[i:i+3]) for i in range(0,len(b),3))
+              gt4 = sum(max(b[i:i+3])>4 for i in range(0,len(b),3))
+              print(f.relative_to(root), "nonzero", nonzero, "gt4", gt4, "max", max(b), "RGB_SHA256", hashlib.sha256(b).hexdigest())
+          PY
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: final-clock-metal-isolation
+          path: ${{ runner.temp }}/clock-metal/out
+          retention-days: 7
+          if-no-files-found: warn
