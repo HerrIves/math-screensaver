@@ -671,6 +671,96 @@ fn automatic_camera_flights_use_the_shared_program_until_they_land() {
 }
 
 #[test]
+fn tree_clock_does_not_crop_zoomed_scene() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let curve = curve("Christmas tree");
+    for (follow, zoom) in [
+        (Follow::Orbit, 16.),
+        (Follow::Center, 16.),
+        (Follow::Chase, 16.),
+        (Follow::Center, 64.),
+        (Follow::Chase, 64.),
+    ] {
+        let mut images = Vec::new();
+        for clock in [false, true] {
+            scene.set_new_year(clock, false, None);
+            lab.prepare(
+                &mut scene,
+                &curve,
+                1,
+                follow,
+                zoom,
+                Palette::Garland,
+                PointEffect::ChristmasStar,
+            );
+            // Compare the actual ribbon with no UI, ambient stars, or evolving
+            // particle history. The clock itself is painted in egui.
+            scene.ambient_count = 0;
+            scene.head_count = 0;
+            scene.specialized_enabled = false;
+            let shared = lab.image(&scene);
+            assert!(
+                shared
+                    .chunks_exact(4)
+                    .any(|p| p[0..3].iter().any(|&v| v > 4)),
+                "empty {follow:?} {zoom}x ribbon"
+            );
+            lab.specialize(&mut scene);
+            images.push([shared, lab.image(&scene)]);
+        }
+        // Old viewport cropping changes positions and cuts the ribbon at
+        // internal screen edges; the clock must not alter either draw path
+        // at tracking magnifications.
+        assert!(
+            images[0] == images[1],
+            "Tree clock changed physical ribbon coverage at {follow:?} {zoom}x"
+        );
+    }
+}
+
+#[test]
+fn tree_clock_does_not_crop_zoomed_auto_flight() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    scene.prepare_auto_capture(&lab.device);
+    let curve = curve("Christmas tree");
+    let mut images = Vec::new();
+    for clock in [false, true] {
+        let mut camera = Camera::default();
+        camera.capture_zoom(16.);
+        camera.set_auto_interval(5);
+        camera.enable_auto_tracking();
+        for _ in 0..55 {
+            camera.advance(0.1, true);
+        }
+        scene.set_new_year(clock, false, None);
+        lab.prepare_camera(
+            &mut scene,
+            &curve,
+            1,
+            &mut camera,
+            Palette::Garland,
+            PointEffect::ChristmasStar,
+            5.5,
+        );
+        assert!(scene.transition_active && camera.zoom >= 16.);
+        scene.ambient_count = 0;
+        scene.head_count = 0;
+        let image = lab.image(&scene);
+        assert!(image
+            .chunks_exact(4)
+            .any(|p| p[0..3].iter().any(|&v| v > 4)));
+        images.push(image);
+    }
+    assert!(images[0] == images[1], "Tree clock cropped an Auto flight");
+}
+
+#[test]
 #[ignore = "GPU timing: run alone on real hardware"]
 fn frames_continue_while_a_ribbon_program_compiles() {
     let Some(lab) = Lab::new([1920, 1080]) else {
