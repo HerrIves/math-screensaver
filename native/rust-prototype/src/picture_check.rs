@@ -7,7 +7,7 @@
 //! four Metal films that the owner accepted (run 52612373005) and from artificial
 //! defects. "Accepted" below is the largest value in those 1200 frames and in the
 //! 352 frames of the picture tests on the same card.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// A colour difference that a person can just see.
 const SEEN: f64 = 1.;
@@ -16,6 +16,13 @@ const CLEAR: f64 = 2.3;
 /// Touching points that differ by more than `SEEN`. Accepted 5, a lost line 80,
 /// a lost 4x4 marker 16.
 const MAX_GROUP: usize = 15;
+/// Points that differ by more than `CLEAR` and have no more than three points
+/// between them: a line with gaps. Accepted 4, a lost line of 80 points of which
+/// only every third is lit 27, every fourth 20. The same limit for jumps in a
+/// film; accepted 2.
+const MAX_CHAIN: usize = 8;
+/// How far the points of such a chain may be apart.
+const REACH: usize = 4;
 /// Difference of the mean light in 16x16 points. Accepted 5.1, a lost line of
 /// which only every third point is lit 14.5.
 const MAX_TILE: f64 = 9.;
@@ -23,6 +30,8 @@ const MAX_TILE: f64 = 9.;
 const LIT_PER_CLEAR: usize = 200;
 /// Frames in a row with a clear difference at the same place. Accepted 3.
 const MAX_ROW: usize = 9;
+/// Frames of any 60 with a clear difference at exactly the same point. Accepted 3.
+const MAX_REPEAT: usize = 9;
 /// Points per frame that jump only in the new film, less those that jump only in
 /// the old one. Accepted 1.4 in any second, ten additional blinking points 20.
 const MAX_ADDED_JUMPS: f64 = 3.;
@@ -107,8 +116,9 @@ impl Picture {
     fn between(&self, other: &Self, point: usize) -> f64 {
         delta_e(lab(self.light(point)), lab(other.light(point)))
     }
-    /// The largest group of touching points, and its first point.
-    fn group(&self, points: &[usize]) -> (usize, usize) {
+    /// The largest group of points that are at most `reach` apart, and its first
+    /// point. A reach of 1 means that they touch.
+    fn group(&self, points: &[usize], reach: usize) -> (usize, usize) {
         let mut left: HashSet<usize> = points.iter().copied().collect();
         let mut largest = (0, 0);
         for first in points {
@@ -119,18 +129,18 @@ impl Picture {
             while let Some(point) = open.pop() {
                 size += 1;
                 top = top.min(point);
-                open.extend(self.around(point).filter(|near| left.remove(near)));
+                open.extend(self.around(point, reach).filter(|near| left.remove(near)));
             }
             largest = largest.max((size, top));
         }
         largest
     }
-    /// The point itself and those that touch it.
-    fn around(&self, point: usize) -> impl Iterator<Item = usize> {
+    /// The point itself and those at most `reach` away.
+    fn around(&self, point: usize, reach: usize) -> impl Iterator<Item = usize> {
         let (width, height) = (self.width, self.bgra.len() / 4 / self.width);
         let (x, y) = (point % width, point / width);
-        (y.saturating_sub(1)..(y + 2).min(height)).flat_map(move |y| {
-            (x.saturating_sub(1)..(x + 2).min(width)).map(move |x| y * width + x)
+        (y.saturating_sub(reach)..(y + reach + 1).min(height)).flat_map(move |y| {
+            (x.saturating_sub(reach)..(x + reach + 1).min(width)).map(move |x| y * width + x)
         })
     }
     /// The colour difference of the mean light in 16x16 points: what is left when
@@ -163,6 +173,10 @@ pub(super) struct Still {
     pub group: usize,
     /// Where that group is.
     pub place: [usize; 2],
+    /// Size of the largest chain of points that differ by more than `CLEAR`.
+    pub chain: usize,
+    /// Where that chain is.
+    pub chain_place: [usize; 2],
     pub tile: f64,
     /// Points with another alpha value.
     pub alpha: usize,
@@ -173,6 +187,7 @@ pub(super) struct Still {
 impl Still {
     pub fn too_much(&self) -> bool {
         self.group > MAX_GROUP
+            || self.chain > MAX_CHAIN
             || self.tile > MAX_TILE
             || self.clear > (self.lit / LIT_PER_CLEAR).max(MAX_GROUP)
             || self.alpha > 0
@@ -186,6 +201,7 @@ impl Still {
     pub fn rank(&self) -> f64 {
         let clear = self.clear as f64 / (self.lit / LIT_PER_CLEAR).max(MAX_GROUP) as f64;
         (self.group as f64 / MAX_GROUP as f64)
+            .max(self.chain as f64 / MAX_CHAIN as f64)
             .max(self.tile / MAX_TILE)
             .max(clear)
             .max(self.alpha as f64 * 2.)
@@ -199,12 +215,20 @@ impl Still {
 pub(super) struct Film {
     last: Option<(Picture, Picture, Vec<usize>)>,
     rows: HashMap<usize, usize>,
+    /// The points with a clear difference in the last frames, and how often.
+    recent: VecDeque<Vec<usize>>,
+    repeats: HashMap<usize, usize>,
     pub frames: usize,
     /// Largest group of touching points that jump by more than `SEEN` in the new
     /// film than in the old one.
     pub jump_group: usize,
+    /// Largest chain of points that jump by more than `CLEAR` in the new film than
+    /// in the old one.
+    pub jump_chain: usize,
     /// Most frames in a row with a clear difference at the same place.
     pub row: usize,
+    /// Most frames of any 60 with a clear difference at exactly the same point.
+    pub repeat: usize,
     /// Points that jump only in the new film, and only in the old one.
     pub jumps: [usize; 2],
 }
@@ -212,9 +236,15 @@ impl Film {
     pub fn added_jumps(&self) -> f64 {
         (self.jumps[0] as f64 - self.jumps[1] as f64) / self.frames.max(2) as f64
     }
+    /// The numbers of the four limits that hold for a film of any length.
+    pub fn motion(&self) -> [usize; 4] {
+        [self.jump_group, self.jump_chain, self.row, self.repeat]
+    }
     pub fn too_much(&self) -> bool {
         self.jump_group > MAX_GROUP
+            || self.jump_chain > MAX_CHAIN
             || self.row > MAX_ROW
+            || self.repeat > MAX_REPEAT
             || self.frames >= MIN_FILM && self.added_jumps() > MAX_ADDED_JUMPS
     }
     pub fn add(&mut self, before: &Picture, after: &Picture) -> Still {
@@ -248,9 +278,11 @@ impl Film {
             }
         }
         still.clear = clear.len();
-        let (group, first) = before.group(&seen);
-        still.group = group;
-        still.place = [first % before.width, first / before.width];
+        let place = |point: usize| [point % before.width, point / before.width];
+        let (group, first) = before.group(&seen, 1);
+        (still.group, still.place) = (group, place(first));
+        let (chain, first) = before.group(&clear, REACH);
+        (still.chain, still.chain_place) = (chain, place(first));
         // Tiles overlap by half, so that no place is only cut by their edges.
         let corners: HashSet<[usize; 2]> = seen
             .iter()
@@ -271,25 +303,40 @@ impl Film {
             .iter()
             .map(|point| {
                 let row = before
-                    .around(*point)
+                    .around(*point, 1)
                     .filter_map(|near| self.rows.get(&near))
                     .max();
                 (*point, row.map_or(1, |row| row + 1))
             })
             .collect();
         self.row = self.row.max(self.rows.values().copied().max().unwrap_or(0));
+        for point in &clear {
+            let count = self.repeats.entry(*point).or_default();
+            *count += 1;
+            self.repeat = self.repeat.max(*count);
+        }
+        self.recent.push_back(clear);
+        if self.recent.len() == MIN_FILM {
+            for point in self.recent.pop_front().unwrap_or_default() {
+                *self.repeats.get_mut(&point).unwrap() -= 1;
+            }
+        }
         if let Some((old_before, old_after, old_changed)) = &self.last {
-            let mut jumped = Vec::new();
+            let (mut jumped, mut leapt) = (Vec::new(), Vec::new());
             // Everywhere else both films change alike.
             for point in changed.iter().chain(old_changed).collect::<HashSet<_>>() {
                 let added = old_after.between(after, *point) - old_before.between(before, *point);
                 if added > SEEN {
                     jumped.push(*point);
                 }
-                self.jumps[0] += usize::from(added > CLEAR);
+                if added > CLEAR {
+                    leapt.push(*point);
+                    self.jumps[0] += 1;
+                }
                 self.jumps[1] += usize::from(added < -CLEAR);
             }
-            self.jump_group = self.jump_group.max(before.group(&jumped).0);
+            self.jump_group = self.jump_group.max(before.group(&jumped, 1).0);
+            self.jump_chain = self.jump_chain.max(before.group(&leapt, REACH).0);
         }
         self.last = Some((before.clone(), after.clone(), changed));
         still
@@ -405,6 +452,28 @@ mod tests {
         assert!(still(&scene(), &with(sparks(100, 0), [60, 30, 15])).too_much());
     }
 
+    /// A line of 80 points of which only some are lit.
+    fn dashed(step: usize, value: u8) -> Picture {
+        with((20..=100).step_by(step).map(|x| [x, 50]), [value; 3])
+    }
+
+    #[test]
+    fn lost_lines_with_gaps_fail() {
+        for (step, points) in [(2, 41), (3, 27), (4, 21)] {
+            for value in [255, 128, 60] {
+                let lost = still(&dashed(step, value), &scene());
+                assert!(lost.chain == points && lost.too_much(), "{lost:?}");
+                assert_eq!((lost.group, lost.chain_place), (1, [20, 50]));
+            }
+        }
+        // Slanted, with irregular gaps.
+        let points = [0, 2, 6, 9, 13, 15, 19, 22, 26, 28].map(|x| [40 + x, 40 + x / 3]);
+        assert!(still(&with(points, [128; 3]), &scene()).too_much());
+        // Four sparks close together were accepted.
+        let four = still(&scene(), &with([0, 3, 7, 11].map(|x| [40 + x, 50]), [128; 3]));
+        assert!(four.chain == 4 && !four.too_much(), "{four:?}");
+    }
+
     #[test]
     fn another_colour_or_alpha_of_an_area_fails() {
         let mut tinted = scene();
@@ -453,6 +522,32 @@ mod tests {
         let (sparkling, visible) = film(|frame| with(sparks(10, frame), [255, 200, 90]));
         assert!(!visible && sparkling.jump_group < 3 && sparkling.added_jumps() > 10.);
         assert!(sparkling.too_much());
+    }
+
+    #[test]
+    fn short_flashes_fail() {
+        // A line with gaps that is missing in three frames of a second.
+        let (mut missing, mut failed) = (Film::default(), Vec::new());
+        for frame in 0..MIN_FILM {
+            let lost = [10, 30, 50].contains(&frame);
+            let after = if lost { scene() } else { dashed(3, 128) };
+            if missing.add(&dashed(3, 128), &after).too_much() {
+                failed.push(frame);
+            }
+        }
+        assert_eq!(failed, [10, 30, 50]);
+        assert!(missing.jump_chain == 27 && missing.too_much());
+        // It becomes a little brighter and darker: every single frame passes.
+        let mut unsteady = Film::default();
+        for frame in 0..4 {
+            let after = dashed(3, if frame % 2 == 0 { 124 } else { 132 });
+            assert!(!unsteady.add(&dashed(3, 128), &after).too_much());
+        }
+        assert!(unsteady.jump_chain == 27 && unsteady.too_much());
+        // A single point that blinks at the same place.
+        let (blinking, visible) = film(|frame| with([[50, 50]], [(frame % 2) as u8 * 90; 3]));
+        assert!(!visible && blinking.row == 1 && blinking.repeat == MIN_FILM / 2);
+        assert!(blinking.too_much());
     }
 
     #[test]
