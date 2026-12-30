@@ -1927,8 +1927,16 @@ mod tests {
     }
 
     #[test]
+    fn retired_numeric_electric_palette_ids_remain_readable() {
+        for (id, name) in [(18, "Electric Fork"), (19, "Electric Gap")] {
+            let data: LocalData = serde_json::from_str(&format!(r#"{{"palette":{id}}}"#)).unwrap();
+            assert_eq!(data.palette.as_deref(), Some(name));
+        }
+    }
+
+    #[test]
     fn newly_appended_electric_palettes_project_to_blue_for_old_readers() {
-        for palette in ["Electric Fork", "Electric Gap"] {
+        for palette in ["Electric Fork", "18", "Electric Gap", "19"] {
             let (root, store) = compat_root();
             let full = LocalData {
                 palette: Some(palette.into()),

@@ -5388,32 +5388,76 @@ mod tests {
     }
 
     #[test]
-    fn retired_fork_profile_loads_as_gap_and_keeps_user_data_on_save() {
-        let path =
-            std::env::temp_dir().join(format!("mathsaver-retired-fork-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        let mut a = App::new(Some(path.clone()), false).unwrap();
-        let original = a.current_formula.clone();
-        let mut old = a.data();
-        old.palette = Some("Electric Fork".into());
-        old.speed = Some(0.37);
-        old.curves.push(original.clone());
-        a.store.save(&old).unwrap();
-        drop(a);
-        let mut reopened = App::new(Some(path.clone()), false).unwrap();
-        assert_eq!(reopened.palette, Palette::ElectricGap);
-        assert_eq!(reopened.current_formula, original);
-        assert_eq!(reopened.store.load().unwrap(), old);
-        assert_eq!(palette_from_profile(Some("18")), Some(Palette::ElectricGap));
-        assert!(!Palette::ALL.iter().any(|p| p.label() == "Electric Fork"));
-        reopened.remember_settings("palette migration");
-        let saved = reopened.store.load().unwrap();
-        assert_eq!(saved.palette.as_deref(), Some("Electric Gap"));
-        assert_eq!(saved.curves, old.curves);
-        assert_eq!(saved.selected, old.selected);
-        assert_eq!(saved.speed, old.speed);
-        assert_eq!(saved.point_effect, old.point_effect);
-        let _ = std::fs::remove_dir_all(path);
+    fn retired_electric_profiles_load_as_corona_and_keep_user_data_on_save() {
+        for (i, alias) in ["Electric Fork", "18", "Electric Gap", "19"]
+            .into_iter()
+            .enumerate()
+        {
+            let path = std::env::temp_dir().join(format!(
+                "mathsaver-retired-electric-{}-{i}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            let mut a = App::new(Some(path.clone()), false).unwrap();
+            let original = a.current_formula.clone();
+            let mut old = a.data();
+            old.palette = Some(alias.into());
+            old.speed = Some(0.37);
+            old.curves.push(original.clone());
+            a.store.save(&old).unwrap();
+            drop(a);
+            let mut reopened = App::new(Some(path.clone()), false).unwrap();
+            assert_eq!(reopened.palette, Palette::ElectricCorona, "{alias}");
+            assert_eq!(reopened.current_formula, original);
+            assert_eq!(reopened.store.load().unwrap(), old);
+            assert_eq!(
+                palette_from_profile(Some(alias)),
+                Some(Palette::ElectricCorona)
+            );
+            reopened.remember_settings("palette migration");
+            let saved = reopened.store.load().unwrap();
+            assert_eq!(saved.palette.as_deref(), Some("Electric Corona"));
+            assert_eq!(saved.curves, old.curves);
+            assert_eq!(saved.selected, old.selected);
+            assert_eq!(saved.speed, old.speed);
+            assert_eq!(saved.point_effect, old.point_effect);
+            assert_eq!(saved.match_particle_palette, old.match_particle_palette);
+            assert_eq!(saved.display, old.display);
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+
+    #[test]
+    fn diagnostics_settings_omit_retired_electric_row() {
+        let mut a = app();
+        a.settings = true;
+        a.toggle_diagnostics(true);
+        let ctx = crate::fonts::context();
+        App::apply_style(&ctx);
+        let mut out = egui::FullOutput::default();
+        for i in 0..5 {
+            out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920., 1200.))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                },
+                |ctx| a.ui(ctx),
+            );
+        }
+        let pos = |p: Palette| visible_label(&out, swatch_label(p)).expect("visible palette");
+        let lightning = pos(Palette::ElectricLightning);
+        let corona = pos(Palette::ElectricCorona);
+        let arrow = pos(Palette::YellowArrow);
+        let garland = pos(Palette::Garland);
+        assert!(lightning.x < corona.x && (lightning.y - corona.y).abs() < 7.);
+        assert!(
+            visible_label(&out, "Electric\nGap").is_none(),
+            "retired Gap still visible"
+        );
+        assert!(visible_label(&out, "Electric\nFork").is_none());
+        assert!(arrow.y > corona.y && arrow.y - corona.y < 75.);
+        assert!((arrow.y - garland.y).abs() < 7.);
     }
 
     #[test]
@@ -5471,7 +5515,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(previews.len(), 19);
+        assert_eq!(previews.len(), 18);
         for rect in previews {
             assert_eq!(
                 rect.size(),
@@ -5566,7 +5610,7 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        assert_eq!(Palette::ALL.len(), 27);
+        assert_eq!(Palette::ALL.len(), 26);
         assert_eq!(a.palette, Palette::Garland);
         for palette in Palette::ALL {
             let center = reveal_label(&mut a, &ctx, &mut time, swatch_label(palette));
