@@ -39,6 +39,8 @@ jobs:
         run: |
           cargo +1.101.0 test --release --locked --no-run
           cargo +1.101.0 test --release --locked -- picture --test-threads=1
+          LAB_INVARIANT=1 cargo +1.101.0 test --release --locked -- specialized_ribbon --test-threads=1 > "$RUNNER_TEMP/old.txt" 2>&1 || true
+          grep -aE "^PIXELS original to shared|test result|panicked" "$RUNNER_TEMP/old.txt" | sed "s/^/OLD /" | head -700
       - working-directory: native/rust-prototype
         shell: bash
         run: |

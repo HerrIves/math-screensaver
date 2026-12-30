@@ -1556,7 +1556,12 @@ impl SceneGpu {
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native ribbon shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("trefoil.wgsl").into()),
+            // Laboratory only: the error of 885b584.
+            source: wgpu::ShaderSource::Wgsl(if std::env::var("LAB_INVARIANT").is_ok() {
+                include_str!("trefoil.wgsl").replace("@builtin(position)", "@invariant @builtin(position)").into()
+            } else {
+                include_str!("trefoil.wgsl").into()
+            }),
         });
         let core = ribbon_pipeline(
             device,
