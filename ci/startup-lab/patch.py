@@ -64,7 +64,7 @@ def instances():
 
 def one(everything):
     swap(W, OLD_VS, NEW_VS)
-    swap(G, COMPACT, "")
+    swap(G, COMPACT if (src / T).exists() else COMPACT.replace("[&shader; 2]", "&shader"), "")
     swap(G, "    compact_core: wgpu::RenderPipeline,\n", "")
     swap(G, "            compact_core,\n", "")
     instances()
