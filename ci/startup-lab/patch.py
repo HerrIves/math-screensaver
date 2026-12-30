@@ -68,6 +68,8 @@ def one(everything):
     swap(G, "    compact_core: wgpu::RenderPipeline,\n", "")
     swap(G, "            compact_core,\n", "")
     instances()
+    if not (src / T).exists():  # the renderer before specialization, #157
+        return swap(G, "(&self.core, &self.compact_core)", "(&self.core, &self.core)")
     swap(T, '        ["vs", "compact_vs"].map(|vertex| {\n', '        ["vs"].map(|vertex| {\n')
     swap(T, "type Original = [wgpu::RenderPipeline; 2];", "type Original = [wgpu::RenderPipeline; 1];")
     swap(T, "            std::mem::swap(&mut scene.compact_core, &mut original[1]);\n", "")

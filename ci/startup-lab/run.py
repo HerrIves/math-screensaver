@@ -95,7 +95,7 @@ if mode == "marks":
     print("\n### parts of the fragment program, cache off, fhd-orbit: naga / core / compact / frames / whole wall ms / peak MiB")
     for k, v in data.items():
         print(f"PART {k:28} " + " ".join(f"{med(c):7.1f}" for c in zip(*v)))
-else:
+elif mode == "pairs":
     builds = {k: gate.build(repo, variant(k, *a), out / "trees", show("ci/perf_gate_harness.rs"), env) for k, a in
               {"main": (MAIN,), "cand": (CAND,), "min": (CAND, "min"), "all": (CAND, "all"), "par": (CAND, "par")}.items() if (out / "trees").mkdir(exist_ok=True) is None}
     data = {}
@@ -122,3 +122,25 @@ else:
     for m in keys:
         base = [x[m] for x in scene["main"]]
         print(f"SCENE {m:38} " + " | ".join(f"{k} {med([x[m] for x in scene[k]]):.2f} ({100*(med([x[m]/b for x, b in zip(scene[k], base)])-1):+.1f}%)" if all(base) else f"{k} {med([x[m] for x in scene[k]]):.0f}" for k in builds))
+else:  # base157: how much of the growth is already in #157, without specialization
+    P157 = "921d03ca86e2522958efc05bf20fb42b232ce95a"
+    (out / "trees").mkdir(exist_ok=True)
+    builds = {k: gate.build(repo, variant(k, *a), out / "trees", show("ci/perf_gate_harness.rs"), env) for k, a in
+              {"main": (MAIN,), "157": (P157,), "157min": (P157, "min"), "cand": (CAND,), "min": (CAND, "min")}.items()}
+    data = {}
+    for n in range(12):
+        for k in list(builds)[:: 1 if n % 2 else -1]:
+            _, s = first(builds[k]["app"], "fhd-chase16", builds[k]["tree"] / gate.RUST)
+            if n:
+                data.setdefault(k, []).append(s)
+    for m, f in (("wall_seconds", 1e3), ("cpu_seconds", 1e3), ("rss_kib", 1 / 1024)):
+        print(f"FIRST fhd-chase16 {m:13} " + " | ".join(f"{k} {f*med([x[m] for x in data[k]]):.1f} ({100*(med([x[m]/b[m] for x, b in zip(data[k], data['main'])])-1):+.1f}%)" for k in builds))
+    print("PICTURES", {k: sorted({x["sha"] for x in data[k]}) for k in builds}, flush=True)
+    for cases, arenas in ((gate.COMMON[:1], None), (gate.COMMON + gate.EXTREME, None), (gate.COMMON + gate.EXTREME, "1")):
+        e = {**env, "PERF_GATE_CASES": ",".join(cases), "PERF_GATE_FRAMES": str(gate.FRAMES), **({"MALLOC_ARENA_MAX": arenas} if arenas else {})}
+        rows = {}
+        for n in range(4):
+            for k in list(builds)[:: 1 if n % 2 else -1]:
+                rows.setdefault(k, []).append(gate.timed([str(builds[k]["scene"])], builds[k]["tree"] / gate.RUST, e, out / f"{k}.log")[1])
+        for m, f in (("cpu_seconds", 1), ("rss_kib", 1 / 1024)):
+            print(f"SCENE scenes={len(cases)} arenas={arenas} {m:12} " + " | ".join(f"{k} {f*med([x[m] for x in rows[k]]):.1f} ({100*(med([x[m]/b[m] for x, b in zip(rows[k], rows['main'])])-1):+.1f}%)" for k in builds), flush=True)
