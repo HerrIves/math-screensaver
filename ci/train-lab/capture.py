@@ -53,12 +53,19 @@ for p,c,f in [
 compare("armed-wrong-curve","Yellow Arrow","Trefoil","1280x720",["--capture-yz"],True)
 compare("armed-wrong-projection","Yellow Arrow","Sin-Cos Map","1280x720",["--capture-xy"],True)
 compare("focus-map","Yellow Arrow","Sin-Cos Map","1280x720",["--capture-yz","--focus"],True)
+# Stale persisted key cannot arm a trip, even in otherwise eligible YZ.
+compare("old-persisted-key","Yellow Arrow","Sin-Cos Map","1280x720",["--capture-yz"],True)
+# A forced QA age is still gated by the canonical scene and flat YZ.
+for name,curve,view in [("wrong-figure","Trefoil","--capture-yz"),("wrong-view","Sin-Cos Map","--capture-xy")]:
+    a,_=capture(name+"-normal",fixed,"Yellow Arrow",curve,"1280x720",[view])
+    b,_=capture(name+"-preview",fixed,"Yellow Arrow",curve,"1280x720",[view,"--capture-train-age","4.4"])
+    assert ImageChops.difference(a,b).getbbox() is None,(name,"preview escaped gate")
 # Settings pre-upgrade and new checkbox, real menu.
 capture("settings-base",base,"Yellow Arrow","Sin-Cos Map","1920x1080",["--capture-yz","--capture-settings","--capture-diagnostics"])
 capture("settings-fixed",fixed,"Yellow Arrow","Sin-Cos Map","1920x1080",["--capture-yz","--capture-settings","--capture-diagnostics"])
 # Native event time samples at two exact screen sizes.
 for size in ("1920x1080","3456x1440"):
-    for name,age in [("clock",-1),("late",1.3),("bench",4.4),("malaysia",7.5),("arriving",11.4),("boarding",12.7),("departure",15.1),("done",18)]:
+    for name,age in [("clock",0),("late",1.3),("bench",4.4),("malaysia",7.5),("arriving",11.4),("boarding",12.7),("departure",15.1),("done",18)]:
         capture(size+"-"+name,fixed,"Yellow Arrow","Sin-Cos Map",size,["--capture-yz","--capture-idle-seconds","5","--capture-train-age",str(age)])
     capture(size+"-baseline",base,"Yellow Arrow","Sin-Cos Map",size,["--capture-yz","--capture-idle-seconds","5"])
     a=Image.open(out/(size+"-baseline.png")).convert("RGB")
@@ -74,7 +81,7 @@ frames.mkdir()
 args=[str(fixed),"--backend","auto","--profile",str(profile),"--curve","Sin-Cos Map",
       "--capture-size","1920x1080","--capture-phase","165","--capture-zoom","1",
       "--capture-local-time","2026-12-30T15:00:00","--capture-yz","--capture-idle-seconds","5",
-      "--capture-train-age","0","--experiment-fps","display","--capture-refresh-hz","20","--capture-frames","360",
+      "--capture-train-age","0.1","--experiment-fps","display","--capture-refresh-hz","20","--capture-frames","360",
       "--capture",str(frames/"frame.ppm")]
 with open(out/"video-log.txt","w") as log:
     subprocess.run(args,stdout=log,stderr=log,check=True,timeout=1800)
