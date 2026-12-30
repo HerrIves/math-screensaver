@@ -77,7 +77,6 @@ const ELEMENT_PALETTES: &[Palette] = &[
     Palette::WindSirocco,
     Palette::ElectricLightning,
     Palette::ElectricCorona,
-    Palette::ElectricGap,
     Palette::Garland,
 ];
 
@@ -93,10 +92,10 @@ fn palette_name(palette: Palette) -> &'static str {
 }
 
 fn palette_from_profile(name: Option<&str>) -> Option<Palette> {
-    // Retired Fork profiles select the remaining discharge material. The old
-    // stored name remains readable; the next normal save writes Electric Gap.
-    if matches!(name, Some("Electric Fork" | "18")) {
-        return Some(Palette::ElectricGap);
+    // Retired discharge names and their historical IDs remain readable.
+    // Corona is the closest retained palette; the next normal save writes its name.
+    if matches!(name, Some("Electric Fork" | "18" | "Electric Gap" | "19")) {
+        return Some(Palette::ElectricCorona);
     }
     Palette::ALL
         .into_iter()
@@ -2003,8 +2002,7 @@ impl App {
                                 ui.scope(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.;
                                     ui.label(RichText::new(label).color(MUTED));
-                                    // Keep the original eight element swatches together.
-                                    // Keep the remaining discharge swatch after the original elements.
+                                    // Keep the eight retained element swatches together.
                                     let columns = material_columns.min(8);
                                     for (row_index, row) in palettes.chunks(columns).enumerate() {
                                         ui.horizontal(|ui| {
@@ -2018,12 +2016,9 @@ impl App {
                                                     material_width,
                                                     Some((
                                                         texture,
-                                                        material_cell_index(
-                                                            color,
-                                                            offset
-                                                                + row_index * material_columns
-                                                                + i,
-                                                        ),
+                                                        offset
+                                                            + row_index * material_columns
+                                                            + i,
                                                     )),
                                                 ) {
                                                     chosen_palette = Some(color);
@@ -2676,6 +2671,7 @@ fn panel_tab_header(ui: &mut egui::Ui, width: f32, settings: bool) -> Option<Pan
 // Actual #119 native material strips, downsampled and alpha-masked once
 // by ci/experiments/generate-material-circle-atlas.py. One smaller texture,
 // decoded lazily; no per-frame masks, thumbnail draws or texture writes.
+// The retired discharge cell is retained in the historical atlas but is never displayed.
 const MATERIAL_CELL: usize = 28;
 const MATERIAL_ATLAS_W: usize = MATERIAL_CELL * 3;
 const MATERIAL_ATLAS_H: usize = MATERIAL_CELL * 7;
@@ -2691,12 +2687,6 @@ fn material_atlas_image() -> egui::ColorImage {
         .map(|p| digit(p[0]) * 16 + digit(p[1]))
         .collect();
     egui::ColorImage::from_rgba_unmultiplied([MATERIAL_ATLAS_W, MATERIAL_ATLAS_H], &rgba)
-}
-fn material_cell_index(palette: Palette, old_index: usize) -> usize {
-    match palette {
-        Palette::ElectricGap => 19,
-        _ => old_index,
-    }
 }
 fn material_preview_uv(index: usize) -> Rect {
     let u = (index % 3) as f32 / 3.;
@@ -2730,7 +2720,6 @@ fn swatch_label(palette: Palette) -> &'static str {
         Palette::WindSirocco => "Wind\nSirocco",
         Palette::ElectricLightning => "Electric\nLightning",
         Palette::ElectricCorona => "Electric\nCorona",
-        Palette::ElectricGap => "Electric\nGap",
         _ => palette_name(palette),
     }
 }

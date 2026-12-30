@@ -149,14 +149,15 @@ fn read_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
         .as_bool()
         .unwrap_or(false))
 }
-// The renderer's retired ID 18 is accepted only as a palette choice. The old
-// schema actually wrote names; leave every other historical conversion alone.
+// Retired IDs are accepted only as a palette choice. The old schema actually
+// wrote names; leave every other historical conversion alone.
 fn read_palette_choice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    if value.as_u64() == Some(18) {
-        return Ok(Some("Electric Fork".into()));
+    match value.as_u64() {
+        Some(18) => Ok(Some("Electric Fork".into())),
+        Some(19) => Ok(Some("Electric Gap".into())),
+        _ => Ok(value.as_str().map(str::to_owned)),
     }
-    Ok(value.as_str().map(str::to_owned))
 }
 fn read_palette<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(serde_json::Value::deserialize(d)?
@@ -584,7 +585,7 @@ fn compatible_palette(value: &str) -> &str {
         "Ice" => "Silver",
         "Lavender" => "Stardust",
         "Water Caustic" | "Water Current" | "Electric Lightning" | "Electric Corona"
-        | "Electric Fork" | "18" | "Electric Gap" => "Blue",
+        | "Electric Fork" | "18" | "Electric Gap" | "19" => "Blue",
         "Wind Zephyr" | "Wind Sirocco" => "Silver",
         _ => "Gold",
     }
