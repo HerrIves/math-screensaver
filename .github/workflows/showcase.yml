@@ -1,0 +1,33 @@
+name: Pictures for the README, laboratory, not for merging
+on:
+  push:
+    branches: [claude/perceptual-lab]
+    paths: ["ci/showcase/**", ".github/workflows/showcase.yml"]
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config imagemagick fonts-dejavu-core
+          rustup toolchain install 1.101.0 --profile minimal
+          git worktree add --detach "$RUNNER_TEMP/src" d9ed2ec823af975179e683c6e0badd398e3a687a
+          python3 -B ci/showcase/patch.py "$RUNNER_TEMP/src"
+          cd "$RUNNER_TEMP/src/native/rust-prototype"
+          cargo +1.101.0 build --release --locked --bin math-saver-native
+          export WGPU_BACKEND=vulkan
+          python3 -B -u "$GITHUB_WORKSPACE/ci/showcase/shots.py" target/release/math-saver-native "$RUNNER_TEMP/out"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: showcase
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/out/*.jpeg
+            ${{ runner.temp }}/out/final
