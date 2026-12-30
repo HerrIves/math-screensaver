@@ -962,7 +962,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             );
                         }
                         app.update_holiday_live(now);
-                        let mut output = context.run(input, |ctx| app.ui(ctx));
+                        let mut output = if !shortcuts.is_empty() && app.station_shortcut_context() {
+                            context.run(input, |ctx| app.ui_with_station_shortcuts(ctx, &mut shortcuts))
+                        } else {
+                            context.run(input, |ctx| app.ui(ctx))
+                        };
                         // UI first: a text field clicked in this same frame must protect typed F/G.
                         for key in shortcuts.drain(..) {
                             app.native_shortcut(&context, key);

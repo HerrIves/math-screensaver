@@ -1577,6 +1577,28 @@ impl App {
         );
     }
     pub fn ui(&mut self, ctx: &egui::Context) {
+        self.ui_without_train(ctx);
+        self.paint_train(ctx);
+    }
+
+    // Only the station scene needs to resolve a pending native shortcut
+    // between UI input and its scene overlay. Ordinary UI ordering is intact.
+    pub fn station_shortcut_context(&self) -> bool {
+        self.train_map()
+    }
+    pub fn ui_with_station_shortcuts(
+        &mut self,
+        ctx: &egui::Context,
+        shortcuts: &mut Vec<egui::Key>,
+    ) {
+        self.ui_without_train(ctx);
+        for key in shortcuts.drain(..) {
+            self.native_shortcut(ctx, key);
+        }
+        self.paint_train(ctx);
+    }
+
+    fn ui_without_train(&mut self, ctx: &egui::Context) {
         self.ui_controls(ctx);
         let show_clock = self.clock_enabled();
         self.holiday.update_presentation(
@@ -1590,7 +1612,6 @@ impl App {
         if self.holiday.active() || self.holiday.greeting_age().is_some() {
             self.holiday.paint(ctx, self.palette);
         }
-        self.paint_train(ctx);
     }
     fn ui_controls(&mut self, ctx: &egui::Context) {
         self.typing = false;
@@ -2253,7 +2274,7 @@ impl App {
                             }
                             if is_train_map {
                                 ui.separator();
-                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, MUTED);
+                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, MUTED);
                                 train_commit = ui.checkbox(&mut train_clock, "Show clock").changed();
                                 if !self.train_pose() {
                                     ui.label(RichText::new("Choose YZ for the station clock.").size(11.5).color(MUTED));
@@ -3637,15 +3658,12 @@ mod tests {
         let ctx = crate::fonts::context();
         App::apply_style(&ctx);
         let mut time = 0.;
-        let before = settle(&mut a, &ctx, &mut time);
-        assert!(visible_label(&before, "Show clock").is_some());
+        reveal_label(&mut a, &ctx, &mut time, "Show clock");
         a.camera.choose_projection(View::Yz);
-        let other = settle(&mut a, &ctx, &mut time);
-        assert!(visible_label(&other, "Show clock").is_some());
+        reveal_label(&mut a, &ctx, &mut time, "Show clock");
         a.camera.choose_projection(View::Yz);
         a.choose_palette(Palette::Gold);
-        let other = settle(&mut a, &ctx, &mut time);
-        assert!(visible_label(&other, "Show clock").is_some());
+        reveal_label(&mut a, &ctx, &mut time, "Show clock");
         a.choose_named("Trefoil").unwrap();
         let other = settle(&mut a, &ctx, &mut time);
         assert!(visible_label(&other, "Show clock").is_none());
