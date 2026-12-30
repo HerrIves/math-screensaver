@@ -1,0 +1,341 @@
+name: Owner-only final tagged readback stage diagnostic
+on:
+  push:
+    branches: [experiment/r130-tagged-readback]
+    paths: ['.github/workflows/owner-tagged-readback.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'HerrIves/math-screensaver' && github.actor == github.repository_owner && github.ref == 'refs/heads/experiment/r130-tagged-readback'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: '-C target-feature=+crt-static'
+      RUST_BACKTRACE: full
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 355aa4bef91c79c3853ff10e884ac0234156f6ef
+          persist-credentials: false
+      - name: Pinned snapshot and test-only instrumentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '355aa4bef91c79c3853ff10e884ac0234156f6ef') { throw 'Wrong checkout' }
+          New-Item -ItemType Directory -Force readback-evidence | Out-Null
+          @'
+          --- a/native/rust-prototype/src/ribbon_picture_tests.rs
+          +++ b/native/rust-prototype/src/ribbon_picture_tests.rs
+          @@ -82,10 +82,20 @@
+                   scene: &SceneGpu,
+                   q: Option<(&wgpu::QuerySet, u32)>,
+               ) {
+          +        self.draw_target(enc, scene, q, &self.view, &self.depth);
+          +    }
+          +    fn draw_target(
+          +        &self,
+          +        enc: &mut wgpu::CommandEncoder,
+          +        scene: &SceneGpu,
+          +        q: Option<(&wgpu::QuerySet, u32)>,
+          +        view: &wgpu::TextureView,
+          +        depth: &wgpu::TextureView,
+          +    ) {
+                   let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                       label: None,
+                       color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+          -                view: &self.view,
+          +                view,
+                           resolve_target: None,
+                           ops: wgpu::Operations {
+                               load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+          @@ -93,7 +103,7 @@
+                           },
+                       })],
+                       depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+          -                view: &self.depth,
+          +                view: depth,
+                           depth_ops: Some(wgpu::Operations {
+                               load: wgpu::LoadOp::Clear(1.),
+                               store: wgpu::StoreOp::Discard,
+          @@ -146,8 +156,90 @@
+                           depth_or_array_layers: 1,
+                       },
+                   );
+          +        eprintln!("FLIGHT_QUEUE submit image copy");
+                   self.queue.submit(Some(enc.finish()));
+          -        self.read(&buffer)
+          +        let pixels = self.read(&buffer);
+          +        eprintln!("FLIGHT_QUEUE readback mapped and unmapped");
+          +        pixels
+          +    }
+          +    // Diagnostic only: one submission renders the same prepared scene into
+          +    // reused and fresh targets and copies each into two independent buffers.
+          +    fn tagged_image(&self, scene: &SceneGpu, frame: u32, ordinal: u32) -> (Vec<u8>, bool) {
+          +        let row = (self.size[0] * 4).next_multiple_of(256);
+          +        let payload = u64::from(row * self.size[1]);
+          +        assert_eq!(row, self.size[0] * 4, "diagnostic expects aligned image rows");
+          +        let fresh = self.device.create_texture(&wgpu::TextureDescriptor {
+          +            label: Some("fresh readback probe color"),
+          +            size: wgpu::Extent3d { width: self.size[0], height: self.size[1], depth_or_array_layers: 1 },
+          +            mip_level_count: 1,
+          +            sample_count: 1,
+          +            dimension: wgpu::TextureDimension::D2,
+          +            format: FORMAT,
+          +            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+          +            view_formats: &[],
+          +        });
+          +        let fresh_view = fresh.create_view(&Default::default());
+          +        let fresh_depth = depth_texture(&self.device, self.size[0], self.size[1]);
+          +        let buffers: Vec<_> = (0..4).map(|i| {
+          +            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+          +                label: Some("independent tagged readback destination"),
+          +                size: payload + 16,
+          +                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+          +                mapped_at_creation: true,
+          +            });
+          +            {
+          +                let mut mapped = buffer.slice(..).get_mapped_range_mut();
+          +                mapped.fill(0x35 + i as u8 * 0x40);
+          +            }
+          +            buffer.unmap();
+          +            buffer
+          +        }).collect();
+          +        let tags: Vec<u8> = (0..4u32).flat_map(|i| {
+          +            [0x4d534156u32, frame, ordinal, i].into_iter().flat_map(u32::to_le_bytes)
+          +        }).collect();
+          +        let tag_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+          +            label: Some("per-copy GPU evidence tags"),
+          +            contents: &tags,
+          +            usage: wgpu::BufferUsages::COPY_SRC,
+          +        });
+          +        let mut enc = self.device.create_command_encoder(&Default::default());
+          +        for (target_index, (texture, view, depth)) in [
+          +            (&self.color, &self.view, &self.depth),
+          +            (&fresh, &fresh_view, &fresh_depth),
+          +        ].into_iter().enumerate() {
+          +            self.draw_target(&mut enc, scene, None, view, depth);
+          +            for i in target_index*2..target_index*2+2 {
+          +                enc.copy_texture_to_buffer(texture.as_image_copy(), wgpu::ImageCopyBuffer {
+          +                    buffer: &buffers[i],
+          +                    layout: wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+          +                }, wgpu::Extent3d { width: self.size[0], height: self.size[1], depth_or_array_layers: 1 });
+          +                enc.copy_buffer_to_buffer(&tag_buffer, (i*16) as u64, &buffers[i], payload, 16);
+          +            }
+          +        }
+          +        let submission = self.queue.submit(Some(enc.finish()));
+          +        eprintln!("TAGGED submit frame={frame} ordinal={ordinal} index={submission:?}");
+          +        self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(submission));
+          +        eprintln!("TAGGED exact submission completed frame={frame} ordinal={ordinal}");
+          +        let mut images = Vec::new();
+          +        let mut tags_ok = true;
+          +        let dir = std::path::PathBuf::from(std::env::var_os("MATHSAVER_AUTO_DIAG_DIR").expect("diagnostic evidence directory"));
+          +        std::fs::create_dir_all(&dir).unwrap();
+          +        for (i, buffer) in buffers.iter().enumerate() {
+          +            let bytes = self.read(buffer);
+          +            assert_eq!(bytes.len(), payload as usize + 16);
+          +            let image = bytes[..payload as usize].to_vec();
+          +            let tag = &bytes[payload as usize..];
+          +            let tag_ok = tag == &tags[i*16..i*16+16];
+          +            tags_ok &= tag_ok;
+          +            eprintln!("TAGGED read frame={frame} ordinal={ordinal} buffer={i} tag_ok={tag_ok} actual={tag:?} expected={:?}", &tags[i*16..i*16+16]);
+          +            std::fs::write(dir.join(format!("frame-{frame}-draw-{ordinal}-buffer-{i}.tagged")), &bytes).unwrap();
+          +            images.push(image);
+          +        }
+          +        let ab = flight_pair_diagnostic(self, frame, &format!("draw-{ordinal}-reused-A-B"), &images[0], &images[1]);
+          +        let cd = flight_pair_diagnostic(self, frame, &format!("draw-{ordinal}-fresh-C-D"), &images[2], &images[3]);
+          +        let ac = flight_pair_diagnostic(self, frame, &format!("draw-{ordinal}-reused-fresh"), &images[0], &images[2]);
+          +        eprintln!("TAGGED result frame={frame} ordinal={ordinal} tags_ok={tags_ok} reused_equal={ab} fresh_equal={cd} targets_equal={ac}");
+          +        (images.remove(0), tags_ok && ab && cd && ac)
+               }
+               fn prepare(
+                   &self,
+          @@ -613,8 +705,42 @@
+               check.finish(&lab, "new pipeline fallback");
+           }
+           
+          -#[test]
+          -fn automatic_camera_flights_use_the_shared_program_until_they_land() {
+          +// Isolated diagnostic only. The original strict shared/shared assertion remains.
+          +fn flight_pair_diagnostic(lab: &Lab, frame: u32, label: &str, a: &[u8], b: &[u8]) -> bool {
+          +    assert_eq!(a.len(), b.len());
+          +    let width = lab.size[0] as usize;
+          +    let mut changed_channels = 0usize;
+          +    let mut changed_pixels = 0usize;
+          +    let mut max_delta = 0u8;
+          +    let mut first = None;
+          +    for (i, (x, y)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+          +        if x != y {
+          +            changed_pixels += 1;
+          +            first.get_or_insert((i % width, i / width, x.to_vec(), y.to_vec()));
+          +        }
+          +        for (&u, &v) in x.iter().zip(y) {
+          +            changed_channels += usize::from(u != v);
+          +            max_delta = max_delta.max(u.abs_diff(v));
+          +        }
+          +    }
+          +    let before = Picture { width, bgra: a.to_vec() };
+          +    let after = Picture { width, bgra: b.to_vec() };
+          +    let still = Film::default().add(&before, &after);
+          +    eprintln!(
+          +        "FLIGHT_PAIR frame={frame} {label} changed_pixels={changed_pixels} changed_channels={changed_channels} max_delta={max_delta} first={first:?} fce={still:?}"
+          +    );
+          +    if changed_pixels != 0 {
+          +        if let Some(dir) = std::env::var_os("MATHSAVER_AUTO_DIAG_DIR") {
+          +            let dir = std::path::PathBuf::from(dir);
+          +            std::fs::create_dir_all(&dir).unwrap();
+          +            std::fs::write(dir.join(format!("frame-{frame}-{label}-a.bgra")), a).unwrap();
+          +            std::fs::write(dir.join(format!("frame-{frame}-{label}-b.bgra")), b).unwrap();
+          +        }
+          +    }
+          +    a == b
+          +}
+          +
+          +fn readback_flight(tagged: bool) {
+               let Some(lab) = Lab::new([1280, 720]) else {
+                   return;
+               };
+          @@ -627,6 +753,7 @@
+               camera.enable_auto_tracking();
+               let (mut flights, mut landed, mut flying) = (0, Vec::new(), false);
+               let mut check = Check::default();
+          +    eprintln!("READBACK_MODE tagged={tagged}");
+               for frame in 1..=170 {
+                   camera.advance(0.1, true);
+                   lab.prepare_camera(
+          @@ -645,9 +772,44 @@
+                       flights += usize::from(!flying);
+                       assert!(scene.specialized_ribbon().is_none(), "frame {frame}");
+                       if frame % 4 == 0 {
+          -                let special = lab.image(&scene);
+          +                let key = scene.specialized_key();
+          +                let ready = key.and_then(|key| scene.specialized.get(key)).is_some();
+          +                eprintln!("FLIGHT_DRAW frame={frame} follow={:?} phase={} zoom={} transition={} enabled={} key={key:?} ready={ready} packed={} packed_count={} indexed={} mesh={} ranges={:?} context_ranges={:?} head={} ambient={} adapter={}", camera.follow, camera.phase, camera.zoom, scene.transition_active, scene.specialized_enabled, scene.packed_enabled, scene.packed_count, scene.indexed_enabled, scene.mesh, scene.ranges, scene.context_ranges, scene.head_count, scene.ambient_count, lab.adapter);
+          +                eprintln!("FLIGHT_DRAW frame={frame} original enabled");
+          +                let (special, tag_first_ok) = if tagged && (frame == 52 || frame == 56) { lab.tagged_image(&scene, frame, 1) } else { (lab.image(&scene), true) };
+                           scene.specialized_enabled = false;
+          -                assert!(special == lab.image(&scene), "frame {frame} of a flight");
+          +                assert!(scene.specialized_ribbon().is_none(), "shared disabled frame {frame}");
+          +                eprintln!("FLIGHT_DRAW frame={frame} original disabled");
+          +                let (shared, tag_second_ok) = if tagged && (frame == 52 || frame == 56) { lab.tagged_image(&scene, frame, 2) } else { (lab.image(&scene), true) };
+          +                if frame == 52 || frame == 56 {
+          +                    let dir = std::path::PathBuf::from(std::env::var_os("MATHSAVER_AUTO_DIAG_DIR").expect("diagnostic evidence directory"));
+          +                    std::fs::create_dir_all(&dir).unwrap();
+          +                    std::fs::write(dir.join(format!("frame-{frame}-first-enabled.bgra")), &special).unwrap();
+          +                    std::fs::write(dir.join(format!("frame-{frame}-first-disabled.bgra")), &shared).unwrap();
+          +                }
+          +                // Predeclared controls at frame 56, or once at a failing frame.
+          +                // Keep the first two draws in the original order; no extra prep/poll.
+          +                if frame == 56 || special != shared {
+          +                    let mut controls_equal = flight_pair_diagnostic(&lab, frame, "enabled-disabled", &special, &shared);
+          +                    eprintln!("FLIGHT_DRAW frame={frame} repeat disabled");
+          +                    let disabled_again = lab.image(&scene);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "disabled-disabled", &shared, &disabled_again);
+          +                    scene.specialized_enabled = true;
+          +                    assert!(scene.specialized_ribbon().is_none(), "shared reenabled frame {frame}");
+          +                    eprintln!("FLIGHT_DRAW frame={frame} reenabled");
+          +                    let enabled_again = lab.image(&scene);
+          +                    eprintln!("FLIGHT_DRAW frame={frame} repeat enabled");
+          +                    let enabled_twice = lab.image(&scene);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "enabled-enabled", &enabled_again, &enabled_twice);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "disabled-reenabled", &disabled_again, &enabled_again);
+          +                    controls_equal &= flight_pair_diagnostic(&lab, frame, "enabled-reenabled", &special, &enabled_again);
+          +                    // Restore the original test's post-draw state before further frames.
+          +                    scene.specialized_enabled = false;
+          +                    assert!(special == shared, "frame {frame} of a flight");
+          +                    assert!(controls_equal, "repeatability control differs at frame {frame}");
+          +                }
+          +                assert!(special == shared, "frame {frame} of a flight");
+          +                assert!(tag_first_ok && tag_second_ok, "tagged copy/target comparison failed at frame {frame}");
+                       }
+                   } else if flying || frame == 1 {
+                       let images = lab.compare(&mut scene, &mut original);
+          @@ -666,6 +828,12 @@
+           }
+           
+           #[test]
+          +fn diagnostic_readback_original() { readback_flight(false); }
+          +
+          +#[test]
+          +fn diagnostic_readback_tagged() { readback_flight(true); }
+          +
+          +#[test]
+           #[ignore = "GPU timing: run alone on real hardware"]
+           fn frames_continue_while_a_ribbon_program_compiles() {
+               let Some(lab) = Lab::new([1920, 1080]) else {
+          '@ | Set-Content -Encoding utf8 readback-evidence/diagnostic.patch
+          git apply --check readback-evidence/diagnostic.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic patch check failed' }
+          git apply readback-evidence/diagnostic.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic patch application failed' }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic diff check failed' }
+          $paths = @(git diff --name-only)
+          if ($paths.Count -ne 1 -or $paths[0] -ne 'native/rust-prototype/src/ribbon_picture_tests.rs') { throw 'Unexpected source changes' }
+          git diff -- native/rust-prototype/src/ribbon_picture_tests.rs | Out-File readback-evidence/actual-instrumentation.diff
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.101.0
+          rustc --version | Out-File readback-evidence/rust.txt
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-List | Out-File readback-evidence/video.txt
+          Get-Item "$env:SystemRoot/System32/d3d12.dll", "$env:SystemRoot/System32/d3d10warp.dll" | Select-Object Name,@{Name='Version';Expression={$_.VersionInfo.FileVersion}} | Format-List | Out-File readback-evidence/d3d-versions.txt
+      - name: Original strict control and one tagged readback probe
+        shell: pwsh
+        run: |
+          @'
+          import hashlib,json,os,pathlib,re,struct,subprocess,sys
+          root=pathlib.Path.cwd()
+          evidence=root/'readback-evidence'
+          cwd=root/'native/rust-prototype'
+          base=['cargo','+1.101.0','test','--release','--locked','--target','x86_64-pc-windows-msvc']
+          report={'source':'355aa4bef91c79c3853ff10e884ac0234156f6ef','arms':{},'rustflags':os.environ.get('RUSTFLAGS')}
+          for arm in ['original','tagged']:report['arms'][arm]={'status':'NOT_RUN'}
+          def save():
+              (evidence/'results.json').write_text(json.dumps(report,indent=2))
+          def run(args,env,log,timeout):
+              with log.open('wb') as f:
+                  try:return subprocess.run(args,cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT,timeout=timeout).returncode
+                  except subprocess.TimeoutExpired:f.write(b'\nTIMEOUT\n');return -1
+          env=os.environ.copy()
+          code=run(base+['--no-run'],env,evidence/'build.log',1200)
+          report['build_exit']=code;save()
+          if code!=0:
+              print(json.dumps(report,indent=2));sys.exit(1)
+          for arm in ['original','tagged']:
+              d=evidence/arm;d.mkdir()
+              e=env.copy();e['MATHSAVER_AUTO_DIAG_DIR']=str(d)
+              code=run(base+['gpu::ribbon_picture_tests::diagnostic_readback_'+arm,'--','--exact','--test-threads=1','--nocapture'],e,d/'test.log',900)
+              files={}
+              for p in sorted(d.glob('*.bgra')):
+                  data=p.read_bytes()
+                  files[p.name]={'bytes':len(data),'payload_sha256':hashlib.sha256(data).hexdigest()}
+              tags={}
+              for p in sorted(d.glob('*.tagged')):
+                  data=p.read_bytes()
+                  m=re.fullmatch(r'frame-(\d+)-draw-(\d+)-buffer-(\d+)\.tagged',p.name)
+                  assert m and len(data)==1280*720*4+16
+                  expected=(0x4d534156,*map(int,m.groups()))
+                  actual=struct.unpack('<4I',data[-16:])
+                  tags[p.name]={'tag_ok':expected==actual,'actual_tag':actual,'payload_sha256':hashlib.sha256(data[:-16]).hexdigest()}
+              log=(d/'test.log').read_text(errors='replace')
+              selected=log.count('READBACK_MODE tagged='+str(arm=='tagged').lower())==1
+              valid=selected and all(n in files and files[n]['bytes']==1280*720*4 for n in ('frame-52-first-enabled.bgra','frame-52-first-disabled.bgra','frame-56-first-enabled.bgra','frame-56-first-disabled.bgra'))
+              if arm=='tagged':valid=valid and len(tags)==16 and all(t['tag_ok'] for t in tags.values())
+              report['arms'][arm]={'status':'PASS' if code==0 and valid else 'FAIL','exit':code,'selected':selected,'files':files,'tags':tags}
+              print(arm,'exit',code,'selected',selected,flush=True)
+              for line in log.splitlines():
+                  if ('TAGGED ' in line or 'FLIGHT_PAIR' in line or 'FLIGHT_DRAW frame=56' in line or 'panicked' in line or 'RIBBON adapter=' in line or 'test result:' in line):print(line,flush=True)
+              save()
+          print(json.dumps(report,indent=2))
+          sys.exit(any(r['status']!='PASS' for r in report['arms'].values()))
+          '@ | Set-Content -Encoding utf8 -NoNewline readback-run.py
+          python readback-run.py
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: tagged-readback-stage-diagnostic
+          path: readback-evidence/
+          retention-days: 3
+          compression-level: 6
+          if-no-files-found: error
