@@ -1,0 +1,520 @@
+name: Gate v2 qualification (draft only)
+on:
+  pull_request:
+    paths:
+      - 'ci/**'
+      - '.github/workflows/gate-v2-qualification.yml'
+permissions:
+  contents: read
+concurrency:
+  group: gate-v2-qualification-${{ github.event.pull_request.number }}-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    name: V2 measurement compatibility (not release acceptance)
+    if: github.event.pull_request.head.ref == 'ci/release-gate-v2' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test old and proposed policy
+        run: |
+          set -euo pipefail
+          python3 ci/test_perf_gate.py
+          python3 ci/test_perf_gate_v2_driver.py
+          python3 ci/test_perf_gate_v2.py
+          python3 ci/test_perf_gate_v2_run.py
+          python3 ci/test_gate_v2_historical.py
+          python3 ci/test_gate_v2_controls.py
+          python3 ci/test_gate_v2_receipt.py
+          python3 ci/test_gate_v2_active.py
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Run new harness against pinned old and specialized controls
+        run: |
+          set -euo pipefail
+          python3 ci/perf_gate_v2_run.py --group smoke \
+            --base 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
+            --head f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --out "$RUNNER_TEMP/gate-v2-qualification"
+      - name: Preserve qualification receipts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gate-v2-smoke-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  historical:
+    name: V2 original workloads (${{ matrix.run }})
+    needs: smoke
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - run: "52474279089"
+            base: "76af776bf32322bae649f20c45b3e19c324c7a10"
+            head: "62421367637ac6c06cf5a1355eaa5837b79eb515"
+          - run: "52554150592"
+            base: "8c5d974f55dee4f36119f0ed8a814eda137b55c9"
+            head: "320f419532258249b3f12a05fd6d310fceb1d7bc"
+          - run: "52563621249"
+            base: "b4814d795758052a312a9aa82407f764e5b12b2c"
+            head: "1c7f3b011ca5a8a1ece6fc35b5187407e8dbb6af"
+          - run: "52856777268"
+            base: "8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1"
+            head: "56d84e3c423cb38d636ac81c0b659613701f8cf2"
+          - run: "52870668592"
+            base: "8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1"
+            head: "451caf14865385572b073646e687c63e73412710"
+          - run: "52882575233"
+            base: "8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1"
+            head: "77675122ab85672e061e230d006a7f288ea17c08"
+          - run: "identical-main"
+            base: "8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1"
+            head: "8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Measure exact historical merge tree
+        env:
+          BASE: ${{ matrix.base }}
+          HEAD: ${{ matrix.head }}
+        run: |
+          set -euo pipefail
+          for sha in "$BASE" "$HEAD"; do
+            git cat-file -e "$sha^{commit}" || git fetch --no-tags origin "$sha"
+          done
+          python3 ci/perf_gate_v2_run.py --group original --base "$BASE" --head "$HEAD" --out "$RUNNER_TEMP/gate-v2-qualification"
+          python3 ci/gate_v2_receipt.py --group original --target "$BASE" --head "$HEAD" \
+            --receipt "$RUNNER_TEMP/gate-v2-qualification/evidence.json"
+      - name: Preserve exact receipt
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-original-${{ matrix.run }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  discovery:
+    name: Discover new-material costs (unqualified)
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Measure all materials in fixed separate shards
+        run: |
+          set -euo pipefail
+          python3 ci/perf_gate_v2_run.py --group discovery --shard -1 \
+            --base f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --head f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --out "$RUNNER_TEMP/gate-v2-qualification"
+      - name: Preserve material cost evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-material-discovery-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  material-baseline:
+    name: V2 existing material shard ${{ matrix.shard }}
+    needs: smoke
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Compare original material inventory on identical source
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          python3 ci/perf_gate_v2_run.py --group materials --shard "$SHARD" \
+            --qualification-manifest ci/fixtures/release-gate-v2/original-material-manifest.json \
+            --base 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
+            --head 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
+            --out "$RUNNER_TEMP/gate-v2-qualification"
+          python3 -c 'import json,sys; cases=json.load(open("ci/fixtures/release-gate-v2/original-material-manifest.json"))["cases"]; i=int(sys.argv[1])*4; print(json.dumps(cases[i:i+4]))' "$SHARD" > "$RUNNER_TEMP/gate-v2-qualification/cases.json"
+          python3 ci/gate_v2_receipt.py --group materials --target 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
+            --head 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 --cases "$RUNNER_TEMP/gate-v2-qualification/cases.json" \
+            --receipt "$RUNNER_TEMP/gate-v2-qualification/evidence.json"
+      - name: Preserve material shard receipt
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-material-baseline-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  temporal-controls:
+    name: V2 ${{ matrix.control }} good and bad controls
+    needs: smoke
+    strategy:
+      fail-fast: false
+      matrix:
+        control: [leak-control, temporal-release, leak-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Qualify control on fresh processes
+        env:
+          CONTROL: ${{ matrix.control }}
+        run: |
+          set -euo pipefail
+          python3 ci/perf_gate_v2_run.py --group "$CONTROL" \
+            --base f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --head f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --out "$RUNNER_TEMP/gate-v2-qualification"
+      - name: Preserve bounded and fault controls
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-${{ matrix.control }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  experimental-hitch-controls:
+    name: Experimental hitch predicate (#175) - ${{ matrix.control }}
+    needs: smoke
+    strategy:
+      fail-fast: false
+      matrix:
+        control: [transition-control, auto-control]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Qualify control on fresh processes
+        env:
+          CONTROL: ${{ matrix.control }}
+        run: |
+          set -euo pipefail
+          python3 ci/perf_gate_v2_run.py --group "$CONTROL" \
+            --base f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --head f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --out "$RUNNER_TEMP/gate-v2-qualification"
+      - name: Preserve bounded and fault controls
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-${{ matrix.control }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  slow-shader:
+    name: V2 single-material negative control
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Inject known slow shader in a detached test-only commit
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/gate-v2-qualification"
+          python3 ci/gate_v2_controls.py make --out "$out"
+          fault=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$out/mutation.json")
+          set +e
+          python3 ci/perf_gate_v2_run.py --group materials --shard 0 \
+            --qualification-manifest "$out/qualification-manifest.json" \
+            --base f88cc7f5f2d016000332a795112957fd9f17be11 --head "$fault" --out "$out"
+          code=$?
+          set -e
+          test "$code" -ne 0
+          python3 ci/gate_v2_controls.py check --out "$out"
+      - name: Preserve exact injected control and measured failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-single-material-negative-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  loop-controls:
+    name: V2 schedule and input (${{ matrix.label }})
+    # Independent from GPU smoke: actual event body on virtual time, no display.
+    if: github.event.pull_request.head.ref == 'ci/release-gate-v2' && github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - label: "main"
+            revision: "8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1"
+            mutation: "none"
+          - label: "f88"
+            revision: "f88cc7f5f2d016000332a795112957fd9f17be11"
+            mutation: "none"
+          - label: "old-track"
+            revision: "987dbb600deeab0678742b7a4384c248094b0c1e"
+            mutation: "none"
+          - label: "fixed-track"
+            revision: "bf095185f4f3e6f2cfead579db6c0634f70ba148"
+            mutation: "none"
+          - label: "old-station"
+            revision: "2728d5a78faffa4db93cf17171acadb080ab16af"
+            mutation: "none"
+          - label: "rate-fault"
+            revision: "f88cc7f5f2d016000332a795112957fd9f17be11"
+            mutation: "rate31"
+          - label: "pause-fault"
+            revision: "f88cc7f5f2d016000332a795112957fd9f17be11"
+            mutation: "paused-redraw"
+
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test extraction and expected-control verification
+        run: |
+          set -euo pipefail
+          python3 ci/test_loop_adapter.py
+          python3 ci/test_loop_qualification.py
+      - name: Install pinned compiler and official Ubuntu build packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev pkg-config
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Run exact event-loop control in temporary tree
+        env:
+          REVISION: ${{ matrix.revision }}
+          MUTATION: ${{ matrix.mutation }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$REVISION^{commit}" || git fetch --no-tags origin "$REVISION"
+          python3 ci/loop_qualification.py --revision "$REVISION" --mutation "$MUTATION" --out "$RUNNER_TEMP/loop-qualification"
+      - name: Preserve actual schedule and input observations
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-loop-${{ matrix.label }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/loop-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  active-dry-plan:
+    name: V2 dry plan (unpublished synthetic target)
+    needs: smoke
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: |
+          set -euo pipefail
+          echo "matrix=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --matrix)" >> "$GITHUB_OUTPUT"
+
+  active-dry-measured:
+    name: V2 dry active group (${{ matrix.kind }}/${{ matrix.id }})
+    needs: active-dry-plan
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.active-dry-plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      KIND: ${{ matrix.kind }}
+      GROUP: ${{ matrix.group }}
+      GROUP_ID: ${{ matrix.id }}
+      SHARD: ${{ matrix.shard }}
+      ATTEMPT: ${{ github.run_attempt }}
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Materialize reviewed dry target
+        run: |
+          set -euo pipefail
+          refs=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --kind "$KIND")
+          base=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["base"])' <<< "$refs")
+          head=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["head"])' <<< "$refs")
+          printf 'BASE_SHA=%s\nMERGE_SHA=%s\n' "$base" "$head" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/target-driver" "$RUNNER_TEMP/dry-evidence/gate-v2-active-$GROUP_ID-$ATTEMPT"
+          git archive "$base" ci | tar -xf - -C "$RUNNER_TEMP/target-driver"
+          python3 "$RUNNER_TEMP/target-driver/ci/gate_v2_active.py" --base "$base" --head "$head"
+      - name: Install exact toolchain and official graphics packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Measure dry active group
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/dry-evidence/gate-v2-active-$GROUP_ID-$ATTEMPT"
+          if [ "$GROUP" = schedule ]; then
+            python3 "$RUNNER_TEMP/target-driver/ci/loop_qualification.py" --production --revision "$MERGE_SHA" --out "$out"
+          else
+            python3 "$RUNNER_TEMP/target-driver/ci/perf_gate_v2_run.py" --active --group "$GROUP" --shard "$SHARD" --base "$BASE_SHA" --head "$MERGE_SHA" --out "$out"
+          fi
+      - name: Preserve dry active receipts with canonical group directories
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-dry-${{ matrix.kind }}-${{ matrix.id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dry-evidence
+          retention-days: 3
+          if-no-files-found: error
+
+  active-dry-replay:
+    name: V2 independent dry active replay (${{ matrix.kind }})
+    needs: [active-dry-plan, active-dry-measured]
+    if: always() && github.event.pull_request.head.ref == 'ci/release-gate-v2'
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [identity, admission]
+    runs-on: ubuntu-24.04
+    env:
+      KIND: ${{ matrix.kind }}
+      ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Require actual dry-plan success
+        env:
+          PLAN: ${{ needs.active-dry-plan.result }}
+        run: test "$PLAN" = success
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: v2-dry-${{ matrix.kind }}-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dry-receipts
+          merge-multiple: true
+      - name: Replay exact dry target receipts independently
+        run: |
+          set -euo pipefail
+          refs=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --kind "$KIND")
+          base=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["base"])' <<< "$refs")
+          head=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["head"])' <<< "$refs")
+          mkdir -p "$RUNNER_TEMP/target-driver"
+          git archive "$base" ci | tar -xf - -C "$RUNNER_TEMP/target-driver"
+          python3 "$RUNNER_TEMP/target-driver/ci/gate_v2_active.py" --base "$base" --head "$head" --receipts "$RUNNER_TEMP/dry-receipts" --attempt "$ATTEMPT"
+
+  qualification-subsets:
+    name: V2 measurement qualification subsets (not release acceptance)
+    if: always() && github.event.pull_request.head.ref == 'ci/release-gate-v2' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [smoke, historical, discovery, material-baseline, temporal-controls, slow-shader, loop-controls, active-dry-measured, active-dry-replay]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every expected qualification job
+        env:
+          SMOKE: ${{ needs.smoke.result }}
+          HISTORICAL: ${{ needs.historical.result }}
+          DISCOVERY: ${{ needs.discovery.result }}
+          MATERIAL: ${{ needs.material-baseline.result }}
+          TEMPORAL: ${{ needs.temporal-controls.result }}
+          NEGATIVE: ${{ needs.slow-shader.result }}
+          LOOP: ${{ needs.loop-controls.result }}
+          DRY_MEASURED: ${{ needs.active-dry-measured.result }}
+          DRY: ${{ needs.active-dry-replay.result }}
+        run: |
+          set -euo pipefail
+          for result in "$SMOKE" "$HISTORICAL" "$DISCOVERY" "$MATERIAL" "$TEMPORAL" "$NEGATIVE" "$LOOP" "$DRY_MEASURED" "$DRY"; do
+            test "$result" = success
+          done
+          echo "Measurement qualification subsets complete; discovery does not approve any material budget."
