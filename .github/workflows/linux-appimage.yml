@@ -1,0 +1,67 @@
+name: Linux x64 release AppImage
+on:
+  pull_request:
+    paths:
+      - 'native/rust-prototype/packaging/linux/**'
+      - '.github/workflows/linux-appimage.yml'
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Exact native package workflow run
+        required: true
+      zip_sha256:
+        description: SHA-256 of exact native x64 ZIP
+        required: true
+      revision:
+        description: Full source revision of native executable
+        required: true
+      version:
+        description: Embedded application version
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PKG: native/rust-prototype/packaging/linux
+      SOURCE_RUN: ${{ inputs.source_run || '52882575274' }}
+      ZIP_SHA256: ${{ inputs.zip_sha256 || '6d6af33f8a45ea157fd5a5f3dcf39676e439d40c3ea5a120347d46d9fe382c91' }}
+      REVISION: ${{ inputs.revision || 'f88cc7f5f2d016000332a795112957fd9f17be11' }}
+      VERSION: ${{ inputs.version || '1.0.0' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: MathSaver-TEST-x86_64-unknown-linux-gnu
+          path: native-artifact
+      - name: Host smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils mesa-vulkan-drivers libvulkan1
+      - name: Fetch pinned AppImage tools
+        run: |
+          mkdir -p appimage-tools appimage-output
+          curl --fail --location --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o appimage-tools/appimagetool
+          curl --fail --location --retry 3 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o appimage-tools/runtime
+          chmod 755 appimage-tools/appimagetool
+      - name: Package exact verified executable
+        run: |
+          python3 "$PKG/package_appimage.py" --input native-artifact/MathSaver-TEST-x86_64-unknown-linux-gnu.zip --sha256 "$ZIP_SHA256" --version "$VERSION" --revision "$REVISION" --appimagetool appimage-tools/appimagetool --runtime appimage-tools/runtime --output "appimage-output/MathSaver-${VERSION}-linux-x64.AppImage"
+      - name: Extract-and-run software Vulkan smoke
+        run: |
+          binary_sha=$(unzip -p native-artifact/MathSaver-TEST-x86_64-unknown-linux-gnu.zip BUILD-INFO.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["binary_sha256"])')
+          bash "$PKG/smoke_appimage.sh" "appimage-output/MathSaver-${VERSION}-linux-x64.AppImage" "$VERSION" "$REVISION" "$binary_sha" "$RUNNER_TEMP/appimage-smoke"
+          cp "$RUNNER_TEMP"/appimage-smoke/{build-info.txt,capture.log,tree.ppm,ldd.txt,glibc-floor.txt,file.txt} appimage-output/
+          (cd appimage-output && sha256sum "MathSaver-${VERSION}-linux-x64.AppImage" > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MathSaver-${{ env.VERSION }}-linux-x64-AppImage
+          path: appimage-output/
+          if-no-files-found: error
