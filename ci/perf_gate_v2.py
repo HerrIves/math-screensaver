@@ -118,7 +118,7 @@ def classify_metric(metric, entry):
         if verdict!="not_increased" or entry["candidate"]>entry["baseline"]:
             raise ValueError("bad exact metric verdict")
         return "PASS"
-    if verdict in ("confirmed_regression","inconclusive_regression","measurement_unreliable","not_reproduced"):
+    if verdict in ("confirmed_regression","inconclusive_regression","measurement_unreliable","not_reproduced","not_detectable_with_current_runner","not_confirmed_noise"):
         return "WARNING"
     if kind in ("absolute","diagnostic") and entry["candidate"]>entry["baseline"]:
         return "WARNING"
