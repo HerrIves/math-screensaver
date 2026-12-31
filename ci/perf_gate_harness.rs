@@ -4,6 +4,30 @@ use super::*;
 
 pub(super) fn performance_gate_render() {
     let ids = std::env::var("PERF_GATE_CASES").expect("fixed cases");
+    let warm_cpu = match std::env::var("PERF_GATE_WARM_CPU").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(std::env::VarError::NotPresent) => false,
+        _ => panic!("invalid PERF_GATE_WARM_CPU"),
+    };
+    let transition = match std::env::var("PERF_GATE_TRANSITION").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(std::env::VarError::NotPresent) => false,
+        _ => panic!("invalid PERF_GATE_TRANSITION"),
+    };
+    let leak = match std::env::var("PERF_GATE_LEAK").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(std::env::VarError::NotPresent) => false,
+        _ => panic!("invalid PERF_GATE_LEAK"),
+    };
+    assert!(!leak || (warm_cpu && !transition), "leak mode requires warm mode only");
+    if warm_cpu {
+        let mut supported: Vec<_> = Palette::ALL.into_iter().map(palette_slug).collect();
+        supported.sort_unstable();
+        assert!(supported.windows(2).all(|pair| pair[0] != pair[1]), "duplicate material");
+        eprintln!("GATE_INVENTORY {}", supported.join(","));
+    }
+    assert!(!transition || (warm_cpu && ids.split(',').count() == 1),
+            "transition mode requires warm mode and an isolated case");
     let frames: u32 = std::env::var("PERF_GATE_FRAMES").unwrap().parse().unwrap();
     assert!(frames >= 30 && frames <= 120);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -31,6 +55,10 @@ pub(super) fn performance_gate_render() {
     )).unwrap();
     // The renderer hands its device to the background shader compilation.
     let device = std::sync::Arc::new(device);
+    if leak {
+        leak_cycles(&instance, &device, &queue, &ids);
+        return;
+    }
     let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
         label: None, ty: wgpu::QueryType::Timestamp, count: 2,
     });
@@ -57,6 +85,15 @@ pub(super) fn performance_gate_render() {
             "tree-chase64" => ("Christmas tree", Follow::Chase, 64., 1920,1080, Palette::Garland, PointEffect::Star, 320.),
             "tree-chase64-wide" => ("Christmas tree", Follow::Chase, 64., 3440,1440, Palette::Garland, PointEffect::Star, 320.),
             __CHRISTMAS_CASE__
+            _ if transition => (
+                "Trefoil", Follow::Orbit, 1., 1920, 1080,
+                material_palette(id.strip_prefix("transition-").expect("transition case ID")),
+                PointEffect::Comet, 165.,
+            ),
+            _ if warm_cpu && id.starts_with("material-") => (
+                "Trefoil", Follow::Orbit, 1., 1920, 1080,
+                material_palette(id), PointEffect::Comet, 165.,
+            ),
             _ => panic!("unknown fixed workload: {id}"),
         };
         assert!(zoom <= crate::camera::MAX_ZOOM);
@@ -85,20 +122,37 @@ pub(super) fn performance_gate_render() {
         let mut prep = Vec::new();
         let mut specialized_frames = 0u32;
         let mut waits = Vec::new();
+        let mut warm_cpu_start = None;
+        let mut programs = Vec::new();
+        if transition {
+            assert_ne!(palette, Palette::Gold, "transition must change a material");
+        }
         for i in 0..frames+8 {
+            if warm_cpu && !transition && i == 8 {
+                // Warm-up includes initialization and any required background
+                // program creation. Count the whole process, including driver
+                // worker threads, only after the warm-up queue is idle.
+                device.poll(wgpu::Maintain::Wait);
+                warm_cpu_start = Some(process_cpu_ns());
+            }
             // Fixed movement/phase, not the candidate's frame pacing or zoom-dependent initial rate.
             let elapsed = f64::from(i)/60.;
             cam.phase = phase + elapsed * 21.6 / f64::from(zoom).sqrt();
             cam.yaw = if follow == Follow::Orbit { (elapsed * 0.12) as f32 } else { 0. };
             let begin = std::time::Instant::now();
-            scene.prepare(&queue,&curve,1,&mut cam,palette,effect,vp,elapsed as f32);
+            let frame_palette = if transition && i < 8 { Palette::Gold } else { palette };
+            scene.prepare(&queue,&curve,1,&mut cam,frame_palette,effect,vp,elapsed as f32);
             let prepare = begin.elapsed().as_secs_f64()*1000.;
             if i==0 { cold_ms=prepare; }
             // Draw as the running application does once its background compilation
             // has finished. Only the wait for it is left out of the frame time; its
             // CPU work stays in the process metrics.
-            let waited = specialized_ribbon_wait(&mut scene,&device);
-            if waited>0. { waits.push(waited); }
+            let waited = specialized_ribbon_wait(&mut scene,&device,transition && i >= 8);
+            if waited > 0. {
+                assert!(!warm_cpu || i < 8,
+                        "{id}: program compilation waited inside warm CPU interval");
+                waits.push(waited);
+            }
             let mut enc = device.create_command_encoder(&Default::default());
             {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -137,17 +191,216 @@ pub(super) fn performance_gate_render() {
             let gpu_ms=b.checked_sub(a).expect("invalid GPU timestamp") as f64*f64::from(queue.get_timestamp_period())/1e6;
             assert!(gpu_ms.is_finite() && gpu_ms>0.);
             if i>=8 {
+                if transition {
+                    let program = match (with_specialized > 0, with_shared > 0) {
+                        (true, false) => "specialized",
+                        (false, true) => "shared",
+                        (false, false) => "general",
+                        // A mixed frame is not a valid single-key result.
+                        (true, true) => "mixed",
+                    };
+                    programs.push(program);
+                }
                 prep.push(prepare);wall.push(wall_ms);gpu.push(gpu_ms);
                 let (s,v)=submitted_geometry(&scene);
                 submitted+=s;vertices+=v;
                 total_segments+=u64::from(scene.cache.segments)+1;
             }
         }
+        if transition {
+            eprintln!("GATE_TRANSITION {id} wall={wall:?} programs={programs:?}");
+            eprintln!("GATE_MATERIAL {id} palette={}", palette_slug(palette));
+        }
+        if let Some(start) = warm_cpu_start {
+            let duration = process_cpu_ns().checked_sub(start).expect("CPU clock reversed");
+            assert!(duration > 0, "{id}: invalid warm process CPU");
+            eprintln!("GATE_CPU {id} warm_cpu_ns={duration}");
+            eprintln!("GATE_MATERIAL {id} palette={}", palette_slug(palette));
+        }
         eprintln!("GATE_PROGRAM {id} specialized={specialized_frames}/{} waits={waits:?}",frames+8);
         // Raw timings, absolute geometry (never percentages alone), and first prepare.
         eprintln!("GATE_RAW {id} cold={cold_ms} prepare={prep:?} wall={wall:?} gpu={gpu:?} submitted={submitted} vertices={vertices} total={total_segments}");
     }
 }
+// Fixed small-image eviction workload. It is not a timing or RSS-cap scene:
+// only repeated cycle boundaries of the same long-lived renderer are compared.
+fn leak_cycles(
+    instance: &wgpu::Instance, device: &std::sync::Arc<wgpu::Device>,
+    queue: &wgpu::Queue, ids: &str,
+) {
+    let ids: Vec<_> = ids.split(',').collect();
+    let palettes: Vec<_> = ids.iter().map(|id| material_palette(id)).collect();
+    assert_eq!(palettes.len(), Palette::ALL.len(), "incomplete leak material cycle");
+    assert!(Palette::ALL.into_iter().all(|p| palettes.iter().filter(|q| **q == p).count() == 1),
+            "missing or duplicated leak material");
+    let (w, h) = (320, 180);
+    let vp = Viewport::for_scene(w, h, false, true, 1.);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("gate eviction color"),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let depth = depth_texture(device, w, h);
+    let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()
+        .into_iter().find(|f| f.name == "Trefoil").unwrap()).unwrap();
+    let mut scene = SceneGpu::new(device, format);
+    let mut cam = Camera::default();
+    cam.set_follow(Follow::Orbit);
+    cam.zoom = 1.;
+    cam.phase = 165.;
+    let mut baseline_objects = None;
+    for cycle in 1..=12 {
+        let mut specialized = 0u32;
+        for &palette in &palettes {
+            scene.prepare(queue, &curve, 1, &mut cam, palette, PointEffect::Comet, vp, 0.);
+            specialized_ribbon_wait(&mut scene, device, false);
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("gate eviction scene"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view, resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.), store: wgpu::StoreOp::Discard }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None, occlusion_query_set: None,
+                });
+                take_draws();
+                scene.paint(&mut pass, vp);
+            }
+            let (with_specialized, with_shared) = take_draws();
+            assert_eq!(with_shared, 0, "leak workload unexpectedly used shared ribbon");
+            if with_specialized > 0 { specialized += 1; }
+            queue.submit(Some(enc.finish()));
+            device.poll(wgpu::Maintain::Wait);
+        }
+        device.poll(wgpu::Maintain::Wait);
+        let entries = ready_cache_count(&scene);
+        assert!(entries <= 8, "specialized cache exceeds reviewed capacity");
+        // wgpu-core public registry report, not a physical driver/VRAM count.
+        // Occupied/allocated per-kind registry counts expose unreleased handles
+        // and identities; vacant slot counts are historical capacity, not live.
+        let report = instance.generate_report().expect("required wgpu live registry report");
+        let hub = report.hub_report(wgpu::Backend::Vulkan);
+        let objects = [
+            hub.adapters, hub.devices, hub.queues, hub.pipeline_layouts,
+            hub.shader_modules, hub.bind_group_layouts, hub.bind_groups,
+            hub.command_buffers, hub.render_bundles, hub.render_pipelines,
+            hub.compute_pipelines, hub.query_sets, hub.buffers, hub.textures,
+            hub.texture_views, hub.samplers,
+        ].map(|r| {
+            assert_eq!(r.num_error, 0, "error in GPU object registry");
+            [r.num_kept_from_user, r.num_allocated]
+        });
+        if cycle == 5 {
+            baseline_objects = Some((entries, objects));
+        } else if cycle > 5 {
+            assert_eq!(baseline_objects.as_ref(), Some(&(entries, objects)),
+                       "cache or live GPU registry grew/changed after cycle five");
+        }
+        eprintln!("GATE_LEAK {cycle} rss_kib={} cache_entries={entries} specialized={specialized}/{} objects={objects:?}",
+                  rss_kib(), palettes.len());
+    }
+}
+
+fn rss_kib() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("process RSS unavailable");
+    let row = status.lines().find(|line| line.starts_with("VmRSS:")).expect("missing VmRSS");
+    let fields = row.split_whitespace().collect::<Vec<_>>();
+    assert_eq!(fields.len(), 3);
+    assert_eq!(fields[2], "kB"); // Linux /proc uses KiB under the name kB.
+    let rss = fields[1].parse().expect("invalid VmRSS");
+    assert!(rss > 0, "invalid VmRSS");
+    rss
+}
+
+#[allow(unused_variables)]
+fn ready_cache_count(scene: &SceneGpu) -> usize {
+    __CACHE_COUNT__
+}
+
+// Palette::ALL comes from the source under test, but the externally selected
+// IDs come from the trusted driver/manifest. No silent fallback for a missing
+// or retired material; the label is printed from the selected enum value.
+fn palette_slug(palette: Palette) -> String {
+    palette.label().to_ascii_lowercase().replace(' ', "-")
+}
+
+fn material_palette(id: &str) -> Palette {
+    let name = id.strip_prefix("material-").expect("material case ID");
+    let mut found = Palette::ALL.into_iter().filter(|p| palette_slug(*p) == name);
+    let palette = found.next().unwrap_or_else(|| panic!("unknown material: {id}"));
+    assert!(found.next().is_none(), "ambiguous material: {id}");
+    palette
+}
+
+// The timed scene runner is Linux software Vulkan. Use the process CPU clock
+// (all threads), rather than wall time or the CPU time of the harness thread.
+// Avoid a new crate dependency in historic temporary worktrees.
+fn process_cpu_ns() -> u64 {
+    #[repr(C)]
+    struct Timespec {
+        tv_sec: std::ffi::c_long,
+        tv_nsec: std::ffi::c_long,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock_id: std::ffi::c_int, tp: *mut Timespec) -> std::ffi::c_int;
+    }
+    const CLOCK_PROCESS_CPUTIME_ID: std::ffi::c_int = 2; // Linux
+    let mut tp = Timespec { tv_sec: 0, tv_nsec: 0 };
+    assert_eq!(
+        unsafe { clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &mut tp) },
+        0,
+        "process CPU clock unavailable"
+    );
+    assert!(tp.tv_sec >= 0 && (0..1_000_000_000).contains(&tp.tv_nsec));
+    u64::try_from(tp.tv_sec).unwrap().checked_mul(1_000_000_000)
+        .and_then(|s| s.checked_add(u64::try_from(tp.tv_nsec).unwrap()))
+        .expect("process CPU clock overflow")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_ids_round_trip_and_are_unique() {
+        let mut unique = std::collections::BTreeSet::new();
+        for palette in Palette::ALL {
+            let id = format!("material-{}", palette_slug(palette));
+            assert!(unique.insert(id.clone()), "ambiguous ID: {id}");
+            assert_eq!(material_palette(&id), palette);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown material")]
+    fn unknown_material_is_not_gold() {
+        material_palette("material-not-in-the-renderer");
+    }
+
+    #[test]
+    fn process_cpu_clock_is_monotonic() {
+        let before = process_cpu_ns();
+        let worker = std::thread::spawn(|| {
+            let mut value = 0u64;
+            for x in 0..100_000 {
+                value = std::hint::black_box(value.wrapping_add(x));
+            }
+            value
+        });
+        let _ = worker.join().unwrap();
+        assert!(process_cpu_ns() > before);
+    }
+}
+
 static SPECIALIZED_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static SHARED_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Stands in for `specialized.unwrap_or(shared)` where the renderer selects the
@@ -166,7 +419,9 @@ fn take_draws() -> (u32,u32) {
 /// Milliseconds spent waiting for the specialized ribbon program of this frame:
 /// 0 if it was ready, or if this renderer has only the shared program.
 #[allow(unused_variables)]
-fn specialized_ribbon_wait(scene: &mut SceneGpu, device: &std::sync::Arc<wgpu::Device>) -> f64 {
+fn specialized_ribbon_wait(
+    scene: &mut SceneGpu, device: &std::sync::Arc<wgpu::Device>, request_only: bool,
+) -> f64 {
     __SPECIALIZED__
 }
 fn submitted_geometry(scene: &SceneGpu) -> (u64,u64) {
