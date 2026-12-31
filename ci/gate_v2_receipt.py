@@ -11,7 +11,7 @@ import re
 
 import perf_gate_v2_driver as legacy
 import perf_gate_v2 as policy
-from perf_gate_v2_run import ORIGINAL, reference_metrics
+from perf_gate_v2_run import ORIGINAL, reference_metrics, series_order
 
 
 def expected_metrics(cases):
@@ -194,7 +194,7 @@ def observed_growth(candidate,target):
     return candidate["status"]
 
 
-def replay_absolute_startup(receipt):
+def replay_absolute_startup(receipt,folder=None):
     absolute=receipt["absolute"]
     if set(absolute["startup"])!=set(legacy.FIRST):
         raise ValueError("missing required startup workload")
@@ -214,6 +214,19 @@ def replay_absolute_startup(receipt):
             result[variant]=policy.absolute_startup([r["wall_seconds"] for r in a],
                 [r["rss_kib"] for r in a],[r["wall_seconds"] for r in b] if b else None,
                 [r["rss_kib"] for r in b] if b else None)
+        if folder is not None:
+            for series,variants in ((1,{"base","candidate"}),(2,{v for v in ("base","candidate") if len(row["raw"][v])==2*n})):
+                indexes={v:0 if series==1 else n for v in variants}
+                for i,v in enumerate(x for x in series_order(n) if x in variants):
+                    label=f"absolute-start-{series}-{i+1}-{v}-{name}"
+                    stats=json.loads((folder/f"{label}-process.json").read_text())
+                    log=(folder/f"{label}.log").read_text()
+                    matches=re.findall(r'^Offscreen adapter: AdapterInfo \{ name: "([^"]+)",([^\n]*)\}$',log,re.M)
+                    if len(matches)!=1 or matches[0][0]!=stats["adapter"] or "backend: Vulkan" not in matches[0][1] or "device_type: Cpu" not in matches[0][1]:
+                        raise ValueError("startup raw adapter mismatch")
+                    if stats!=row["raw"][v][indexes[v]]:
+                        raise ValueError("startup process receipt differs from per-run evidence")
+                    indexes[v]+=1
         for k in ("latency","rss"):
             verdict=observed_growth(result["candidate"][k],result["base"][k])
             if verdict!=row["candidate"][k]["status"]:
@@ -222,13 +235,28 @@ def replay_absolute_startup(receipt):
     return statuses
 
 
-def replay_scene_cap(receipt):
+def replay_scene_cap(receipt,folder=None):
     row=receipt["absolute"]["scene"]
     results={}
     for variant in ("base","candidate"):
         raw=row["raw"][variant]; n=policy.SCENE_SAMPLES
         if len(raw) not in (n,n*2): raise ValueError("wrong scene-cap sample count")
         results[variant]=policy.absolute_scene(raw[:n],raw[n:] or None)
+    if row.get("protocol")!="original_8_plus_48_no_rehearsal":
+        raise ValueError("wrong original scene RSS protocol")
+    if folder is not None:
+        for series,variants in ((1,{"base","candidate"}),(2,{v for v in ("base","candidate") if len(row["raw"][v])==2*n})):
+            indexes={v:0 if series==1 else n for v in variants}
+            for i,v in enumerate(x for x in series_order(n) if x in variants):
+                label=f"absolute-scene-{series}-{i+1}-{v}"
+                stats=json.loads((folder/f"{label}-scene-process.json").read_text())
+                log=(folder/f"{label}-scene.log").read_text()
+                if "GATE_PREWARM" in log or "GATE_CPU" in log or "GATE_FAULT" in log:
+                    raise ValueError("extra workload in frozen scene RSS process")
+                record=legacy.parse_scene(log,ORIGINAL,specialized=receipt["binaries"][v]["specialized_ribbon"])
+                if record["adapter"]!=receipt["qualification_adapter"] or stats["rss_kib"]!=row["raw"][v][indexes[v]]:
+                    raise ValueError("scene RSS differs from per-process evidence")
+                indexes[v]+=1
     verdict=observed_growth(results["candidate"],results["base"])
     if verdict!=row["candidate"]["status"]:
         raise ValueError("scene absolute verdict inconsistent")
@@ -239,7 +267,7 @@ def grade_original(receipt,folder=None):
     if receipt["group"]!="original" or receipt["comparisons"]["original"]["cases"]!=ORIGINAL:
         raise ValueError("original workload changed")
     result=replay_pair(receipt,"original",folder)
-    return policy.status_for([result["status"],*replay_absolute_startup(receipt),replay_scene_cap(receipt)])
+    return policy.status_for([result["status"],*replay_absolute_startup(receipt,folder),replay_scene_cap(receipt,folder)])
 
 
 def grade_materials(receipt,expected_cases,folder=None):
@@ -258,9 +286,12 @@ def grade_materials(receipt,expected_cases,folder=None):
         if (refs!={binary["ref"]} or type(binary["specialized_ribbon"])!=bool or
             not all(re.fullmatch(r"[a-f0-9]{64}",binary[k]) for k in ("app_sha256","scene_sha256"))):
             raise ValueError("wrong exact approved material reference")
-        if receipt["comparisons"]["materials-approved"]["cases"]!=[c["id"] for c in approved]:
-            raise ValueError("wrong same-material reference shard")
-        statuses.append(replay_pair(receipt,"materials-approved",folder,binary)["status"])
+        if (receipt["approved_reference_cases"]!=[c["id"] for c in approved] or
+            receipt["approved_reference_status"]!="NOT_APPLICABLE" or
+            not legacy.identical_programs(binary,receipt["binaries"]["candidate"]) or
+            "materials-approved" in receipt["comparisons"]):
+            raise ValueError("unapproved or nonidentical same-material admission")
+        statuses.append("NOT_APPLICABLE")
     for case in reference:
         statuses.append(replay_reference(receipt["comparisons"]["reference_"+case["id"]],case,receipt["binaries"]["candidate"]["specialized_ribbon"],folder,receipt["inventories"][receipt["head"]] if folder else None)["status"])
     return policy.status_for(statuses)

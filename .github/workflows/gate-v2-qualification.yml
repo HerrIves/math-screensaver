@@ -460,48 +460,45 @@ jobs:
           if-no-files-found: error
 
   active-dry-replay:
-    name: V2 independent dry active replay
+    name: V2 independent dry active replay (${{ matrix.kind }})
     needs: [active-dry-plan, active-dry-measured]
     if: always() && github.event.pull_request.head.ref == 'ci/release-gate-v2'
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [identity, admission]
     runs-on: ubuntu-24.04
+    env:
+      KIND: ${{ matrix.kind }}
+      ATTEMPT: ${{ github.run_attempt }}
     steps:
-      - name: Require actual dry-plan and all measured groups
+      - name: Require actual dry-plan success
         env:
           PLAN: ${{ needs.active-dry-plan.result }}
-          MEASUREMENT: ${{ needs.active-dry-measured.result }}
-        run: test "$PLAN" = success && test "$MEASUREMENT" = success
+        run: test "$PLAN" = success
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          pattern: v2-dry-identity-*-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/dry-identity
+          pattern: v2-dry-${{ matrix.kind }}-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dry-receipts
           merge-multiple: true
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
-        with:
-          pattern: v2-dry-admission-*-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/dry-admission
-          merge-multiple: true
-      - name: Replay identity and full admission separately
-        env:
-          ATTEMPT: ${{ github.run_attempt }}
+      - name: Replay exact dry target receipts independently
         run: |
           set -euo pipefail
-          for kind in identity admission; do
-            refs=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --kind "$kind")
-            base=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["base"])' <<< "$refs")
-            head=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["head"])' <<< "$refs")
-            mkdir -p "$RUNNER_TEMP/target-driver"
-            git archive "$base" ci | tar -xf - -C "$RUNNER_TEMP/target-driver"
-            python3 "$RUNNER_TEMP/target-driver/ci/gate_v2_active.py" --base "$base" --head "$head" --receipts "$RUNNER_TEMP/dry-$kind" --attempt "$ATTEMPT"
-          done
+          refs=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --kind "$KIND")
+          base=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["base"])' <<< "$refs")
+          head=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["head"])' <<< "$refs")
+          mkdir -p "$RUNNER_TEMP/target-driver"
+          git archive "$base" ci | tar -xf - -C "$RUNNER_TEMP/target-driver"
+          python3 "$RUNNER_TEMP/target-driver/ci/gate_v2_active.py" --base "$base" --head "$head" --receipts "$RUNNER_TEMP/dry-receipts" --attempt "$ATTEMPT"
 
   qualification-subsets:
     name: V2 measurement qualification subsets (not release acceptance)
     if: always() && github.event.pull_request.head.ref == 'ci/release-gate-v2' && github.event.pull_request.head.repo.full_name == github.repository
-    needs: [smoke, historical, discovery, material-baseline, temporal-controls, slow-shader, loop-controls, active-dry-replay]
+    needs: [smoke, historical, discovery, material-baseline, temporal-controls, slow-shader, loop-controls, active-dry-measured, active-dry-replay]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every expected qualification job
@@ -513,10 +510,11 @@ jobs:
           TEMPORAL: ${{ needs.temporal-controls.result }}
           NEGATIVE: ${{ needs.slow-shader.result }}
           LOOP: ${{ needs.loop-controls.result }}
+          DRY_MEASURED: ${{ needs.active-dry-measured.result }}
           DRY: ${{ needs.active-dry-replay.result }}
         run: |
           set -euo pipefail
-          for result in "$SMOKE" "$HISTORICAL" "$DISCOVERY" "$MATERIAL" "$TEMPORAL" "$NEGATIVE" "$LOOP" "$DRY"; do
+          for result in "$SMOKE" "$HISTORICAL" "$DISCOVERY" "$MATERIAL" "$TEMPORAL" "$NEGATIVE" "$LOOP" "$DRY_MEASURED" "$DRY"; do
             test "$result" = success
           done
           echo "Measurement qualification subsets complete; discovery does not approve any material budget."

@@ -41,12 +41,15 @@ class RunnerTests(unittest.TestCase):
     def test_confirm_scene(self):
         with tempfile.TemporaryDirectory() as d:
             out=Path(d); counts={"base":0,"candidate":0}
-            def measure(builds,v,*args):
+            def measure(builds,v,cases,root,env,*args):
+                self.assertEqual(cases,run.ORIGINAL)
+                self.assertNotIn("PERF_GATE_WARM_CPU",env)
+                self.assertNotIn("PERF_GATE_REQUIRE_PREWARM",env)
                 counts[v]+=1
                 return {"adapter":"llvmpipe","scene_process":{"rss_kib":307201 if v=="candidate" and counts[v] in (1,11) else 300000}}
             r={"absolute":{},"qualification_adapter":"llvmpipe"}
             with patch.object(run.legacy,"measure",side_effect=measure):
-                result=run.scene_caps({},out,{},out,r)
+                result=run.scene_caps({},out,{"PERF_GATE_WARM_CPU":"1","PERF_GATE_REQUIRE_PREWARM":"1"},out,r)
             self.assertEqual(counts,{"base":10,"candidate":20})
             self.assertEqual(result["candidate"]["status"],"FAIL")
 
@@ -121,6 +124,17 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run.leak_verdict([series(1024),series(1024)],spread),"FAIL")
         self.assertEqual(run.leak_verdict([series(1024),series(1024)],4536),"FAIL")
         self.assertEqual(run.leak_verdict([series(),series(1024)],spread),"WARNING")
+        # A single allocator step in both fresh processes is not sustained
+        # growth. It still produces a warning if the total rise exceeds A/A.
+        stepped=[]
+        for shift in (8,16):
+            trace=series()
+            for row in trace[shift:]: row["rss_kib"]+=4800
+            stepped.append(trace)
+        self.assertEqual(run.bounded_spread(stepped),spread)
+        self.assertEqual(run.leak_verdict(stepped,spread),"WARNING")
+        self.assertEqual(run.leak_verdict([series(1024),series(1024)],4536),"FAIL")
+
         # A step in one fresh process does not turn a two-series criterion
         # into a stricter one-series failure, nor expand the early spread.
         first=series(); first[7:]=[{**r,"rss_kib":r["rss_kib"]+4800} for r in first[7:]]

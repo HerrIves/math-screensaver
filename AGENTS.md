@@ -31,7 +31,7 @@ behavior, or publish private files.
 Follow the owner-approved [release gate v2 policy](ci/RELEASE-GATE-V2.md).
 Historical receipts retain their original thresholds and verdicts; they do not
 retroactively become passing checks. The old gate remains authoritative until
-the reviewed v2 policy is on the protected target.
+the reviewed marker `ci/perf_gate_v2_active.json` exists on the protected target.
 
 - Require `Check collection` (locked Rust tests and frozen Legacy validation)
   and `Rust resource regression / Rust paired resource gate` for Rust-affecting

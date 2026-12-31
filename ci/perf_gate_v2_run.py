@@ -144,6 +144,7 @@ def first_image(build, args, root, env, out, label, name):
             raise ValueError(f"{name}: invalid first-image dimensions or blank frame")
         stats["adapter"]=adapters[0][0]
         stats["sha256"]=hashlib.sha256(pixels).hexdigest()
+        (out/f"{label}-{name}-process.json").write_text(json.dumps(stats))
         print(label, name, json.dumps(stats), flush=True)
         return stats
 
@@ -277,11 +278,15 @@ def compare_reference(build,case,root,env,out,receipt):
 
 def scene_caps(builds,root,env,out,receipt):
     raw={"base":[],"candidate":[]}
+    # The approved cap refers to the original ten-case process, without the
+    # additional rehearsal used only to isolate steady timing. Retain all
+    # rehearsal-inclusive RSS separately in compare_group diagnostics.
+    cap_env={k:v for k,v in env.items() if k not in ("PERF_GATE_WARM_CPU","PERF_GATE_REQUIRE_PREWARM")}
     def add(series, variants):
         order=[v for v in series_order(policy.SCENE_SAMPLES) if v in variants]
         for i,v in enumerate(order):
             label=f"absolute-scene-{series}-{i+1}-{v}"
-            r=legacy.measure(builds,v,ORIGINAL,root,env,out,label,False)
+            r=legacy.measure(builds,v,ORIGINAL,root,cap_env,out,label,False)
             if r["adapter"]!=receipt["qualification_adapter"]:
                 raise ValueError("scene cap adapter changed")
             raw[v].append(r["scene_process"]["rss_kib"])
@@ -303,6 +308,7 @@ def scene_caps(builds,root,env,out,receipt):
         candidate["status"]="WARNING"
         candidate["reason"]="positive_observed_growth_within_cap"
     result["raw"]=raw
+    result["protocol"]="original_8_plus_48_no_rehearsal"
     return result
 
 
@@ -382,14 +388,25 @@ def early_spread(two_series):
                min(r["rss_kib"] for r in series[4:7]) for series in two_series)
 
 
+def leak_window_deltas(records):
+    if len(records)!=LEAK_CYCLES: raise ValueError("incorrect leak cycle count")
+    early,mid,late=records[4:7],records[12:15],records[-3:]
+    return [min(r["rss_kib"] for r in b)-max(r["rss_kib"] for r in a)
+            for a,b in ((early,mid),(mid,late))]
+
+
+def sustained_leak(records,spread):
+    return all(delta>spread for delta in leak_window_deltas(records))
+
+
 def bounded_spread(two_series):
     spread=early_spread(two_series)
-    # The approved rule needs two independent late-growth observations.
-    # A single RSS step with stable live objects is a visible warning, not a
-    # demonstrated leak. Never widen the early calibration from late samples.
-    if all(leak_delta(series)>spread for series in two_series):
-        raise ValueError("both reference processes exhibit late growth")
-    if spread >= (LEAK_CYCLES-9)*1024:
+    if all(sustained_leak(series,spread) for series in two_series):
+        raise ValueError("both reference processes exhibit sustained growth")
+    # The smaller of the two inter-window gaps is six cycles; a 1 MiB/cycle
+    # mutation has a 6144 KiB signal in that gap. Never declare a sensitive
+    # measurement if the independently calibrated spread reaches it.
+    if spread >= 6*1024:
         raise ValueError("RSS leak sensitivity not measurable on this runner")
     return spread
 
@@ -397,8 +414,10 @@ def bounded_spread(two_series):
 def leak_verdict(two_series,spread):
     if type(spread)!=int or spread<0 or len(two_series)!=2:
         raise ValueError("leak rule not calibrated")
-    violations=[leak_delta(s)>spread for s in two_series]
-    return "FAIL" if all(violations) else "WARNING" if any(violations) else "PASS"
+    violations=[sustained_leak(s,spread) for s in two_series]
+    # One allocator step does not establish unbounded growth, but must be
+    # reported if it exceeds the independently observed spread.
+    return "FAIL" if all(violations) else "WARNING" if any(leak_delta(s)>spread for s in two_series) else "PASS"
 
 
 def transition_verdict(two_traces,steady_p50,limits):
@@ -835,9 +854,11 @@ def main():
                     if byrev[ref]["materials"]!=inventories[head]:
                         raise ValueError("approved reference inventory differs")
                     receipt["approved_reference"]={k:byrev[ref][k] for k in ("ref","app_sha256","scene_sha256","specialized_ribbon")}
-                    r=compare_group({"base":byrev[ref],"candidate":builds["candidate"]},[c["id"] for c in exact],
-                                    root,env,out,receipt,"materials-approved")
-                    statuses.append(r["status"])
+                    if not legacy.identical_programs(byrev[ref],builds["candidate"]):
+                        raise ValueError("admitted product binaries differ from exact approved reference")
+                    receipt["approved_reference_cases"]=[c["id"] for c in exact]
+                    receipt["approved_reference_status"]="NOT_APPLICABLE"
+                    statuses.append("NOT_APPLICABLE")
                 for c in selected:
                     if c["state"]=="compare_reference":
                         r=compare_reference(builds["candidate"],c,root,env,out,receipt)

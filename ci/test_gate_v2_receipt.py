@@ -70,6 +70,54 @@ class ReceiptReplay(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     receipt.replay_scene_log(folder,label,data,[case],False,["gold"])
 
+    def test_exact_admission_needs_both_binary_hashes(self):
+        ref="a"*40
+        cases=[{"id":"material-neon-tube","state":"compare_approved","reference_revision":ref}]
+        binary={"ref":ref,"specialized_ribbon":True,"app_sha256":"b"*64,"scene_sha256":"c"*64}
+        data={"group":"materials","comparisons":{},"approved_reference":dict(binary),
+              "binaries":{"candidate":dict(binary)},"approved_reference_cases":["material-neon-tube"],
+              "approved_reference_status":"NOT_APPLICABLE"}
+        self.assertEqual(receipt.grade_materials(data,cases),"NOT_APPLICABLE")
+        for key in ("app_sha256","scene_sha256"):
+            mutant=copy.deepcopy(data);mutant["binaries"]["candidate"][key]="d"*64
+            with self.assertRaises(ValueError): receipt.grade_materials(mutant,cases)
+
+    def test_replay_absolute_startup_from_per_run_evidence(self):
+        from perf_gate_v2_run import series_order
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp); n=policy.STARTUP_SAMPLES
+            stats={"adapter":"llvmpipe","sha256":"a"*64,"wall_seconds":.4,"rss_kib":100000.0,
+                   "cpu_seconds":.2,"time_reported_seconds":.4}
+            row={"raw":{"base":[dict(stats) for _ in range(n)],"candidate":[dict(stats) for _ in range(n)]},
+                 "candidate":policy.absolute_startup([.4]*n,[100000.0]*n)}
+            data={"qualification_adapter":"llvmpipe","absolute":{"startup":{name:copy.deepcopy(row) for name in legacy.FIRST}}}
+            for name in legacy.FIRST:
+                for i,v in enumerate(series_order(n)):
+                    label=f"absolute-start-1-{i+1}-{v}-{name}"
+                    (folder/f"{label}-process.json").write_text(json.dumps(stats))
+                    (folder/f"{label}.log").write_text('Offscreen adapter: AdapterInfo { name: "llvmpipe", device_type: Cpu, backend: Vulkan }\n')
+            self.assertTrue(all(x=="PASS" for x in receipt.replay_absolute_startup(data,folder)))
+            data["absolute"]["startup"][next(iter(legacy.FIRST))]["raw"]["candidate"][0]["rss_kib"]=90000
+            with self.assertRaises(ValueError): receipt.replay_absolute_startup(data,folder)
+
+    def test_replay_original_rss_from_per_process_files(self):
+        from perf_gate_v2_run import ORIGINAL, series_order
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp);n=policy.SCENE_SAMPLES
+            vector=json.dumps([1]*legacy.FRAMES)
+            log='GATE_ADAPTER Vulkan "llvmpipe"\n'+"\n".join(
+                f"GATE_PROGRAM {c} specialized=0/56 waits=[]\nGATE_RAW {c} cold=1 prepare={vector} wall={vector} gpu={vector} submitted=1 vertices=6 total=1" for c in ORIGINAL)
+            data={"qualification_adapter":"llvmpipe","binaries":{v:{"specialized_ribbon":False} for v in ("base","candidate")},
+                  "absolute":{"scene":{"raw":{"base":[100000]*n,"candidate":[100000]*n},
+                  "candidate":policy.absolute_scene([100000]*n),"protocol":"original_8_plus_48_no_rehearsal"}}}
+            for i,v in enumerate(series_order(n)):
+                label=f"absolute-scene-1-{i+1}-{v}"
+                (folder/f"{label}-scene.log").write_text(log)
+                (folder/f"{label}-scene-process.json").write_text(json.dumps({"rss_kib":100000}))
+            self.assertEqual(receipt.replay_scene_cap(data,folder),"PASS")
+            data["absolute"]["scene"]["raw"]["candidate"][0]=90000
+            with self.assertRaises(ValueError): receipt.replay_scene_cap(data,folder)
+
     def test_summary_tampering_invalid(self):
         raw=self.make(True)
         raw["comparisons"]["materials"]["summary"]["material-gold/gpu_p95_ms"]["verdict"]="not_increased"

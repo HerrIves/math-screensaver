@@ -488,8 +488,7 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
             print(line, flush=True)
     record = (parse_warm_scene(text,cases,b["specialized_ribbon"],b["materials"],env.get("PERF_GATE_REQUIRE_PREWARM")=="1")
               if warm_v2 else parse_scene(text,cases,specialized=b["specialized_ribbon"]))
-    if warm_v2:
-        (output / f"{label}-scene-process.json").write_text(json.dumps(stats))
+    (output / f"{label}-scene-process.json").write_text(json.dumps(stats))
     record["metrics"].update({f"scene_process/{k}": stats[k]
                               for k in ("cpu_seconds", "rss_kib", "wall_seconds")})
     print(label, "scene_process", json.dumps(stats), flush=True)
