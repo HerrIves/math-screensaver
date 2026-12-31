@@ -330,6 +330,13 @@ impl Layout<'_> {
         out
     }
     fn map_rows(&self, map: &crate::curve::Recurrence, size: f32) -> Vec<MathBox> {
+        if map.kind.spatial() {
+            return vec![
+                self.text(map.kind.title(), size),
+                self.text(map.kind.mathematical_caption(), size * 0.78),
+                self.text("3D · bounded numerical path", size * 0.74),
+            ];
+        }
         let x = self.indexed("x", "n+1", size);
         let y = self.indexed("y", "n+1", size);
         let width = x.width.max(y.width);
@@ -392,7 +399,62 @@ impl Layout<'_> {
         rows
     }
     fn rows(&self, f: &Formula, size: f32, max_width: f32) -> Vec<MathBox> {
+        if let Some(preset) = f.trajectory_preset() {
+            return vec![
+                self.text(&f.name, size),
+                self.text(preset.rule(), size * 0.9),
+                self.text(
+                    format!("n = {}, N = {}, 3D", preset.depth(), preset.count()),
+                    size * 0.8,
+                ),
+            ];
+        }
+        if let Some(fractal) = &f.fractal {
+            let small = size * 0.9;
+            let (prefix, base, note) = match fractal.kind {
+                crate::curve::FractalKind::KochSnowflake => ("N = 3 ·", "4", ", 60° peaks"),
+                crate::curve::FractalKind::HeighwayDragon => ("N =", "2", ", turns ±90°"),
+                crate::curve::FractalKind::SpatialKoch => ("N = 3 ·", "4", ", spatial peaks"),
+                crate::curve::FractalKind::SpatialDragon => ("N =", "2", ", spatial folds"),
+            };
+            // The installed font does not guarantee a Unicode superscript n.
+            // Use the native math layout's actual raised exponent instead.
+            let rule = self.horizontal(
+                vec![
+                    self.text(prefix, small),
+                    self.power(self.text(base, small), self.text("n", small * 0.68), small),
+                    self.text(note, small),
+                ],
+                small * 0.13,
+            );
+            return vec![
+                self.text(fractal.kind.name(), size),
+                rule,
+                self.text(
+                    format!(
+                        "n = {} (max {}), {}",
+                        fractal.depth,
+                        fractal.kind.max_depth(),
+                        match fractal.kind {
+                            crate::curve::FractalKind::SpatialKoch
+                            | crate::curve::FractalKind::SpatialDragon => "3D",
+                            _ => "z = 0",
+                        }
+                    ),
+                    size * 0.8,
+                ),
+            ];
+        }
         if let Some(map) = &f.recurrence {
+            if f.is_changing_attractor() {
+                let mut rows = self.map_rows(map, size);
+                rows.truncate(2);
+                rows.push(self.text("z[n] = x[n−1]", size * 0.85));
+                rows.push(self.text("a = 5.86 + .028 cos(t)", size * 0.8));
+                rows.push(self.text("b = 3.83 + .03 sin(t)", size * 0.8));
+                rows.push(self.text("48,000 actual samples", size * 0.72));
+                return rows;
+            }
             return self.map_rows(map, size);
         }
         let mut out = Vec::new();
@@ -512,7 +574,7 @@ mod tests {
     #[test]
     fn formula_layout_cache_reuses_only_exact_layout_and_live_atlas() {
         let forms = crate::curve::builtin_formulas().unwrap();
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let mut cache = FormulaLayoutCache::default();
         let max = Vec2::new(248., 194.);
         let mut previous_atlas: Option<Weak<Atlas>> = None;
@@ -543,7 +605,7 @@ mod tests {
                 assert_eq!(next.formula, forms[1]);
             });
         });
-        let new_ctx = egui::Context::default();
+        let new_ctx = crate::fonts::context();
         let _ = new_ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let next = cache.layout(ui, &forms[1], max, Color32::WHITE);
@@ -556,7 +618,7 @@ mod tests {
     }
     #[test]
     fn equation_columns_and_continuations_are_aligned() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let l = Layout {
@@ -619,7 +681,7 @@ mod tests {
     }
     #[test]
     fn actual_math_box_contains_fraction_line_and_pi_and_fits_builtins() {
-        let ctx = egui::Context::default();
+        let ctx = crate::fonts::context();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let l = Layout {
@@ -640,6 +702,28 @@ mod tests {
                     .iter()
                     .any(|m| matches!(m,Mark::Glyph(_,g) if g.job.text=="π")));
                 for formula in crate::curve::builtin_formulas().unwrap() {
+                    if formula.fractal.is_some() {
+                        let rows = l.rows(&formula, 13., 248.);
+                        let raised = rows[1]
+                            .marks
+                            .iter()
+                            .find_map(|m| match m {
+                                Mark::Glyph(p, g) if g.job.text == "n" => Some(p.y),
+                                _ => None,
+                            })
+                            .expect("actual raised exponent glyph");
+                        let base = rows[1]
+                            .marks
+                            .iter()
+                            .find_map(|m| match m {
+                                Mark::Glyph(p, g) if g.job.text == "4" || g.job.text == "2" => {
+                                    Some(p.y)
+                                }
+                                _ => None,
+                            })
+                            .unwrap();
+                        assert!(raised < base, "exponent must be raised");
+                    }
                     for max in [Vec2::new(248., 170.), Vec2::new(130., 112.)] {
                         let (_, _, d) = fit(&l, &formula, 13., max);
                         assert!(

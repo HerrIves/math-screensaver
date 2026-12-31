@@ -1,7 +1,7 @@
 //! Short first-run tour: one small card that moves from control to control
 //! while the scene keeps running. It never dims or blocks the scene.
 use crate::{
-    app::{MUTED, TEXT},
+    app::{MUTED, ON_ACCENT, TEXT},
     camera::View,
     curve::Curve,
 };
@@ -10,7 +10,7 @@ use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 /// A saver often starts with nobody watching, so an untouched card goes away.
 const UNATTENDED_SECONDS: f64 = 45.;
 const MOVE_SECONDS: f64 = 0.35;
-const CARD: Color32 = Color32::from_rgba_premultiplied(15, 14, 12, 238);
+const CARD: Color32 = Color32::from_rgba_premultiplied(27, 30, 34, 238);
 pub const STEPS: [(&str, &str); 4] = [
     (
         "Every shape is a formula",
@@ -21,12 +21,12 @@ pub const STEPS: [(&str, &str); 4] = [
         "Hold the right mouse button and drag to turn the shape. Scroll to zoom, double-click to go back.",
     ),
     (
-        "Three quick controls",
-        "From top to bottom: follow the moving point (G), hide the menus (F), change the color.",
+        "Two quick controls",
+        "Follow the moving point (G). Fade cycles Auto, Hide, Always; F toggles figure-only.",
     ),
     (
-        "The rest is in Settings",
-        "Speed, effects and this tour. Press Esc whenever you want to leave.",
+        "Collections and Settings",
+        "Open the menu to choose a curve. Its Settings tab has palette, speed, effects and this tour. Press Esc to leave.",
     ),
 ];
 
@@ -34,7 +34,7 @@ pub const STEPS: [(&str, &str); 4] = [
 pub struct Targets {
     pub formula: Rect,
     pub controls: Rect,
-    /// The card stays above this line in the controls step, clear of the swatches.
+    /// The card stays above this line in the controls step, clear of the controls.
     pub controls_top: f32,
     pub settings: Rect,
 }
@@ -176,7 +176,7 @@ impl Tour {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let next = egui::Button::new(
                                     RichText::new(if last { "Done" } else { "Next" })
-                                        .color(Color32::from_rgb(20, 17, 10)),
+                                        .color(ON_ACCENT),
                                 )
                                 .fill(color)
                                 .rounding(7.);
@@ -268,7 +268,7 @@ fn emblem(ui: &mut egui::Ui, curve: &Curve, color: Color32, now: f64) {
         Stroke::new(1.0_f32, color.gamma_multiply(0.75)),
     ));
     paint.circle_filled(head, 7., color.gamma_multiply(0.22));
-    paint.circle_filled(head, 2.6, Color32::from_rgb(255, 250, 238));
+    paint.circle_filled(head, 2.6, Color32::from_rgb(244, 249, 255));
 }
 #[cfg(test)]
 mod tests {

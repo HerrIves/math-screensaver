@@ -1,0 +1,89 @@
+{
+  "base": "087413883a4a3ab0f13009dd1208081a2f45606e",
+  "palette_order": [
+    "Neon Tube",
+    "Neon Arc",
+    "Gold Satin",
+    "Gold Mirror",
+    "Silver Mercury",
+    "Silver Chrome",
+    "Stardust Nebula",
+    "Stardust Trail",
+    "Yellow Arrow",
+    "Fire Ember",
+    "Fire Molten",
+    "Water Caustic",
+    "Water Current",
+    "Wind Zephyr",
+    "Wind Sirocco",
+    "Electric Lightning",
+    "Electric Corona",
+    "Garland"
+  ],
+  "native_size": "1920x1080",
+  "curve": "Trefoil",
+  "phase": 165,
+  "zoom": 1,
+  "effect": "Comet",
+  "focus": true,
+  "captures": {
+    "Neon Tube": "cb48a734d066a04f6f4210b6e7379598f947fb7425ea6f3a7387d7f04b214b67",
+    "Neon Arc": "744780230a9776a335a076662fa15be0d7aaf5b19e492c81c0b0e633f4d3d298",
+    "Gold Satin": "2cdd64ba582d2daf767e4801de3d7b7c01c415151f76dfa439f94a24f2c39fd2",
+    "Gold Mirror": "ea56340a3264c82f0ea706f622c00e88687231988071676cc53a6c87de447712",
+    "Silver Mercury": "9e28a6ee13585f2d5b82a923dd752afef6538fa757a4a9f9d4cd966025103671",
+    "Silver Chrome": "2fea63d9fd5b5eadce0a0c732100dd06396fd8ee46594befd1869073a872be18",
+    "Stardust Nebula": "09323de52d5e2f58f483ba70a8fdc98f8d5ffdc625f1fc2c73547f76c039fafa",
+    "Stardust Trail": "9e907b8b06ce91e12fda02d51a86961527d6941cb5ce74820d79c9c593281606",
+    "Yellow Arrow": "6e743416caa113d0652a63748c9d5e566c18a3778df6b406081118f9bd18ac3a",
+    "Fire Ember": "6d1e5c13e005646ffb7e1eb888f524508eef65393f774b6cdcc739c9f141bc1c",
+    "Fire Molten": "c11c1b85f50ea2336375aa2fa84b68035a1a0522fb02b73aa9693836a2e49656",
+    "Water Caustic": "2b19eb015476ec49ad0d5d94c831409ce8420d56a88f8881f0fba5a4167a7a84",
+    "Water Current": "9305abb2d34006a6a76e87872fa9f3ace2495a3a179881b6b29d7ff65b7f7547",
+    "Wind Zephyr": "217696f0504854faf11d6d93411de2d5c824f0495ab92824705df7ea796acc25",
+    "Wind Sirocco": "6a567077265cb9149c37268a1a659d134e1f1b5b89a87b0b541bae3d645e698b",
+    "Electric Lightning": "29216d4c9727c28c734bf686908851d843144ef88459880af9cb34daabc6d6a0",
+    "Electric Corona": "593479d56e5d94812f311ce8cc17a85539a1355f7d4e33f1cf199cb7c9300960",
+    "Garland": "e6a3d9a02ad50385a323e4908b76450daef5f71ae8b264bb37eb2b71a915ca3a"
+  },
+  "crop": [
+    972,
+    452,
+    1140,
+    508
+  ],
+  "atlas_size": [
+    288,
+    168
+  ],
+  "atlas_sha256": "8817e4dab232a33e48fcd105f1bae954dc3212f198a41554bcd5aec4bd0ff6e3",
+  "electric_preview_cells": [
+    {
+      "palette": "Electric Gap",
+      "native_size": [
+        1920,
+        1080
+      ],
+      "curve": "Trefoil",
+      "effect": "Comet",
+      "phase": 165,
+      "zoom": 1,
+      "focus": true,
+      "crop": [
+        1088,
+        804,
+        1232,
+        948
+      ],
+      "resize": "Pillow LANCZOS to 28x28",
+      "native_rgb_sha256": "f698841b703356cdde517e82feb0c2ff86edad458daa82500b7e006a8f532d5d",
+      "tile_rgb_sha256": "13b1f9d25271733d029d08241c690152e14491a698faed4d5da8abdbc44e6cf5"
+    }
+  ],
+  "electric_preview_rgb_sha256": "13b1f9d25271733d029d08241c690152e14491a698faed4d5da8abdbc44e6cf5",
+  "circle_atlas_size": [
+    84,
+    196
+  ],
+  "circle_atlas_rgba_sha256": "1e1733b46227f3615f76fbbeb650d65668061d9f61efcae0859337f016b9b70f"
+}
