@@ -144,8 +144,33 @@ def build(args):
         verify_app(dest, ['x86_64', 'arm64'], args.revision, args.version, native=True)
         args.output.mkdir(parents=True, exist_ok=False)
         dmg = args.output / f'MathSaver-{args.version}-macos-universal.dmg'
-        command('hdiutil', 'create', '-volname', f'MathSaver {args.version}',
-                '-srcfolder', stage, '-format', 'UDZO', dmg)
+        # Avoid hdiutil's combined source-folder/auto-mount conversion path:
+        # create and mount an explicit writable image, populate, detach, convert.
+        raw = temp / 'uncompressed.dmg'
+        capacity_mib = max(64, (sum(p.stat().st_size for p in stage.rglob('*')
+            if p.is_file()) + 1024 * 1024 - 1) // (1024 * 1024) + 32)
+        command('hdiutil', 'create', '-size', f'{capacity_mib}m', '-fs', 'HFS+',
+                '-volname', f'MathSaver {args.version}', '-format', 'UDRW', raw)
+        raw_mount = temp / 'raw-mount'
+        raw_mount.mkdir()
+        try:
+            command('hdiutil', 'attach', '-readwrite', '-nobrowse',
+                    '-mountpoint', raw_mount, raw)
+            if not raw_mount.is_mount():
+                raise ValueError('Writable image did not mount')
+            command('ditto', dest, raw_mount / 'MathSaver.app')
+            shutil.copyfile(stage / 'README.txt', raw_mount / 'README.txt')
+            (raw_mount / 'Applications').symlink_to('/Applications')
+            mounted = raw_mount / 'MathSaver.app'
+            verify_app(mounted, ['x86_64', 'arm64'], args.revision, args.version)
+            if tree_hashes(mounted) != tree_hashes(dest):
+                raise ValueError('Writable image bundle differs from staging')
+        finally:
+            if raw_mount.is_mount():
+                command('hdiutil', 'detach', raw_mount)
+        if raw_mount.is_mount():
+            raise ValueError('Writable image still mounted; refusing conversion')
+        command('hdiutil', 'convert', raw, '-format', 'UDZO', '-o', dmg)
         manifest = dict(stamp, dmg_sha256=digest(dmg), signed_bundle_files=tree_hashes(dest))
         (args.output / 'MANIFEST.json').write_text(json.dumps(manifest, indent=2) + '\n')
         (args.output / 'SHA256SUMS.txt').write_text(f'{digest(dmg)}  {dmg.name}\n')
