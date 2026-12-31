@@ -98,10 +98,22 @@ def main():
         try:
             receipt["mutation_detail"]=mutation(tree,args.mutation)
             harness=Path(__file__).with_name("loop_harness.rs").read_text()
+            if args.revision in (OLD_TRACK,FIXED_TRACK):
+                # Exact older Auto timing differs from the later f88 control.
+                # Preserve observed historical values instead of applying an
+                # unrelated newer reference. This path is qualification-only.
+                anchor="let auto = if hz == 60 { 3058 } else { 5563 };"
+                if harness.count(anchor)!=1:
+                    raise ValueError("historical Auto reference anchor missing")
+                harness=harness.replace(anchor,"let auto = if hz == 60 { 3116 } else { 5724 };",1)
+                receipt["historical_auto_reference"]={"60":3116,"120":5724,
+                    "job":163920319921 if args.revision==OLD_TRACK else 163920320552,
+                    "run":52944964465,"scope":"pinned historical qualification only"}
             receipt["adapter"]=adapter.install(tree,harness)
             receipt["harness_sha256"]=hashlib.sha256(harness.encode()).hexdigest()
             save()
             names=TESTS if args.mutation=="none" else ("schedule_exact_counts",)
+            failures=[]
             for name in names:
                 result=subprocess.run(["cargo","+"+git.TOOLCHAIN,"test","--locked","--bin","math-saver-native",
                                        "loop_gate::"+name,"--","--exact","--nocapture","--test-threads=1"],
@@ -113,8 +125,18 @@ def main():
                        if "GATE_SCHEDULE" in line or "GATE_INPUT" in line]}
                 receipt["tests"][name]=test
                 save()
-                test["status"]=check_single(result.stdout,result.returncode,name,should_fail,args.mutation)
+                try:
+                    test["status"]=check_single(result.stdout,result.returncode,name,should_fail,args.mutation)
+                except ValueError as exc:
+                    test["status"]="UNEXPECTED"
+                    test["error"]=str(exc)
+                    failures.append(name)
+                    save()
+                    if "running 1 test" not in result.stdout:
+                        raise ValueError("test compilation/entry failed; cannot qualify") from exc
                 save()
+            if failures:
+                raise ValueError("unexpected control results: "+", ".join(failures))
             receipt["status"]="COMPLETE_EXPECTED_CONTROLS"
         except Exception as exc:
             receipt["status"]="INCOMPLETE_OR_UNEXPECTED";receipt["error"]=str(exc)

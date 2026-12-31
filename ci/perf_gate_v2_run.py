@@ -349,7 +349,7 @@ def mode_capture(build, env, out, label, mode, cases, fault=None):
                             {**env,"PERF_GATE_CASES":",".join(cases),
                              "PERF_GATE_FRAMES":str(legacy.FRAMES),mode:"1",
                              **({fault:"1"} if fault else {})},out/f"{label}.log")
-    expected_fault={"PERF_GATE_FAULT_HITCH":"transition-500ms",
+    expected_fault={"PERF_GATE_FAULT_HITCH":"auto-500ms" if mode=="PERF_GATE_AUTO" else "transition-500ms",
                     "PERF_GATE_FAULT_LEAK":"retained-1MiB-per-cycle"}.get(fault)
     fault_rows=re.findall(r"^GATE_FAULT (\S+)$",text,re.M)
     if fault_rows!=([expected_fault] if expected_fault else []):
@@ -426,6 +426,123 @@ def qualify_leak(build,env,out,receipt):
     return "CONTROL_DETECTED"
 
 
+AUTO_BEGIN=re.compile(r"^GATE_AUTO_BEGIN rate=30 interval=5 warm_frames=8 width=1920 height=1080 palette=gold warm_ms=(\S+) warm_cpu_ns=(\d+) warm_wait_ms=(\S+)$",re.M)
+AUTO_FRAME=re.compile(r"^GATE_AUTO_FRAME (\d+) follow=(orbit|center|chase) transition=([01]) ready=([01]) program=(\S+) wall_ms=(\S+) poll_ms=(\S+) ribbon_poll_ms=(\S+) cpu_ns=(\d+) segments=(\d+) vertices=(\d+) fault=([01]) key=(\d+/[01]/\d+/[01])$",re.M)
+AUTO_END=re.compile(r"^GATE_AUTO_END frames=(\d+) flights=(\d+) ready_elapsed_ms=(\S+) elapsed_ms=(\S+) fault_injected=([01])$",re.M)
+
+
+def nonnegative(x):
+    import math
+    v=float(x)
+    if not math.isfinite(v) or v<0: raise ValueError("invalid Auto poll/compile time")
+    return v
+
+
+def parse_auto(text, injected):
+    begins=AUTO_BEGIN.findall(text); ends=AUTO_END.findall(text); rows=AUTO_FRAME.findall(text)
+    if (len(begins)!=1 or len(ends)!=1 or text.count("GATE_AUTO_BEGIN")!=1 or
+        text.count("GATE_AUTO_END")!=1 or text.count("GATE_AUTO_FRAME")!=len(rows)):
+        raise ValueError("missing or malformed Auto records")
+    warm_ms,warm_cpu,warm_wait=begins[0]
+    warm={"wall_ms":policy.positive(float(warm_ms)),"cpu_ns":policy.positive(int(warm_cpu)),
+          "wait_ms":nonnegative(warm_wait)}
+    count,flights,ready_ms,elapsed_ms,fault=ends[0]
+    if int(count)!=len(rows) or not 1<=len(rows)<=1800 or int(flights)!=3 or bool(int(fault))!=injected:
+        raise ValueError("incomplete Auto flight cycle or wrong fault marker")
+    results=[]; groups=[]; last_ready=False
+    for i,(index,follow,active,ready,program,wall,poll,ribbon_poll,cpu,seg,vert,fault,key) in enumerate(rows):
+        if int(index)!=i: raise ValueError("Auto frame sequence mismatch")
+        active=bool(int(active)); ready=bool(int(ready)); fault=bool(int(fault))
+        w=policy.positive(float(wall)); p=nonnegative(poll); r=nonnegative(ribbon_poll)
+        if w<p+r or (last_ready and not ready):
+            raise ValueError("invalid Auto timing/readiness")
+        last_ready=ready
+        if (active and (program!="transition" or not ready)) or (not active and program not in ("specialized","shared")):
+            raise ValueError("wrong Auto program")
+        key_parts=key.split("/")
+        if key_parts[:3]!=["0","0",str(("orbit","center","chase").index(follow))]:
+            raise ValueError("foreign Auto material/camera key")
+        row={"index":i,"follow":follow,"active":active,"ready":ready,"program":program,"wall_ms":w,"key":key,
+             "poll_ms":p,"ribbon_poll_ms":r,"cpu_ns":policy.positive(int(cpu)),
+             "segments":policy.positive(int(seg)),"vertices":policy.positive(int(vert)),"fault":fault}
+        if not groups or groups[-1][0]["follow"]!=follow: groups.append([])
+        groups[-1].append(row); results.append(row)
+    if [g[0]["follow"] for g in groups]!=["orbit","center","chase","orbit"]:
+        raise ValueError("wrong Auto flight sequence")
+    if len(groups[0])<149 or any(v["active"] or v["program"]!="specialized" for v in groups[0]):
+        raise ValueError("initial Auto orbit not stable or flight began early")
+    fault_rows=[r for r in results if r["fault"]]
+    if len(fault_rows)!=int(injected) or (injected and (not fault_rows[0]["active"] or
+       fault_rows[0]["index"]!=groups[1][0]["index"] or fault_rows[0]["wall_ms"]<500)):
+        raise ValueError("synthetic hitch missing or in wrong frame")
+    details=[]
+    for i,group in enumerate(groups):
+        active_rows=[r for r in group if r["active"]]
+        settled=[r for r in group if not r["active"]]
+        if i and (not 44<=len(active_rows)<=46 or group!=active_rows+settled):
+            raise ValueError("Auto flight not complete/contiguous")
+        if 0<i<3 and not 149<=len(group)<=151:
+            raise ValueError("Auto dwell unexpectedly changed")
+        if i==3 and len(settled)<8:
+            raise ValueError("missing post-flight steady frames")
+        programs=[r["program"] for r in settled]
+        if "specialized" not in programs:
+            raise ValueError("settled mode never specialized")
+        # A packed/indexed path change can require a distinct key, but the
+        # same contiguous key cannot fall back after it became ready.
+        key=None; ready_for_key=False
+        for row in settled:
+            if row["key"]!=key:
+                key=row["key"]; ready_for_key=False
+            if row["program"]=="specialized": ready_for_key=True
+            elif ready_for_key: raise ValueError("settled Auto program reverted for same key")
+        if i==3 and programs[-8:]!=["specialized"]*8:
+            raise ValueError("final Orbit never settled")
+        first=programs.count("shared")
+        steady=policy.nearest_rank([r["wall_ms"] for r in settled if r["program"]=="specialized"],.5)
+        reference=max(steady,details[-1]["steady_p50_ms"]) if details else steady
+        worst=max(r["wall_ms"] for r in group)
+        details.append({"follow":group[0]["follow"],"frames":len(group),"flight_frames":len(active_rows),
+                        "shared_frames":first,"steady_p50_ms":steady,"reference_ms":reference,
+                        "worst_ms":worst,"excess_ms":worst-reference,"ratio":worst/reference,
+                        "worst_flight_ms":max((r["wall_ms"] for r in active_rows),default=None)})
+    return {"warm":warm,"frames":results,"phases":details,"pipeline_ready_elapsed_ms":policy.positive(float(ready_ms)),
+            "cycle_elapsed_ms":policy.positive(float(elapsed_ms)),
+            "pending_cpu_ns":sum(r["cpu_ns"] for r in results if not r["ready"]),
+            "poll_ms":sum(r["poll_ms"] for r in results),"ribbon_poll_ms":sum(r["ribbon_poll_ms"] for r in results),
+            "fault_injected":injected}
+
+
+def auto_violations(trace,limits):
+    if set(limits)!={"excess_ms","multiple"}: raise ValueError("no verified Auto limits")
+    return [p["follow"] for p in trace["phases"]
+            if p["excess_ms"]>limits["excess_ms"] and p["ratio"]>limits["multiple"]]
+
+
+def qualify_auto(build,env,out,receipt):
+    limits={"excess_ms":100,"multiple":10}
+    evidence={"proposed_limits":limits,"good":[],"fault":[]}
+    receipt["auto_control"]=evidence
+    adapter=None
+    for series,fault in (("good",None),("fault","PERF_GATE_FAULT_HITCH")):
+        if series=="fault" and evidence["good_verdict"]!="PASS":
+            raise ValueError("good Auto controls not qualified")
+        for i in range(2):
+            text,stats,a=mode_capture(build,env,out,f"auto-{series}-{i+1}","PERF_GATE_AUTO",
+                                      ["auto-trefoil-fhd"],fault)
+            if adapter is not None and adapter!=a: raise ValueError("Auto adapter changed")
+            adapter=a
+            trace=parse_auto(text,bool(fault))
+            evidence[series].append({"trace":trace,"process":stats,"violations":auto_violations(trace,limits)})
+            write_receipt(out,receipt)
+        bad=[bool(r["violations"]) for r in evidence[series]]
+        evidence[series+"_verdict"]="FAIL" if all(bad) else "WARNING" if any(bad) else "PASS"
+        write_receipt(out,receipt)
+    if evidence["fault_verdict"]!="FAIL":
+        raise ValueError("500 ms Auto flight control was not detected")
+    return "CONTROL_DETECTED_PROPOSAL_NOT_ACTIVE"
+
+
 def smoke(builds,root,env,out,receipt):
     results={}
     for v,b in builds.items():
@@ -467,7 +584,7 @@ def main():
     parser.add_argument("--base",required=True)
     parser.add_argument("--head",required=True)
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--group",choices=("original","materials","discovery","smoke","transition-control","leak-control"),required=True)
+    parser.add_argument("--group",choices=("original","materials","discovery","smoke","transition-control","leak-control","auto-control"),required=True)
     parser.add_argument("--shard",type=int,default=0)
     parser.add_argument("--qualification-manifest",type=Path,
                         help="Explicit proposed manifest for qualification only; never trusted production policy")
@@ -515,6 +632,8 @@ def main():
                 receipt["subset_status"]=qualify_transitions(builds["candidate"],env,out,receipt)
             elif args.group=="leak-control":
                 receipt["subset_status"]=qualify_leak(builds["candidate"],env,out,receipt)
+            elif args.group=="auto-control":
+                receipt["subset_status"]=qualify_auto(builds["candidate"],env,out,receipt)
             elif args.group=="original":
                 comparison=compare_group(builds,ORIGINAL,root,env,out,receipt,"original")
                 statuses=[comparison["status"]]

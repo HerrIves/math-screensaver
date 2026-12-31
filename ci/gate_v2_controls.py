@@ -89,7 +89,14 @@ def main():
     parser.add_argument("action",choices=("make","check"))
     args=parser.parse_args()
     if args.action=="make": make_fault(args.repo.resolve(),args.out.resolve())
-    else: print("Expected detected regression:",check_fault(json.loads((args.out/"evidence.json").read_text())))
+    else:
+        from gate_v2_receipt import verify_receipt
+        data=json.loads((args.out/"evidence.json").read_text())
+        mutation=json.loads((args.out/"mutation.json").read_text())
+        cases=json.loads((args.out/"qualification-manifest.json").read_text())["cases"][:4]
+        if mutation["base"]!=SOURCE or verify_receipt(data,SOURCE,mutation["head"],"materials",cases)!="FAIL":
+            raise ValueError("raw negative-control evidence did not reproduce the regression")
+        print("Expected detected regression:",check_fault(data))
 
 if __name__=="__main__":
     main()

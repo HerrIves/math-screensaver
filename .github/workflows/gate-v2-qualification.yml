@@ -30,6 +30,7 @@ jobs:
           python3 ci/test_perf_gate_v2_run.py
           python3 ci/test_gate_v2_historical.py
           python3 ci/test_gate_v2_controls.py
+          python3 ci/test_gate_v2_receipt.py
       - name: Install pinned toolchain and official Ubuntu Vulkan packages
         run: |
           set -euo pipefail
@@ -106,6 +107,8 @@ jobs:
             git cat-file -e "$sha^{commit}" || git fetch --no-tags origin "$sha"
           done
           python3 ci/perf_gate_v2_run.py --group original --base "$BASE" --head "$HEAD" --out "$RUNNER_TEMP/gate-v2-qualification"
+          python3 ci/gate_v2_receipt.py --group original --target "$BASE" --head "$HEAD" \
+            --receipt "$RUNNER_TEMP/gate-v2-qualification/evidence.json"
       - name: Preserve exact receipt
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -181,6 +184,10 @@ jobs:
             --base 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
             --head 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
             --out "$RUNNER_TEMP/gate-v2-qualification"
+          python3 -c 'import json,sys; cases=json.load(open("ci/perf_gate_materials.json"))["cases"]; i=int(sys.argv[1])*4; print(json.dumps(cases[i:i+4]))' "$SHARD" > "$RUNNER_TEMP/gate-v2-qualification/cases.json"
+          python3 ci/gate_v2_receipt.py --group materials --target 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
+            --head 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 --cases "$RUNNER_TEMP/gate-v2-qualification/cases.json" \
+            --receipt "$RUNNER_TEMP/gate-v2-qualification/evidence.json"
       - name: Preserve material shard receipt
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -196,7 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        control: [transition-control, leak-control]
+        control: [transition-control, leak-control, auto-control]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:

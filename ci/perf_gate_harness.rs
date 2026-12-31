@@ -26,12 +26,19 @@ pub(super) fn performance_gate_render() {
         Ok("0") | Err(std::env::VarError::NotPresent) => false,
         _ => panic!("invalid PERF_GATE_LEAK"),
     };
+    let auto = match std::env::var("PERF_GATE_AUTO").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(std::env::VarError::NotPresent) => false,
+        _ => panic!("invalid PERF_GATE_AUTO"),
+    };
+    assert!(!auto || (warm_cpu && !transition && !leak && ids == "auto-trefoil-fhd"),
+            "Auto GPU control requires warm mode, one fixed case, no other mode");
     assert!(!leak || (warm_cpu && !transition), "leak mode requires warm mode only");
     let inject_hitch = std::env::var("PERF_GATE_FAULT_HITCH").as_deref() == Ok("1");
     let inject_leak = std::env::var("PERF_GATE_FAULT_LEAK").as_deref() == Ok("1");
-    assert!(!inject_hitch || transition, "hitch control requires transition mode");
+    assert!(!inject_hitch || transition || auto, "hitch control requires flight or material transition mode");
     assert!(!inject_leak || leak, "leak control requires leak mode");
-    if inject_hitch { eprintln!("GATE_FAULT transition-500ms"); }
+    if inject_hitch { eprintln!("GATE_FAULT {}", if auto { "auto-500ms" } else { "transition-500ms" }); }
     if inject_leak { eprintln!("GATE_FAULT retained-1MiB-per-cycle"); }
 
     if warm_cpu {
@@ -73,6 +80,7 @@ pub(super) fn performance_gate_render() {
         leak_cycles(&instance, &device, &queue, &ids, inject_leak);
         return;
     }
+    if auto { auto_cycle(&device, &queue, inject_hitch); return; }
     let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
         label: None, ty: wgpu::QueryType::Timestamp, count: 2,
     });
@@ -239,6 +247,138 @@ pub(super) fn performance_gate_render() {
         eprintln!("GATE_RAW {id} cold={cold_ms} prepare={prep:?} wall={wall:?} gpu={gpu:?} submitted={submitted} vertices={vertices} total={total_segments}");
     }
 }
+#[allow(unused_variables)]
+fn auto_cycle(device: &std::sync::Arc<wgpu::Device>, queue: &wgpu::Queue, inject_hitch: bool) {
+    // __AUTO_BODY_BEGIN__
+    const DT: f32 = 1. / 30.;
+    const WARM: usize = 8;
+    const INTERVAL: u32 = 5;
+    const MAX_FRAMES: usize = 1800; // incomplete-work guard, not a latency budget
+    let (w, h) = (1920, 1080);
+    let vp = Viewport::for_scene(w, h, false, true, 1.);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("gate Auto flight color"),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let depth = depth_texture(device, w, h);
+    let curve = crate::curve::compile(&crate::curve::builtin_formulas().unwrap()
+        .into_iter().find(|f| f.name == "Trefoil").unwrap()).unwrap();
+    let mut scene = SceneGpu::new(device, format);
+    let mut cam = Camera::default();
+    cam.set_follow(Follow::Orbit);
+    cam.zoom = 1.;
+    cam.phase = 165.;
+    cam.set_auto_interval(INTERVAL);
+    assert_eq!(cam.auto_interval(), INTERVAL);
+    let render = |scene: &SceneGpu| {
+        let mut enc = device.create_command_encoder(&Default::default());
+        take_auto_draws();
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("gate Auto flight"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None, occlusion_query_set: None,
+            });
+            scene.paint(&mut pass, vp);
+        }
+        let counts = take_auto_draws();
+        queue.submit(Some(enc.finish()));
+        device.poll(wgpu::Maintain::Wait);
+        counts
+    };
+    let warm_start = std::time::Instant::now();
+    let warm_cpu = process_cpu_ns();
+    let mut warm_wait_ms = 0.;
+    for i in 0..WARM {
+        cam.advance(DT, true);
+        assert!(scene.poll_auto_pipeline(device, false).expect("ordinary camera pipeline"));
+        cam.set_auto_pipeline_ready(true);
+        scene.prepare(queue, &curve, 1, &mut cam, Palette::Gold, PointEffect::Comet, vp, (i+1) as f32 * DT);
+        warm_wait_ms += specialized_ribbon_wait(&mut scene, device, false);
+        let (specialized, shared, transition) = render(&scene);
+        assert!(specialized > 0 && shared == 0 && transition == 0, "warm Orbit did not use specialized ribbon");
+    }
+    let warm_ms = warm_start.elapsed().as_secs_f64()*1000.;
+    let warm_cpu_ns = process_cpu_ns().checked_sub(warm_cpu).unwrap();
+    eprintln!("GATE_AUTO_BEGIN rate=30 interval=5 warm_frames=8 width=1920 height=1080 palette=gold warm_ms={warm_ms} warm_cpu_ns={warm_cpu_ns} warm_wait_ms={warm_wait_ms}");
+    let activation = std::time::Instant::now();
+    cam.enable_auto_tracking_from_current();
+    let expected = [Follow::Center, Follow::Chase, Follow::Orbit];
+    let mut previous = Follow::Orbit;
+    let mut flights = 0usize;
+    let mut final_steady = 0usize;
+    let mut first_ready_ms = None;
+    let mut faulted = false;
+    for i in 0..MAX_FRAMES {
+        let begin = std::time::Instant::now();
+        let before_cpu = process_cpu_ns();
+        cam.advance(DT, true);
+        let poll_begin = std::time::Instant::now();
+        let ready = scene.poll_auto_pipeline(device, cam.auto_tracking()).expect("Auto pipeline worker failed");
+        let poll_ms = poll_begin.elapsed().as_secs_f64()*1000.;
+        cam.set_auto_pipeline_ready(ready);
+        if ready && first_ready_ms.is_none() {
+            first_ready_ms = Some(activation.elapsed().as_secs_f64()*1000.);
+        }
+        scene.prepare(queue, &curve, 1, &mut cam, Palette::Gold, PointEffect::Comet, vp, (WARM+i+1) as f32 * DT);
+        let active = scene.transition_active;
+        let ribbon_begin = std::time::Instant::now();
+        assert_eq!(specialized_ribbon_wait(&mut scene, device, true), 0., "Auto measured frame waited for ribbon compilation");
+        let ribbon_poll_ms = ribbon_begin.elapsed().as_secs_f64()*1000.;
+        let inject_this_frame = inject_hitch && active && !faulted;
+        if inject_this_frame {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            faulted = true;
+        }
+        let (specialized, shared, transition) = render(&scene);
+        let wall_ms = begin.elapsed().as_secs_f64()*1000.;
+        let cpu_ns = process_cpu_ns().checked_sub(before_cpu).unwrap();
+        let program = match (specialized > 0, shared > 0, transition > 0) {
+            (true, false, false) => "specialized",
+            (false, true, false) => "shared",
+            (false, false, true) => "transition",
+            (false, false, false) => "none",
+            _ => "mixed",
+        };
+        let follow = match cam.follow { Follow::Orbit => "orbit", Follow::Center => "center", Follow::Chase => "chase" };
+        let (segments, vertices) = submitted_geometry(&scene);
+        let key = scene.ribbon_key.expect("missing Gold ribbon key in Auto");
+        assert_eq!((key.material, key.garland, key.follow), (0, false, cam.follow as u8));
+        eprintln!("GATE_AUTO_FRAME {i} follow={follow} transition={} ready={} program={program} wall_ms={wall_ms} poll_ms={poll_ms} ribbon_poll_ms={ribbon_poll_ms} cpu_ns={cpu_ns} segments={segments} vertices={vertices} fault={} key={}/{}/{}/{}", u8::from(active), u8::from(ready), u8::from(inject_this_frame), key.material, u8::from(key.garland), key.follow, u8::from(key.compact));
+        assert!(wall_ms.is_finite() && wall_ms > 0. && cpu_ns > 0);
+        assert!(if active { program == "transition" && ready } else { program == "specialized" || program == "shared" }, "wrong Auto rendering pipeline path");
+        if cam.follow != previous {
+            assert!(flights < expected.len() && cam.follow == expected[flights] && active, "missing or unexpected Auto flight");
+            flights += 1;
+            previous = cam.follow;
+        }
+        if flights == expected.len() && !active && program == "specialized" {
+            final_steady += 1;
+            if final_steady == WARM {
+                assert_eq!(faulted, inject_hitch, "hitch fixture was not exercised");
+                eprintln!("GATE_AUTO_END frames={} flights={flights} ready_elapsed_ms={} elapsed_ms={} fault_injected={}", i+1, first_ready_ms.expect("Auto never ready"), activation.elapsed().as_secs_f64()*1000., u8::from(faulted));
+                return;
+            }
+        } else {
+            final_steady = 0;
+        }
+    }
+    panic!("incomplete Auto GPU full cycle");
+    // __AUTO_BODY_END__
+}
+
 // Fixed small-image eviction workload. It is not a timing or RSS-cap scene:
 // only repeated cycle boundaries of the same long-lived renderer are compared.
 fn leak_cycles(
@@ -427,6 +567,7 @@ fn verify_helpers() {
 
 static SPECIALIZED_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static SHARED_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static TRANSITION_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Stands in for `specialized.unwrap_or(shared)` where the renderer selects the
 /// program of a ribbon draw. The same choice, but counted.
 pub(super) fn drawn<'a>(
@@ -436,9 +577,31 @@ pub(super) fn drawn<'a>(
     count.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
     specialized.unwrap_or(shared)
 }
-fn take_draws() -> (u32,u32) {
+pub(super) fn drawn_auto<'a>(
+    specialized: Option<&'a wgpu::RenderPipeline>, fallback: &'a wgpu::RenderPipeline,
+    transition: Option<&(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+) -> &'a wgpu::RenderPipeline {
+    let selected = specialized.unwrap_or(fallback);
+    let count = if specialized.is_some() {
+        &SPECIALIZED_DRAWS
+    } else if transition.is_some_and(|pair| std::ptr::eq(selected, &pair.0) || std::ptr::eq(selected, &pair.1)) {
+        &TRANSITION_DRAWS
+    } else {
+        &SHARED_DRAWS
+    };
+    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    selected
+}
+
+fn take_auto_draws() -> (u32,u32,u32) {
     let take = |count: &std::sync::atomic::AtomicU32| count.swap(0,std::sync::atomic::Ordering::Relaxed);
-    (take(&SPECIALIZED_DRAWS),take(&SHARED_DRAWS))
+    (take(&SPECIALIZED_DRAWS),take(&SHARED_DRAWS),take(&TRANSITION_DRAWS))
+}
+
+fn take_draws() -> (u32,u32) {
+    let (s,g,t) = take_auto_draws();
+    assert_eq!(t, 0, "unexpected transition pipeline in steady gate");
+    (s,g)
 }
 /// Milliseconds spent waiting for the specialized ribbon program of this frame:
 /// 0 if it was ready, or if this renderer has only the shared program.

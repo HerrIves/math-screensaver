@@ -209,6 +209,16 @@ SPECIALIZED_READY = '''
     begin.elapsed().as_secs_f64()*1000.'''
 
 
+def supports_auto_flight(gpu, camera):
+    return has_specialized_ribbon(gpu) and all(marker in gpu for marker in (
+        "transition_core: Option<RibbonPipelines>", "transition_active: bool",
+        "pub fn poll_auto_pipeline(", "let (core, compact_core) = if self.transition_active {"
+    )) and all(marker in camera for marker in (
+        "pub fn enable_auto_tracking_from_current", "pub fn set_auto_interval",
+        "pub fn set_auto_pipeline_ready", "pub fn advance"
+    ))
+
+
 def install_harness(tree, fixed):
     src = tree / RUST / "src"
     gpu = src / "gpu.rs"
@@ -239,6 +249,18 @@ def install_harness(tree, fixed):
                      Palette::Garland, PointEffect::ChristmasStar, 320.),''' if re.search(
                          r"\bChristmasStar\b", original) else ""
     specialized = has_specialized_ribbon(original)
+    auto=False
+    begin,end="// __AUTO_BODY_BEGIN__","// __AUTO_BODY_END__"
+    if begin in fixed or end in fixed:
+        if fixed.count(begin)!=1 or fixed.count(end)!=1:
+            raise ValueError("invalid Auto harness markers")
+        camera=src/"camera.rs"
+        auto=supports_auto_flight(original,camera.read_text() if camera.exists() else "")
+        if auto:
+            fixed=fixed.replace(begin,"").replace(end,"")
+        else:
+            start=fixed.index(begin); stop=fixed.index(end)+len(end)
+            fixed=fixed[:start]+'panic!("GATE_AUTO_UNSUPPORTED: reviewed live Auto renderer not available");'+fixed[stop:]
     ready = SPECIALIZED_READY if "__CACHE_COUNT__" in fixed else SPECIALIZED_READY.replace(
         "    if request_only { return 0.; }\n", "")
     cache_count = "0"
@@ -266,8 +288,12 @@ def install_harness(tree, fixed):
         verification = "assert_eq!(v.tint, palette.rgb()); assert_eq!(v.geometry[3], " + material + "); "
         counted = counted.replace(write, verification + write)
     for draw in SPECIALIZED_DRAWS if specialized else ():
-        counted = counted.replace(draw, draw.replace(
-            "specialized.unwrap_or(", "perf_gate_harness::drawn(specialized, "))
+        if auto:
+            fallback="compact_core" if "compact_core" in draw else "core"
+            replacement=f"pass.set_pipeline(perf_gate_harness::drawn_auto(specialized, {fallback}, self.transition_core.as_ref()));"
+        else:
+            replacement=draw.replace("specialized.unwrap_or(", "perf_gate_harness::drawn(specialized, ")
+        counted=counted.replace(draw,replacement)
     gpu.write_text(counted + '\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n'
                    'pub(crate) fn resource_gate_entry() { perf_gate_harness::performance_gate_render(); }\n')
     # Cargo auto-discovers this ephemeral binary. No libtest, application,

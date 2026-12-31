@@ -130,5 +130,28 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run.transition_verdict([good,bad],[15,15],limits),"WARNING")
         self.assertEqual(run.transition_verdict([bad,bad],[15,15],limits),"FAIL")
 
+    def test_auto_full_cycle_and_fault_integrity(self):
+        def log(inject=False):
+            rows=["GATE_AUTO_BEGIN rate=30 interval=5 warm_frames=8 width=1920 height=1080 palette=gold warm_ms=100 warm_cpu_ns=1000000 warm_wait_ms=10"]
+            i=0
+            for follow,n,active_count in (("orbit",150,0),("center",150,45),("chase",150,45),("orbit",53,45)):
+                for j in range(n):
+                    active=j<active_count
+                    fault=inject and i==150
+                    rows.append(f"GATE_AUTO_FRAME {i} follow={follow} transition={int(active)} ready=1 program={'transition' if active else 'specialized'} wall_ms={520 if fault else 20} poll_ms=1 ribbon_poll_ms=1 cpu_ns=100 segments=10 vertices=60 fault={int(fault)} key=0/0/{("orbit","center","chase").index(follow)}/0")
+                    i+=1
+            rows.append(f"GATE_AUTO_END frames={i} flights=3 ready_elapsed_ms=10 elapsed_ms=11000 fault_injected={int(inject)}")
+            return "\n".join(rows)
+        good=run.parse_auto(log(),False)
+        bad=run.parse_auto(log(True),True)
+        self.assertEqual(len(good["phases"]),4)
+        self.assertEqual(run.auto_violations(good,{"excess_ms":100,"multiple":10}),[])
+        self.assertEqual(run.auto_violations(bad,{"excess_ms":100,"multiple":10}),["center"])
+        for invalid in (log().replace("GATE_AUTO_FRAME 150 follow=center","GATE_AUTO_FRAME 151 follow=center"),
+                        log().replace("transition=1 ready=1 program=transition","transition=1 ready=1 program=shared",1),
+                        log().replace("flights=3","flights=2"),log(True).replace("wall_ms=520","wall_ms=20")):
+            with self.assertRaises(ValueError):
+                run.parse_auto(invalid,"fault_injected=1" in invalid)
+
 if __name__=="__main__":
     unittest.main()

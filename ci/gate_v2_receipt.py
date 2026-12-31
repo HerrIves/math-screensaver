@@ -1,0 +1,204 @@
+"""Recompute v2 measured-subset decisions from raw process records.
+
+This does not certify G1, Auto flight, actual input, or all required jobs.
+It rejects incomplete/contradictory receipts and never promotes historical
+observations or material discovery to release acceptance.
+"""
+import json
+from pathlib import Path
+import argparse
+
+import perf_gate as legacy
+import perf_gate_v2 as policy
+from perf_gate_v2_run import ORIGINAL, reference_metrics
+
+
+def expected_metrics(cases):
+    suffixes=("cold_prepare_ms","prepare_p50_ms","prepare_p95_ms",
+              "wall_p50_ms","wall_p95_ms","gpu_p50_ms","gpu_p95_ms",
+              "submitted_segments","submitted_vertices","warm_cpu_seconds")
+    return {f"{c}/{i}" for c in cases for i in suffixes}|{
+        "scene_process/cpu_seconds","scene_process/rss_kib","scene_process/wall_seconds"}
+
+
+def validate_blocks(blocks,keys):
+    if not isinstance(blocks,list) or not blocks:
+        raise ValueError("missing raw blocks")
+    for block in blocks:
+        if len(block)!=4:
+            raise ValueError("incomplete paired block")
+        for run in block:
+            if set(run["result"]["metrics"])!=keys:
+                raise ValueError("unexpected or incomplete measured metrics")
+
+
+def replay_pair(receipt,name):
+    comparisons=receipt["comparisons"]
+    row=comparisons[name]
+    cases=row["cases"]
+    if not cases or len(set(cases))!=len(cases):
+        raise ValueError("missing or duplicate cases")
+    keys=expected_metrics(cases)
+    aa=comparisons[row["calibration"]]["runs"]
+    first=row["runs"]
+    validate_blocks(aa,keys); validate_blocks(first,keys)
+    if not 2<=len(first)<=5: raise ValueError("unapproved sample count")
+    calibration=legacy.calibrate_blocks(aa)
+    summary=legacy.compare_calibrated(first,calibration)
+    if any(v["verdict"]=="repeat_required" for v in summary.values()):
+        raise ValueError("unfinished relative comparison")
+    second_name=name+"_second_series"
+    if legacy.needs_second_series(summary):
+        second=comparisons[second_name]["runs"]
+        if len(second)!=5: raise ValueError("incomplete second series")
+        validate_blocks(second,keys)
+        summary=legacy.apply_second_series(summary,legacy.compare_calibrated(second,calibration))
+    elif second_name in comparisons:
+        raise ValueError("unscheduled repeat series")
+    if {k:v["verdict"] for k,v in row["summary"].items()}!={k:v["verdict"] for k,v in summary.items()}:
+        raise ValueError("relative summary contradicts raw observations")
+    if name.startswith("materials"):
+        summary={("extended_scene/rss_kib" if k=="scene_process/rss_kib" else k):v for k,v in summary.items()}
+    result=policy.classify_relative_summary(summary)
+    if result!=row["v2_classification"]:
+        raise ValueError("claimed v2 verdict contradicts raw observations")
+    return result
+
+
+def replay_reference(row,expected_case):
+    if row["case"]!=expected_case:
+        raise ValueError("reference differs from approved manifest")
+    case,reference,limits=(expected_case[k] for k in ("id","reference","limits"))
+    raw=row["raw_and_scored"]
+    def score(name):
+        blocks=[]
+        for i,block in enumerate(raw[name]):
+            if len(block)!=4 or tuple(x["variant"] for x in block)!=legacy.block_order(i):
+                raise ValueError("invalid reference sample order")
+            entries=[]
+            for item in block:
+                candidate=item["variant"]=="candidate" and name!="calibration"
+                source=case if candidate else reference
+                if item["source_case"]!=source:
+                    raise ValueError("reference case mismatch")
+                model=reference_metrics(item["record"],source,case,limits if candidate else None)
+                if model!=item["scored"]:
+                    raise ValueError("reference score not reproducible")
+                entries.append({"variant":item["variant"],"result":model})
+            blocks.append(entries)
+        return blocks
+    calibration=legacy.calibrate_blocks(score("calibration"))
+    first=score("first")
+    if not 2<=len(first)<=5: raise ValueError("invalid reference series length")
+    summary=legacy.compare_calibrated(first,calibration)
+    if any(v["verdict"]=="repeat_required" for v in summary.values()):
+        raise ValueError("unfinished reference measurement")
+    if legacy.needs_second_series(summary):
+        second=score("second")
+        if len(second)!=5: raise ValueError("incomplete reference confirmation")
+        summary=legacy.apply_second_series(summary,legacy.compare_calibrated(second,calibration))
+    elif "second" in raw: raise ValueError("unrequested reference recalibration")
+    result=policy.classify_relative_summary(summary)
+    if result!=row["v2_classification"]: raise ValueError("reference verdict inconsistent")
+    return result
+
+
+def observed_growth(candidate,target):
+    # Report relative drift within absolute cap; never turn it into a hard failure.
+    if candidate["status"]=="PASS" and candidate["median"]>target["median"]:
+        return "WARNING"
+    return candidate["status"]
+
+
+def replay_absolute_startup(receipt):
+    absolute=receipt["absolute"]
+    if set(absolute["startup"])!=set(legacy.FIRST):
+        raise ValueError("missing required startup workload")
+    statuses=[]
+    for name,row in absolute["startup"].items():
+        result={}
+        for variant in ("base","candidate"):
+            raw=row["raw"][variant]
+            if any(r["adapter"]!=receipt["qualification_adapter"] for r in raw):
+                raise ValueError("startup adapter mismatch")
+            n=policy.STARTUP_SAMPLES
+            if len(raw) not in (n,2*n):
+                raise ValueError("wrong number of startup captures")
+            a=raw[:n]; b=raw[n:] or None
+            if any(not isinstance(r["sha256"],str) or len(r["sha256"])!=64 for r in raw):
+                raise ValueError("invalid startup image evidence")
+            result[variant]=policy.absolute_startup([r["wall_seconds"] for r in a],
+                [r["rss_kib"] for r in a],[r["wall_seconds"] for r in b] if b else None,
+                [r["rss_kib"] for r in b] if b else None)
+        for k in ("latency","rss"):
+            verdict=observed_growth(result["candidate"][k],result["base"][k])
+            if verdict!=row["candidate"][k]["status"]:
+                raise ValueError("startup decision contradicts actual values")
+            statuses.append(verdict)
+    return statuses
+
+
+def replay_scene_cap(receipt):
+    row=receipt["absolute"]["scene"]
+    results={}
+    for variant in ("base","candidate"):
+        raw=row["raw"][variant]; n=policy.SCENE_SAMPLES
+        if len(raw) not in (n,n*2): raise ValueError("wrong scene-cap sample count")
+        results[variant]=policy.absolute_scene(raw[:n],raw[n:] or None)
+    verdict=observed_growth(results["candidate"],results["base"])
+    if verdict!=row["candidate"]["status"]:
+        raise ValueError("scene absolute verdict inconsistent")
+    return verdict
+
+
+def grade_original(receipt):
+    if receipt["group"]!="original" or receipt["comparisons"]["original"]["cases"]!=ORIGINAL:
+        raise ValueError("original workload changed")
+    result=replay_pair(receipt,"original")
+    return policy.status_for([result["status"],*replay_absolute_startup(receipt),replay_scene_cap(receipt)])
+
+
+def grade_materials(receipt,expected_cases):
+    if receipt["group"]!="materials": raise ValueError("unexpected group")
+    plain=[c["id"] for c in expected_cases if c["state"]=="compare_target"]
+    reference=[c for c in expected_cases if c["state"]=="compare_reference"]
+    statuses=[]
+    if plain:
+        if receipt["comparisons"]["materials"]["cases"]!=plain:
+            raise ValueError("wrong material shard")
+        statuses.append(replay_pair(receipt,"materials")["status"])
+    for case in reference:
+        statuses.append(replay_reference(receipt["comparisons"]["reference_"+case["id"]],case)["status"])
+    return policy.status_for(statuses)
+
+
+def verify_receipt(receipt,target,head,expected_group,expected_cases=None):
+    if (receipt.get("status")!="COMPLETE_SUBSET" or receipt.get("target")!=target
+            or receipt.get("head")!=head or receipt.get("group")!=expected_group):
+        raise ValueError("wrong identity, incomplete measurement or unexpected group")
+    if expected_group=="original":
+        verdict=grade_original(receipt)
+    elif expected_group=="materials" and expected_cases is not None:
+        verdict=grade_materials(receipt,expected_cases)
+    else:
+        raise ValueError("unqualified/missing workload definition")
+    if verdict!=receipt["subset_status"]:
+        raise ValueError("subset verdict contradicts raw observations")
+    return verdict
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--receipt",type=Path,required=True)
+    parser.add_argument("--target",required=True)
+    parser.add_argument("--head",required=True)
+    parser.add_argument("--group",choices=("original","materials"),required=True)
+    parser.add_argument("--cases",type=Path)
+    args=parser.parse_args()
+    verdict=verify_receipt(json.loads(args.receipt.read_text()),args.target,args.head,args.group,
+                           json.loads(args.cases.read_text()) if args.cases else None)
+    print("Independently replayed measured subset:",verdict)
+    if verdict=="FAIL": raise SystemExit(1)
+
+if __name__=="__main__":
+    main()
