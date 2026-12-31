@@ -9,13 +9,14 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE_RUN: '52882575274'
+  SOURCE_RUN: '53005394374'
   SOURCE_ATTEMPT: '1'
-  INTEL_ARTIFACT_ID: '18296485800'
-  INTEL_ARTIFACT_SHA: 'acd03dc4cd10d0bcc6b02c253f4829d22dcef06e930f08736c8e1dd8289f4109'
-  ARM_ARTIFACT_ID: '18295487596'
-  ARM_ARTIFACT_SHA: '3ea3b23d430cb5cb51846a74c3cee0f7e3c8bd5232e0529547fb2b4e9c16eb85'
-  REVISION: 'f88cc7f5f2d016000332a795112957fd9f17be11'
+  WORKFLOW_HEAD: 'a4abc4449ee6fa07c201e1b2161335ae77c01546'
+  INTEL_ARTIFACT_ID: '18347590807'
+  INTEL_ARTIFACT_SHA: 'c61e081681af0da15f95b37da594a5d2ba4675f8bd84198fa53039ed95edf29c'
+  ARM_ARTIFACT_ID: '18346846537'
+  ARM_ARTIFACT_SHA: 'db48c98dce9e754843ea681c31f58844f10259487fd136b4df1ff8f295488a88'
+  REVISION: '33aa473fb4553f4b6352889c9ab833fbe7c8ae4e'
   VERSION: '1.0.0'
 jobs:
   source-packages:
@@ -28,18 +29,18 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
-          python3 -c 'import json,os; r=json.load(open("run.json")); assert r["head_sha"]==os.environ["REVISION"] and r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"] and r["path"]==".github/workflows/owner-native-platform-packages.yml" and r["id"]==int(os.environ["SOURCE_RUN"]) and r["run_attempt"]==int(os.environ["SOURCE_ATTEMPT"])'
+          python3 -c 'import json,os; r=json.load(open("run.json")); assert r["head_sha"]==os.environ["WORKFLOW_HEAD"] and r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"] and r["path"]==".github/workflows/owner-final-packages.yml" and r["event"]=="push" and r["id"]==int(os.environ["SOURCE_RUN"]) and r["run_attempt"]==int(os.environ["SOURCE_ATTEMPT"])'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/attempts/$SOURCE_ATTEMPT/jobs?per_page=100" > jobs.json
           python3 - <<'PY'
           import json, os
-          expected = {'packages (macos-26, aarch64-apple-darwin)': 163714658059,
-                      'packages (macos-15-intel, x86_64-apple-darwin)': 163714657994}
+          expected = {'packages (macos-26, aarch64-apple-darwin)': 164121673792,
+                      'packages (macos-15-intel, x86_64-apple-darwin)': 164121673538}
           jobs = [j for j in json.load(open('jobs.json'))['jobs'] if j['name'] in expected]
           assert len(jobs)==2
           for j in jobs:
               print(j['name'], j['id'], j['status'], j['conclusion'])
               assert j['id']==expected[j['name']]
-              assert j['head_sha']==os.environ['REVISION']
+              assert j['head_sha']==os.environ['WORKFLOW_HEAD']
               assert j['status']=='completed' and j['conclusion']=='success'
           PY
   universal-image:
@@ -68,12 +69,12 @@ jobs:
           for target, pin in pins.items():
               a = [a for a in artifacts if a['name']=='MathSaver-TEST-'+target and not a['expired']]
               assert len(a)==1 and a[0]['id']==pin['id']
-              assert a[0]['workflow_run']['head_sha']==e['REVISION']
+              assert a[0]['workflow_run']['head_sha']==e['WORKFLOW_HEAD']
               assert a[0]['workflow_run']['id']==int(e['SOURCE_RUN'])
               assert a[0]['digest']=='sha256:'+pin['sha256']
           with open('source/pinned-artifacts.json','w') as f:
               json.dump({'source_run': int(e['SOURCE_RUN']), 'source_attempt': int(e['SOURCE_ATTEMPT']),
-                         'revision': e['REVISION'], 'artifacts': pins}, f, indent=2)
+                         'revision': e['REVISION'], 'workflow_head': e['WORKFLOW_HEAD'], 'artifacts': pins}, f, indent=2)
           PY
           for target in x86_64-apple-darwin aarch64-apple-darwin; do
             case "$target" in
@@ -100,7 +101,7 @@ jobs:
           done
           # Refuse a changed source run attempt even if its names or checksums look valid.
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run-after.json
-          python3 -c 'import json,os; r=json.load(open("run-after.json")); assert r["head_sha"]==os.environ["REVISION"] and r["run_attempt"]==int(os.environ["SOURCE_ATTEMPT"])'
+          python3 -c 'import json,os; r=json.load(open("run-after.json")); assert r["head_sha"]==os.environ["WORKFLOW_HEAD"] and r["run_attempt"]==int(os.environ["SOURCE_ATTEMPT"])'
       - name: Verify packaging logic, build and test universal DMG
         run: |
           set -euo pipefail
