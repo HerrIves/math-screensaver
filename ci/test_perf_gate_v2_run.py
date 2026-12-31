@@ -50,5 +50,28 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(counts,{"base":10,"candidate":20})
             self.assertEqual(result["candidate"]["status"],"FAIL")
 
+    def test_transition_program_sequence(self):
+        def record(programs):
+            import json
+            return ("GATE_TRANSITION transition-material-teal wall="+json.dumps([10.0]*len(programs))+
+                    " programs="+json.dumps(programs))
+        self.assertEqual(run.parse_transition(record(["shared"]*3+["specialized"]*45),
+                                              "transition-material-teal",True)["ready_frame"],3)
+        for bad in (["shared"]*48,["specialized"]*47+["shared"],["general"]*48):
+            with self.assertRaises(ValueError):
+                run.parse_transition(record(bad),"transition-material-teal",True)
+        self.assertIsNone(run.parse_transition(record(["general"]*48),
+                                              "transition-material-teal",False)["ready_frame"])
+
+    def test_leak_records_and_bounded_control(self):
+        import json
+        rows=[f"GATE_LEAK {i} rss_kib={20000+i} cache_entries=8 specialized=26/26 objects="+
+              json.dumps([[1,2]]*16) for i in range(1,13)]
+        data=run.parse_leak("\n".join(rows),26,True)
+        self.assertEqual(len(data),12)
+        with self.assertRaises(ValueError): run.parse_leak("\n".join(rows[:-1]),26,True)
+        with self.assertRaises(ValueError): run.parse_leak("\n".join(rows).replace("cache_entries=8","cache_entries=9"),26,True)
+        self.assertEqual(run.leak_delta(data),3)
+
 if __name__=="__main__":
     unittest.main()
