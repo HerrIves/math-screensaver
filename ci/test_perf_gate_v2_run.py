@@ -120,6 +120,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run.leak_verdict(bounded,spread),"PASS")
         self.assertEqual(run.leak_verdict([series(1024),series(1024)],spread),"FAIL")
         self.assertEqual(run.leak_verdict([series(),series(1024)],spread),"WARNING")
+        # A step in one fresh process does not turn a two-series criterion
+        # into a stricter one-series failure, nor expand the early spread.
+        first=series(); first[7:]=[{**r,"rss_kib":r["rss_kib"]+4800} for r in first[7:]]
+        self.assertEqual(run.bounded_spread([first,series()]),10)
+        self.assertEqual(run.leak_verdict([first,series()],10),"WARNING")
         with self.assertRaises(ValueError): run.bounded_spread([series(1024),series(1024)])
 
     def test_transition_control(self):
@@ -138,7 +143,7 @@ class RunnerTests(unittest.TestCase):
                 for j in range(n):
                     active=j<active_count
                     fault=inject and i==150
-                    rows.append(f"GATE_AUTO_FRAME {i} follow={follow} transition={int(active)} ready=1 program={'transition' if active else 'specialized'} wall_ms={520 if fault else 20} poll_ms=1 ribbon_poll_ms=1 cpu_ns=100 segments=10 vertices=60 fault={int(fault)} key=0/0/{("orbit","center","chase").index(follow)}/0")
+                    rows.append(f"GATE_AUTO_FRAME {i} follow={follow} transition={int(active)} ready=1 program={'transition' if active else 'specialized'} wall_ms={520 if fault else 20} poll_ms=1 ribbon_poll_ms=1 cpu_ns=100 segments=10 vertices=60 fault={int(fault)} key=0/0/{("orbit","center","chase").index(follow)}/0 path=direct")
                     i+=1
             rows.append(f"GATE_AUTO_END frames={i} flights=3 ready_elapsed_ms=10 elapsed_ms=11000 fault_injected={int(inject)}")
             return "\n".join(rows)

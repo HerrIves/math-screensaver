@@ -7,6 +7,7 @@ observations or material discovery to release acceptance.
 import json
 from pathlib import Path
 import argparse
+import re
 
 import perf_gate as legacy
 import perf_gate_v2 as policy
@@ -21,7 +22,50 @@ def expected_metrics(cases):
         "scene_process/cpu_seconds","scene_process/rss_kib","scene_process/wall_seconds"}
 
 
-def validate_blocks(blocks,keys):
+def validate_record(record,cases,specialized=None):
+    """Recompute the frame metrics and geometry from the recorded raw vectors.
+
+    This is in addition to the worker's parse of the original Rust output.
+    A median, geometry counter or process metric cannot disagree with its raw
+    record merely because the same invented summary was written twice.
+    """
+    if set(record["cases"])!=set(cases) or set(record["programs"])!=set(cases):
+        raise ValueError("incomplete raw scene/program records")
+    if set(record["metrics"])!=expected_metrics(cases):
+        raise ValueError("incomplete raw metric set")
+    metrics=record["metrics"]
+    if not isinstance(record["adapter"],str) or "llvmpipe" not in record["adapter"].lower():
+        raise ValueError("unexpected software adapter")
+    for case in cases:
+        raw=record["cases"][case]; program=record["programs"][case]
+        if set(program)!={"specialized","compilation_waits_ms"} or type(program["specialized"]) is not bool:
+            raise ValueError("invalid program record")
+        if specialized is not None and program["specialized"]!=specialized:
+            raise ValueError("program record contradicts executable capability")
+        waits=program["compilation_waits_ms"]
+        if not isinstance(waits,list) or bool(waits)!=program["specialized"]:
+            raise ValueError("wrong program compilation evidence")
+        for wait in waits: policy.positive(wait)
+        derived={"cold_prepare_ms":policy.positive(raw["cold"])}
+        for kind in ("prepare","wall","gpu"):
+            vector=policy.observations(raw[kind],legacy.FRAMES)
+            for q in (.5,.95):
+                derived[f"{kind}_p{int(q*100)}_ms"]=policy.nearest_rank(vector,q)
+        for kind in ("submitted_segments","submitted_vertices","total_segments"):
+            if type(raw[kind]) is not int or raw[kind]<=0:
+                raise ValueError("invalid deterministic geometry")
+        if raw["submitted_segments"]>raw["total_segments"]:
+            raise ValueError("impossible geometry")
+        derived.update({kind:raw[kind] for kind in ("submitted_segments","submitted_vertices")})
+        if any(metrics[f"{case}/{key}"]!=value for key,value in derived.items()):
+            raise ValueError("metric contradicts raw frame vector")
+        policy.positive(metrics[f"{case}/warm_cpu_seconds"])
+    for key in ("cpu_seconds","rss_kib","wall_seconds"):
+        if metrics["scene_process/"+key]!=policy.positive(record["scene_process"][key]):
+            raise ValueError("process metric contradicts raw record")
+
+
+def validate_blocks(blocks,keys,cases=None,specialized=None):
     if not isinstance(blocks,list) or not blocks:
         raise ValueError("missing raw blocks")
     for block in blocks:
@@ -30,6 +74,9 @@ def validate_blocks(blocks,keys):
         for run in block:
             if set(run["result"]["metrics"])!=keys:
                 raise ValueError("unexpected or incomplete measured metrics")
+            if cases is not None:
+                validate_record(run["result"],cases,
+                    specialized[run["variant"]] if specialized is not None else None)
 
 
 def replay_pair(receipt,name):
@@ -41,7 +88,9 @@ def replay_pair(receipt,name):
     keys=expected_metrics(cases)
     aa=comparisons[row["calibration"]]["runs"]
     first=row["runs"]
-    validate_blocks(aa,keys); validate_blocks(first,keys)
+    capability={v:r["specialized_ribbon"] for v,r in receipt["binaries"].items()}
+    validate_blocks(aa,keys,cases,{v:capability["base"] for v in capability})
+    validate_blocks(first,keys,cases,capability)
     if not 2<=len(first)<=5: raise ValueError("unapproved sample count")
     calibration=legacy.calibrate_blocks(aa)
     summary=legacy.compare_calibrated(first,calibration)
@@ -51,11 +100,11 @@ def replay_pair(receipt,name):
     if legacy.needs_second_series(summary):
         second=comparisons[second_name]["runs"]
         if len(second)!=5: raise ValueError("incomplete second series")
-        validate_blocks(second,keys)
+        validate_blocks(second,keys,cases,capability)
         summary=legacy.apply_second_series(summary,legacy.compare_calibrated(second,calibration))
     elif second_name in comparisons:
         raise ValueError("unscheduled repeat series")
-    if {k:v["verdict"] for k,v in row["summary"].items()}!={k:v["verdict"] for k,v in summary.items()}:
+    if row["summary"]!=summary:
         raise ValueError("relative summary contradicts raw observations")
     if name.startswith("materials"):
         summary={("extended_scene/rss_kib" if k=="scene_process/rss_kib" else k):v for k,v in summary.items()}
@@ -65,7 +114,7 @@ def replay_pair(receipt,name):
     return result
 
 
-def replay_reference(row,expected_case):
+def replay_reference(row,expected_case,specialized=None):
     if row["case"]!=expected_case:
         raise ValueError("reference differs from approved manifest")
     case,reference,limits=(expected_case[k] for k in ("id","reference","limits"))
@@ -81,6 +130,7 @@ def replay_reference(row,expected_case):
                 source=case if candidate else reference
                 if item["source_case"]!=source:
                     raise ValueError("reference case mismatch")
+                validate_record(item["record"],[source],specialized)
                 model=reference_metrics(item["record"],source,case,limits if candidate else None)
                 if model!=item["scored"]:
                     raise ValueError("reference score not reproducible")
@@ -98,6 +148,8 @@ def replay_reference(row,expected_case):
         if len(second)!=5: raise ValueError("incomplete reference confirmation")
         summary=legacy.apply_second_series(summary,legacy.compare_calibrated(second,calibration))
     elif "second" in raw: raise ValueError("unrequested reference recalibration")
+    if row["summary_normalized_to_budget"]!=summary:
+        raise ValueError("reference summary contradicts raw observations")
     result=policy.classify_relative_summary(summary)
     if result!=row["v2_classification"]: raise ValueError("reference verdict inconsistent")
     return result
@@ -125,7 +177,7 @@ def replay_absolute_startup(receipt):
             if len(raw) not in (n,2*n):
                 raise ValueError("wrong number of startup captures")
             a=raw[:n]; b=raw[n:] or None
-            if any(not isinstance(r["sha256"],str) or len(r["sha256"])!=64 for r in raw):
+            if any(not isinstance(r["sha256"],str) or not re.fullmatch(r"[a-f0-9]{64}",r["sha256"]) for r in raw):
                 raise ValueError("invalid startup image evidence")
             result[variant]=policy.absolute_startup([r["wall_seconds"] for r in a],
                 [r["rss_kib"] for r in a],[r["wall_seconds"] for r in b] if b else None,
@@ -168,7 +220,7 @@ def grade_materials(receipt,expected_cases):
             raise ValueError("wrong material shard")
         statuses.append(replay_pair(receipt,"materials")["status"])
     for case in reference:
-        statuses.append(replay_reference(receipt["comparisons"]["reference_"+case["id"]],case)["status"])
+        statuses.append(replay_reference(receipt["comparisons"]["reference_"+case["id"]],case,receipt["binaries"]["candidate"]["specialized_ribbon"])["status"])
     return policy.status_for(statuses)
 
 

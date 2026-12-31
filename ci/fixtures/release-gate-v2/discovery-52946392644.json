@@ -1,0 +1,2356 @@
+{
+  "run": 52946392644,
+  "job": 163929000680,
+  "head": "ffc1fe977988bf71f1ffce3b46c0cbfda1277e9b",
+  "product": "f88cc7f5f2d016000332a795112957fd9f17be11",
+  "source": "hosted llvmpipe log; 4 observations per new material, 28 Gold observations",
+  "derived": {
+    "runs": [
+      {
+        "id": "discovery-1-1",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.832014713,
+            "specialized": true,
+            "wall_p50_ms": 9.888579,
+            "wall_p95_ms": 12.167987,
+            "gpu_p50_ms": 9.735393,
+            "gpu_p95_ms": 12.038898,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-blue": {
+            "warm_cpu_seconds": 0.816404166,
+            "specialized": true,
+            "wall_p50_ms": 9.66458,
+            "wall_p95_ms": 11.879689,
+            "gpu_p50_ms": 9.511075,
+            "gpu_p95_ms": 11.733621,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-corona": {
+            "warm_cpu_seconds": 0.847197359,
+            "specialized": true,
+            "wall_p50_ms": 10.126084,
+            "wall_p95_ms": 11.559595,
+            "gpu_p50_ms": 9.963375,
+            "gpu_p95_ms": 11.393625,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-lightning": {
+            "warm_cpu_seconds": 0.862458343,
+            "specialized": true,
+            "wall_p50_ms": 10.210761,
+            "wall_p95_ms": 12.395735,
+            "gpu_p50_ms": 10.036047,
+            "gpu_p95_ms": 12.214602,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-ember": {
+            "warm_cpu_seconds": 1.125408699,
+            "specialized": true,
+            "wall_p50_ms": 12.893898,
+            "wall_p95_ms": 14.381642,
+            "gpu_p50_ms": 12.711286,
+            "gpu_p95_ms": 14.1902,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.42,
+          "rss_kib": 211536,
+          "wall_seconds": 12.942244958000003,
+          "time_reported_seconds": 12.93
+        }
+      },
+      {
+        "id": "discovery-1-2",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.861053104,
+            "specialized": true,
+            "wall_p50_ms": 10.139076000000001,
+            "wall_p95_ms": 10.937906,
+            "gpu_p50_ms": 9.971869,
+            "gpu_p95_ms": 10.785752,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-blue": {
+            "warm_cpu_seconds": 0.849230028,
+            "specialized": true,
+            "wall_p50_ms": 10.04551,
+            "wall_p95_ms": 11.414768,
+            "gpu_p50_ms": 9.885662,
+            "gpu_p95_ms": 11.251071,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-corona": {
+            "warm_cpu_seconds": 0.837896329,
+            "specialized": true,
+            "wall_p50_ms": 9.958433,
+            "wall_p95_ms": 12.147367,
+            "gpu_p50_ms": 9.799498,
+            "gpu_p95_ms": 11.989712,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-lightning": {
+            "warm_cpu_seconds": 0.827625723,
+            "specialized": true,
+            "wall_p50_ms": 9.738608,
+            "wall_p95_ms": 10.759762,
+            "gpu_p50_ms": 9.598003,
+            "gpu_p95_ms": 10.606191,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-ember": {
+            "warm_cpu_seconds": 1.091458106,
+            "specialized": true,
+            "wall_p50_ms": 12.656782,
+            "wall_p95_ms": 13.410724,
+            "gpu_p50_ms": 12.471417,
+            "gpu_p95_ms": 13.229154,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.389999999999999,
+          "rss_kib": 212532,
+          "wall_seconds": 8.151478187999999,
+          "time_reported_seconds": 8.14
+        }
+      },
+      {
+        "id": "discovery-1-3",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.814835915,
+            "specialized": true,
+            "wall_p50_ms": 9.648072,
+            "wall_p95_ms": 12.035496,
+            "gpu_p50_ms": 9.501064,
+            "gpu_p95_ms": 11.901479,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-blue": {
+            "warm_cpu_seconds": 0.837340268,
+            "specialized": true,
+            "wall_p50_ms": 9.875719,
+            "wall_p95_ms": 11.374795,
+            "gpu_p50_ms": 9.727907,
+            "gpu_p95_ms": 11.21601,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-corona": {
+            "warm_cpu_seconds": 0.817761395,
+            "specialized": true,
+            "wall_p50_ms": 9.621618999999999,
+            "wall_p95_ms": 12.003018,
+            "gpu_p50_ms": 9.476658,
+            "gpu_p95_ms": 11.856838,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-lightning": {
+            "warm_cpu_seconds": 0.828701116,
+            "specialized": true,
+            "wall_p50_ms": 9.897579,
+            "wall_p95_ms": 11.416347,
+            "gpu_p50_ms": 9.744505,
+            "gpu_p95_ms": 11.26738,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-ember": {
+            "warm_cpu_seconds": 1.072195536,
+            "specialized": true,
+            "wall_p50_ms": 12.392161,
+            "wall_p95_ms": 14.493475,
+            "gpu_p50_ms": 12.214222,
+            "gpu_p95_ms": 14.326373,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.24,
+          "rss_kib": 212604,
+          "wall_seconds": 8.088321807,
+          "time_reported_seconds": 8.08
+        }
+      },
+      {
+        "id": "discovery-1-4",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.813133463,
+            "specialized": true,
+            "wall_p50_ms": 9.626342,
+            "wall_p95_ms": 11.43802,
+            "gpu_p50_ms": 9.505443,
+            "gpu_p95_ms": 11.281769,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-blue": {
+            "warm_cpu_seconds": 0.818318932,
+            "specialized": true,
+            "wall_p50_ms": 9.627182999999999,
+            "wall_p95_ms": 12.171431,
+            "gpu_p50_ms": 9.479325,
+            "gpu_p95_ms": 12.041613,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-corona": {
+            "warm_cpu_seconds": 0.796612367,
+            "specialized": true,
+            "wall_p50_ms": 9.444578,
+            "wall_p95_ms": 11.988449,
+            "gpu_p50_ms": 9.289106,
+            "gpu_p95_ms": 11.858878,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-electric-lightning": {
+            "warm_cpu_seconds": 0.831414575,
+            "specialized": true,
+            "wall_p50_ms": 9.874898,
+            "wall_p95_ms": 12.004152000000001,
+            "gpu_p50_ms": 9.722588,
+            "gpu_p95_ms": 11.866394,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-ember": {
+            "warm_cpu_seconds": 1.065057995,
+            "specialized": true,
+            "wall_p50_ms": 12.248179,
+            "wall_p95_ms": 14.143201,
+            "gpu_p50_ms": 12.10669,
+            "gpu_p95_ms": 13.978519,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.12,
+          "rss_kib": 213628,
+          "wall_seconds": 7.990893645000028,
+          "time_reported_seconds": 7.98
+        }
+      },
+      {
+        "id": "discovery-2-1",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.8193397,
+            "specialized": true,
+            "wall_p50_ms": 9.643094,
+            "wall_p95_ms": 11.354175,
+            "gpu_p50_ms": 9.483464,
+            "gpu_p95_ms": 11.209714,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-molten": {
+            "warm_cpu_seconds": 1.006006894,
+            "specialized": true,
+            "wall_p50_ms": 11.811548,
+            "wall_p95_ms": 13.550417,
+            "gpu_p50_ms": 11.684187,
+            "gpu_p95_ms": 13.419079,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-garland": {
+            "warm_cpu_seconds": 0.960743282,
+            "specialized": true,
+            "wall_p50_ms": 11.454539,
+            "wall_p95_ms": 13.965895000000002,
+            "gpu_p50_ms": 11.308525,
+            "gpu_p95_ms": 13.829422,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-mirror": {
+            "warm_cpu_seconds": 0.860394221,
+            "specialized": true,
+            "wall_p50_ms": 10.300646,
+            "wall_p95_ms": 11.902808,
+            "gpu_p50_ms": 10.153535,
+            "gpu_p95_ms": 11.73164,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 8.32,
+          "rss_kib": 211884,
+          "wall_seconds": 6.524451337000016,
+          "time_reported_seconds": 6.52
+        }
+      },
+      {
+        "id": "discovery-2-2",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.813281524,
+            "specialized": true,
+            "wall_p50_ms": 9.556211,
+            "wall_p95_ms": 11.398293,
+            "gpu_p50_ms": 9.417896,
+            "gpu_p95_ms": 11.202465,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-molten": {
+            "warm_cpu_seconds": 1.010123751,
+            "specialized": true,
+            "wall_p50_ms": 11.619469,
+            "wall_p95_ms": 13.234568000000001,
+            "gpu_p50_ms": 11.472082,
+            "gpu_p95_ms": 13.075923,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-garland": {
+            "warm_cpu_seconds": 0.964691431,
+            "specialized": true,
+            "wall_p50_ms": 11.308276000000001,
+            "wall_p95_ms": 15.451667,
+            "gpu_p50_ms": 11.170467,
+            "gpu_p95_ms": 15.292047,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-mirror": {
+            "warm_cpu_seconds": 0.852918478,
+            "specialized": true,
+            "wall_p50_ms": 10.265738,
+            "wall_p95_ms": 12.21103,
+            "gpu_p50_ms": 10.135241,
+            "gpu_p95_ms": 12.071099,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 8.31,
+          "rss_kib": 212020,
+          "wall_seconds": 6.494362206000005,
+          "time_reported_seconds": 6.49
+        }
+      },
+      {
+        "id": "discovery-2-3",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.813666928,
+            "specialized": true,
+            "wall_p50_ms": 9.599112,
+            "wall_p95_ms": 10.62659,
+            "gpu_p50_ms": 9.452092,
+            "gpu_p95_ms": 10.490047,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-molten": {
+            "warm_cpu_seconds": 1.002557663,
+            "specialized": true,
+            "wall_p50_ms": 11.490363,
+            "wall_p95_ms": 13.956099,
+            "gpu_p50_ms": 11.344587,
+            "gpu_p95_ms": 13.826608,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-garland": {
+            "warm_cpu_seconds": 0.969432598,
+            "specialized": true,
+            "wall_p50_ms": 11.338078,
+            "wall_p95_ms": 13.145845999999999,
+            "gpu_p50_ms": 11.165504,
+            "gpu_p95_ms": 12.975473,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-mirror": {
+            "warm_cpu_seconds": 0.865973713,
+            "specialized": true,
+            "wall_p50_ms": 10.317671,
+            "wall_p95_ms": 11.979155,
+            "gpu_p50_ms": 10.152634,
+            "gpu_p95_ms": 11.796891,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 8.35,
+          "rss_kib": 212104,
+          "wall_seconds": 6.522142038000027,
+          "time_reported_seconds": 6.52
+        }
+      },
+      {
+        "id": "discovery-2-4",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.817354391,
+            "specialized": true,
+            "wall_p50_ms": 9.706766,
+            "wall_p95_ms": 12.756741,
+            "gpu_p50_ms": 9.570094,
+            "gpu_p95_ms": 12.62513,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-fire-molten": {
+            "warm_cpu_seconds": 1.026343023,
+            "specialized": true,
+            "wall_p50_ms": 11.899775,
+            "wall_p95_ms": 14.039187,
+            "gpu_p50_ms": 11.737816,
+            "gpu_p95_ms": 13.91109,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-garland": {
+            "warm_cpu_seconds": 0.973002585,
+            "specialized": true,
+            "wall_p50_ms": 11.253278,
+            "wall_p95_ms": 13.59076,
+            "gpu_p50_ms": 11.093295,
+            "gpu_p95_ms": 13.436893,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-mirror": {
+            "warm_cpu_seconds": 0.865438269,
+            "specialized": true,
+            "wall_p50_ms": 10.28682,
+            "wall_p95_ms": 12.394176,
+            "gpu_p50_ms": 10.148291,
+            "gpu_p95_ms": 12.209067,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 8.4,
+          "rss_kib": 211816,
+          "wall_seconds": 6.582024256000011,
+          "time_reported_seconds": 6.58
+        }
+      },
+      {
+        "id": "discovery-3-1",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.825245646,
+            "specialized": true,
+            "wall_p50_ms": 9.783676999999999,
+            "wall_p95_ms": 11.896484000000001,
+            "gpu_p50_ms": 9.630767,
+            "gpu_p95_ms": 11.733581,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-satin": {
+            "warm_cpu_seconds": 0.854213785,
+            "specialized": true,
+            "wall_p50_ms": 10.083714,
+            "wall_p95_ms": 11.995043,
+            "gpu_p50_ms": 9.941089,
+            "gpu_p95_ms": 11.820219,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon": {
+            "warm_cpu_seconds": 0.82542595,
+            "specialized": true,
+            "wall_p50_ms": 9.850899,
+            "wall_p95_ms": 12.2844,
+            "gpu_p50_ms": 9.692876,
+            "gpu_p95_ms": 12.14251,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-arc": {
+            "warm_cpu_seconds": 0.882797747,
+            "specialized": true,
+            "wall_p50_ms": 10.455719,
+            "wall_p95_ms": 12.84329,
+            "gpu_p50_ms": 10.292903,
+            "gpu_p95_ms": 12.703756,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-tube": {
+            "warm_cpu_seconds": 0.853488863,
+            "specialized": true,
+            "wall_p50_ms": 10.017997000000001,
+            "wall_p95_ms": 11.665969,
+            "gpu_p50_ms": 9.862157,
+            "gpu_p95_ms": 11.511701,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.06,
+          "rss_kib": 213448,
+          "wall_seconds": 7.99815204600003,
+          "time_reported_seconds": 7.99
+        }
+      },
+      {
+        "id": "discovery-3-2",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.829298556,
+            "specialized": true,
+            "wall_p50_ms": 9.937536999999999,
+            "wall_p95_ms": 11.572750999999998,
+            "gpu_p50_ms": 9.811743,
+            "gpu_p95_ms": 11.444132,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-satin": {
+            "warm_cpu_seconds": 0.866542489,
+            "specialized": true,
+            "wall_p50_ms": 10.223394,
+            "wall_p95_ms": 12.371677,
+            "gpu_p50_ms": 10.089537,
+            "gpu_p95_ms": 12.200002,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon": {
+            "warm_cpu_seconds": 0.835407935,
+            "specialized": true,
+            "wall_p50_ms": 9.884112,
+            "wall_p95_ms": 12.171001,
+            "gpu_p50_ms": 9.760474,
+            "gpu_p95_ms": 12.022825,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-arc": {
+            "warm_cpu_seconds": 0.89325212,
+            "specialized": true,
+            "wall_p50_ms": 10.434238,
+            "wall_p95_ms": 12.816756,
+            "gpu_p50_ms": 10.293372,
+            "gpu_p95_ms": 12.630677,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-tube": {
+            "warm_cpu_seconds": 0.862783314,
+            "specialized": true,
+            "wall_p50_ms": 10.264204000000001,
+            "wall_p95_ms": 12.755547,
+            "gpu_p50_ms": 10.114685,
+            "gpu_p95_ms": 12.634651,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.1,
+          "rss_kib": 213740,
+          "wall_seconds": 8.004965507000009,
+          "time_reported_seconds": 8
+        }
+      },
+      {
+        "id": "discovery-3-3",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.831952643,
+            "specialized": true,
+            "wall_p50_ms": 9.741164999999999,
+            "wall_p95_ms": 12.062135999999999,
+            "gpu_p50_ms": 9.600488,
+            "gpu_p95_ms": 11.922695,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-satin": {
+            "warm_cpu_seconds": 0.864109678,
+            "specialized": true,
+            "wall_p50_ms": 10.087435000000001,
+            "wall_p95_ms": 12.953203,
+            "gpu_p50_ms": 9.90855,
+            "gpu_p95_ms": 12.800468,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon": {
+            "warm_cpu_seconds": 0.827417861,
+            "specialized": true,
+            "wall_p50_ms": 9.787579,
+            "wall_p95_ms": 11.585123,
+            "gpu_p50_ms": 9.621215,
+            "gpu_p95_ms": 11.453374,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-arc": {
+            "warm_cpu_seconds": 0.885602995,
+            "specialized": true,
+            "wall_p50_ms": 10.289045999999999,
+            "wall_p95_ms": 12.091301,
+            "gpu_p50_ms": 10.117696,
+            "gpu_p95_ms": 11.941669,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-tube": {
+            "warm_cpu_seconds": 0.865498711,
+            "specialized": true,
+            "wall_p50_ms": 10.205623000000001,
+            "wall_p95_ms": 11.912311,
+            "gpu_p50_ms": 10.056203,
+            "gpu_p95_ms": 11.761786,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.13,
+          "rss_kib": 212028,
+          "wall_seconds": 8.017197193000015,
+          "time_reported_seconds": 8.01
+        }
+      },
+      {
+        "id": "discovery-3-4",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.835588658,
+            "specialized": true,
+            "wall_p50_ms": 9.699393,
+            "wall_p95_ms": 12.171066,
+            "gpu_p50_ms": 9.541241,
+            "gpu_p95_ms": 12.016511,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-gold-satin": {
+            "warm_cpu_seconds": 0.872695521,
+            "specialized": true,
+            "wall_p50_ms": 10.138862999999999,
+            "wall_p95_ms": 11.687526,
+            "gpu_p50_ms": 9.970488,
+            "gpu_p95_ms": 11.550306,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon": {
+            "warm_cpu_seconds": 0.820174215,
+            "specialized": true,
+            "wall_p50_ms": 9.651127,
+            "wall_p95_ms": 11.487475,
+            "gpu_p50_ms": 9.479689,
+            "gpu_p95_ms": 11.322571,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-arc": {
+            "warm_cpu_seconds": 0.890240886,
+            "specialized": true,
+            "wall_p50_ms": 10.689939,
+            "wall_p95_ms": 12.896114,
+            "gpu_p50_ms": 10.492429,
+            "gpu_p95_ms": 12.733908,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-neon-tube": {
+            "warm_cpu_seconds": 0.877117557,
+            "specialized": true,
+            "wall_p50_ms": 10.401005,
+            "wall_p95_ms": 11.238643,
+            "gpu_p50_ms": 10.215381,
+            "gpu_p95_ms": 11.054433,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.129999999999999,
+          "rss_kib": 213804,
+          "wall_seconds": 8.013589106999973,
+          "time_reported_seconds": 8.01
+        }
+      },
+      {
+        "id": "discovery-4-1",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.825509506,
+            "specialized": true,
+            "wall_p50_ms": 9.749378,
+            "wall_p95_ms": 12.001154999999999,
+            "gpu_p50_ms": 9.586372,
+            "gpu_p95_ms": 11.841346,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-pink": {
+            "warm_cpu_seconds": 0.831669386,
+            "specialized": true,
+            "wall_p50_ms": 10.164586,
+            "wall_p95_ms": 11.619322,
+            "gpu_p50_ms": 10.031828,
+            "gpu_p95_ms": 11.419353,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver": {
+            "warm_cpu_seconds": 0.842106847,
+            "specialized": true,
+            "wall_p50_ms": 9.984531,
+            "wall_p95_ms": 11.678646,
+            "gpu_p50_ms": 9.835439,
+            "gpu_p95_ms": 11.502388,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-chrome": {
+            "warm_cpu_seconds": 0.804247835,
+            "specialized": true,
+            "wall_p50_ms": 9.481357,
+            "wall_p95_ms": 10.337052,
+            "gpu_p50_ms": 9.337267,
+            "gpu_p95_ms": 10.213505,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-mercury": {
+            "warm_cpu_seconds": 0.807558155,
+            "specialized": true,
+            "wall_p50_ms": 9.63127,
+            "wall_p95_ms": 12.021009,
+            "gpu_p50_ms": 9.487536,
+            "gpu_p95_ms": 11.873467,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 9.899999999999999,
+          "rss_kib": 212248,
+          "wall_seconds": 7.911090834999982,
+          "time_reported_seconds": 7.9
+        }
+      },
+      {
+        "id": "discovery-4-2",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.827376816,
+            "specialized": true,
+            "wall_p50_ms": 9.777125,
+            "wall_p95_ms": 11.946536,
+            "gpu_p50_ms": 9.630335,
+            "gpu_p95_ms": 11.825688,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-pink": {
+            "warm_cpu_seconds": 0.828477565,
+            "specialized": true,
+            "wall_p50_ms": 9.786734000000001,
+            "wall_p95_ms": 11.591104,
+            "gpu_p50_ms": 9.626998,
+            "gpu_p95_ms": 11.400303,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver": {
+            "warm_cpu_seconds": 0.828409743,
+            "specialized": true,
+            "wall_p50_ms": 9.862051000000001,
+            "wall_p95_ms": 11.542299,
+            "gpu_p50_ms": 9.743011,
+            "gpu_p95_ms": 11.413562,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-chrome": {
+            "warm_cpu_seconds": 0.80503624,
+            "specialized": true,
+            "wall_p50_ms": 9.392991,
+            "wall_p95_ms": 11.241038,
+            "gpu_p50_ms": 9.229483,
+            "gpu_p95_ms": 11.07022,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-mercury": {
+            "warm_cpu_seconds": 0.799892602,
+            "specialized": true,
+            "wall_p50_ms": 9.610246,
+            "wall_p95_ms": 11.462465,
+            "gpu_p50_ms": 9.467375,
+            "gpu_p95_ms": 11.233869,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 9.87,
+          "rss_kib": 213532,
+          "wall_seconds": 7.884098424000001,
+          "time_reported_seconds": 7.88
+        }
+      },
+      {
+        "id": "discovery-4-3",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.823999888,
+            "specialized": true,
+            "wall_p50_ms": 9.637285,
+            "wall_p95_ms": 12.196185999999999,
+            "gpu_p50_ms": 9.508189,
+            "gpu_p95_ms": 12.039678,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-pink": {
+            "warm_cpu_seconds": 0.825061476,
+            "specialized": true,
+            "wall_p50_ms": 9.736557999999999,
+            "wall_p95_ms": 10.684223,
+            "gpu_p50_ms": 9.57193,
+            "gpu_p95_ms": 10.548526,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver": {
+            "warm_cpu_seconds": 0.82076319,
+            "specialized": true,
+            "wall_p50_ms": 9.686786,
+            "wall_p95_ms": 12.140678,
+            "gpu_p50_ms": 9.538734,
+            "gpu_p95_ms": 11.991113,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-chrome": {
+            "warm_cpu_seconds": 0.802821112,
+            "specialized": true,
+            "wall_p50_ms": 9.460481,
+            "wall_p95_ms": 10.321482999999999,
+            "gpu_p50_ms": 9.315834,
+            "gpu_p95_ms": 10.177686,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-mercury": {
+            "warm_cpu_seconds": 0.811354764,
+            "specialized": true,
+            "wall_p50_ms": 9.611224,
+            "wall_p95_ms": 11.300892999999999,
+            "gpu_p50_ms": 9.451501,
+            "gpu_p95_ms": 11.135768,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 9.870000000000001,
+          "rss_kib": 213932,
+          "wall_seconds": 7.863980768000033,
+          "time_reported_seconds": 7.86
+        }
+      },
+      {
+        "id": "discovery-4-4",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.82058683,
+            "specialized": true,
+            "wall_p50_ms": 9.552251,
+            "wall_p95_ms": 10.486260000000001,
+            "gpu_p50_ms": 9.425953,
+            "gpu_p95_ms": 10.338437,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-pink": {
+            "warm_cpu_seconds": 0.813930209,
+            "specialized": true,
+            "wall_p50_ms": 9.537047,
+            "wall_p95_ms": 10.200990000000001,
+            "gpu_p50_ms": 9.388177,
+            "gpu_p95_ms": 10.046664,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver": {
+            "warm_cpu_seconds": 0.811679628,
+            "specialized": true,
+            "wall_p50_ms": 9.625183,
+            "wall_p95_ms": 11.971091999999999,
+            "gpu_p50_ms": 9.46156,
+            "gpu_p95_ms": 11.824088,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-chrome": {
+            "warm_cpu_seconds": 0.796426286,
+            "specialized": true,
+            "wall_p50_ms": 9.467722,
+            "wall_p95_ms": 11.300127999999999,
+            "gpu_p50_ms": 9.329292,
+            "gpu_p95_ms": 11.158892,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-silver-mercury": {
+            "warm_cpu_seconds": 0.806632341,
+            "specialized": true,
+            "wall_p50_ms": 9.525919,
+            "wall_p95_ms": 12.053012,
+            "gpu_p50_ms": 9.391651,
+            "gpu_p95_ms": 11.913848,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 9.8,
+          "rss_kib": 212108,
+          "wall_seconds": 7.803948998999999,
+          "time_reported_seconds": 7.8
+        }
+      },
+      {
+        "id": "discovery-5-1",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.82506247,
+            "specialized": true,
+            "wall_p50_ms": 9.9722,
+            "wall_p95_ms": 12.307321,
+            "gpu_p50_ms": 9.820783,
+            "gpu_p95_ms": 12.143939,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust": {
+            "warm_cpu_seconds": 0.813615625,
+            "specialized": true,
+            "wall_p50_ms": 9.594161,
+            "wall_p95_ms": 11.238399,
+            "gpu_p50_ms": 9.437822,
+            "gpu_p95_ms": 11.089264,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-nebula": {
+            "warm_cpu_seconds": 1.196862227,
+            "specialized": true,
+            "wall_p50_ms": 13.587007999999999,
+            "wall_p95_ms": 15.774487,
+            "gpu_p50_ms": 13.426065,
+            "gpu_p95_ms": 15.609504,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-trail": {
+            "warm_cpu_seconds": 1.071012531,
+            "specialized": true,
+            "wall_p50_ms": 12.2491,
+            "wall_p95_ms": 13.768797,
+            "gpu_p50_ms": 12.12585,
+            "gpu_p95_ms": 13.565221,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-teal": {
+            "warm_cpu_seconds": 0.814946492,
+            "specialized": true,
+            "wall_p50_ms": 9.686442,
+            "wall_p95_ms": 11.50197,
+            "gpu_p50_ms": 9.541451,
+            "gpu_p95_ms": 11.361875,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.62,
+          "rss_kib": 212768,
+          "wall_seconds": 8.251297061000002,
+          "time_reported_seconds": 8.24
+        }
+      },
+      {
+        "id": "discovery-5-2",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.820350128,
+            "specialized": true,
+            "wall_p50_ms": 9.762148,
+            "wall_p95_ms": 12.106072000000001,
+            "gpu_p50_ms": 9.614402,
+            "gpu_p95_ms": 11.963502,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust": {
+            "warm_cpu_seconds": 0.820513699,
+            "specialized": true,
+            "wall_p50_ms": 9.722504,
+            "wall_p95_ms": 12.222805999999999,
+            "gpu_p50_ms": 9.572843,
+            "gpu_p95_ms": 12.024914,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-nebula": {
+            "warm_cpu_seconds": 1.211894721,
+            "specialized": true,
+            "wall_p50_ms": 13.96475,
+            "wall_p95_ms": 15.542485,
+            "gpu_p50_ms": 13.801109,
+            "gpu_p95_ms": 15.365821,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-trail": {
+            "warm_cpu_seconds": 1.066425838,
+            "specialized": true,
+            "wall_p50_ms": 12.293694,
+            "wall_p95_ms": 14.57684,
+            "gpu_p50_ms": 12.147249,
+            "gpu_p95_ms": 14.456846,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-teal": {
+            "warm_cpu_seconds": 0.821848126,
+            "specialized": true,
+            "wall_p50_ms": 9.705760000000001,
+            "wall_p95_ms": 11.579778000000001,
+            "gpu_p50_ms": 9.545304,
+            "gpu_p95_ms": 11.420226,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.649999999999999,
+          "rss_kib": 212540,
+          "wall_seconds": 8.28643874200003,
+          "time_reported_seconds": 8.28
+        }
+      },
+      {
+        "id": "discovery-5-3",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.822338555,
+            "specialized": true,
+            "wall_p50_ms": 9.811579,
+            "wall_p95_ms": 11.451967,
+            "gpu_p50_ms": 9.669699,
+            "gpu_p95_ms": 11.327367,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust": {
+            "warm_cpu_seconds": 0.813766302,
+            "specialized": true,
+            "wall_p50_ms": 9.773886000000001,
+            "wall_p95_ms": 11.915111000000001,
+            "gpu_p50_ms": 9.627908,
+            "gpu_p95_ms": 11.754138,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-nebula": {
+            "warm_cpu_seconds": 1.224600914,
+            "specialized": true,
+            "wall_p50_ms": 13.952487,
+            "wall_p95_ms": 15.278288,
+            "gpu_p50_ms": 13.789646,
+            "gpu_p95_ms": 15.098192,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-trail": {
+            "warm_cpu_seconds": 1.073410742,
+            "specialized": true,
+            "wall_p50_ms": 12.165211000000001,
+            "wall_p95_ms": 14.455857,
+            "gpu_p50_ms": 12.002441,
+            "gpu_p95_ms": 14.29264,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-teal": {
+            "warm_cpu_seconds": 0.829069974,
+            "specialized": true,
+            "wall_p50_ms": 9.697866,
+            "wall_p95_ms": 11.419468,
+            "gpu_p50_ms": 9.531238,
+            "gpu_p95_ms": 11.240509,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.69,
+          "rss_kib": 212492,
+          "wall_seconds": 8.288642563999986,
+          "time_reported_seconds": 8.28
+        }
+      },
+      {
+        "id": "discovery-5-4",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.820653933,
+            "specialized": true,
+            "wall_p50_ms": 9.539435000000001,
+            "wall_p95_ms": 11.237713999999999,
+            "gpu_p50_ms": 9.40116,
+            "gpu_p95_ms": 11.109241,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust": {
+            "warm_cpu_seconds": 0.820385567,
+            "specialized": true,
+            "wall_p50_ms": 9.641442999999999,
+            "wall_p95_ms": 11.543457,
+            "gpu_p50_ms": 9.507623,
+            "gpu_p95_ms": 11.4037,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-nebula": {
+            "warm_cpu_seconds": 1.203466149,
+            "specialized": true,
+            "wall_p50_ms": 13.587188,
+            "wall_p95_ms": 15.94155,
+            "gpu_p50_ms": 13.415622,
+            "gpu_p95_ms": 15.761307,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-stardust-trail": {
+            "warm_cpu_seconds": 1.085251064,
+            "specialized": true,
+            "wall_p50_ms": 12.274611,
+            "wall_p95_ms": 14.253854,
+            "gpu_p50_ms": 12.090226,
+            "gpu_p95_ms": 14.074433,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-teal": {
+            "warm_cpu_seconds": 0.820125292,
+            "specialized": true,
+            "wall_p50_ms": 9.713682,
+            "wall_p95_ms": 11.534215,
+            "gpu_p50_ms": 9.555402,
+            "gpu_p95_ms": 11.374,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.68,
+          "rss_kib": 212512,
+          "wall_seconds": 8.272541635999971,
+          "time_reported_seconds": 8.27
+        }
+      },
+      {
+        "id": "discovery-6-1",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.829378604,
+            "specialized": true,
+            "wall_p50_ms": 9.805102,
+            "wall_p95_ms": 12.01989,
+            "gpu_p50_ms": 9.65809,
+            "gpu_p95_ms": 11.881694,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-violet": {
+            "warm_cpu_seconds": 0.823601217,
+            "specialized": true,
+            "wall_p50_ms": 9.599546,
+            "wall_p95_ms": 11.377165,
+            "gpu_p50_ms": 9.466718,
+            "gpu_p95_ms": 11.235491,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-caustic": {
+            "warm_cpu_seconds": 1.04251212,
+            "specialized": true,
+            "wall_p50_ms": 12.158103,
+            "wall_p95_ms": 14.421642,
+            "gpu_p50_ms": 12.006924,
+            "gpu_p95_ms": 14.256618,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-current": {
+            "warm_cpu_seconds": 1.052576735,
+            "specialized": true,
+            "wall_p50_ms": 12.22663,
+            "wall_p95_ms": 14.482083999999999,
+            "gpu_p50_ms": 12.08649,
+            "gpu_p95_ms": 14.345893,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-sirocco": {
+            "warm_cpu_seconds": 0.752013392,
+            "specialized": true,
+            "wall_p50_ms": 9.013245,
+            "wall_p95_ms": 11.395357,
+            "gpu_p50_ms": 8.870501,
+            "gpu_p95_ms": 11.259047,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.36,
+          "rss_kib": 213412,
+          "wall_seconds": 8.123277109000014,
+          "time_reported_seconds": 8.12
+        }
+      },
+      {
+        "id": "discovery-6-2",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.821401504,
+            "specialized": true,
+            "wall_p50_ms": 9.746813999999999,
+            "wall_p95_ms": 12.003767,
+            "gpu_p50_ms": 9.58827,
+            "gpu_p95_ms": 11.849669,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-violet": {
+            "warm_cpu_seconds": 0.823129383,
+            "specialized": true,
+            "wall_p50_ms": 9.645219,
+            "wall_p95_ms": 11.989137000000001,
+            "gpu_p50_ms": 9.501608,
+            "gpu_p95_ms": 11.834186,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-caustic": {
+            "warm_cpu_seconds": 1.031341048,
+            "specialized": true,
+            "wall_p50_ms": 12.136862,
+            "wall_p95_ms": 14.585059,
+            "gpu_p50_ms": 11.991106,
+            "gpu_p95_ms": 14.440194,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-current": {
+            "warm_cpu_seconds": 1.050783505,
+            "specialized": true,
+            "wall_p50_ms": 12.044887000000001,
+            "wall_p95_ms": 14.198284000000001,
+            "gpu_p50_ms": 11.866918,
+            "gpu_p95_ms": 14.043834,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-sirocco": {
+            "warm_cpu_seconds": 0.733913509,
+            "specialized": true,
+            "wall_p50_ms": 8.786786,
+            "wall_p95_ms": 11.144074999999999,
+            "gpu_p50_ms": 8.647977,
+            "gpu_p95_ms": 11.007686,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.3,
+          "rss_kib": 212596,
+          "wall_seconds": 8.085625720999985,
+          "time_reported_seconds": 8.08
+        }
+      },
+      {
+        "id": "discovery-6-3",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.807495124,
+            "specialized": true,
+            "wall_p50_ms": 9.659256,
+            "wall_p95_ms": 12.071862,
+            "gpu_p50_ms": 9.521145,
+            "gpu_p95_ms": 11.927526,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-violet": {
+            "warm_cpu_seconds": 0.814115715,
+            "specialized": true,
+            "wall_p50_ms": 9.663624,
+            "wall_p95_ms": 11.418951,
+            "gpu_p50_ms": 9.515527,
+            "gpu_p95_ms": 11.296217,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-caustic": {
+            "warm_cpu_seconds": 1.03857632,
+            "specialized": true,
+            "wall_p50_ms": 12.146367999999999,
+            "wall_p95_ms": 13.762427,
+            "gpu_p50_ms": 11.995064,
+            "gpu_p95_ms": 13.60377,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-current": {
+            "warm_cpu_seconds": 1.071289166,
+            "specialized": true,
+            "wall_p50_ms": 12.312147000000001,
+            "wall_p95_ms": 13.248980000000001,
+            "gpu_p50_ms": 12.163571,
+            "gpu_p95_ms": 13.096116,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-sirocco": {
+            "warm_cpu_seconds": 0.746711786,
+            "specialized": true,
+            "wall_p50_ms": 8.901603,
+            "wall_p95_ms": 11.594046,
+            "gpu_p50_ms": 8.7266,
+            "gpu_p95_ms": 11.436304,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.32,
+          "rss_kib": 212524,
+          "wall_seconds": 8.117050241999948,
+          "time_reported_seconds": 8.11
+        }
+      },
+      {
+        "id": "discovery-6-4",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.816758341,
+            "specialized": true,
+            "wall_p50_ms": 9.715021,
+            "wall_p95_ms": 12.252627,
+            "gpu_p50_ms": 9.572606,
+            "gpu_p95_ms": 12.139562,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-violet": {
+            "warm_cpu_seconds": 0.818542487,
+            "specialized": true,
+            "wall_p50_ms": 9.869651,
+            "wall_p95_ms": 11.884908,
+            "gpu_p50_ms": 9.721722,
+            "gpu_p95_ms": 11.753571,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-caustic": {
+            "warm_cpu_seconds": 1.046766652,
+            "specialized": true,
+            "wall_p50_ms": 12.26209,
+            "wall_p95_ms": 16.186344,
+            "gpu_p50_ms": 12.092152,
+            "gpu_p95_ms": 16.016125,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-water-current": {
+            "warm_cpu_seconds": 1.065045136,
+            "specialized": true,
+            "wall_p50_ms": 12.228246,
+            "wall_p95_ms": 14.453774000000001,
+            "gpu_p50_ms": 12.07935,
+            "gpu_p95_ms": 14.312434,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-sirocco": {
+            "warm_cpu_seconds": 0.744807994,
+            "specialized": true,
+            "wall_p50_ms": 9.177387,
+            "wall_p95_ms": 10.701294,
+            "gpu_p50_ms": 9.012786,
+            "gpu_p95_ms": 10.564791,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 10.37,
+          "rss_kib": 213708,
+          "wall_seconds": 8.174195080000004,
+          "time_reported_seconds": 8.17
+        }
+      },
+      {
+        "id": "discovery-7-1",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.82535805,
+            "specialized": true,
+            "wall_p50_ms": 9.622788,
+            "wall_p95_ms": 10.791174,
+            "gpu_p50_ms": 9.475867,
+            "gpu_p95_ms": 10.66926,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-zephyr": {
+            "warm_cpu_seconds": 0.771455533,
+            "specialized": true,
+            "wall_p50_ms": 9.416717,
+            "wall_p95_ms": 11.547236,
+            "gpu_p50_ms": 9.275545,
+            "gpu_p95_ms": 11.431623,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-yellow-arrow": {
+            "warm_cpu_seconds": 0.885415538,
+            "specialized": true,
+            "wall_p50_ms": 10.283125,
+            "wall_p95_ms": 12.217854,
+            "gpu_p50_ms": 10.13707,
+            "gpu_p95_ms": 12.087184,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 5.9799999999999995,
+          "rss_kib": 211212,
+          "wall_seconds": 4.765283673999988,
+          "time_reported_seconds": 4.76
+        }
+      },
+      {
+        "id": "discovery-7-2",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.812254593,
+            "specialized": true,
+            "wall_p50_ms": 9.63166,
+            "wall_p95_ms": 11.924931999999998,
+            "gpu_p50_ms": 9.484459,
+            "gpu_p95_ms": 11.773319,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-zephyr": {
+            "warm_cpu_seconds": 0.763347151,
+            "specialized": true,
+            "wall_p50_ms": 9.056545,
+            "wall_p95_ms": 11.56017,
+            "gpu_p50_ms": 8.916925,
+            "gpu_p95_ms": 11.417379,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-yellow-arrow": {
+            "warm_cpu_seconds": 0.885757307,
+            "specialized": true,
+            "wall_p50_ms": 10.319269,
+            "wall_p95_ms": 12.208312000000001,
+            "gpu_p50_ms": 10.181828,
+            "gpu_p95_ms": 12.083607,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 5.92,
+          "rss_kib": 210884,
+          "wall_seconds": 4.725838623000016,
+          "time_reported_seconds": 4.72
+        }
+      },
+      {
+        "id": "discovery-7-3",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.809997012,
+            "specialized": true,
+            "wall_p50_ms": 9.441384000000001,
+            "wall_p95_ms": 10.637525,
+            "gpu_p50_ms": 9.312235,
+            "gpu_p95_ms": 10.49172,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-zephyr": {
+            "warm_cpu_seconds": 0.76522497,
+            "specialized": true,
+            "wall_p50_ms": 9.090521,
+            "wall_p95_ms": 11.557004,
+            "gpu_p50_ms": 8.929283,
+            "gpu_p95_ms": 11.393832,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-yellow-arrow": {
+            "warm_cpu_seconds": 0.891747141,
+            "specialized": true,
+            "wall_p50_ms": 10.349669,
+            "wall_p95_ms": 11.207905,
+            "gpu_p50_ms": 10.191194,
+            "gpu_p95_ms": 11.058672,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 5.949999999999999,
+          "rss_kib": 211108,
+          "wall_seconds": 4.729328359999954,
+          "time_reported_seconds": 4.72
+        }
+      },
+      {
+        "id": "discovery-7-4",
+        "rows": {
+          "material-gold": {
+            "warm_cpu_seconds": 0.816079015,
+            "specialized": true,
+            "wall_p50_ms": 9.638553,
+            "wall_p95_ms": 12.147028,
+            "gpu_p50_ms": 9.507049,
+            "gpu_p95_ms": 11.991154,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-wind-zephyr": {
+            "warm_cpu_seconds": 0.769632629,
+            "specialized": true,
+            "wall_p50_ms": 9.205699,
+            "wall_p95_ms": 11.752886,
+            "gpu_p50_ms": 9.074105,
+            "gpu_p95_ms": 11.610683,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          },
+          "material-yellow-arrow": {
+            "warm_cpu_seconds": 0.88875036,
+            "specialized": true,
+            "wall_p50_ms": 10.341914000000001,
+            "wall_p95_ms": 12.810113999999999,
+            "gpu_p50_ms": 10.179737,
+            "gpu_p95_ms": 12.644859,
+            "submitted_segments": 367705,
+            "submitted_vertices": 2206230
+          }
+        },
+        "process": {
+          "cpu_seconds": 5.9399999999999995,
+          "rss_kib": 210980,
+          "wall_seconds": 4.755654965000019,
+          "time_reported_seconds": 4.75
+        }
+      }
+    ],
+    "table": [
+      {
+        "id": "material-blue",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0276182634880546,
+          "gpu_p50_ms": 1.0238755364662315,
+          "gpu_p95_ms": 1.0673514942559097,
+          "wall_p50_ms": 1.023595076819493,
+          "wall_p95_ms": 1.0641204509172042,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9812376551086303,
+          "gpu_p50_ms": 0.9769585059380756,
+          "gpu_p95_ms": 0.9424047212955634,
+          "wall_p50_ms": 0.9773477058736145,
+          "wall_p95_ms": 0.9451039658024896,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-electric-corona",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0182480498995696,
+          "gpu_p50_ms": 1.0234178527769757,
+          "gpu_p95_ms": 1.111625040145555,
+          "wall_p50_ms": 1.0240181122080332,
+          "wall_p95_ms": 1.1105751868776346,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9731064496574883,
+          "gpu_p50_ms": 0.9772407240777732,
+          "gpu_p95_ms": 0.9464009911870671,
+          "wall_p50_ms": 0.9811180612531739,
+          "wall_p95_ms": 0.9500006040440379,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-electric-lightning",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0365902543841194,
+          "gpu_p50_ms": 1.0308825745401342,
+          "gpu_p95_ms": 1.0518203306591367,
+          "wall_p50_ms": 1.0325812232475464,
+          "wall_p95_ms": 1.0494956294883206,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9611784907984027,
+          "gpu_p50_ms": 0.9625079310608674,
+          "gpu_p95_ms": 0.9467209915675185,
+          "wall_p50_ms": 0.9605025152193354,
+          "wall_p95_ms": 0.9485564201093166,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-fire-ember",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.3526307665186688,
+          "gpu_p50_ms": 1.3056777471643928,
+          "gpu_p95_ms": 1.239036094428099,
+          "wall_p50_ms": 1.3039181868294727,
+          "wall_p95_ms": 1.2365078046724869,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.2675851244594083,
+          "gpu_p50_ms": 1.250659931453171,
+          "gpu_p95_ms": 1.1786959238295731,
+          "wall_p50_ms": 1.2483171050300834,
+          "wall_p95_ms": 1.1819245040284805,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-fire-molten",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.255689128609575,
+          "gpu_p50_ms": 1.2320589818235193,
+          "gpu_p95_ms": 1.3180692136079084,
+          "wall_p50_ms": 1.2259258129844688,
+          "wall_p95_ms": 1.3133186657243763,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.2278263753117296,
+          "gpu_p50_ms": 1.2002196973960897,
+          "gpu_p95_ms": 1.1018571689954875,
+          "wall_p50_ms": 1.197023537177189,
+          "wall_p95_ms": 1.1005308487489085,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-garland",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.1914366488790118,
+          "gpu_p50_ms": 1.192446662949319,
+          "gpu_p95_ms": 1.365060904006395,
+          "wall_p50_ms": 1.1878489414289648,
+          "wall_p95_ms": 1.3556123710804766,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.1725823635788672,
+          "gpu_p50_ms": 1.1591625954771188,
+          "gpu_p95_ms": 1.0642973973337304,
+          "wall_p50_ms": 1.159323094839208,
+          "wall_p95_ms": 1.0653786888046093,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-gold",
+        "n": 28,
+        "max": {
+          "warm_cpu_seconds": 1,
+          "gpu_p50_ms": 1,
+          "gpu_p95_ms": 1,
+          "wall_p50_ms": 1,
+          "wall_p95_ms": 1,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1,
+          "gpu_p50_ms": 1,
+          "gpu_p95_ms": 1,
+          "wall_p50_ms": 1,
+          "wall_p95_ms": 1,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-gold-mirror",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0642852538305454,
+          "gpu_p50_ms": 1.0761682864198119,
+          "gpu_p95_ms": 1.124579422761404,
+          "wall_p50_ms": 1.0748568200891917,
+          "wall_p95_ms": 1.1272811880386842,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.048737064387067,
+          "gpu_p50_ms": 1.0604170659138772,
+          "gpu_p95_ms": 0.9670448541916004,
+          "wall_p50_ms": 1.0597576989081636,
+          "wall_p95_ms": 0.9715785559963944,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-gold-satin",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0449101626073494,
+          "gpu_p50_ms": 1.044988592154836,
+          "gpu_p95_ms": 1.0736220292475822,
+          "wall_p50_ms": 1.0453090208840903,
+          "wall_p95_ms": 1.0738730685842044,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.0351024439091678,
+          "gpu_p50_ms": 1.0283124007630449,
+          "gpu_p95_ms": 0.9612029648206539,
+          "wall_p50_ms": 1.0287653771754512,
+          "wall_p95_ms": 0.9602713517451964,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-neon",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.007366923475024,
+          "gpu_p50_ms": 1.0064490190656674,
+          "gpu_p95_ms": 1.0505667882894045,
+          "wall_p50_ms": 1.0068708318968422,
+          "wall_p95_ms": 1.0516947094083335,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9815525942670227,
+          "gpu_p50_ms": 0.9935488475765365,
+          "gpu_p95_ms": 0.9422511243072137,
+          "wall_p50_ms": 0.9946239193876714,
+          "wall_p95_ms": 0.9438347470961048,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-neon-arc",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0771176599034136,
+          "gpu_p50_ms": 1.0996922727347522,
+          "gpu_p95_ms": 1.1036815199265442,
+          "wall_p50_ms": 1.1021245350095619,
+          "wall_p95_ms": 1.107494320062706,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.0644872667349647,
+          "gpu_p50_ms": 1.0490869970809467,
+          "gpu_p95_ms": 1.0015914187186705,
+          "wall_p50_ms": 1.0499823044684011,
+          "wall_p95_ms": 1.0024178967970516,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-neon-tube",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0497001707746971,
+          "gpu_p50_ms": 1.070655379106345,
+          "gpu_p95_ms": 1.1040287721253128,
+          "wall_p50_ms": 1.0723356605923688,
+          "wall_p95_ms": 1.102205257850964,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.034224012131292,
+          "gpu_p50_ms": 1.024026123776019,
+          "gpu_p95_ms": 0.9199369933585547,
+          "wall_p50_ms": 1.0239500956542211,
+          "wall_p95_ms": 0.9233901944168242,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-pink",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0074619128613644,
+          "gpu_p50_ms": 1.0464676313416588,
+          "gpu_p95_ms": 0.971777842240563,
+          "wall_p50_ms": 1.042588152803184,
+          "wall_p95_ms": 0.9727958299717916,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9918879748533133,
+          "gpu_p50_ms": 0.995992341570131,
+          "gpu_p95_ms": 0.8761468537613714,
+          "wall_p50_ms": 0.998408333281862,
+          "wall_p95_ms": 0.8760298506434717,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-silver",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.020105572230685,
+          "gpu_p50_ms": 1.0259813618749616,
+          "gpu_p95_ms": 1.1437017026848448,
+          "wall_p50_ms": 1.0241197951294945,
+          "wall_p95_ms": 1.1415978623455834,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9891453266438606,
+          "gpu_p50_ms": 1.003212493988077,
+          "gpu_p95_ms": 0.965149934616912,
+          "wall_p50_ms": 1.0051364051182463,
+          "wall_p95_ms": 0.966162827450568,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-silver-chrome",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 0.9742975984482172,
+          "gpu_p50_ms": 0.9897452278830587,
+          "gpu_p95_ms": 1.0793596749682761,
+          "wall_p50_ms": 0.9911508816089527,
+          "wall_p95_ms": 1.0776127999877934,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9705569927316527,
+          "gpu_p50_ms": 0.9583761104883682,
+          "gpu_p95_ms": 0.8453453655488128,
+          "wall_p50_ms": 0.9607109451909432,
+          "wall_p95_ms": 0.8462877656998671,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-silver-mercury",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 0.9846539736422876,
+          "gpu_p50_ms": 0.9963608984683033,
+          "gpu_p95_ms": 1.152383866149206,
+          "wall_p50_ms": 0.9972958151595599,
+          "wall_p95_ms": 1.1494099898343164,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.966781503338619,
+          "gpu_p50_ms": 0.9830784702712834,
+          "gpu_p95_ms": 0.9249224107156354,
+          "wall_p50_ms": 0.9829316900418068,
+          "wall_p95_ms": 0.9265923789617507,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-stardust",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0001993916919338,
+          "gpu_p50_ms": 1.011324453578069,
+          "gpu_p95_ms": 1.0376760989557414,
+          "wall_p50_ms": 1.010693295776951,
+          "wall_p95_ms": 1.0404423100415852,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9861260869131521,
+          "gpu_p50_ms": 0.9610050440988259,
+          "gpu_p95_ms": 0.9131521493973249,
+          "wall_p50_ms": 0.9620907121798599,
+          "wall_p95_ms": 0.9131474672676531,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-stardust-nebula",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.489168793745783,
+          "gpu_p50_ms": 1.4354620287356405,
+          "gpu_p95_ms": 1.4187564208932004,
+          "wall_p50_ms": 1.4304997219874152,
+          "wall_p95_ms": 1.418575877620662,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.4506322497010438,
+          "gpu_p50_ms": 1.367107388484197,
+          "gpu_p95_ms": 1.284391560263876,
+          "wall_p50_ms": 1.3624885180802628,
+          "wall_p95_ms": 1.2817157365116258,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-stardust-trail",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.3224223029465454,
+          "gpu_p50_ms": 1.2860355530594094,
+          "gpu_p95_ms": 1.266912203993054,
+          "wall_p50_ms": 1.2867230606424802,
+          "wall_p95_ms": 1.2683944439233819,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.2980987136646758,
+          "gpu_p50_ms": 1.2347131588183955,
+          "gpu_p95_ms": 1.1170363256930063,
+          "wall_p50_ms": 1.228324742784942,
+          "wall_p95_ms": 1.1187485074940353,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-teal",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.0081857027851504,
+          "gpu_p50_ms": 1.0164066987478142,
+          "gpu_p95_ms": 1.023832321217984,
+          "wall_p50_ms": 1.0182659664854365,
+          "wall_p95_ms": 1.026384458618541,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9877391368922647,
+          "gpu_p50_ms": 0.9715570540556695,
+          "gpu_p95_ms": 0.9356004670313314,
+          "wall_p50_ms": 0.971344537815126,
+          "wall_p95_ms": 0.9345632571052628,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-violet",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.008198923811706,
+          "gpu_p50_ms": 1.0155773673334094,
+          "gpu_p95_ms": 0.9986933812244039,
+          "wall_p50_ms": 1.015916589372272,
+          "wall_p95_ms": 0.998781215929966,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9930340775947966,
+          "gpu_p50_ms": 0.9801853161442895,
+          "gpu_p95_ms": 0.9456135631838356,
+          "wall_p50_ms": 0.9790358121720713,
+          "wall_p95_ms": 0.9459146401772983,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-water-caustic",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.2861703917855485,
+          "gpu_p50_ms": 1.2632037712614517,
+          "gpu_p95_ms": 1.3193330204170464,
+          "wall_p50_ms": 1.2621784348175882,
+          "wall_p95_ms": 1.3210509060628384,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.2555869973181837,
+          "gpu_p50_ms": 1.2431986034505789,
+          "gpu_p95_ms": 1.1405357657572912,
+          "wall_p50_ms": 1.2399772077842741,
+          "wall_p95_ms": 1.1400417764881674,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-water-current",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.326681900806128,
+          "gpu_p50_ms": 1.277532376620669,
+          "gpu_p95_ms": 1.2073945853175483,
+          "wall_p50_ms": 1.2746475504945725,
+          "wall_p95_ms": 1.2048433055543768,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.2691148890549389,
+          "gpu_p50_ms": 1.237649544704102,
+          "gpu_p95_ms": 1.0979742152731422,
+          "wall_p50_ms": 1.235776839488268,
+          "wall_p95_ms": 1.0975092326270797,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-wind-sirocco",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 0.9247260618752665,
+          "gpu_p50_ms": 0.9415185373763424,
+          "gpu_p95_ms": 0.9588161031885405,
+          "wall_p50_ms": 0.944659512316031,
+          "wall_p95_ms": 0.9604190306350422,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.8934893659508079,
+          "gpu_p50_ms": 0.9019329868683297,
+          "gpu_p95_ms": 0.8702777744370019,
+          "wall_p50_ms": 0.9015034040867098,
+          "wall_p95_ms": 0.8733877233021131,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-wind-zephyr",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 0.944725670173213,
+          "gpu_p50_ms": 0.9788597708262473,
+          "gpu_p95_ms": 1.0859832324919079,
+          "wall_p50_ms": 0.9785851044416649,
+          "wall_p95_ms": 1.0864373056702568,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 0.9346919594471758,
+          "gpu_p50_ms": 0.9401616897706028,
+          "gpu_p95_ms": 0.9682706935462592,
+          "wall_p50_ms": 0.9402891090424703,
+          "wall_p95_ms": 0.9675523922394844,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      },
+      {
+        "id": "material-yellow-arrow",
+        "n": 4,
+        "max": {
+          "warm_cpu_seconds": 1.1009264574916728,
+          "gpu_p50_ms": 1.0943875449878573,
+          "gpu_p95_ms": 1.1328980641581516,
+          "wall_p50_ms": 1.0962025270871303,
+          "wall_p95_ms": 1.1322080433509831,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        },
+        "min": {
+          "warm_cpu_seconds": 1.0727653749787744,
+          "gpu_p50_ms": 1.06977757285956,
+          "gpu_p95_ms": 1.0263551849737529,
+          "wall_p50_ms": 1.0686222121904796,
+          "wall_p95_ms": 1.0237636575202276,
+          "submitted_segments": 1,
+          "submitted_vertices": 1
+        }
+      }
+    ]
+  },
+  "proposed_limits": {
+    "material-electric-corona": {
+      "warm_cpu_seconds": 1.02,
+      "gpu_p50_ms": 1.03,
+      "gpu_p95_ms": 1.12,
+      "wall_p50_ms": 1.03,
+      "wall_p95_ms": 1.12,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-electric-lightning": {
+      "warm_cpu_seconds": 1.04,
+      "gpu_p50_ms": 1.04,
+      "gpu_p95_ms": 1.06,
+      "wall_p50_ms": 1.04,
+      "wall_p95_ms": 1.05,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-fire-ember": {
+      "warm_cpu_seconds": 1.36,
+      "gpu_p50_ms": 1.31,
+      "gpu_p95_ms": 1.24,
+      "wall_p50_ms": 1.31,
+      "wall_p95_ms": 1.24,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-fire-molten": {
+      "warm_cpu_seconds": 1.26,
+      "gpu_p50_ms": 1.24,
+      "gpu_p95_ms": 1.32,
+      "wall_p50_ms": 1.23,
+      "wall_p95_ms": 1.32,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-gold-mirror": {
+      "warm_cpu_seconds": 1.07,
+      "gpu_p50_ms": 1.08,
+      "gpu_p95_ms": 1.13,
+      "wall_p50_ms": 1.08,
+      "wall_p95_ms": 1.13,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-gold-satin": {
+      "warm_cpu_seconds": 1.05,
+      "gpu_p50_ms": 1.05,
+      "gpu_p95_ms": 1.08,
+      "wall_p50_ms": 1.05,
+      "wall_p95_ms": 1.08,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-neon": {
+      "warm_cpu_seconds": 1.01,
+      "gpu_p50_ms": 1.01,
+      "gpu_p95_ms": 1.06,
+      "wall_p50_ms": 1.01,
+      "wall_p95_ms": 1.06,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-neon-arc": {
+      "warm_cpu_seconds": 1.08,
+      "gpu_p50_ms": 1.1,
+      "gpu_p95_ms": 1.11,
+      "wall_p50_ms": 1.11,
+      "wall_p95_ms": 1.11,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-neon-tube": {
+      "warm_cpu_seconds": 1.05,
+      "gpu_p50_ms": 1.08,
+      "gpu_p95_ms": 1.11,
+      "wall_p50_ms": 1.08,
+      "wall_p95_ms": 1.11,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-silver": {
+      "warm_cpu_seconds": 1.03,
+      "gpu_p50_ms": 1.03,
+      "gpu_p95_ms": 1.15,
+      "wall_p50_ms": 1.03,
+      "wall_p95_ms": 1.15,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-silver-chrome": {
+      "warm_cpu_seconds": 1,
+      "gpu_p50_ms": 1,
+      "gpu_p95_ms": 1.08,
+      "wall_p50_ms": 1,
+      "wall_p95_ms": 1.08,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-silver-mercury": {
+      "warm_cpu_seconds": 1,
+      "gpu_p50_ms": 1,
+      "gpu_p95_ms": 1.16,
+      "wall_p50_ms": 1,
+      "wall_p95_ms": 1.15,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-stardust": {
+      "warm_cpu_seconds": 1.01,
+      "gpu_p50_ms": 1.02,
+      "gpu_p95_ms": 1.04,
+      "wall_p50_ms": 1.02,
+      "wall_p95_ms": 1.05,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-stardust-nebula": {
+      "warm_cpu_seconds": 1.49,
+      "gpu_p50_ms": 1.44,
+      "gpu_p95_ms": 1.42,
+      "wall_p50_ms": 1.44,
+      "wall_p95_ms": 1.42,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-stardust-trail": {
+      "warm_cpu_seconds": 1.33,
+      "gpu_p50_ms": 1.29,
+      "gpu_p95_ms": 1.27,
+      "wall_p50_ms": 1.29,
+      "wall_p95_ms": 1.27,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-water-caustic": {
+      "warm_cpu_seconds": 1.29,
+      "gpu_p50_ms": 1.27,
+      "gpu_p95_ms": 1.32,
+      "wall_p50_ms": 1.27,
+      "wall_p95_ms": 1.33,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-water-current": {
+      "warm_cpu_seconds": 1.33,
+      "gpu_p50_ms": 1.28,
+      "gpu_p95_ms": 1.21,
+      "wall_p50_ms": 1.28,
+      "wall_p95_ms": 1.21,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-wind-sirocco": {
+      "warm_cpu_seconds": 1,
+      "gpu_p50_ms": 1,
+      "gpu_p95_ms": 1,
+      "wall_p50_ms": 1,
+      "wall_p95_ms": 1,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-wind-zephyr": {
+      "warm_cpu_seconds": 1,
+      "gpu_p50_ms": 1,
+      "gpu_p95_ms": 1.09,
+      "wall_p50_ms": 1,
+      "wall_p95_ms": 1.09,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    },
+    "material-yellow-arrow": {
+      "warm_cpu_seconds": 1.11,
+      "gpu_p50_ms": 1.1,
+      "gpu_p95_ms": 1.14,
+      "wall_p50_ms": 1.1,
+      "wall_p95_ms": 1.14,
+      "submitted_segments": 1,
+      "submitted_vertices": 1
+    }
+  },
+  "status": "PROPOSED_ONLY_NOT_ACCEPTED"
+}

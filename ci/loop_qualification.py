@@ -81,14 +81,22 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo",type=Path,default=Path("."))
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--revision",choices=EXPECTED_FAILURES,required=True)
+    parser.add_argument("--revision",required=True)
+    parser.add_argument("--production",action="store_true",help="Required candidate suite; no expected failures or mutations")
     parser.add_argument("--mutation",choices=("none","rate31","paused-redraw"),default="none")
     args=parser.parse_args()
+    if args.production:
+        if args.mutation!="none" or not re.fullmatch(r"[a-f0-9]{40}",args.revision):
+            raise ValueError("production input suite needs an exact unmodified revision")
+    elif args.revision not in EXPECTED_FAILURES:
+        raise ValueError("unapproved historical control")
     if args.mutation!="none" and args.revision!=F88:
         raise ValueError("synthetic controls use the exact f88 revision")
     repo,out=args.repo.resolve(),args.out.resolve()
+    if git.git(repo,"rev-parse",args.revision+"^{commit}")!=args.revision:
+        raise ValueError("not an exact local commit")
     out.mkdir(parents=True,exist_ok=True)
-    receipt={"status":"RUNNING","scope":"loop_qualification_not_release","revision":args.revision,
+    receipt={"status":"RUNNING","scope":"loop_release_required" if args.production else "loop_qualification_not_release","revision":args.revision,
              "mutation":args.mutation,"tests":{}}
     def save(): (out/"loop-evidence.json").write_text(json.dumps(receipt,indent=2))
     save()
@@ -98,7 +106,7 @@ def main():
         try:
             receipt["mutation_detail"]=mutation(tree,args.mutation)
             harness=Path(__file__).with_name("loop_harness.rs").read_text()
-            if args.revision in (OLD_TRACK,FIXED_TRACK):
+            if not args.production and args.revision in (OLD_TRACK,FIXED_TRACK):
                 # Exact older Auto timing differs from the later f88 control.
                 # Preserve observed historical values instead of applying an
                 # unrelated newer reference. This path is qualification-only.
@@ -120,7 +128,7 @@ def main():
                                       cwd=tree/adapter.RUST,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                 print(result.stdout,flush=True)
                 (out/(name+".log")).write_text(result.stdout)
-                should_fail=(args.mutation!="none" or name in EXPECTED_FAILURES[args.revision])
+                should_fail=not args.production and (args.mutation!="none" or name in EXPECTED_FAILURES[args.revision])
                 test={"exit_code":result.returncode,"scheduled_or_input":[line for line in result.stdout.splitlines()
                        if "GATE_SCHEDULE" in line or "GATE_INPUT" in line]}
                 receipt["tests"][name]=test
@@ -137,7 +145,7 @@ def main():
                 save()
             if failures:
                 raise ValueError("unexpected control results: "+", ".join(failures))
-            receipt["status"]="COMPLETE_EXPECTED_CONTROLS"
+            receipt["status"]="COMPLETE_RELEASE_CONTROLS" if args.production else "COMPLETE_EXPECTED_CONTROLS"
         except Exception as exc:
             receipt["status"]="INCOMPLETE_OR_UNEXPECTED";receipt["error"]=str(exc)
             raise

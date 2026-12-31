@@ -273,7 +273,9 @@ def install_harness(tree, fixed):
         source = source.replace(marker, marker + "\n    pub(super) fn gate_ready_len(&self) -> usize { self.ready.len() }", 1)
         ribbon.write_text(source)
         cache_count = "scene.specialized.gate_ready_len()"
-    (src / "perf_gate_harness.rs").write_text(fixed.replace("__GEOMETRY__", geometry)
+    warm_path = ("if scene.packed_enabled { 2 } else if scene.indexed_enabled { 1 } else { 0 }"
+                 if "packed_enabled: bool" in original and "indexed_enabled: bool" in original else "0")
+    (src / "perf_gate_harness.rs").write_text(fixed.replace("__WARM_PATH__", warm_path).replace("__GEOMETRY__", geometry)
                                              .replace("__CACHE_COUNT__", cache_count)
                                              .replace("__SPECIALIZED__",
                                                       ready if specialized else "0.")
@@ -452,7 +454,7 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
     warm_v2 = env.get("PERF_GATE_WARM_CPU") == "1"
     for line in text.splitlines():
         if any(tag in line for tag in ("GATE_RAW ", "GATE_ADAPTER ", "GATE_PROGRAM ",
-                                       "GATE_CPU ", "GATE_MATERIAL ", "GATE_INVENTORY ")):
+                                       "GATE_CPU ", "GATE_MATERIAL ", "GATE_INVENTORY ", "GATE_PREWARM ")):
             print(line, flush=True)
     record = parse_scene(text, cases, specialized=b["specialized_ribbon"])
     if warm_v2:
@@ -466,6 +468,17 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
                                   else "garland") for c in cases}
         for c, cpu in parse_warm_records(text, expected_materials).items():
             record["metrics"][f"{c}/warm_cpu_seconds"] = cpu
+        if "GATE_PREWARM" in text:
+            entries=re.findall(r"^GATE_PREWARM (\S+) frames=(\d+) paths=(\d+) wall_ms=(\S+) cpu_ns=(\d+)$",text,re.M)
+            if text.count("GATE_PREWARM")!=len(entries) or len(entries)!=len(cases) or {e[0] for e in entries}!=set(cases):
+                raise ValueError("missing or malformed prewarm records")
+            record["prewarm"]={}
+            for c,n,p,w,cpu in entries:
+                if int(n)!=FRAMES+WARMUP or not 1<=int(p)<=3 or int(cpu)<=0:
+                    raise ValueError("invalid full-trajectory prewarm")
+                record["prewarm"][c]={"frames":int(n),"paths":int(p),"wall_ms":finite_positive(w,c),"cpu_ns":int(cpu)}
+        elif env.get("PERF_GATE_REQUIRE_PREWARM")=="1":
+            raise ValueError("missing required full-trajectory prewarm")
         for c, values in record["cases"].items():
             for kind in ("prepare", "wall", "gpu"):
                 for q in (.5, .95):

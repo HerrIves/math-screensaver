@@ -65,6 +65,59 @@ def approval_target_equivalent(repo,approved,target):
                p in ("AGENTS.md","README.md","CONTRIBUTING.md") for p in changed)
 
 
+ACTIVE_POLICY="ci/perf_gate_v2_active.json"
+
+
+def approved_product_equivalent(repo,approved,actual):
+    if not re.fullmatch(r"[a-f0-9]{40}",approved): return False
+    try:
+        if legacy.git(repo,"rev-parse",approved+"^{commit}")!=approved: return False
+        # A merge may carry gate, docs, or installer-only changes. Every
+        # other path is part of the approval fingerprint, even if not Rust.
+        changed=legacy.git(repo,"diff","--name-only",approved,actual).splitlines()
+    except Exception:
+        return False
+    return all(p.startswith(("ci/",".github/","docs/","packaging/")) or
+               p in ("AGENTS.md","README.md","CONTRIBUTING.md") for p in changed)
+
+
+def active_manifest(repo,base,head,inventories):
+    """Use only target-owned policy. Admission is bound to the exact approved
+    product inputs. Once a new material is present in the accepted target it
+    automatically becomes a regular unchanged control, not a forever budget."""
+    raw=legacy.git(repo,"show",f"{base}:{MATERIAL_MANIFEST}")
+    manifest=json.loads(raw)
+    config=json.loads(legacy.git(repo,"show",f"{base}:{ACTIVE_POLICY}"))
+    if set(config)!={"schema","material_admission","temporal_policy"} or config["schema"]!=1:
+        raise ValueError("unapproved active policy version")
+    if config["temporal_policy"]!="diagnostic_pending_175":
+        raise ValueError("unknown or unreviewed temporal policy")
+    admission=config["material_admission"]
+    if set(admission)!={"approved_product","new_materials"} or not re.fullmatch(r"[a-f0-9]{40}",admission["approved_product"]):
+        raise ValueError("invalid material admission approval")
+    admitted=set(admission["new_materials"])
+    if len(admitted)!=len(admission["new_materials"]) or not all(policy.SLUG.fullmatch(x) for x in admitted):
+        raise ValueError("invalid material admission list")
+    reference={c["material"] for c in manifest["cases"] if c["state"]=="compare_reference"}
+    if reference!=admitted:
+        raise ValueError("candidate reference list differs from approved admission")
+    already=admitted & inventories[base]
+    if already and already!=admitted:
+        raise ValueError("partial material admission requires a new owner decision")
+    if already:
+        # All are in the protected target now. Stop comparing to Gold; their
+        # previous costs have been accepted and they are ordinary controls.
+        for c in manifest["cases"]:
+            if c["material"] in admitted:
+                c["state"]="compare_target"
+                for name in ("approved_target","reference","limits"): del c[name]
+    elif admitted and not approved_product_equivalent(repo,admission["approved_product"],head):
+        raise ValueError("approved new-material budget does not cover this product revision")
+    cases=policy.validate_manifest(manifest,inventories[base],inventories[head],base,
+        approved_target_equivalent=lambda prior: approval_target_equivalent(repo,prior,base))
+    return raw,cases,config
+
+
 def write_receipt(out, data):
     (out / "evidence.json").write_text(json.dumps(data, indent=2, allow_nan=False))
 
@@ -315,13 +368,20 @@ def leak_delta(records):
     return min(r["rss_kib"] for r in records[9:12])-max(r["rss_kib"] for r in records[4:7])
 
 
-def bounded_spread(two_series):
+def early_spread(two_series):
     if len(two_series)!=2 or any(len(r)!=12 for r in two_series):
         raise ValueError("two complete bounded-control series required")
-    spread=max(max(r["rss_kib"] for r in series[4:7])-
+    return max(max(r["rss_kib"] for r in series[4:7])-
                min(r["rss_kib"] for r in series[4:7]) for series in two_series)
-    if any(leak_delta(series)>spread for series in two_series):
-        raise ValueError("reference does not demonstrate a bounded cache")
+
+
+def bounded_spread(two_series):
+    spread=early_spread(two_series)
+    # The approved rule needs two independent late-growth observations.
+    # A single RSS step with stable live objects is a visible warning, not a
+    # demonstrated leak. Never widen the early calibration from late samples.
+    if all(leak_delta(series)>spread for series in two_series):
+        raise ValueError("both reference processes exhibit late growth")
     return spread
 
 
@@ -423,11 +483,12 @@ def qualify_leak(build,env,out,receipt):
         write_receipt(out,receipt)
     if evidence["fault_verdict"]!="FAIL":
         raise ValueError("1 MiB/cycle leak control was not detected")
-    return "CONTROL_DETECTED"
+    return ("CONTROL_DETECTED_GOOD_WARNING" if evidence["good_verdict"]=="WARNING"
+            else "CONTROL_DETECTED")
 
 
 AUTO_BEGIN=re.compile(r"^GATE_AUTO_BEGIN rate=30 interval=5 warm_frames=8 width=1920 height=1080 palette=gold warm_ms=(\S+) warm_cpu_ns=(\d+) warm_wait_ms=(\S+)$",re.M)
-AUTO_FRAME=re.compile(r"^GATE_AUTO_FRAME (\d+) follow=(orbit|center|chase) transition=([01]) ready=([01]) program=(\S+) wall_ms=(\S+) poll_ms=(\S+) ribbon_poll_ms=(\S+) cpu_ns=(\d+) segments=(\d+) vertices=(\d+) fault=([01]) key=(\d+/[01]/\d+/[01])$",re.M)
+AUTO_FRAME=re.compile(r"^GATE_AUTO_FRAME (\d+) follow=(orbit|center|chase) transition=([01]) ready=([01]) program=(\S+) wall_ms=(\S+) poll_ms=(\S+) ribbon_poll_ms=(\S+) cpu_ns=(\d+) segments=(\d+) vertices=(\d+) fault=([01]) key=(\d+/[01]/\d+/[01]) path=(packed|indexed|direct)$",re.M)
 AUTO_END=re.compile(r"^GATE_AUTO_END frames=(\d+) flights=(\d+) ready_elapsed_ms=(\S+) elapsed_ms=(\S+) fault_injected=([01])$",re.M)
 
 
@@ -450,7 +511,7 @@ def parse_auto(text, injected):
     if int(count)!=len(rows) or not 1<=len(rows)<=1800 or int(flights)!=3 or bool(int(fault))!=injected:
         raise ValueError("incomplete Auto flight cycle or wrong fault marker")
     results=[]; groups=[]; last_ready=False
-    for i,(index,follow,active,ready,program,wall,poll,ribbon_poll,cpu,seg,vert,fault,key) in enumerate(rows):
+    for i,(index,follow,active,ready,program,wall,poll,ribbon_poll,cpu,seg,vert,fault,key,path) in enumerate(rows):
         if int(index)!=i: raise ValueError("Auto frame sequence mismatch")
         active=bool(int(active)); ready=bool(int(ready)); fault=bool(int(fault))
         w=policy.positive(float(wall)); p=nonnegative(poll); r=nonnegative(ribbon_poll)
@@ -462,7 +523,10 @@ def parse_auto(text, injected):
         key_parts=key.split("/")
         if key_parts[:3]!=["0","0",str(("orbit","center","chase").index(follow))]:
             raise ValueError("foreign Auto material/camera key")
-        row={"index":i,"follow":follow,"active":active,"ready":ready,"program":program,"wall_ms":w,"key":key,
+        if (key_parts[3]!=("0" if path=="direct" else "1") or
+            int(vert)!=int(seg)*(4 if path=="indexed" else 6)):
+            raise ValueError("Auto effective key contradicts actual geometry path")
+        row={"index":i,"follow":follow,"active":active,"ready":ready,"program":program,"wall_ms":w,"key":key,"path":path,
              "poll_ms":p,"ribbon_poll_ms":r,"cpu_ns":policy.positive(int(cpu)),
              "segments":policy.positive(int(seg)),"vertices":policy.positive(int(vert)),"fault":fault}
         if not groups or groups[-1][0]["follow"]!=follow: groups.append([])
@@ -475,7 +539,7 @@ def parse_auto(text, injected):
     if len(fault_rows)!=int(injected) or (injected and (not fault_rows[0]["active"] or
        fault_rows[0]["index"]!=groups[1][0]["index"] or fault_rows[0]["wall_ms"]<500)):
         raise ValueError("synthetic hitch missing or in wrong frame")
-    details=[]
+    details=[]; ready_keys=set()
     for i,group in enumerate(groups):
         active_rows=[r for r in group if r["active"]]
         settled=[r for r in group if not r["active"]]
@@ -488,14 +552,12 @@ def parse_auto(text, injected):
         programs=[r["program"] for r in settled]
         if "specialized" not in programs:
             raise ValueError("settled mode never specialized")
-        # A packed/indexed path change can require a distinct key, but the
-        # same contiguous key cannot fall back after it became ready.
-        key=None; ready_for_key=False
+        # At most six keys (three follow modes × two geometry paths) fit
+        # inside the eight-program cache. A previously ready key must not
+        # fall back even after another key or follow mode was visited.
         for row in settled:
-            if row["key"]!=key:
-                key=row["key"]; ready_for_key=False
-            if row["program"]=="specialized": ready_for_key=True
-            elif ready_for_key: raise ValueError("settled Auto program reverted for same key")
+            if row["program"]=="specialized": ready_keys.add(row["key"])
+            elif row["key"] in ready_keys: raise ValueError("settled Auto program reverted for cached key")
         if i==3 and programs[-8:]!=["specialized"]*8:
             raise ValueError("final Orbit never settled")
         first=programs.count("shared")
@@ -543,6 +605,55 @@ def qualify_auto(build,env,out,receipt):
     return "CONTROL_DETECTED_PROPOSAL_NOT_ACTIVE"
 
 
+
+def release_temporal(build,env,out,receipt):
+    """Required actual switch/flight structure; #175's absolute hitch proposal
+    remains diagnostic until separately accepted. Never hide the timings."""
+    if not build["specialized_ribbon"] or "neon-tube" not in build["materials"]:
+        raise ValueError("required specialized transition case unavailable")
+    limits={"excess_ms":100,"multiple":10}
+    evidence={"proposed_limits":limits,"policy":"diagnostic_only_pending_175","switch":[],"auto":[]}
+    receipt["temporal_release"]=evidence
+    adapter=None
+    for i in range(2):
+        for kind,mode,cases in (("switch","PERF_GATE_TRANSITION",["transition-material-neon-tube"]),
+                                ("auto","PERF_GATE_AUTO",["auto-trefoil-fhd"])):
+            text,stats,a=mode_capture(build,env,out,f"release-{kind}-{i+1}",mode,cases)
+            if adapter is not None and adapter!=a: raise ValueError("temporal adapter changed")
+            adapter=a
+            trace=(parse_transition(text,cases[0],True) if kind=="switch" else parse_auto(text,False))
+            evidence[kind].append({"trace":trace,"process":stats})
+            write_receipt(out,receipt)
+    evidence["adapter"]=adapter
+    evidence["proposed_switch_verdict"]=transition_verdict([r["trace"] for r in evidence["switch"]],
+        [steady_after_ready(r["trace"]) for r in evidence["switch"]],limits)
+    violations=[auto_violations(r["trace"],limits) for r in evidence["auto"]]
+    evidence["proposed_auto_violations"]=violations
+    evidence["proposed_auto_verdict"]="FAIL" if all(violations) else "WARNING" if any(violations) else "PASS"
+    write_receipt(out,receipt)
+    return "WARNING" if "PASS"!=evidence["proposed_switch_verdict"] or "PASS"!=evidence["proposed_auto_verdict"] else "PASS"
+
+
+def release_leak(build,env,out,receipt):
+    ids=["material-"+x for x in sorted(build["materials"])]
+    if not build["specialized_ribbon"] or len(ids)<=8:
+        raise ValueError("required cache eviction workload unavailable")
+    evidence={"series":[],"materials":ids}; receipt["leak_release"]=evidence
+    adapter=None
+    for i in range(2):
+        text,stats,a=mode_capture(build,env,out,f"release-leak-{i+1}","PERF_GATE_LEAK",ids)
+        if adapter is not None and adapter!=a: raise ValueError("leak adapter changed")
+        adapter=a
+        evidence["series"].append({"trace":parse_leak(text,len(ids),True),"process":stats})
+        write_receipt(out,receipt)
+    traces=[r["trace"] for r in evidence["series"]]
+    evidence["adapter"]=adapter
+    evidence["bounded_spread_kib"]=early_spread(traces)
+    evidence["verdict"]=leak_verdict(traces,evidence["bounded_spread_kib"])
+    write_receipt(out,receipt)
+    return evidence["verdict"]
+
+
 def smoke(builds,root,env,out,receipt):
     results={}
     for v,b in builds.items():
@@ -584,25 +695,33 @@ def main():
     parser.add_argument("--base",required=True)
     parser.add_argument("--head",required=True)
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--group",choices=("original","materials","discovery","smoke","transition-control","leak-control","auto-control"),required=True)
+    parser.add_argument("--group",choices=("original","materials","discovery","smoke","transition-control","leak-control","auto-control","temporal-release","leak-release","identity"),required=True)
     parser.add_argument("--shard",type=int,default=0)
+    parser.add_argument("--active",action="store_true",help="Target-controlled required measurement subset")
     parser.add_argument("--qualification-manifest",type=Path,
                         help="Explicit proposed manifest for qualification only; never trusted production policy")
     args=parser.parse_args()
     repo,out=args.repo.resolve(),args.out.resolve()
     out.mkdir(parents=True,exist_ok=True)
     base,head=(legacy.git(repo,"rev-parse",r+"^{commit}") for r in (args.base,args.head))
+    if args.active:
+        if (base!=args.base or head!=args.head or legacy.git(repo,"rev-parse",head+"^1")!=base or
+            args.qualification_manifest or args.group not in ("original","materials","temporal-release","leak-release","identity")):
+            raise ValueError("active gate needs an exact target/merge and no qualification override")
     if any(set(legacy.capabilities(repo,rev))!=set(ORIGINAL) for rev in (base,head)):
         raise ValueError("frozen original workload not supported")
     gpu_sources={r:legacy.git(repo,"show",f"{r}:{legacy.RUST}/src/gpu.rs") for r in (base,head)}
     legacy.require_specialized_ribbon_kept(gpu_sources[base],gpu_sources[head])
     inventories={r:material_inventory(gpu_sources[r]) for r in (base,head)}
+    if args.group=="identity" and (not args.active or not approved_product_equivalent(repo,base,head) or inventories[base]!=inventories[head]):
+        raise ValueError("identity shortcut requires unchanged product inputs")
+    approved=active_manifest(repo,base,head,inventories) if args.active and args.group!="identity" else None
     fixed=Path(__file__).with_name("perf_gate_harness.rs").read_text()
     affinity=sorted(os.sched_getaffinity(0))[:2]
     if not affinity: raise ValueError("CPU affinity unavailable")
     os.sched_setaffinity(0,set(affinity))
     icd=legacy.discover_lavapipe_icd()
-    receipt={"status":"RUNNING","scope":"qualification_subset_only","group":args.group,
+    receipt={"status":"RUNNING","scope":"active_required_subset" if args.active else "qualification_subset_only","group":args.group,
              "target":base,"head":head,"toolchain":legacy.TOOLCHAIN,"affinity":affinity,
              "harness_sha256":hashlib.sha256(fixed.encode()).hexdigest(),
              "driver_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -618,7 +737,7 @@ def main():
              "WGPU_BACKEND":"vulkan","VK_DRIVER_FILES":str(icd),"VK_ICD_FILENAMES":str(icd),
              "LP_NUM_THREADS":str(len(affinity)),"XDG_RUNTIME_DIR":str(runtime),"LC_ALL":"C",
              "MESA_SHADER_CACHE_DISABLE":"true","PERF_GATE_WARM_CPU":"1",
-             "MATHSAVER_BUILD_STAMP":"0"}
+             "MATHSAVER_BUILD_STAMP":"0","PERF_GATE_REQUIRE_PREWARM":"1"}
         byrev={}
         try:
             for r in dict.fromkeys((base,head)):
@@ -626,7 +745,9 @@ def main():
                 byrev[r]["materials"]=inventories[r]
             builds={"base":byrev[base],"candidate":byrev[head]}
             receipt["binaries"]={v:{k:b[k] for k in ("ref","app_sha256","scene_sha256","specialized_ribbon")} for v,b in builds.items()}
-            if args.group=="smoke":
+            if args.group=="identity":
+                receipt["subset_status"]="NOT_APPLICABLE" if legacy.identical_programs(builds["base"],builds["candidate"]) else "FAIL"
+            elif args.group=="smoke":
                 receipt["subset_status"]=smoke(builds,root,env,out,receipt)
             elif args.group=="transition-control":
                 receipt["subset_status"]=qualify_transitions(builds["candidate"],env,out,receipt)
@@ -634,6 +755,10 @@ def main():
                 receipt["subset_status"]=qualify_leak(builds["candidate"],env,out,receipt)
             elif args.group=="auto-control":
                 receipt["subset_status"]=qualify_auto(builds["candidate"],env,out,receipt)
+            elif args.group=="temporal-release":
+                receipt["subset_status"]=release_temporal(builds["candidate"],env,out,receipt)
+            elif args.group=="leak-release":
+                receipt["subset_status"]=release_leak(builds["candidate"],env,out,receipt)
             elif args.group=="original":
                 comparison=compare_group(builds,ORIGINAL,root,env,out,receipt,"original")
                 statuses=[comparison["status"]]
@@ -646,11 +771,14 @@ def main():
                 receipt["absolute"]["scene"]=r; statuses.append(r["candidate"]["status"])
                 receipt["subset_status"]=policy.status_for(statuses)
             elif args.group=="materials":
-                manifest_text=(args.qualification_manifest.read_text() if args.qualification_manifest
-                               else legacy.git(repo,"show",f"{base}:{MATERIAL_MANIFEST}"))
+                if args.active:
+                    manifest_text,cases,_=approved
+                else:
+                    manifest_text=(args.qualification_manifest.read_text() if args.qualification_manifest
+                                   else legacy.git(repo,"show",f"{base}:{MATERIAL_MANIFEST}"))
+                    cases=policy.validate_manifest(json.loads(manifest_text),inventories[base],inventories[head],base,
+                        approved_target_equivalent=lambda prior: approval_target_equivalent(repo,prior,base))
                 receipt["manifest_sha256"]=hashlib.sha256(manifest_text.encode()).hexdigest()
-                cases=policy.validate_manifest(json.loads(manifest_text),inventories[base],inventories[head],base,
-                    approved_target_equivalent=lambda prior: approval_target_equivalent(repo,prior,base))
                 active=[c for c in cases if c["state"]!="retired"]
                 shards=[active[i:i+4] for i in range(0,len(active),4)]
                 if not 0<=args.shard<len(shards): raise ValueError("unknown material shard")

@@ -149,6 +149,57 @@ pub(super) fn performance_gate_render() {
         if transition {
             assert_ne!(palette, Palette::Gold, "transition must change a material");
         }
+        if warm_cpu && !transition {
+            // Rehearse the fixed trajectory before the measured interval. The
+            // geometry can cross direct/indexed/packed thresholds at frame 9
+            // or later; the original eight warm frames do not guarantee that
+            // every needed program has been compiled or first drawn.
+            // Only exercise each actual path once; flush all buffer writes.
+            let warm_begin=std::time::Instant::now();
+            let warm_cpu=process_cpu_ns();
+            let mut paths=std::collections::BTreeSet::new();
+            for i in 0..frames+8 {
+                let elapsed=f64::from(i)/60.;
+                cam.phase=phase+elapsed*21.6/f64::from(zoom).sqrt();
+                cam.yaw=if follow==Follow::Orbit {(elapsed*0.12) as f32} else {0.};
+                let prepare_begin=std::time::Instant::now();
+                scene.prepare(&queue,&curve,1,&mut cam,palette,effect,vp,elapsed as f32);
+                if i==0 { cold_ms=prepare_begin.elapsed().as_secs_f64()*1000.; }
+                let path=warm_geometry_path(&scene);
+                if paths.insert(path) {
+                    let waited=specialized_ribbon_wait(&mut scene,&device,false);
+                    if waited>0. { waits.push(waited); }
+                    let mut enc=device.create_command_encoder(&Default::default());
+                    {
+                        let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label:Some("gate first-use rehearsal"),
+                            color_attachments:&[Some(wgpu::RenderPassColorAttachment {
+                                view:&view,resolve_target:None,
+                                ops:wgpu::Operations {load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store},
+                            })],
+                            depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment {
+                                view:&depth,depth_ops:Some(wgpu::Operations {load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Discard}),
+                                stencil_ops:None,
+                            }),timestamp_writes:None,occlusion_query_set:None,
+                        });
+                        take_draws();scene.paint(&mut pass,vp);
+                    }
+                    let _=take_draws();
+                    queue.submit(Some(enc.finish()));
+                } else {
+                    // Queue writes are still real work. Complete them now
+                    // rather than retaining a whole trajectory of staging.
+                    queue.submit(std::iter::empty::<wgpu::CommandBuffer>());
+                }
+                device.poll(wgpu::Maintain::Wait);
+            }
+            let total_ms=warm_begin.elapsed().as_secs_f64()*1000.;
+            let total_cpu=process_cpu_ns().checked_sub(warm_cpu).unwrap();
+            eprintln!("GATE_PREWARM {id} frames={} paths={} wall_ms={total_ms} cpu_ns={total_cpu}",frames+8,paths.len());
+            // Reset the camera to the exact original fixed frame sequence.
+            // The shader and driver caches intentionally remain warm.
+            cam=Camera::default();cam.set_follow(follow);cam.zoom=zoom;
+        }
         for i in 0..frames+8 {
             if warm_cpu && !transition && i == 8 {
                 // Warm-up includes initialization and any required background
@@ -168,7 +219,7 @@ pub(super) fn performance_gate_render() {
             let frame_palette = if transition && i < 8 { Palette::Gold } else { palette };
             scene.prepare(&queue,&curve,1,&mut cam,frame_palette,effect,vp,elapsed as f32);
             let prepare = begin.elapsed().as_secs_f64()*1000.;
-            if i==0 { cold_ms=prepare; }
+            if i==0 && (!warm_cpu || transition) { cold_ms=prepare; }
             // Draw as the running application does once its background compilation
             // has finished. Only the wait for it is left out of the frame time; its
             // CPU work stays in the process metrics.
@@ -354,9 +405,11 @@ fn auto_cycle(device: &std::sync::Arc<wgpu::Device>, queue: &wgpu::Queue, inject
         };
         let follow = match cam.follow { Follow::Orbit => "orbit", Follow::Center => "center", Follow::Chase => "chase" };
         let (segments, vertices) = submitted_geometry(&scene);
-        let key = scene.ribbon_key.expect("missing Gold ribbon key in Auto");
+        let key = scene.specialized_key().expect("missing effective Gold ribbon key in Auto");
         assert_eq!((key.material, key.garland, key.follow), (0, false, cam.follow as u8));
-        eprintln!("GATE_AUTO_FRAME {i} follow={follow} transition={} ready={} program={program} wall_ms={wall_ms} poll_ms={poll_ms} ribbon_poll_ms={ribbon_poll_ms} cpu_ns={cpu_ns} segments={segments} vertices={vertices} fault={} key={}/{}/{}/{}", u8::from(active), u8::from(ready), u8::from(inject_this_frame), key.material, u8::from(key.garland), key.follow, u8::from(key.compact));
+        let path = if scene.packed_enabled { "packed" } else if scene.indexed_enabled { "indexed" } else { "direct" };
+        assert_eq!(key.compact, path != "direct", "effective software Vulkan key disagrees with geometry path");
+        eprintln!("GATE_AUTO_FRAME {i} follow={follow} transition={} ready={} program={program} wall_ms={wall_ms} poll_ms={poll_ms} ribbon_poll_ms={ribbon_poll_ms} cpu_ns={cpu_ns} segments={segments} vertices={vertices} fault={} key={}/{}/{}/{} path={path}", u8::from(active), u8::from(ready), u8::from(inject_this_frame), key.material, u8::from(key.garland), key.follow, u8::from(key.compact));
         assert!(wall_ms.is_finite() && wall_ms > 0. && cpu_ns > 0);
         assert!(if active { program == "transition" && ready } else { program == "specialized" || program == "shared" }, "wrong Auto rendering pipeline path");
         if cam.follow != previous {
@@ -610,6 +663,9 @@ fn specialized_ribbon_wait(
     scene: &mut SceneGpu, device: &std::sync::Arc<wgpu::Device>, request_only: bool,
 ) -> f64 {
     __SPECIALIZED__
+}
+fn warm_geometry_path(scene: &SceneGpu) -> u8 {
+    __WARM_PATH__
 }
 fn submitted_geometry(scene: &SceneGpu) -> (u64,u64) {
     __GEOMETRY__

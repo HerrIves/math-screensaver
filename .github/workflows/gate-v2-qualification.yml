@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: gate-v2-qualification-${{ github.event.pull_request.number }}
+  group: gate-v2-qualification-${{ github.event.pull_request.number }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   smoke:
@@ -31,6 +31,7 @@ jobs:
           python3 ci/test_gate_v2_historical.py
           python3 ci/test_gate_v2_controls.py
           python3 ci/test_gate_v2_receipt.py
+          python3 ci/test_gate_v2_active.py
       - name: Install pinned toolchain and official Ubuntu Vulkan packages
         run: |
           set -euo pipefail
@@ -203,7 +204,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        control: [transition-control, leak-control, auto-control]
+        control: [transition-control, leak-control, auto-control, temporal-release, leak-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -233,6 +234,52 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: v2-${{ matrix.control }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-v2-qualification
+          retention-days: 3
+          if-no-files-found: error
+
+  material-candidate:
+    name: V2 new-material proposal shard ${{ matrix.shard }} (not approval)
+    needs: smoke
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned toolchain and official Ubuntu Vulkan packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Test proposed per-material case budgets and unchanged controls
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          manifest=ci/fixtures/release-gate-v2/proposed-material-manifest.json
+          out="$RUNNER_TEMP/gate-v2-qualification"
+          python3 ci/perf_gate_v2_run.py --group materials --shard "$SHARD" \
+            --qualification-manifest "$manifest" \
+            --base 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
+            --head f88cc7f5f2d016000332a795112957fd9f17be11 --out "$out"
+          python3 -c 'import json,sys; cases=json.load(open(sys.argv[1]))["cases"]; i=int(sys.argv[2])*4; print(json.dumps(cases[i:i+4]))' "$manifest" "$SHARD" > "$out/cases.json"
+          python3 ci/gate_v2_receipt.py --group materials --target 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
+            --head f88cc7f5f2d016000332a795112957fd9f17be11 --cases "$out/cases.json" --receipt "$out/evidence.json"
+      - name: Preserve per-material evidence (proposal only)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-material-candidate-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-v2-qualification
           retention-days: 3
           if-no-files-found: error
@@ -349,7 +396,7 @@ jobs:
   qualification-subsets:
     name: V2 measurement qualification subsets (not release acceptance)
     if: always() && github.event.pull_request.head.ref == 'ci/release-gate-v2' && github.event.pull_request.head.repo.full_name == github.repository
-    needs: [smoke, historical, discovery, material-baseline, temporal-controls, slow-shader, loop-controls]
+    needs: [smoke, historical, discovery, material-baseline, material-candidate, temporal-controls, slow-shader, loop-controls]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every expected qualification job
@@ -358,12 +405,13 @@ jobs:
           HISTORICAL: ${{ needs.historical.result }}
           DISCOVERY: ${{ needs.discovery.result }}
           MATERIAL: ${{ needs.material-baseline.result }}
+          PROPOSAL: ${{ needs.material-candidate.result }}
           TEMPORAL: ${{ needs.temporal-controls.result }}
           NEGATIVE: ${{ needs.slow-shader.result }}
           LOOP: ${{ needs.loop-controls.result }}
         run: |
           set -euo pipefail
-          for result in "$SMOKE" "$HISTORICAL" "$DISCOVERY" "$MATERIAL" "$TEMPORAL" "$NEGATIVE" "$LOOP"; do
+          for result in "$SMOKE" "$HISTORICAL" "$DISCOVERY" "$MATERIAL" "$PROPOSAL" "$TEMPORAL" "$NEGATIVE" "$LOOP"; do
             test "$result" = success
           done
           echo "Measurement qualification subsets complete; discovery does not approve any material budget."
