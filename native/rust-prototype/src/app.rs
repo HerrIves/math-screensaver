@@ -3,6 +3,8 @@ use crate::{
     curve::{builtin_formulas, compile, Curve, Formula},
     gpu::{Palette, PointEffect},
     host::ScreenOption,
+    load::Sampler,
+    load_panel::{self, History, Reading},
     storage::{
         merge_curves, open_donation, open_project, LocalData, SaveFailure, Store, APPROVED_DONATION,
     },
@@ -11,8 +13,8 @@ use crate::{
 use egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::{collections::VecDeque, path::PathBuf};
 pub(crate) const TEXT: Color32 = Color32::from_rgb(221, 207, 183);
-const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
-const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
+pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(16, 15, 13, 200);
+pub(crate) const BORDER: Color32 = Color32::from_rgb(67, 60, 49);
 const ACCENT: Color32 = Color32::from_rgb(255, 194, 88);
 /// Size of the two top-left icons; their centers and 30-point click areas stay.
 const MENU_ICON: f32 = 0.85;
@@ -38,6 +40,8 @@ impl Entry {
 struct Diagnostics {
     enabled: bool,
     adapter: String,
+    /// Whether the chip's power meter covers this adapter.
+    chip_graphics: bool,
     last_present: Option<f64>,
     last_sample: f64,
     intervals: u32,
@@ -50,6 +54,9 @@ struct Diagnostics {
     cache_samples: u64,
     cache_full: u32,
     cache_max_ms: f32,
+    history: History,
+    /// Runs only while diagnostics is on.
+    sampler: Option<Sampler>,
 }
 fn safe_adapter(text: &str) -> String {
     text.lines()
@@ -68,11 +75,14 @@ struct BottomLayout {
     fade: Rect,
     palette: Rect,
     diagnostics: Rect,
+    /// Room for the graphs; otherwise the same readings are short text lines.
+    graphs: bool,
     palette_options: Pos2,
     menu_bottom: f32,
     collection_bottom: f32,
 }
-fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
+/// `wanted` is the height of the diagnostics graphs while diagnostics is on.
+fn bottom_layout(screen: Rect, wanted: Option<f32>) -> BottomLayout {
     let h = screen.height();
     let w = screen.width();
     let x = screen.left() + w * 0.04 + 27.;
@@ -88,18 +98,31 @@ fn bottom_layout(screen: Rect, enabled: bool) -> BottomLayout {
         .min(screen.left() + w * 0.78)
         .min(screen.right() - 8.)
         .max(left + 1.);
-    let diagnostics = Rect::from_min_max(
+    let mut diagnostics = Rect::from_min_max(
         Pos2::new(left, track.center().y - TRACK_RING),
         Pos2::new(right, palette.center().y + PALETTE_RING),
     );
+    // The graphs grow upwards, but leave the upper half to the menus.
+    let graphs_top = wanted
+        .map(|height| diagnostics.bottom() - height)
+        .filter(|top| diagnostics.width() >= 400. && *top >= screen.top() + h * 0.5);
+    if let Some(top) = graphs_top {
+        diagnostics.min.y = top;
+    }
+    let controls_top = if graphs_top.is_some() {
+        diagnostics.top().min(track.top())
+    } else {
+        track.top()
+    };
     BottomLayout {
         track,
         fade,
         palette,
         diagnostics,
+        graphs: graphs_top.is_some(),
         palette_options: Pos2::new(left, (diagnostics.top() - 34.).max(screen.top())),
-        menu_bottom: (track.top() - 8.).max(screen.top() + 48.),
-        collection_bottom: if enabled {
+        menu_bottom: (controls_top - 8.).max(screen.top() + 48.),
+        collection_bottom: if wanted.is_some() {
             (diagnostics.top() - 8.).max(screen.top() + 48.)
         } else {
             screen.bottom()
@@ -134,6 +157,10 @@ pub struct App {
     message: String,
     export_json: Option<String>,
     diagnostics: Diagnostics,
+    /// Interactive runs only: captures and tests must not depend on the computer's load.
+    pub measure_load: bool,
+    /// Refresh rate of the current display, for the FPS target.
+    pub refresh_hz: f32,
     save_error: String,
     pending_profile: Option<LocalData>,
     can_save_new: bool,
@@ -238,6 +265,8 @@ impl App {
             message,
             export_json: None,
             diagnostics: Diagnostics::default(),
+            measure_load: false,
+            refresh_hz: 60.,
             save_error: String::new(),
             pending_profile: None,
             can_save_new: false,
@@ -485,8 +514,9 @@ impl App {
             }
         }
     }
-    pub fn set_adapter(&mut self, name: &str) {
+    pub fn set_adapter(&mut self, name: &str, chip_graphics: bool) {
         self.diagnostics.adapter = safe_adapter(name);
+        self.diagnostics.chip_graphics = chip_graphics;
     }
     pub fn surface_error(&mut self, label: &'static str) {
         if self.diagnostics.enabled {
@@ -511,7 +541,19 @@ impl App {
             }
         }
     }
+    /// Close or tracking views present at the display's rate, the ordinary orbit at 30 Hz.
+    pub fn full_rate(&self) -> bool {
+        self.camera.zoom >= 1.5 || self.camera.follow != Follow::Orbit
+    }
+    pub fn diagnostics_enabled(&self) -> bool {
+        self.diagnostics.enabled
+    }
     pub fn record_present(&mut self, elapsed: f64) {
+        let target = if self.full_rate() {
+            self.refresh_hz
+        } else {
+            30.
+        };
         let d = &mut self.diagnostics;
         if !d.enabled {
             return;
@@ -560,6 +602,26 @@ impl App {
         d.cache_samples = 0;
         d.cache_max_ms = 0.;
         d.cache_full = 0;
+        let mut load = d
+            .sampler
+            .as_ref()
+            .and_then(Sampler::latest)
+            .unwrap_or_default();
+        if !d.chip_graphics {
+            load.gpu_watts = None;
+        }
+        let readings = load.describe();
+        if !readings.is_empty() {
+            d.latest.push_str(" | ");
+            d.latest.push_str(&readings);
+        }
+        d.history.push(Reading {
+            fps: (1. / mean) as f32,
+            target,
+            p95_ms: p95 as f32,
+            gaps,
+            load,
+        });
         // Log only a fixed metric schema, allowlisted adapter characters and safe save stages.
         let line = format!(
             "t={:.1}s {} | GPU {} | surface {} | save {}",
@@ -614,6 +676,23 @@ impl App {
         d.cache_samples = 0;
         d.cache_max_ms = 0.;
         d.cache_full = 0;
+        d.history = History::default();
+        d.sampler = (enabled && self.measure_load)
+            .then(Sampler::start)
+            .flatten();
+    }
+    /// Problems that the panel must show.
+    fn diagnostic_notes(&self) -> Vec<&str> {
+        let d = &self.diagnostics;
+        let recovered = if self.recovery_notice {
+            "New profile saved; original kept."
+        } else {
+            ""
+        };
+        [d.render_error, &self.save_error, recovered, &d.disk_error]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect()
     }
     fn choose_palette(&mut self, color: Palette) {
         self.palette = color;
@@ -771,7 +850,12 @@ impl App {
         let screen = ctx.screen_rect();
         let width = screen.width();
         let height = screen.height();
-        let bottom = bottom_layout(screen, self.diagnostics.enabled);
+        let wanted = self.diagnostics.enabled.then(|| {
+            self.diagnostics
+                .history
+                .height(self.diagnostic_notes().len())
+        });
+        let bottom = bottom_layout(screen, wanted);
         if self.focus {
             // The one dimmed, clickable Fade control always remains available.
             self.fade_control(ctx, bottom.fade);
@@ -962,7 +1046,31 @@ impl App {
                     }
                 }
             });
-        if self.diagnostics.enabled {
+        if self.diagnostics.enabled && bottom.graphs {
+            let rect = bottom.diagnostics;
+            let size = screen.size() * ctx.pixels_per_point();
+            let line = format!(
+                "{:?} | zoom {:.2}x | speed {:.2}x | {} | {:.0}x{:.0}",
+                self.camera.follow,
+                self.camera.zoom,
+                self.camera.speed(),
+                self.diagnostics.adapter.replace("(R)", ""),
+                size.x,
+                size.y
+            );
+            egui::Area::new(egui::Id::new("diagnostics-overlay"))
+                .fixed_pos(rect.min)
+                .show(ctx, |ui| {
+                    load_panel::draw(
+                        ui,
+                        rect,
+                        &self.diagnostics.history,
+                        self.palette.color(),
+                        &line,
+                        &self.diagnostic_notes(),
+                    );
+                });
+        } else if self.diagnostics.enabled {
             let d = &self.diagnostics;
             let rect = bottom.diagnostics;
             egui::Area::new(egui::Id::new("diagnostics-overlay"))
@@ -991,17 +1099,8 @@ impl App {
                                     },
                                 );
                                 label(ui, &format!("GPU: {}", d.adapter));
-                                if !d.render_error.is_empty() {
-                                    label(ui, &format!("Surface: {}", d.render_error));
-                                }
-                                if !self.save_error.is_empty() {
-                                    label(ui, &self.save_error);
-                                }
-                                if self.recovery_notice {
-                                    label(ui, "New profile saved; original kept.");
-                                }
-                                if !d.disk_error.is_empty() {
-                                    label(ui, &d.disk_error);
+                                for note in self.diagnostic_notes() {
+                                    label(ui, note);
                                 }
                             });
                     });
@@ -1927,10 +2026,12 @@ mod tests {
             .iter()
             .any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label))
     }
+    /// Height of the complete panel, with both power readings.
+    const WANTED: Option<f32> = Some(256.);
     fn assert_only_fade(output: &egui::FullOutput) {
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            true,
+            WANTED,
         );
         let mut visible = 0;
         for shape in &output.shapes {
@@ -1955,7 +2056,7 @@ mod tests {
         let mut time = 0.;
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            true,
+            WANTED,
         );
         for _ in 0..4 {
             frame(&mut a, &ctx, &mut time, vec![]);
@@ -2158,13 +2259,21 @@ mod tests {
     fn diagnostic_layout_aligns_with_control_rings_at_small_sizes() {
         for (w, h) in [(1280., 720.), (640., 360.), (320., 240.)] {
             let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
-            let b = bottom_layout(screen, true);
+            let b = bottom_layout(screen, WANTED);
             assert_eq!(
                 b.fade.center(),
                 b.track.center().lerp(b.palette.center(), 0.5)
             );
             assert!(!b.track.intersects(b.fade) && !b.fade.intersects(b.palette));
-            assert!((b.diagnostics.top() - (b.track.center().y - TRACK_RING)).abs() < 0.001);
+            // The graphs need height; the short text stays between the rings.
+            let top = if h > 700. {
+                b.diagnostics.bottom() - 256.
+            } else {
+                b.track.center().y - TRACK_RING
+            };
+            assert_eq!(b.graphs, h > 700.);
+            assert!((b.diagnostics.top() - top).abs() < 0.001);
+            assert!(b.menu_bottom < b.diagnostics.top());
             assert!((b.diagnostics.bottom() - (b.palette.center().y + PALETTE_RING)).abs() < 0.001);
             assert!(b.diagnostics.left() > b.track.center().x + PALETTE_RING);
             assert!(screen.contains_rect(b.diagnostics));
@@ -2184,10 +2293,17 @@ mod tests {
         let label = label_position(&out, "Measuring frame intervals…");
         let b = bottom_layout(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
-            true,
+            WANTED,
         );
         assert!(b.diagnostics.contains(label));
         assert!(label_position(&out, "Settings").y < label.y);
+        // Open settings and its Advanced part end above the graphs.
+        let shown = bottom_layout(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.)),
+            Some(a.diagnostics.history.height(0)),
+        );
+        assert!(shown.graphs && shown.menu_bottom < shown.diagnostics.top());
+        assert!(has_label(&out, "GPU") && has_label(&out, "CPU") && has_label(&out, "FPS"));
         a.shortcut(egui::Key::F);
         let hidden = frame(&mut a, &ctx, &mut time, vec![]);
         assert_only_fade(&hidden);
@@ -2201,7 +2317,7 @@ mod tests {
         App::apply_style(&ctx);
         for dimensions in [Vec2::new(640., 360.), Vec2::new(320., 240.)] {
             let screen = Rect::from_min_size(Pos2::ZERO, dimensions);
-            let b = bottom_layout(screen, true);
+            let b = bottom_layout(screen, WANTED);
             let mut out = egui::FullOutput::default();
             for i in 0..4 {
                 out = ctx.run(
@@ -2300,21 +2416,66 @@ mod tests {
     #[test]
     fn diagnostic_width_is_one_and_half_times_prior_width_when_room_exists() {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
-        let b = bottom_layout(bounds, true);
+        let b = bottom_layout(bounds, WANTED);
         assert!((b.diagnostics.width() - 547.5).abs() < 0.01);
         let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 240.));
-        let b = bottom_layout(small, true);
+        let b = bottom_layout(small, WANTED);
         assert!(small.contains_rect(b.diagnostics));
         assert!(b.diagnostics.width() < 547.5);
     }
     #[test]
     fn controls_shift_down_and_right_and_increase_log_gap() {
         let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
-        let b = bottom_layout(bounds, true);
+        let b = bottom_layout(bounds, WANTED);
         assert!(b.track.center().x > 66.);
         assert!(b.palette.center().y > 654.);
         assert!(b.diagnostics.left() - b.palette.center().x - PALETTE_RING >= 22.);
         assert!(bounds.contains_rect(b.diagnostics));
+    }
+    #[test]
+    fn every_problem_is_visible_on_the_graph_panel() {
+        let mut a = app();
+        a.toggle_diagnostics(true);
+        a.surface_error("Surface timeout");
+        a.save_error = "Replace profile: PermissionDenied, OS error 5".into();
+        a.diagnostics.disk_error = "Create diagnostics folder: denied".into();
+        let ctx = egui::Context::default();
+        App::apply_style(&ctx);
+        let mut time = 0.;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out = frame(&mut a, &ctx, &mut time, vec![]);
+        }
+        for problem in [
+            "Surface timeout",
+            "Replace profile: PermissionDenied, OS error 5",
+            "Create diagnostics folder: denied",
+        ] {
+            assert!(has_label(&out, problem), "{problem}");
+        }
+    }
+    #[test]
+    fn fps_target_follows_the_presentation_rate() {
+        let mut a = app();
+        a.refresh_hz = 144.;
+        a.toggle_diagnostics(true);
+        let run = |a: &mut App, start: f64| {
+            a.reset_present_clock();
+            for i in 0..80 {
+                a.record_present(start + f64::from(i) / 60.);
+            }
+            a.diagnostics.history.latest().unwrap().target
+        };
+        assert_eq!(run(&mut a, 1.), 30.);
+        a.camera.set_follow(Follow::Chase);
+        assert_eq!(run(&mut a, 10.), 144.);
+        a.toggle_diagnostics(false);
+        a.toggle_diagnostics(true);
+        assert!(a.diagnostics.history.latest().is_none());
+        assert!(
+            a.diagnostics.sampler.is_none(),
+            "tests and captures do not measure"
+        );
     }
     #[test]
     fn diagnostic_interval_percentile_and_gap_are_observed_not_display_fps() {
@@ -2345,7 +2506,7 @@ mod tests {
             App::new(Some(path.clone()), true).unwrap().camera.speed(),
             1.25
         );
-        a.set_adapter("Intel(R) Graphics\n/private/path");
+        a.set_adapter("Intel(R) Graphics\n/private/path", true);
         a.record_present(2.);
         assert!(!path.join("diagnostics.log").exists());
         a.toggle_diagnostics(true);
