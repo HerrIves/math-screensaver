@@ -9,7 +9,7 @@ from pathlib import Path
 import argparse
 import re
 
-import perf_gate as legacy
+import perf_gate_v2_driver as legacy
 import perf_gate_v2 as policy
 from perf_gate_v2_run import ORIGINAL, reference_metrics
 
@@ -65,21 +65,43 @@ def validate_record(record,cases,specialized=None):
             raise ValueError("process metric contradicts raw record")
 
 
-def validate_blocks(blocks,keys,cases=None,specialized=None):
+def replay_scene_log(folder,label,record,cases,specialized,inventory):
+    if not re.fullmatch(r"[a-z0-9_-]+",label):
+        raise ValueError("invalid or unrecognized raw log name")
+    text=(folder/f"{label}-scene.log").read_text()
+    if "GATE_FAULT" in text:
+        raise ValueError("fault in required steady trace")
+    actual=legacy.parse_warm_scene(text,cases,specialized,inventory,True)
+    stats=json.loads((folder/f"{label}-scene-process.json").read_text())
+    for k in ("cpu_seconds","rss_kib","wall_seconds"):
+        actual["metrics"]["scene_process/"+k]=policy.positive(stats[k])
+    actual["scene_process"]=stats
+    actual["first_images"]={}
+    if actual!=record:
+        raise ValueError("steady measurement contradicts raw log or process receipt")
+
+
+def validate_blocks(blocks,keys,cases=None,specialized=None,folder=None,name=None,inventories=None):
     if not isinstance(blocks,list) or not blocks:
         raise ValueError("missing raw blocks")
-    for block in blocks:
+    for i,block in enumerate(blocks):
         if len(block)!=4:
             raise ValueError("incomplete paired block")
-        for run in block:
+        for j,run in enumerate(block):
             if set(run["result"]["metrics"])!=keys:
                 raise ValueError("unexpected or incomplete measured metrics")
             if cases is not None:
                 validate_record(run["result"],cases,
                     specialized[run["variant"]] if specialized is not None else None)
+                if folder is not None:
+                    v=run["variant"]
+                    expected=f"{name}-{i+1}-{j+1}-{v}"
+                    if run["label"]!=expected:
+                        raise ValueError("wrong steady run label")
+                    replay_scene_log(folder,expected,run["result"],cases,specialized[v],inventories[v])
 
 
-def replay_pair(receipt,name):
+def replay_pair(receipt,name,folder=None,reference_binary=None):
     comparisons=receipt["comparisons"]
     row=comparisons[name]
     cases=row["cases"]
@@ -88,9 +110,16 @@ def replay_pair(receipt,name):
     keys=expected_metrics(cases)
     aa=comparisons[row["calibration"]]["runs"]
     first=row["runs"]
-    capability={v:r["specialized_ribbon"] for v,r in receipt["binaries"].items()}
-    validate_blocks(aa,keys,cases,{v:capability["base"] for v in capability})
-    validate_blocks(first,keys,cases,capability)
+    binary={**receipt["binaries"]}
+    if reference_binary is not None: binary["base"]=reference_binary
+    capability={v:r["specialized_ribbon"] for v,r in binary.items()}
+    inventories=None
+    if folder is not None:
+        inventories={v:receipt["inventories"][receipt["binaries"][v]["ref"]] for v in capability}
+        if reference_binary is not None: inventories["base"]=inventories["candidate"]
+    validate_blocks(aa,keys,cases,{v:capability["base"] for v in capability},folder,row["calibration"],
+                    {v:inventories["base"] for v in capability} if folder is not None else None)
+    validate_blocks(first,keys,cases,capability,folder,name,inventories)
     if not 2<=len(first)<=5: raise ValueError("unapproved sample count")
     calibration=legacy.calibrate_blocks(aa)
     summary=legacy.compare_calibrated(first,calibration)
@@ -100,7 +129,7 @@ def replay_pair(receipt,name):
     if legacy.needs_second_series(summary):
         second=comparisons[second_name]["runs"]
         if len(second)!=5: raise ValueError("incomplete second series")
-        validate_blocks(second,keys,cases,capability)
+        validate_blocks(second,keys,cases,capability,folder,second_name,inventories)
         summary=legacy.apply_second_series(summary,legacy.compare_calibrated(second,calibration))
     elif second_name in comparisons:
         raise ValueError("unscheduled repeat series")
@@ -114,7 +143,7 @@ def replay_pair(receipt,name):
     return result
 
 
-def replay_reference(row,expected_case,specialized=None):
+def replay_reference(row,expected_case,specialized=None,folder=None,inventory=None):
     if row["case"]!=expected_case:
         raise ValueError("reference differs from approved manifest")
     case,reference,limits=(expected_case[k] for k in ("id","reference","limits"))
@@ -125,12 +154,15 @@ def replay_reference(row,expected_case,specialized=None):
             if len(block)!=4 or tuple(x["variant"] for x in block)!=legacy.block_order(i):
                 raise ValueError("invalid reference sample order")
             entries=[]
-            for item in block:
+            for j,item in enumerate(block):
                 candidate=item["variant"]=="candidate" and name!="calibration"
                 source=case if candidate else reference
                 if item["source_case"]!=source:
                     raise ValueError("reference case mismatch")
                 validate_record(item["record"],[source],specialized)
+                if folder is not None:
+                    label=f"reference_{case}-{name}-{i+1}-{j+1}-{item['variant']}"
+                    replay_scene_log(folder,label,item["record"],[source],specialized,inventory)
                 model=reference_metrics(item["record"],source,case,limits if candidate else None)
                 if model!=item["scored"]:
                     raise ValueError("reference score not reproducible")
@@ -203,14 +235,14 @@ def replay_scene_cap(receipt):
     return verdict
 
 
-def grade_original(receipt):
+def grade_original(receipt,folder=None):
     if receipt["group"]!="original" or receipt["comparisons"]["original"]["cases"]!=ORIGINAL:
         raise ValueError("original workload changed")
-    result=replay_pair(receipt,"original")
+    result=replay_pair(receipt,"original",folder)
     return policy.status_for([result["status"],*replay_absolute_startup(receipt),replay_scene_cap(receipt)])
 
 
-def grade_materials(receipt,expected_cases):
+def grade_materials(receipt,expected_cases,folder=None):
     if receipt["group"]!="materials": raise ValueError("unexpected group")
     plain=[c["id"] for c in expected_cases if c["state"]=="compare_target"]
     reference=[c for c in expected_cases if c["state"]=="compare_reference"]
@@ -218,20 +250,30 @@ def grade_materials(receipt,expected_cases):
     if plain:
         if receipt["comparisons"]["materials"]["cases"]!=plain:
             raise ValueError("wrong material shard")
-        statuses.append(replay_pair(receipt,"materials")["status"])
+        statuses.append(replay_pair(receipt,"materials",folder)["status"])
+    approved=[c for c in expected_cases if c["state"]=="compare_approved"]
+    if approved:
+        binary=receipt["approved_reference"]
+        refs={c["reference_revision"] for c in approved}
+        if (refs!={binary["ref"]} or type(binary["specialized_ribbon"])!=bool or
+            not all(re.fullmatch(r"[a-f0-9]{64}",binary[k]) for k in ("app_sha256","scene_sha256"))):
+            raise ValueError("wrong exact approved material reference")
+        if receipt["comparisons"]["materials-approved"]["cases"]!=[c["id"] for c in approved]:
+            raise ValueError("wrong same-material reference shard")
+        statuses.append(replay_pair(receipt,"materials-approved",folder,binary)["status"])
     for case in reference:
-        statuses.append(replay_reference(receipt["comparisons"]["reference_"+case["id"]],case,receipt["binaries"]["candidate"]["specialized_ribbon"])["status"])
+        statuses.append(replay_reference(receipt["comparisons"]["reference_"+case["id"]],case,receipt["binaries"]["candidate"]["specialized_ribbon"],folder,receipt["inventories"][receipt["head"]] if folder else None)["status"])
     return policy.status_for(statuses)
 
 
-def verify_receipt(receipt,target,head,expected_group,expected_cases=None):
+def verify_receipt(receipt,target,head,expected_group,expected_cases=None,folder=None):
     if (receipt.get("status")!="COMPLETE_SUBSET" or receipt.get("target")!=target
             or receipt.get("head")!=head or receipt.get("group")!=expected_group):
         raise ValueError("wrong identity, incomplete measurement or unexpected group")
     if expected_group=="original":
-        verdict=grade_original(receipt)
+        verdict=grade_original(receipt,folder)
     elif expected_group=="materials" and expected_cases is not None:
-        verdict=grade_materials(receipt,expected_cases)
+        verdict=grade_materials(receipt,expected_cases,folder)
     else:
         raise ValueError("unqualified/missing workload definition")
     if verdict!=receipt["subset_status"]:
@@ -248,7 +290,7 @@ def main():
     parser.add_argument("--cases",type=Path)
     args=parser.parse_args()
     verdict=verify_receipt(json.loads(args.receipt.read_text()),args.target,args.head,args.group,
-                           json.loads(args.cases.read_text()) if args.cases else None)
+                           json.loads(args.cases.read_text()) if args.cases else None,args.receipt.parent)
     print("Independently replayed measured subset:",verdict)
     if verdict=="FAIL": raise SystemExit(1)
 

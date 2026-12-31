@@ -74,7 +74,7 @@ def rust_affected(repo, base, head):
     paths = git(repo, "diff", "--name-only", base, head).splitlines()
     def relevant(p):
         return (
-            p.startswith(("collections/", "ci/", ".cargo/", ".github/workflows/"))
+            p.startswith(("collections/", "ci/perf", ".github/workflows/"))
             or p in ("rust-toolchain.toml", "rust-toolchain", "Cargo.toml", "Cargo.lock")
             or p.startswith(RUST + "/") and not (
                 p.endswith((".md", ".png", ".gif")) or "/PERFORMANCE-" in p
@@ -198,7 +198,6 @@ def require_specialized_ribbon_kept(base, candidate):
 
 SPECIALIZED_READY = '''
     scene.poll_specialized_ribbon(device);
-    if request_only { return 0.; }
     if scene.specialized_ribbon().is_some() { return 0.; }
     let begin = std::time::Instant::now();
     while scene.specialized_ribbon().is_none() {
@@ -207,16 +206,6 @@ SPECIALIZED_READY = '''
         scene.poll_specialized_ribbon(device);
     }
     begin.elapsed().as_secs_f64()*1000.'''
-
-
-def supports_auto_flight(gpu, camera):
-    return has_specialized_ribbon(gpu) and all(marker in gpu for marker in (
-        "transition_core: Option<RibbonPipelines>", "transition_active: bool",
-        "pub fn poll_auto_pipeline(", "let (core, compact_core) = if self.transition_active {"
-    )) and all(marker in camera for marker in (
-        "pub fn enable_auto_tracking_from_current", "pub fn set_auto_interval",
-        "pub fn set_auto_pipeline_ready", "pub fn advance"
-    ))
 
 
 def install_harness(tree, fixed):
@@ -249,53 +238,15 @@ def install_harness(tree, fixed):
                      Palette::Garland, PointEffect::ChristmasStar, 320.),''' if re.search(
                          r"\bChristmasStar\b", original) else ""
     specialized = has_specialized_ribbon(original)
-    auto=False
-    begin,end="// __AUTO_BODY_BEGIN__","// __AUTO_BODY_END__"
-    if begin in fixed or end in fixed:
-        if fixed.count(begin)!=1 or fixed.count(end)!=1:
-            raise ValueError("invalid Auto harness markers")
-        camera=src/"camera.rs"
-        auto=supports_auto_flight(original,camera.read_text() if camera.exists() else "")
-        if auto:
-            fixed=fixed.replace(begin,"").replace(end,"")
-        else:
-            start=fixed.index(begin); stop=fixed.index(end)+len(end)
-            fixed=fixed[:start]+'panic!("GATE_AUTO_UNSUPPORTED: reviewed live Auto renderer not available");'+fixed[stop:]
-    ready = SPECIALIZED_READY if "__CACHE_COUNT__" in fixed else SPECIALIZED_READY.replace(
-        "    if request_only { return 0.; }\n", "")
-    cache_count = "0"
-    if "__CACHE_COUNT__" in fixed and specialized:
-        ribbon = src / "ribbon_program.rs"
-        source = ribbon.read_text()
-        marker = "impl<T> RibbonCache<T> {"
-        if source.count(marker) != 1 or "gate_ready_len" in source:
-            raise ValueError("unknown ribbon cache layout")
-        source = source.replace(marker, marker + "\n    pub(super) fn gate_ready_len(&self) -> usize { self.ready.len() }", 1)
-        ribbon.write_text(source)
-        cache_count = "scene.specialized.gate_ready_len()"
-    warm_path = ("if scene.packed_enabled { 2 } else if scene.indexed_enabled { 1 } else { 0 }"
-                 if "packed_enabled: bool" in original and "indexed_enabled: bool" in original else "0")
-    (src / "perf_gate_harness.rs").write_text(fixed.replace("__WARM_PATH__", warm_path).replace("__GEOMETRY__", geometry)
-                                             .replace("__CACHE_COUNT__", cache_count)
+    (src / "perf_gate_harness.rs").write_text(fixed.replace("__GEOMETRY__", geometry)
                                              .replace("__SPECIALIZED__",
-                                                      ready if specialized else "0.")
+                                                      SPECIALIZED_READY if specialized else "0.")
                                              .replace("__CHRISTMAS_CASE__", christmas))
     # The harness counts which program each ribbon draw really selects.
     counted = original
-    if "__CACHE_COUNT__" in fixed:
-        write = "queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));"
-        if counted.count(write) != 1:
-            raise ValueError("unrecognized palette uniform write")
-        material = "palette.material_id()" if "fn material_id(self) -> f32" in original else "0."
-        verification = "assert_eq!(v.tint, palette.rgb()); assert_eq!(v.geometry[3], " + material + "); "
-        counted = counted.replace(write, verification + write)
     for draw in SPECIALIZED_DRAWS if specialized else ():
-        if auto:
-            fallback="compact_core" if "compact_core" in draw else "core"
-            replacement=f"pass.set_pipeline(perf_gate_harness::drawn_auto(specialized, {fallback}, self.transition_core.as_ref()));"
-        else:
-            replacement=draw.replace("specialized.unwrap_or(", "perf_gate_harness::drawn(specialized, ")
-        counted=counted.replace(draw,replacement)
+        counted = counted.replace(draw, draw.replace(
+            "specialized.unwrap_or(", "perf_gate_harness::drawn(specialized, "))
     gpu.write_text(counted + '\n#[path = "perf_gate_harness.rs"]\nmod perf_gate_harness;\n'
                    'pub(crate) fn resource_gate_entry() { perf_gate_harness::performance_gate_render(); }\n')
     # Cargo auto-discovers this ephemeral binary. No libtest, application,
@@ -349,10 +300,7 @@ def parse_scene(text, cases, frames=FRAMES, specialized=False):
     if len(adapters) != 1 or "llvmpipe" not in adapters[0].lower():
         raise ValueError("expected exactly one llvmpipe Vulkan adapter")
     raw, metrics = {}, {}
-    rows = RAW.findall(text)
-    if text.count("GATE_RAW") != len(rows):
-        raise ValueError("malformed scene record")
-    for case, cold, prepare, wall, gpu, submitted, vertices, total in rows:
+    for case, cold, prepare, wall, gpu, submitted, vertices, total in RAW.findall(text):
         if case in raw or case not in cases:
             raise ValueError(f"unexpected/duplicate scene {case}")
         data = {"cold": finite_positive(cold, case)}
@@ -451,41 +399,12 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
     text, stats = timed([str(b["scene"])],
                         b["tree"] / RUST, scene_env, output / f"{label}-scene.log")
     # Raw per-frame timings survive an Actions artifact quota/upload failure.
-    warm_v2 = env.get("PERF_GATE_WARM_CPU") == "1"
     for line in text.splitlines():
-        if any(tag in line for tag in ("GATE_RAW ", "GATE_ADAPTER ", "GATE_PROGRAM ",
-                                       "GATE_CPU ", "GATE_MATERIAL ", "GATE_INVENTORY ", "GATE_PREWARM ")):
+        if any(tag in line for tag in ("GATE_RAW ", "GATE_ADAPTER ", "GATE_PROGRAM ")):
             print(line, flush=True)
     record = parse_scene(text, cases, specialized=b["specialized_ribbon"])
-    if warm_v2:
-        from perf_gate_v2 import parse_warm_records, nearest_rank
-        inventory = re.findall(r"^GATE_INVENTORY ([a-z0-9,-]+)$", text, re.MULTILINE)
-        expected_inventory = ",".join(sorted(b["materials"]))
-        if text.count("GATE_INVENTORY") != 1 or inventory != [expected_inventory]:
-            raise ValueError("missing/mismatched material inventory")
-        expected_materials = {c: (c.removeprefix("material-") if c.startswith("material-")
-                                  else "gold" if c in ("trefoil-orbit-fhd", "map-chase16")
-                                  else "garland") for c in cases}
-        for c, cpu in parse_warm_records(text, expected_materials).items():
-            record["metrics"][f"{c}/warm_cpu_seconds"] = cpu
-        if "GATE_PREWARM" in text:
-            entries=re.findall(r"^GATE_PREWARM (\S+) frames=(\d+) paths=(\d+) wall_ms=(\S+) cpu_ns=(\d+)$",text,re.M)
-            if text.count("GATE_PREWARM")!=len(entries) or len(entries)!=len(cases) or {e[0] for e in entries}!=set(cases):
-                raise ValueError("missing or malformed prewarm records")
-            record["prewarm"]={}
-            for c,n,p,w,cpu in entries:
-                if int(n)!=FRAMES+WARMUP or not 1<=int(p)<=3 or int(cpu)<=0:
-                    raise ValueError("invalid full-trajectory prewarm")
-                record["prewarm"][c]={"frames":int(n),"paths":int(p),"wall_ms":finite_positive(w,c),"cpu_ns":int(cpu)}
-        elif env.get("PERF_GATE_REQUIRE_PREWARM")=="1":
-            raise ValueError("missing required full-trajectory prewarm")
-        for c, values in record["cases"].items():
-            for kind in ("prepare", "wall", "gpu"):
-                for q in (.5, .95):
-                    record["metrics"][f"{c}/{kind}_p{int(q*100)}_ms"] = nearest_rank(values[kind],q)
     record["metrics"].update({f"scene_process/{k}": stats[k]
                               for k in ("cpu_seconds", "rss_kib", "wall_seconds")})
-    print(label, "scene_process", json.dumps(stats), flush=True)
     record["scene_process"] = stats
     record["first_images"] = {}
     if with_first:

@@ -15,11 +15,12 @@ import re
 import subprocess
 import tempfile
 
-import perf_gate as legacy
+import perf_gate_v2_driver as legacy
 import perf_gate_v2 as policy
 
 ORIGINAL = legacy.COMMON + legacy.EXTREME + legacy.CHRISTMAS
 MATERIAL_MANIFEST = "ci/perf_gate_materials.json"
+LEAK_CYCLES = 24
 
 
 def material_inventory(source):
@@ -59,7 +60,7 @@ def approval_target_equivalent(repo,approved,target):
         legacy.git(repo,"merge-base","--is-ancestor",approved,target)
     except Exception:
         return False
-    changed=legacy.git(repo,"diff","--name-only",approved,target).splitlines()
+    changed=[p for p in legacy.git(repo,"diff","--no-renames","--name-only","-z",approved,target).split("\0") if p]
     # Deliberately conservative: only these non-product paths may differ.
     return all(p.startswith(("ci/",".github/","docs/")) or
                p in ("AGENTS.md","README.md","CONTRIBUTING.md") for p in changed)
@@ -74,7 +75,7 @@ def approved_product_equivalent(repo,approved,actual):
         if legacy.git(repo,"rev-parse",approved+"^{commit}")!=approved: return False
         # A merge may carry gate, docs, or installer-only changes. Every
         # other path is part of the approval fingerprint, even if not Rust.
-        changed=legacy.git(repo,"diff","--name-only",approved,actual).splitlines()
+        changed=[p for p in legacy.git(repo,"diff","--no-renames","--name-only","-z",approved,actual).split("\0") if p]
     except Exception:
         return False
     return all(p.startswith(("ci/",".github/","docs/","packaging/")) or
@@ -98,7 +99,7 @@ def active_manifest(repo,base,head,inventories):
     admitted=set(admission["new_materials"])
     if len(admitted)!=len(admission["new_materials"]) or not all(policy.SLUG.fullmatch(x) for x in admitted):
         raise ValueError("invalid material admission list")
-    reference={c["material"] for c in manifest["cases"] if c["state"]=="compare_reference"}
+    reference={c["material"] for c in manifest["cases"] if c["state"] in ("compare_reference","compare_approved")}
     if reference!=admitted:
         raise ValueError("candidate reference list differs from approved admission")
     already=admitted & inventories[base]
@@ -110,9 +111,12 @@ def active_manifest(repo,base,head,inventories):
         for c in manifest["cases"]:
             if c["material"] in admitted:
                 c["state"]="compare_target"
-                for name in ("approved_target","reference","limits"): del c[name]
+                for name in ("approved_target","reference","limits","reference_revision"): c.pop(name,None)
     elif admitted and not approved_product_equivalent(repo,admission["approved_product"],head):
         raise ValueError("approved new-material budget does not cover this product revision")
+    for c in manifest["cases"]:
+        if c["state"]=="compare_approved" and c["reference_revision"]!=admission["approved_product"]:
+            raise ValueError("case reference differs from owner-approved product")
     cases=policy.validate_manifest(manifest,inventories[base],inventories[head],base,
         approved_target_equivalent=lambda prior: approval_target_equivalent(repo,prior,base))
     return raw,cases,config
@@ -196,7 +200,10 @@ def compare_group(builds,cases,root,env,out,receipt,name):
     calibration=legacy.run_calibration(builds["base"],cases,root,env,out,aa,False,receipt)
     adapters={v["adapter"] for v in calibration.values()}
     if len(adapters)!=1: raise ValueError("inconsistent calibration adapter")
-    receipt["qualification_adapter"]=next(iter(adapters))
+    adapter=next(iter(adapters))
+    if receipt.get("qualification_adapter",adapter)!=adapter:
+        raise ValueError("adapter differs between required comparisons")
+    receipt["qualification_adapter"]=adapter
     receipt["comparisons"][name]={"cases":cases,"calibration":aa}
     legacy.run_comparison(builds,cases,root,env,out,name,False,receipt,calibration)
     summary=receipt["comparisons"][name]["summary"]
@@ -344,7 +351,7 @@ def parse_transition(text, case, specialized):
 
 def parse_leak(text, count, specialized):
     rows=LEAK.findall(text)
-    if text.count("GATE_LEAK")!=12 or len(rows)!=12:
+    if text.count("GATE_LEAK")!=LEAK_CYCLES or len(rows)!=LEAK_CYCLES:
         raise ValueError("incomplete leak trace")
     values=[]
     for i,(cycle,rss,cache,used,total,objects) in enumerate(rows,1):
@@ -364,12 +371,12 @@ def parse_leak(text, count, specialized):
 
 
 def leak_delta(records):
-    if len(records)!=12: raise ValueError("incorrect leak cycle count")
-    return min(r["rss_kib"] for r in records[9:12])-max(r["rss_kib"] for r in records[4:7])
+    if len(records)!=LEAK_CYCLES: raise ValueError("incorrect leak cycle count")
+    return min(r["rss_kib"] for r in records[-3:])-max(r["rss_kib"] for r in records[4:7])
 
 
 def early_spread(two_series):
-    if len(two_series)!=2 or any(len(r)!=12 for r in two_series):
+    if len(two_series)!=2 or any(len(r)!=LEAK_CYCLES for r in two_series):
         raise ValueError("two complete bounded-control series required")
     return max(max(r["rss_kib"] for r in series[4:7])-
                min(r["rss_kib"] for r in series[4:7]) for series in two_series)
@@ -382,6 +389,8 @@ def bounded_spread(two_series):
     # demonstrated leak. Never widen the early calibration from late samples.
     if all(leak_delta(series)>spread for series in two_series):
         raise ValueError("both reference processes exhibit late growth")
+    if spread >= (LEAK_CYCLES-9)*1024:
+        raise ValueError("RSS leak sensitivity not measurable on this runner")
     return spread
 
 
@@ -442,8 +451,6 @@ def qualify_transitions(build,env,out,receipt):
     receipt["transition_control"]=evidence
     adapter=None
     for series,fault in (("good",None),("fault","PERF_GATE_FAULT_HITCH")):
-        if series=="fault" and evidence["good_verdict"]!="PASS":
-            raise ValueError("good transition controls not qualified")
         for i in range(2):
             text,stats,a=mode_capture(build,env,out,f"transition-{series}-{i+1}",
                                       "PERF_GATE_TRANSITION",[switch],fault)
@@ -457,6 +464,8 @@ def qualify_transitions(build,env,out,receipt):
         write_receipt(out,receipt)
     if evidence["fault_verdict"]!="FAIL":
         raise ValueError("500 ms transition control was not detected")
+    if evidence["good_verdict"]!="PASS":
+        raise ValueError("experimental good transition control did not pass; #175")
     return "CONTROL_DETECTED_PROPOSAL_NOT_ACTIVE"
 
 
@@ -587,8 +596,6 @@ def qualify_auto(build,env,out,receipt):
     receipt["auto_control"]=evidence
     adapter=None
     for series,fault in (("good",None),("fault","PERF_GATE_FAULT_HITCH")):
-        if series=="fault" and evidence["good_verdict"]!="PASS":
-            raise ValueError("good Auto controls not qualified")
         for i in range(2):
             text,stats,a=mode_capture(build,env,out,f"auto-{series}-{i+1}","PERF_GATE_AUTO",
                                       ["auto-trefoil-fhd"],fault)
@@ -602,6 +609,8 @@ def qualify_auto(build,env,out,receipt):
         write_receipt(out,receipt)
     if evidence["fault_verdict"]!="FAIL":
         raise ValueError("500 ms Auto flight control was not detected")
+    if evidence["good_verdict"]!="PASS":
+        raise ValueError("experimental good Auto control did not pass; #175")
     return "CONTROL_DETECTED_PROPOSAL_NOT_ACTIVE"
 
 
@@ -634,21 +643,41 @@ def release_temporal(build,env,out,receipt):
     return "WARNING" if "PASS"!=evidence["proposed_switch_verdict"] or "PASS"!=evidence["proposed_auto_verdict"] else "PASS"
 
 
-def release_leak(build,env,out,receipt):
+def leak_reference_revision(repo,base,head,inventories,config=None):
+    if inventories[base]==inventories[head] and len(inventories[base])>8:
+        return base
+    if config is None:
+        raise ValueError("cache qualification needs a reviewed reference")
+    ref=config["material_admission"]["approved_product"]
+    if not approved_product_equivalent(repo,ref,head):
+        raise ValueError("cache calibration reference does not match approved admission")
+    src=legacy.git(repo,"show",f"{ref}:{legacy.RUST}/src/gpu.rs")
+    if material_inventory(src)!=inventories[head] or len(inventories[head])<=8:
+        raise ValueError("cache calibration inventory differs from candidate")
+    return ref
+
+
+def release_leak(build,reference,env,out,receipt):
     ids=["material-"+x for x in sorted(build["materials"])]
-    if not build["specialized_ribbon"] or len(ids)<=8:
+    if not (build["specialized_ribbon"] and reference["specialized_ribbon"]) or len(ids)<=8:
         raise ValueError("required cache eviction workload unavailable")
-    evidence={"series":[],"materials":ids}; receipt["leak_release"]=evidence
+    if reference["materials"]!=build["materials"]:
+        raise ValueError("cache calibration workload differs from candidate")
+    evidence={"calibration":[],"series":[],"materials":ids,
+              "reference_binary":{k:reference[k] for k in ("ref","app_sha256","scene_sha256","specialized_ribbon")}}
+    receipt["leak_release"]=evidence
     adapter=None
-    for i in range(2):
-        text,stats,a=mode_capture(build,env,out,f"release-leak-{i+1}","PERF_GATE_LEAK",ids)
-        if adapter is not None and adapter!=a: raise ValueError("leak adapter changed")
-        adapter=a
-        evidence["series"].append({"trace":parse_leak(text,len(ids),True),"process":stats})
-        write_receipt(out,receipt)
+    for series,source in (("calibration",reference),("series",build)):
+        for i in range(2):
+            text,stats,a=mode_capture(source,env,out,f"release-leak-{series}-{i+1}","PERF_GATE_LEAK",ids)
+            if adapter is not None and adapter!=a: raise ValueError("leak adapter changed")
+            adapter=a
+            evidence[series].append({"trace":parse_leak(text,len(ids),True),"process":stats})
+            write_receipt(out,receipt)
+        if series=="calibration":
+            evidence["bounded_spread_kib"]=bounded_spread([r["trace"] for r in evidence[series]])
     traces=[r["trace"] for r in evidence["series"]]
     evidence["adapter"]=adapter
-    evidence["bounded_spread_kib"]=early_spread(traces)
     evidence["verdict"]=leak_verdict(traces,evidence["bounded_spread_kib"])
     write_receipt(out,receipt)
     return evidence["verdict"]
@@ -716,7 +745,7 @@ def main():
     if args.group=="identity" and (not args.active or not approved_product_equivalent(repo,base,head) or inventories[base]!=inventories[head]):
         raise ValueError("identity shortcut requires unchanged product inputs")
     approved=active_manifest(repo,base,head,inventories) if args.active and args.group!="identity" else None
-    fixed=Path(__file__).with_name("perf_gate_harness.rs").read_text()
+    fixed=Path(__file__).with_name("perf_gate_v2_harness.rs").read_text()
     affinity=sorted(os.sched_getaffinity(0))[:2]
     if not affinity: raise ValueError("CPU affinity unavailable")
     os.sched_setaffinity(0,set(affinity))
@@ -758,7 +787,11 @@ def main():
             elif args.group=="temporal-release":
                 receipt["subset_status"]=release_temporal(builds["candidate"],env,out,receipt)
             elif args.group=="leak-release":
-                receipt["subset_status"]=release_leak(builds["candidate"],env,out,receipt)
+                ref=leak_reference_revision(repo,base,head,inventories,approved[2] if approved else None)
+                if ref not in byrev:
+                    byrev[ref]=legacy.build(repo,ref,root,fixed,env)
+                    byrev[ref]["materials"]=inventories[head]
+                receipt["subset_status"]=release_leak(builds["candidate"],byrev[ref],env,out,receipt)
             elif args.group=="original":
                 comparison=compare_group(builds,ORIGINAL,root,env,out,receipt,"original")
                 statuses=[comparison["status"]]
@@ -788,6 +821,22 @@ def main():
                 statuses=[]
                 if plain:
                     r=compare_group(builds,plain,root,env,out,receipt,"materials")
+                    statuses.append(r["status"])
+                exact=[c for c in selected if c["state"]=="compare_approved"]
+                if exact:
+                    refs={c["reference_revision"] for c in exact}
+                    if len(refs)!=1: raise ValueError("mixed exact approved material reference revisions")
+                    ref=refs.pop()
+                    if not approved_product_equivalent(repo,ref,head):
+                        raise ValueError("candidate differs from approved material introduction")
+                    if ref not in byrev:
+                        byrev[ref]=legacy.build(repo,ref,root,fixed,env)
+                        byrev[ref]["materials"]=material_inventory(legacy.git(repo,"show",f"{ref}:{legacy.RUST}/src/gpu.rs"))
+                    if byrev[ref]["materials"]!=inventories[head]:
+                        raise ValueError("approved reference inventory differs")
+                    receipt["approved_reference"]={k:byrev[ref][k] for k in ("ref","app_sha256","scene_sha256","specialized_ribbon")}
+                    r=compare_group({"base":byrev[ref],"candidate":builds["candidate"]},[c["id"] for c in exact],
+                                    root,env,out,receipt,"materials-approved")
                     statuses.append(r["status"])
                 for c in selected:
                     if c["state"]=="compare_reference":
@@ -820,7 +869,7 @@ def main():
             raise
         finally:
             write_receipt(out,receipt)
-            for r in dict.fromkeys((base,head)):
+            for r in byrev:
                 tree=root/r[:12]
                 if (tree/".git").exists():
                     legacy.git(repo,"worktree","remove","--force",str(tree))

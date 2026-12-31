@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import tempfile
 
-import perf_gate as legacy
+import perf_gate_v2_driver as legacy
 from perf_gate_v2 import FIXED
 from perf_gate_v2_run import material_inventory
 

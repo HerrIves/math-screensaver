@@ -26,134 +26,70 @@ behavior, or publish private files.
   approval to weaken checks, alter authentication/security, or remove fallback
   functionality.
 
-## Resource regression gate (mandatory)
+## Resource and release gate (mandatory)
 
-The owner requires **zero confirmed resource regressions on every iteration**.
-This supersedes the former R25 +20% allowance in historical receipts. Those
-receipts describe past experiments, not today's acceptance threshold.
+Follow the owner-approved [release gate v2 policy](ci/RELEASE-GATE-V2.md).
+Historical receipts retain their original thresholds and verdicts; they do not
+retroactively become passing checks. The old gate remains authoritative until
+the reviewed v2 policy is on the protected target.
 
-- Before starting significant work, identify the exact target revision,
-  affected scenes, resource measurements, and expected visible behavior.
-- Before accepting a Rust-affecting PR, run `Check collection` (Legacy build,
-  parser, and browser behavior plus Rust locked tests) and `Rust resource
-  regression / Rust paired resource gate`. Set these as required checks in
-  repository rules; a draft or an absent/timed-out check is not a pass.
-- The paired gate uses the previously tested exact release compiler; the declared
-  crate MSRV 1.89 remains a separate compatibility claim, not verified here.
-- The paired gate compares the exact PR merge tree with the exact target SHA
-  on the same runner, using the same Rust 1.101.0 release build, fixed CPU
-  affinity, Mesa lavapipe Vulkan ICD, frame count, 8 warmups, curves/palettes,
-  camera/phase trajectory, and 1920×1080/3440×1440 workloads. It uses
-  GPU pass timestamps (mandatory), synchronous end-to-end rendering p50/p95
-  (scene pass), CPU prepare metrics, process CPU, peak RSS, absolute submitted
-  ribbon/vertex counts, and separate whole-application first-image captures.
-  The latter include initialization, UI, readback and file IO. No GPU percentage
-  or display FPS is inferred from these numbers.
-- Scene measurement uses a dedicated ephemeral release binary importing only
-  camera, curve and GPU modules with the same fixed harness; no app or libtest
-  code layout. Full-app first-image measurements remain separate.
-- A renderer that compiles a ribbon program for the current material and camera
-  in the background is measured with that program, as the application draws after
-  the compilation. The harness waits for it in the frame that needs it, leaves
-  only this wait out of the frame time and records it as `GATE_PROGRAM`; the
-  compilation stays in the process CPU, wall and RSS metrics. The harness counts
-  which program each ribbon draw selects. The gate fails if any frame draws its
-  ribbon with the shared program, if it finds signs of such a program behind an
-  interface it does not know, or if the target has one and the candidate does not.
-- Before grading A/B, measure the exact same baseline executable against itself
-  (A/A), using three fixed alternating ABBA/BAAB blocks for **every** required
-  workload and metric, including first-image and process measurements. For each
-  metric, the maximum absolute observed paired median log-ratio and pooled
-  log-ratio is the empirical two-sided measurement-resolution envelope. This
-  is scale-free and symmetric on swapping the labels; no fixed allowed percent
-  and no claim of a statistical confidence interval. Raw ratios, percent
-  resolution and candidate differences remain in the evidence and log.
-- Use alternating ABBA/BAAB; start A/B with two blocks. If any timing rises,
-  repeat through five blocks, retaining every raw result. A timing increase is
-  confirmed when the pooled median ratio exceeds the same metric's observed
-  A/A envelope, at least four of five paired-block medians rise, at least three
-  blocks have both candidate measurements above both baseline measurements,
-  and at least three paired-block median ratios exceed that envelope.
-  One outlier cannot conceal a repeatable increase. One run tests about 100
-  metrics, so a single series confirms a random difference in about every
-  seventh run. The gate therefore measures five fresh blocks automatically
-  whenever a timing or memory metric is confirmed, and the increase counts only
-  if this complete second series confirms it by the same rule. A metric that
-  grew in only one of the two series is `not_reproduced`, a warning with both
-  series in the receipt. Geometry growth needs no second series, and geometry
-  that differs between the two series fails the gate. **Only a confirmed increase
-  fails the gate** (owner decision, 2026-12-27: runner noise turned PRs without
-  any Rust change red). Above-resolution but insufficiently supported positive
-  effects are inconclusive: a visible warning, not a failure.
-  Increases indistinguishable from measured A/A variation are reported as
-  `not_detectable_with_current_runner`, **not** proof of zero change, and the
-  actual resolution must be visible. If measured uncertainty exceeds 10% for
-  total CPU/GPU/wall time or 2% for RSS, mark that metric
-  `measurement_unreliable`, also a warning: these are maximum measurement
-  uncertainty targets, **not** authorized increases. An increase that meets the
-  confirmation rule above fails even when the metric is that noisy. State every
-  warning in the PR; it is neither a pass nor a regression. Internal prepare timings are retained
-  as diagnostics rather than separately gated, because preparation may trade
-  work for lower total load; total CPU/GPU/wall/RSS and first-image metrics
-  remain gated. Physical-machine testing remains necessary.
-  If both measured executables (scene and full application) are byte-identical
-  in target and candidate, nothing is measured: `identical_programs` with both
-  hashes in the receipt.
-  Deterministic submitted work counts cannot increase at all. Missing A/A/A/B
-  metrics, changed adapter, nondeterministic geometry, unsupported GPU
-  timestamps, unavailable baseline, or missing workloads fail closed.
-- The gate takes its driver/harness from the target commit when present and
-  executes it on both temporary trees. A PR's modification to gate logic does
-  not certify itself; gate changes require separate review and explicit evidence.
-  Do not tamper with the harness, select favorable phases, reduce resolution/FPS,
-  omit effects, or lower image fidelity to get a green result. Keep raw receipts
-  in GitHub Actions for three days; the log records the summary even if artifacts
-  cannot be downloaded. No secret credentials are needed.
-- The one-time first Rust PR into a `main` that contains no Rust renderer uses
-  the owner-approved R44 commit
-  `07ab82ee8f86e2d89fc010ad631cec3177177b55` as its explicit bootstrap
-  comparison. A second explicit one-time migration is only for the target branch
-  `experiment/rust-wgpu` at the exact reviewed pre-module pilot commit
-  `0e6ac2956a453f2942a3994f3ec855ec6060e824`: its single-file renderer lacks the
-  shared camera and GPU APIs needed by the parity harness. A third, exact,
-  one-time integration is only for `feat/rust-full-parity` at commit
-  `0e190c334021a21de5a153cfb98664beb99da805`: it precedes the already
-  owner-approved R37–R44 optimization history. The old-target hosted gate
-  genuinely failed; see [integration receipt](ci/INTEGRATION-BASELINE.md) for
-  both timing improvements and confirmed increases. The owner introduced the
-  zero-confirmed-growth rule prospectively after accepting R44. Compare this
-  integration's **entire workload** with the same exact R44 snapshot, not with
-  the superseded renderer. All three explicitly identified migrations require
-  the exact original target and R44 to be ancestors of the actual integration
-  tree. The parity migration additionally proves its original target is an
-  ancestor of the approved R44 snapshot. No other old or incompatible Rust
-  target can silently substitute a baseline. Subsequent targets must be
-  measured without this exception. For a new
-  32×/64×/Christmas Star workload missing on an older target, additionally
-  compare that same workload with R44. If no comparable approved baseline
-  exists, stop and establish one through review. Subsequent ordinary PRs compare
-  to their actual target. The target's exact baseline and bootstrap choice are
-  written in the receipt.
-- Tests of the parser/decision rule are `python3 ci/test_perf_gate.py`.
-  Run the same real gate locally on comparable Linux with official Mesa and
-  Rust installed, from the repository root:
-
-  ```sh
-  python3 ci/perf_gate.py --base BASE_COMMIT --head CANDIDATE_COMMIT \
-    --base-ref feat/rust-full-parity --out /tmp/mathsaver-perf-receipt
-  ```
-
-  Replace the refs with exact accepted and candidate commits; CI additionally
-  checks that the head is the PR merge result. The driver uses detached
-  temporary worktrees, locked release builds, and does not change your checkout.
+- Require `Check collection` (locked Rust tests and frozen Legacy validation)
+  and `Rust resource regression / Rust paired resource gate` for Rust-affecting
+  changes. Release additionally requires all four native platform builds,
+  package smoke tests, approved image/temporal tests and installer checks.
+  Missing, cancelled, skipped or failed mandatory checks block acceptance.
+- Measure the exact protected target and PR merge tree with the target-owned
+  driver and manifest, on hosted CI only. Use Rust 1.101.0, the fixed software
+  Vulkan adapter, exact scene trajectories, resolution, workloads and frame
+  counts. Physical hardware tests are optional and anonymized; software or
+  virtual GPU results do not prove physical energy use or display FPS.
+- For unchanged workloads, zero **confirmed** growth in warmed steady CPU,
+  GPU p50/p95 and synchronized frame p50/p95. Measure A/A variation with
+  three balanced blocks and confirm any regression independently in a second
+  series using the specified protocol. Noise is an uncertainty warning, not
+  an allowance. Do not waive a confirmed regression on an unchanged material.
+- New or intentionally changed materials need their own reviewed, explicit
+  target-owned reference and budget. Never approve changes by editing the
+  candidate's manifest. Once admitted, compare them ordinarily to the target.
+  Unchanged geometry and frame scheduling, correct selected programs, complete
+  measurements and deterministic counts are hard requirements.
+- Startup: median target 0.500 s, p95 hard ceiling 1.000 s on hosted CI;
+  peak RSS 200 MiB at startup and 300 MiB over the fixed ten-case scene
+  process. Apply the fixed sample sizes and prescribed confirmation series
+  in the policy. Within-budget growth is a warning; startup and compile CPU,
+  total process CPU/wall, and separate expanded-material RSS are reported,
+  not independently capped. Cache eviction and sustained memory growth
+  use the separate bounded-control leak rule.
+- Keep required structural transition tests and all raw transition timing.
+  The trial absolute first-use hitch predicate is diagnostic only pending
+  [#175](https://github.com/HerrIves/math-screensaver/issues/175); its failed
+  controls remain visible. This does not alter image, shader-selection,
+  fixed-workload or confirmed steady-regression requirements.
+- A complete measured warning is not evidence of zero change. An
+  inapplicable resource comparison requires the verified identity reason
+  and hashes of both exact app and scene binaries. A missing workload,
+  incorrect adapter/program, invalid evidence or unsupported interface
+  must fail closed. Keep raw receipts and exact versions in CI.
+- Keep changes to gate policy/driver/workflows separate from product
+  changes. Require recorded independent review of `ci/**` and
+  `.github/**` changes; candidate-controlled workflow definitions are
+  not an immutable security boundary. Do not tamper with measurements or
+  reduce fidelity, geometry, resolution, effects or frame rate to pass.
+  Do not repeat runs for a favorable result; repeat only as prescribed or
+  when a runner was not allocated. No local machine or credentials may be
+  required for the mandatory public gate.
+- Run gate unit tests with
+  `python3 -m unittest discover -s ci -p 'test_*.py'`.
+  The approved policy and exact qualification receipts describe historical
+  bootstrap comparisons; never silently substitute a different baseline.
 
 ## Graphics changes: method, evidence, and visual fidelity
 
 1. Measure first. Identify if frame time is dominated by CPU submission, shader
    execution, vertex/fragment overdraw, bandwidth, memory transfers, or presentation.
-   Use actual GPU timestamp queries when supported. Measure the same physical
-   adapter/backend/driver and modes on Windows for acceptance; the software
-   Vulkan gate is a reproducible regression proxy, not the user's Intel Iris Xe.
+   Use actual GPU timestamp queries when supported. Optional physical comparison
+   uses the same adapter/backend/driver and modes; hosted software Vulkan is
+   a reproducible comparative proxy, not a physical GPU measurement.
 2. Avoid unnecessary work: proven-conservative padded frustum/near-plane culling
    of invisible chord groups; coalesce draw ranges; use indexed original
    triangle lists when appropriate. Keep partial/head blocks and additive
@@ -177,9 +113,9 @@ receipts describe past experiments, not today's acceptance threshold.
    is intentional, provide before/after and inspect it. Never pass by reducing
    visible quality, frame rate or resolution. Document the modes, dimensions,
    phase, frame count and resource evidence; use real screenshots, not mockups.
-6. Windows acceptance: use the same physical GPU, driver/backend, monitor(s),
+6. Optional physical Windows comparison: use the same GPU, driver/backend, monitor(s),
    resolution, mode, profile/curve/palette, speed and capture period. Use the
-   local attach-only `native/rust-prototype/Benchmark-Gpu.ps1` for the process
+   optional attach-only `native/rust-prototype/Benchmark-Gpu.ps1` for the process
    GPU engine counters and CPU/RSS; don't substitute Task Manager's system-wide
    percentage for this process. Verify actual monitors, .scr host behavior and
    security software. Do not restore quarantined binaries or bypass security

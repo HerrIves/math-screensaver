@@ -226,13 +226,8 @@ class HarnessTests(unittest.TestCase):
             with self.subTest(specialized=specialized), tempfile.TemporaryDirectory() as tmp:
                 src = Path(tmp) / "native/rust-prototype/src"
                 src.mkdir(parents=True)
-                (src / "gpu.rs").write_text(source + "\nqueue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));")
-                if specialized:
-                    (src / "ribbon_program.rs").write_text("impl<T> RibbonCache<T> { }")
+                (src / "gpu.rs").write_text(source)
                 self.assertEqual(install_harness(Path(tmp), fixed), specialized)
-                self.assertIn("assert_eq!(v.tint, palette.rgb());", (src / "gpu.rs").read_text())
-                if specialized:
-                    self.assertIn("gate_ready_len", (src / "ribbon_program.rs").read_text())
                 harness = (src / "perf_gate_harness.rs").read_text()
                 self.assertEqual("scene.poll_specialized_ribbon(device);" in harness, specialized)
                 self.assertNotIn("__", harness)

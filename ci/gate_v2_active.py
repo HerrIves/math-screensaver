@@ -12,7 +12,7 @@ import re
 
 import gate_v2_receipt as replay
 import loop_qualification as loop
-import perf_gate as legacy
+import perf_gate_v2_driver as legacy
 import perf_gate_v2 as policy
 import perf_gate_v2_run as run
 
@@ -29,7 +29,7 @@ def plan(repo,base,head):
     target=Path(__file__).parent
     # Verify that this script and all imported measurement files are actually
     # target-owned. (The workflow also materializes them with git show.)
-    files=("gate_v2_active.py","perf_gate.py","perf_gate_harness.rs","perf_gate_v2.py",
+    files=("gate_v2_active.py","perf_gate.py","perf_gate_v2_driver.py","perf_gate_v2_harness.rs","perf_gate_v2.py",
            "perf_gate_v2_run.py","gate_v2_receipt.py","loop_qualification.py",
            "loop_adapter.py","loop_model.py","loop_harness.rs")
     hashes={}
@@ -46,13 +46,14 @@ def plan(repo,base,head):
         raw=legacy.git(repo,"show",f"{base}:{run.MATERIAL_MANIFEST}")
         groups=[{"id":"identity","group":"identity","shard":0}]
     else:
-        raw,cases,_=run.active_manifest(repo,base,head,inventories)
+        raw,cases,config=run.active_manifest(repo,base,head,inventories)
         selected=[c for c in cases if c["state"]!="retired"]
         groups=[{"id":"original","group":"original","shard":0}]
         for index,start in enumerate(range(0,len(selected),4)):
             groups.append({"id":f"materials-{index}","group":"materials","shard":index,
                            "cases":selected[start:start+4]})
         groups.extend({"id":key,"group":key,"shard":0} for key in ("temporal-release","leak-release","schedule"))
+        groups[-2]["reference"]=run.leak_reference_revision(repo,base,head,inventories,config)
     return {"target":base,"head":head,"driver_hashes":hashes,"manifest_sha256":digest(raw),
             "inventories":{r:sorted(v) for r,v in inventories.items()},"groups":groups}
 
@@ -94,20 +95,30 @@ def check_mode_log(text,receipt,adapter):
         raise ValueError("incorrect workload inventory")
 
 
-def verify_leak(receipt,folder):
+def verify_leak(receipt,folder,expected_ref):
     evidence=receipt["leak_release"]
     materials=["material-"+x for x in receipt["inventories"][receipt["head"]]]
-    if materials!=evidence["materials"] or len(materials)<=8 or len(evidence["series"])!=2:
+    if materials!=evidence["materials"] or len(materials)<=8:
         raise ValueError("missing actual cache-eviction workload")
-    traces=[]
-    for i,row in enumerate(evidence["series"],1):
-        text=(folder/f"release-leak-{i}.log").read_text()
-        check_mode_log(text,receipt,evidence["adapter"])
-        trace=run.parse_leak(text,len(materials),True)
-        if trace!=row["trace"]: raise ValueError("leak trace differs from raw log")
-        traces.append(trace)
-    spread=run.early_spread(traces)
-    verdict=run.leak_verdict(traces,spread)
+    reference=evidence["reference_binary"]
+    if reference["ref"]!=expected_ref or reference["specialized_ribbon"] is not True:
+        raise ValueError("wrong independent leak calibration reference")
+    if not all(re.fullmatch(r"[a-f0-9]{64}",reference[k]) for k in ("app_sha256","scene_sha256")):
+        raise ValueError("missing leak-calibration binary evidence")
+    if expected_ref==receipt["target"] and reference!=receipt["binaries"]["base"]:
+        raise ValueError("leak calibration contradicts the target binary")
+    traces={}
+    for series in ("calibration","series"):
+        if len(evidence[series])!=2: raise ValueError("missing independent leak series")
+        traces[series]=[]
+        for i,row in enumerate(evidence[series],1):
+            text=(folder/f"release-leak-{series}-{i}.log").read_text()
+            check_mode_log(text,receipt,evidence["adapter"])
+            trace=run.parse_leak(text,len(materials),True)
+            if trace!=row["trace"]: raise ValueError("leak trace differs from raw log")
+            traces[series].append(trace)
+    spread=run.bounded_spread(traces["calibration"])
+    verdict=run.leak_verdict(traces["series"],spread)
     if spread!=evidence["bounded_spread_kib"] or verdict!=evidence["verdict"]:
         raise ValueError("leak verdict contradicts actual RSS trace")
     return verdict
@@ -134,7 +145,7 @@ def verify_group(plan,group,folder):
         or receipt.get("target")!=plan["target"] or receipt.get("head")!=plan["head"]
         or receipt.get("group")!=group["group"] or receipt.get("inventories")!=plan["inventories"]
         or receipt.get("driver_sha256")!=plan["driver_hashes"]["perf_gate_v2_run.py"]
-        or receipt.get("harness_sha256")!=plan["driver_hashes"]["perf_gate_harness.rs"]
+        or receipt.get("harness_sha256")!=plan["driver_hashes"]["perf_gate_v2_harness.rs"]
         or receipt.get("toolchain")!=legacy.TOOLCHAIN):
         raise ValueError("wrong identity, driver, workload or incomplete active receipt")
     for v,ref in (("base",plan["target"]),("candidate",plan["head"])):
@@ -146,10 +157,10 @@ def verify_group(plan,group,folder):
         if (receipt.get("manifest_sha256")!=plan["manifest_sha256"] or receipt.get("shard")!=group["shard"]
             or receipt.get("expected_shards")!=sum(g["group"]=="materials" for g in plan["groups"])):
             raise ValueError("wrong target manifest or material shard")
-        verdict=replay.verify_receipt(receipt,plan["target"],plan["head"],name,group["cases"])
-    elif name=="original": verdict=replay.verify_receipt(receipt,plan["target"],plan["head"],name)
+        verdict=replay.verify_receipt(receipt,plan["target"],plan["head"],name,group["cases"],folder)
+    elif name=="original": verdict=replay.verify_receipt(receipt,plan["target"],plan["head"],name,folder=folder)
     elif name=="temporal-release": verdict=verify_temporal(receipt,folder)
-    elif name=="leak-release": verdict=verify_leak(receipt,folder)
+    elif name=="leak-release": verdict=verify_leak(receipt,folder,group["reference"])
     elif name=="identity":
         verdict="NOT_APPLICABLE" if legacy.identical_programs(receipt["binaries"]["base"],receipt["binaries"]["candidate"]) else "FAIL"
     else: raise ValueError("unknown active group")
@@ -165,6 +176,17 @@ def aggregate(plan,folders):
     return {"target":plan["target"],"head":plan["head"],"groups":results,"status":policy.status_for(results.values())}
 
 
+def receipt_folders(root,attempt):
+    if type(attempt)!=int or attempt<1:
+        raise ValueError("missing exact workflow attempt")
+    prefix="gate-v2-active-"
+    suffix=f"-{attempt}"
+    entries=list(root.iterdir())
+    if not entries or any(not p.is_dir() or not p.name.startswith(prefix) or not p.name.endswith(suffix) for p in entries):
+        raise ValueError("unexpected artifact/attempt layout")
+    return {p.name[len(prefix):-len(suffix)]:p for p in entries}
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repo",type=Path,default=Path("."));p.add_argument("--base",required=True);p.add_argument("--head",required=True)
@@ -173,12 +195,7 @@ def main():
     if a.plan_out:
         a.plan_out.write_text(json.dumps(expected,indent=2)); print(json.dumps({"include":[{k:v for k,v in g.items() if k!="cases"} for g in expected["groups"]]}))
     if a.receipts:
-        if a.attempt is None or a.attempt<1: raise ValueError("missing exact workflow attempt")
-        suffix=f"-{a.attempt}"
-        dirs=[p for p in a.receipts.iterdir() if p.is_dir()]
-        if any(not p.name.startswith("gate-v2-active-") or not p.name.endswith(suffix) for p in dirs):
-            raise ValueError("unexpected artifact/attempt")
-        verdict=aggregate(expected,{p.name[len("gate-v2-active-"):-len(suffix)]:p for p in dirs})
+        verdict=aggregate(expected,receipt_folders(a.receipts,a.attempt))
         print(json.dumps(verdict,indent=2))
         if verdict["status"]=="FAIL": raise SystemExit(1)
         if verdict["status"]=="NOT_APPLICABLE": print("Both exact app and scene binaries are byte-identical; no resource comparison applicable.")

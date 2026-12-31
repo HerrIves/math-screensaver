@@ -195,7 +195,7 @@ def validate_manifest(manifest,target_materials,candidate_materials,target_sha, 
         state=c.get("state")
         common={"id","material","state",*FIXED}
         extra={"compare_target":set(),"compare_reference":{"approved_target","reference","limits"},
-               "retired":{"approved_target"}}.get(state)
+               "compare_approved":{"approved_target","reference_revision"}, "retired":{"approved_target"}}.get(state)
         if extra is None or set(c)!=common|extra:
             raise ValueError("unexpected material manifest fields")
         if state=="retired":
@@ -205,6 +205,11 @@ def validate_manifest(manifest,target_materials,candidate_materials,target_sha, 
         if state=="compare_target":
             if material not in target_materials:
                 raise ValueError("missing target case or approved reference")
+        elif state=="compare_approved":
+            if not approved(c) or not re.fullmatch(r"[a-f0-9]{40}",c["reference_revision"]):
+                raise ValueError("unapproved exact material reference")
+            if material in target_materials:
+                raise ValueError("existing material must compare with the target")
         elif state=="compare_reference":
             if not approved(c):
                 raise ValueError("missing or expired approval")

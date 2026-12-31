@@ -26,6 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ci/test_perf_gate.py
+          python3 ci/test_perf_gate_v2_driver.py
           python3 ci/test_perf_gate_v2.py
           python3 ci/test_perf_gate_v2_run.py
           python3 ci/test_gate_v2_historical.py
@@ -181,11 +182,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 ci/perf_gate_v2_run.py --group materials --shard "$SHARD" \
-            --qualification-manifest ci/perf_gate_materials.json \
+            --qualification-manifest ci/fixtures/release-gate-v2/original-material-manifest.json \
             --base 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
             --head 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
             --out "$RUNNER_TEMP/gate-v2-qualification"
-          python3 -c 'import json,sys; cases=json.load(open("ci/perf_gate_materials.json"))["cases"]; i=int(sys.argv[1])*4; print(json.dumps(cases[i:i+4]))' "$SHARD" > "$RUNNER_TEMP/gate-v2-qualification/cases.json"
+          python3 -c 'import json,sys; cases=json.load(open("ci/fixtures/release-gate-v2/original-material-manifest.json"))["cases"]; i=int(sys.argv[1])*4; print(json.dumps(cases[i:i+4]))' "$SHARD" > "$RUNNER_TEMP/gate-v2-qualification/cases.json"
           python3 ci/gate_v2_receipt.py --group materials --target 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
             --head 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 --cases "$RUNNER_TEMP/gate-v2-qualification/cases.json" \
             --receipt "$RUNNER_TEMP/gate-v2-qualification/evidence.json"
@@ -204,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        control: [transition-control, leak-control, auto-control, temporal-release, leak-release]
+        control: [leak-control, temporal-release, leak-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -238,14 +239,13 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  material-candidate:
-    name: V2 new-material proposal shard ${{ matrix.shard }} (not approval)
+  experimental-hitch-controls:
+    name: Experimental hitch predicate (#175) - ${{ matrix.control }}
     needs: smoke
     strategy:
       fail-fast: false
-      max-parallel: 7
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6]
+        control: [transition-control, auto-control]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -261,25 +261,20 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
           rustup toolchain install 1.101.0 --profile minimal
-      - name: Test proposed per-material case budgets and unchanged controls
+      - name: Qualify control on fresh processes
         env:
-          SHARD: ${{ matrix.shard }}
+          CONTROL: ${{ matrix.control }}
         run: |
           set -euo pipefail
-          manifest=ci/fixtures/release-gate-v2/proposed-material-manifest.json
-          out="$RUNNER_TEMP/gate-v2-qualification"
-          python3 ci/perf_gate_v2_run.py --group materials --shard "$SHARD" \
-            --qualification-manifest "$manifest" \
-            --base 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
-            --head f88cc7f5f2d016000332a795112957fd9f17be11 --out "$out"
-          python3 -c 'import json,sys; cases=json.load(open(sys.argv[1]))["cases"]; i=int(sys.argv[2])*4; print(json.dumps(cases[i:i+4]))' "$manifest" "$SHARD" > "$out/cases.json"
-          python3 ci/gate_v2_receipt.py --group materials --target 8a0c76c3fa8c600ba662f7ba648bcf20abbdb6b1 \
-            --head f88cc7f5f2d016000332a795112957fd9f17be11 --cases "$out/cases.json" --receipt "$out/evidence.json"
-      - name: Preserve per-material evidence (proposal only)
+          python3 ci/perf_gate_v2_run.py --group "$CONTROL" \
+            --base f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --head f88cc7f5f2d016000332a795112957fd9f17be11 \
+            --out "$RUNNER_TEMP/gate-v2-qualification"
+      - name: Preserve bounded and fault controls
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: v2-material-candidate-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: v2-${{ matrix.control }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-v2-qualification
           retention-days: 3
           if-no-files-found: error
@@ -393,10 +388,120 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  active-dry-plan:
+    name: V2 dry plan (unpublished synthetic target)
+    needs: smoke
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: |
+          set -euo pipefail
+          echo "matrix=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --matrix)" >> "$GITHUB_OUTPUT"
+
+  active-dry-measured:
+    name: V2 dry active group (${{ matrix.kind }}/${{ matrix.id }})
+    needs: active-dry-plan
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.active-dry-plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      KIND: ${{ matrix.kind }}
+      GROUP: ${{ matrix.group }}
+      GROUP_ID: ${{ matrix.id }}
+      SHARD: ${{ matrix.shard }}
+      ATTEMPT: ${{ github.run_attempt }}
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Materialize reviewed dry target
+        run: |
+          set -euo pipefail
+          refs=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --kind "$KIND")
+          base=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["base"])' <<< "$refs")
+          head=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["head"])' <<< "$refs")
+          printf 'BASE_SHA=%s\nMERGE_SHA=%s\n' "$base" "$head" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/target-driver" "$RUNNER_TEMP/dry-evidence/gate-v2-active-$GROUP_ID-$ATTEMPT"
+          git archive "$base" ci | tar -xf - -C "$RUNNER_TEMP/target-driver"
+          python3 "$RUNNER_TEMP/target-driver/ci/gate_v2_active.py" --base "$base" --head "$head"
+      - name: Install exact toolchain and official graphics packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev pkg-config time
+          rustup toolchain install 1.101.0 --profile minimal
+      - name: Measure dry active group
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/dry-evidence/gate-v2-active-$GROUP_ID-$ATTEMPT"
+          if [ "$GROUP" = schedule ]; then
+            python3 "$RUNNER_TEMP/target-driver/ci/loop_qualification.py" --production --revision "$MERGE_SHA" --out "$out"
+          else
+            python3 "$RUNNER_TEMP/target-driver/ci/perf_gate_v2_run.py" --active --group "$GROUP" --shard "$SHARD" --base "$BASE_SHA" --head "$MERGE_SHA" --out "$out"
+          fi
+      - name: Preserve dry active receipts with canonical group directories
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: v2-dry-${{ matrix.kind }}-${{ matrix.id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dry-evidence
+          retention-days: 3
+          if-no-files-found: error
+
+  active-dry-replay:
+    name: V2 independent dry active replay
+    needs: [active-dry-plan, active-dry-measured]
+    if: always() && github.event.pull_request.head.ref == 'ci/release-gate-v2'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual dry-plan and all measured groups
+        env:
+          PLAN: ${{ needs.active-dry-plan.result }}
+          MEASUREMENT: ${{ needs.active-dry-measured.result }}
+        run: test "$PLAN" = success && test "$MEASUREMENT" = success
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: v2-dry-identity-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dry-identity
+          merge-multiple: true
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: v2-dry-admission-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dry-admission
+          merge-multiple: true
+      - name: Replay identity and full admission separately
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          for kind in identity admission; do
+            refs=$(python3 ci/gate_v2_dry_run.py --gate "$GITHUB_SHA" --kind "$kind")
+            base=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["base"])' <<< "$refs")
+            head=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["head"])' <<< "$refs")
+            mkdir -p "$RUNNER_TEMP/target-driver"
+            git archive "$base" ci | tar -xf - -C "$RUNNER_TEMP/target-driver"
+            python3 "$RUNNER_TEMP/target-driver/ci/gate_v2_active.py" --base "$base" --head "$head" --receipts "$RUNNER_TEMP/dry-$kind" --attempt "$ATTEMPT"
+          done
+
   qualification-subsets:
     name: V2 measurement qualification subsets (not release acceptance)
     if: always() && github.event.pull_request.head.ref == 'ci/release-gate-v2' && github.event.pull_request.head.repo.full_name == github.repository
-    needs: [smoke, historical, discovery, material-baseline, material-candidate, temporal-controls, slow-shader, loop-controls]
+    needs: [smoke, historical, discovery, material-baseline, temporal-controls, slow-shader, loop-controls, active-dry-replay]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every expected qualification job
@@ -405,13 +510,13 @@ jobs:
           HISTORICAL: ${{ needs.historical.result }}
           DISCOVERY: ${{ needs.discovery.result }}
           MATERIAL: ${{ needs.material-baseline.result }}
-          PROPOSAL: ${{ needs.material-candidate.result }}
           TEMPORAL: ${{ needs.temporal-controls.result }}
           NEGATIVE: ${{ needs.slow-shader.result }}
           LOOP: ${{ needs.loop-controls.result }}
+          DRY: ${{ needs.active-dry-replay.result }}
         run: |
           set -euo pipefail
-          for result in "$SMOKE" "$HISTORICAL" "$DISCOVERY" "$MATERIAL" "$PROPOSAL" "$TEMPORAL" "$NEGATIVE" "$LOOP"; do
+          for result in "$SMOKE" "$HISTORICAL" "$DISCOVERY" "$MATERIAL" "$TEMPORAL" "$NEGATIVE" "$LOOP" "$DRY"; do
             test "$result" = success
           done
           echo "Measurement qualification subsets complete; discovery does not approve any material budget."

@@ -131,6 +131,8 @@ jobs:
       MERGE_SHA: ${{ github.sha }}
       GROUP: ${{ matrix.group }}
       SHARD: ${{ matrix.shard }}
+      GROUP_ID: ${{ matrix.id }}
+      ATTEMPT: ${{ github.run_attempt }}
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -143,7 +145,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
           test "$(git rev-parse HEAD)" = "$MERGE_SHA"
-          mkdir -p "$RUNNER_TEMP/target-driver" "$RUNNER_TEMP/active-evidence"
+          mkdir -p "$RUNNER_TEMP/target-driver" "$RUNNER_TEMP/active-evidence/gate-v2-active-$GROUP_ID-$ATTEMPT"
           git archive "$BASE_SHA" ci | tar -xf - -C "$RUNNER_TEMP/target-driver"
           python3 "$RUNNER_TEMP/target-driver/ci/gate_v2_active.py" --repo "$GITHUB_WORKSPACE" \
             --base "$BASE_SHA" --head "$MERGE_SHA" --plan-out "$RUNNER_TEMP/active-plan.json"
@@ -159,10 +161,10 @@ jobs:
           set -euo pipefail
           if [ "$GROUP" = schedule ]; then
             python3 "$RUNNER_TEMP/target-driver/ci/loop_qualification.py" --production \
-              --repo "$GITHUB_WORKSPACE" --revision "$MERGE_SHA" --out "$RUNNER_TEMP/active-evidence"
+              --repo "$GITHUB_WORKSPACE" --revision "$MERGE_SHA" --out "$RUNNER_TEMP/active-evidence/gate-v2-active-$GROUP_ID-$ATTEMPT"
           else
             python3 "$RUNNER_TEMP/target-driver/ci/perf_gate_v2_run.py" --active --group "$GROUP" --shard "$SHARD" \
-              --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$MERGE_SHA" --out "$RUNNER_TEMP/active-evidence"
+              --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$MERGE_SHA" --out "$RUNNER_TEMP/active-evidence/gate-v2-active-$GROUP_ID-$ATTEMPT"
           fi
       - name: Preserve all required evidence
         if: always()
@@ -211,7 +213,7 @@ jobs:
         with:
           pattern: gate-v2-active-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/active-receipts
-          merge-multiple: false
+          merge-multiple: true
       - name: Independently replay all target-planned measurements
         if: env.ACTIVE == 'true'
         run: |

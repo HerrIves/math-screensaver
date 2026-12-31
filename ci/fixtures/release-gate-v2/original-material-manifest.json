@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "material-gold",
+      "material": "gold",
+      "state": "compare_target",
+      "shape": "Trefoil",
+      "camera": "Orbit",
+      "width": 1920,
+      "height": 1080,
+      "zoom": 1,
+      "phase": 165,
+      "effect": "Comet",
+      "frames": 48
+    },
+    {
+      "id": "material-teal",
+      "material": "teal",
+      "state": "compare_target",
+      "shape": "Trefoil",
+      "camera": "Orbit",
+      "width": 1920,
+      "height": 1080,
+      "zoom": 1,
+      "phase": 165,
+      "effect": "Comet",
+      "frames": 48
+    },
+    {
+      "id": "material-blue",
+      "material": "blue",
+      "state": "compare_target",
+      "shape": "Trefoil",
+      "camera": "Orbit",
+      "width": 1920,
+      "height": 1080,
+      "zoom": 1,
+      "phase": 165,
+      "effect": "Comet",
+      "frames": 48
+    },
+    {
+      "id": "material-violet",
+      "material": "violet",
+      "state": "compare_target",
+      "shape": "Trefoil",
+      "camera": "Orbit",
+      "width": 1920,
+      "height": 1080,
+      "zoom": 1,
+      "phase": 165,
+      "effect": "Comet",
+      "frames": 48
+    },
+    {
+      "id": "material-pink",
+      "material": "pink",
+      "state": "compare_target",
+      "shape": "Trefoil",
+      "camera": "Orbit",
+      "width": 1920,
+      "height": 1080,
+      "zoom": 1,
+      "phase": 165,
+      "effect": "Comet",
+      "frames": 48
+    },
+    {
+      "id": "material-garland",
+      "material": "garland",
+      "state": "compare_target",
+      "shape": "Trefoil",
+      "camera": "Orbit",
+      "width": 1920,
+      "height": 1080,
+      "zoom": 1,
+      "phase": 165,
+      "effect": "Comet",
+      "frames": 48
+    }
+  ]
+}

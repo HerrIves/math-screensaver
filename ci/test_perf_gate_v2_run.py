@@ -77,12 +77,12 @@ class RunnerTests(unittest.TestCase):
     def test_leak_records_and_bounded_control(self):
         import json
         rows=[f"GATE_LEAK {i} rss_kib={20000+i} cache_entries=8 specialized=26/26 objects="+
-              json.dumps([[1,2,0]]*7+[[0,1,1]]+[[1,2,0]]*8) for i in range(1,13)]
+              json.dumps([[1,2,0]]*7+[[0,1,1]]+[[1,2,0]]*8) for i in range(1,run.LEAK_CYCLES+1)]
         data=run.parse_leak("\n".join(rows),26,True)
-        self.assertEqual(len(data),12)
+        self.assertEqual(len(data),run.LEAK_CYCLES)
         with self.assertRaises(ValueError): run.parse_leak("\n".join(rows[:-1]),26,True)
         with self.assertRaises(ValueError): run.parse_leak("\n".join(rows).replace("cache_entries=8","cache_entries=9"),26,True)
-        self.assertEqual(run.leak_delta(data),3)
+        self.assertEqual(run.leak_delta(data),run.LEAK_CYCLES-9)
         with self.assertRaises(ValueError): run.parse_leak("\n".join(rows).replace("[1, 2, 0]","[1, 2, 1]"),26,True)
 
     def test_reference_budget_normalization_preserves_raw(self):
@@ -113,12 +113,13 @@ class RunnerTests(unittest.TestCase):
 
     def test_leak_calibration_and_negative_control(self):
         def series(growth=0):
-            return [{"cycle":i,"rss_kib":100000+(i%2)*10+growth*i} for i in range(1,13)]
+            return [{"cycle":i,"rss_kib":100000+(i%2)*10+growth*i} for i in range(1,run.LEAK_CYCLES+1)]
         bounded=[series(),series()]
         spread=run.bounded_spread(bounded)
         self.assertEqual(spread,10)
         self.assertEqual(run.leak_verdict(bounded,spread),"PASS")
         self.assertEqual(run.leak_verdict([series(1024),series(1024)],spread),"FAIL")
+        self.assertEqual(run.leak_verdict([series(1024),series(1024)],4536),"FAIL")
         self.assertEqual(run.leak_verdict([series(),series(1024)],spread),"WARNING")
         # A step in one fresh process does not turn a two-series criterion
         # into a stricter one-series failure, nor expand the early spread.

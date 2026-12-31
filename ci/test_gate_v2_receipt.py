@@ -1,8 +1,11 @@
 import copy
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 import gate_v2_receipt as receipt
-import perf_gate as legacy
+import perf_gate_v2_driver as legacy
 import perf_gate_v2 as policy
 
 class ReceiptReplay(unittest.TestCase):
@@ -37,6 +40,35 @@ class ReceiptReplay(unittest.TestCase):
     def test_exact_replay(self):
         for slow,expected in ((False,"PASS"),(True,"FAIL")):
             self.assertEqual(receipt.replay_pair(self.make(slow),"materials")["status"],expected)
+
+    def test_replay_raw_steady_logs_and_reject_manipulation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp); label="original-1-1-base"
+            case="material-gold"; vector=json.dumps([1]*48)
+            raw="\n".join([
+                'GATE_ADAPTER Vulkan "llvmpipe"',
+                "GATE_INVENTORY gold",
+                "GATE_PREWARM material-gold frames=56 paths=1 wall_ms=2 cpu_ns=100",
+                "GATE_MATERIAL material-gold palette=gold",
+                "GATE_CPU material-gold warm_cpu_ns=1000000000",
+                "GATE_PROGRAM material-gold specialized=0/56 waits=[]",
+                f"GATE_RAW material-gold cold=1 prepare={vector} wall={vector} gpu={vector} submitted=1 vertices=6 total=1",
+            ])
+            stats={"cpu_seconds":1.0,"rss_kib":1.0,"wall_seconds":1.0,"time_reported_seconds":1.0}
+            data=legacy.parse_warm_scene(raw,[case],False,["gold"])
+            data["metrics"].update({"scene_process/"+k:stats[k] for k in ("cpu_seconds","rss_kib","wall_seconds")})
+            data.update(scene_process=stats,first_images={})
+            log=folder/f"{label}-scene.log"
+            log.write_text(raw)
+            (folder/f"{label}-scene-process.json").write_text(json.dumps(stats))
+            receipt.replay_scene_log(folder,label,data,[case],False,["gold"])
+            changed=copy.deepcopy(data); changed["metrics"][case+"/warm_cpu_seconds"]=0.5
+            with self.assertRaises(ValueError):
+                receipt.replay_scene_log(folder,label,changed,[case],False,["gold"])
+            for bad in (raw.replace("palette=gold","palette=teal"),raw.replace("GATE_PREWARM","MISSING_PREWARM")):
+                log.write_text(bad)
+                with self.assertRaises(ValueError):
+                    receipt.replay_scene_log(folder,label,data,[case],False,["gold"])
 
     def test_summary_tampering_invalid(self):
         raw=self.make(True)
