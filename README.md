@@ -2,7 +2,7 @@
 
 **Mathematical curves drawn as glowing threads of light.** Every shape is a formula. Pick one, fly along it, change what it is made of, or write your own.
 
-**[Download 1.0.0](#download-mathsaver-100) · [Watch the trailer ▶](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-trailer-42s.mp4)**
+**[Download 1.0.0](#download-mathsaver-100) · [Watch the New Year trailer ▶](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-Deep-Space-HNY-V12.mp4)**
 
 ![A star knot drawn in blue and violet neon light, with its formula and three flat projections](docs/images/hero.png)
 
@@ -17,6 +17,8 @@ A native program in Rust and wgpu for Windows, macOS and Linux. It needs no brow
 | Linux x86-64 | [AppImage](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-1.0.0-linux-x64.AppImage) | Make the file executable and run it (requires glibc 2.39+). |
 
 [All release files and portable ZIPs](https://github.com/HerrIves/math-screensaver/releases/tag/v1.0.0) · [SHA-256 checksums](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/SHA256SUMS.txt) · [Standalone SCR checksum](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/SHA256SUMS-standalone.txt)
+
+The 47-second Full HD trailer includes an animated promotional New Year finale. [Original 42-second trailer](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-trailer-42s.mp4) · [New Year trailer checksum](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/SHA256SUMS-trailer-v12.txt)
 
 Windows files are unsigned; macOS builds are ad-hoc signed and not notarized. Your OS may show a security warning. Only run trusted files and keep your system security protections enabled.
 
