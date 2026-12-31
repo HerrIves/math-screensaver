@@ -1,5 +1,7 @@
 name: Linux x64 release AppImage
 on:
+  push:
+    branches: [dot/linux-appimage-final-f88]
   pull_request:
     paths:
       - 'native/rust-prototype/packaging/linux/**'
