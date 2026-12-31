@@ -3091,6 +3091,24 @@ impl BackendChoice {
             .map_err(|error| format!("{error} ({})", info.name))
     }
 }
+pub struct FramePhases {
+    pub acquire_ms: f64,
+    pub encode_ms: f64,
+    pub present_ms: f64,
+    pub gpu_scene_ms: Option<f64>,
+}
+fn supported_test_present_mode(requested: wgpu::PresentMode, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    if supported.contains(&requested) { requested } else { wgpu::PresentMode::Fifo }
+}
+#[cfg(test)]
+#[test]
+fn presentation_test_never_selects_unsupported_mode() {
+    use wgpu::PresentMode::*;
+    assert_eq!(supported_test_present_mode(Mailbox, &[Fifo, Immediate]), Fifo);
+    assert_eq!(supported_test_present_mode(Immediate, &[Fifo, Mailbox]), Fifo);
+    assert_eq!(supported_test_present_mode(Mailbox, &[Fifo, Mailbox]), Mailbox);
+    assert_eq!(supported_test_present_mode(Fifo, &[Fifo, Immediate]), Fifo);
+}
 pub struct Renderer {
     pub adapter_name: String,
     pub(crate) instance: wgpu::Instance,
@@ -3104,6 +3122,7 @@ pub struct Renderer {
     ui: egui_wgpu::Renderer,
     pending_textures: egui::TexturesDelta,
     benchmark_timing: Option<GpuTiming>,
+    diagnostic_timing: Option<GpuTiming>,
 }
 impl Renderer {
     pub async fn new(
@@ -3166,6 +3185,7 @@ impl Renderer {
             ui,
             pending_textures: Default::default(),
             benchmark_timing: None,
+            diagnostic_timing: None,
         })
     }
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -3219,6 +3239,18 @@ impl Renderer {
         }
         enabled
     }
+    pub fn set_test_present_mode(&mut self, requested: Option<wgpu::PresentMode>) {
+        let requested = requested.unwrap_or(wgpu::PresentMode::Fifo);
+        let caps = self.surface.get_capabilities(&self.adapter);
+        let mode = supported_test_present_mode(requested, &caps.present_modes);
+        if mode != self.config.present_mode {
+            self.config.present_mode = mode;
+            self.surface.configure(&self.device, &self.config);
+            self.benchmark_timing = None;
+            self.diagnostic_timing = None;
+        }
+    }
+    pub fn present_mode(&self) -> wgpu::PresentMode { self.config.present_mode }
     pub fn take_benchmark_gpu_ms(&mut self) -> Option<f64> {
         self.benchmark_timing.as_mut()?.value.take()
     }
@@ -3227,7 +3259,9 @@ impl Renderer {
         vp: Viewport,
         ctx: &egui::Context,
         mut output: egui::FullOutput,
-    ) -> Result<(), wgpu::SurfaceError> {
+        diagnostics: bool,
+    ) -> Result<Option<FramePhases>, wgpu::SurfaceError> {
+        let begin = diagnostics.then(std::time::Instant::now);
         let frame = match self.surface.get_current_texture() {
             Ok(frame) => frame,
             Err(error) => {
@@ -3235,6 +3269,7 @@ impl Renderer {
                 return Err(error);
             }
         };
+        let acquired = diagnostics.then(std::time::Instant::now);
         self.pending_textures
             .append(std::mem::take(&mut output.textures_delta));
         output.textures_delta = std::mem::take(&mut self.pending_textures);
@@ -3243,10 +3278,16 @@ impl Renderer {
             ..Default::default()
         });
         let dim = self.dimensions();
-        let sample = self
-            .benchmark_timing
-            .as_mut()
-            .is_some_and(|t| t.ready(&self.device, &self.queue));
+        let diagnostic = diagnostics && self.benchmark_timing.is_none();
+        if diagnostic && self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            if self.diagnostic_timing.is_none() {
+                self.diagnostic_timing = Some(GpuTiming::new(&self.device));
+            }
+        } else {
+            self.diagnostic_timing = None;
+        }
+        let timing = if diagnostic { &mut self.diagnostic_timing } else { &mut self.benchmark_timing };
+        let sample = timing.as_mut().is_some_and(|t| t.ready(&self.device, &self.queue));
         encode_frame_timed(
             &self.device,
             &self.queue,
@@ -3259,16 +3300,23 @@ impl Renderer {
             output,
             dim,
             if sample {
-                self.benchmark_timing.as_ref()
+                timing.as_ref()
             } else {
                 None
             },
         );
         if sample {
-            self.benchmark_timing.as_mut().unwrap().submitted();
+            timing.as_mut().unwrap().submitted();
         }
+        let encoded = diagnostics.then(std::time::Instant::now);
+        let gpu_scene_ms = if diagnostic { timing.as_mut().and_then(|t| t.value.take()) } else { None };
         frame.present();
-        Ok(())
+        Ok(begin.zip(acquired).zip(encoded).map(|((b, a), e)| FramePhases {
+            acquire_ms: a.duration_since(b).as_secs_f64()*1000.,
+            encode_ms: e.duration_since(a).as_secs_f64()*1000.,
+            present_ms: e.elapsed().as_secs_f64()*1000.,
+            gpu_scene_ms,
+        }))
     }
 }
 #[cfg(test)]

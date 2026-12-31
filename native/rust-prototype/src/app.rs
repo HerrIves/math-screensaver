@@ -246,6 +246,9 @@ struct Diagnostics {
     cache_samples: u64,
     cache_full: u32,
     cache_max_ms: f32,
+    test_phases: Vec<[f64;4]>,
+    test_gpu: Vec<f64>,
+    test_context: String,
     history: History,
     /// Runs only while diagnostics is on.
     sampler: Option<Sampler>,
@@ -464,13 +467,15 @@ fn frame_rate_ui(ui: &mut egui::Ui, fps: &mut ExperimentFps, max_active: bool) {
     );
 }
 
-fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark, paused: bool) {
+fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark, paused: bool, presentation_test: bool) {
     ui.add_enabled(
-        benchmark.available && !paused,
+        benchmark.available && !paused && !presentation_test,
         egui::Checkbox::new(&mut benchmark.requested, "Max FPS"),
     );
     ui.label(
-        RichText::new(if paused {
+        RichText::new(if presentation_test {
+            "Select a normal frame rate to use Max FPS."
+        } else if paused {
             "Resume motion before benchmarking."
         } else if benchmark.available {
             "Attempt uncapped presentation. Uncheck or Esc to stop."
@@ -1058,6 +1063,9 @@ impl App {
         d.intervals = 0;
         d.interval_sum = 0.;
         d.interval_samples.clear();
+        d.test_phases.clear();
+        d.test_gpu.clear();
+        d.test_context.clear();
     }
     pub fn record_cache_update(&mut self, event: Option<(u32, f32, bool)>) {
         if self.diagnostics.enabled {
@@ -1075,6 +1083,18 @@ impl App {
     }
     pub fn diagnostics_enabled(&self) -> bool {
         self.diagnostics.enabled
+    }
+    pub fn record_test_phases(&mut self, prepare_ms: f64, phases: crate::gpu::FramePhases,
+                              actual: wgpu::PresentMode, dim: [u32;2]) {
+        let d = &mut self.diagnostics;
+        if !d.enabled { return; }
+        if d.test_phases.len() < 512 {
+            d.test_phases.push([prepare_ms, phases.acquire_ms, phases.encode_ms, phases.present_ms]);
+        }
+        if let Some(gpu) = phases.gpu_scene_ms {
+            if d.test_gpu.len() < 512 { d.test_gpu.push(gpu); }
+        }
+        d.test_context = format!("test={:?} actual={:?} refresh={:.1} size={}x{}", self.experiment_fps, actual, self.refresh_hz, dim[0], dim[1]);
     }
     pub fn record_present(&mut self, elapsed: f64) {
         let target = if self.paused || self.benchmark.active() {
@@ -1166,6 +1186,21 @@ impl App {
                 self.save_error.as_str()
             }
         );
+        let mut line = line;
+        if !d.test_phases.is_empty() {
+            let mean = |i:usize| d.test_phases.iter().map(|x|x[i]).sum::<f64>() / d.test_phases.len() as f64;
+            let p95 = |i:usize| {
+                let mut x: Vec<_> = d.test_phases.iter().map(|x| x[i]).collect();
+                x.sort_by(f64::total_cmp);
+                x[(x.len()-1)*95/100]
+            };
+            let gpu = if d.test_gpu.is_empty() { "N/A".into() } else {
+                format!("{:.2}ms/{}",d.test_gpu.iter().sum::<f64>()/d.test_gpu.len() as f64,d.test_gpu.len())
+            };
+            line.push_str(&format!(" | {} | phases mean/p95 ms prep {:.2}/{:.2} acquire {:.2}/{:.2} encode {:.2}/{:.2} present {:.2}/{:.2} GPU scene {}", d.test_context,mean(0),p95(0),mean(1),p95(1),mean(2),p95(2),mean(3),p95(3),gpu));
+        }
+        d.test_phases.clear();
+        d.test_gpu.clear();
         d.lines.push_back(line);
         while d.lines.len() > 20 {
             d.lines.pop_front();
@@ -1196,6 +1231,9 @@ impl App {
         d.intervals = 0;
         d.interval_sum = 0.;
         d.interval_samples.clear();
+        d.test_phases.clear();
+        d.test_gpu.clear();
+        d.test_context.clear();
         d.latest.clear();
         d.lines.clear();
         d.render_error = "";
@@ -2443,7 +2481,7 @@ impl App {
                                             self.benchmark.active(),
                                         );
                                     }
-                                    max_fps_ui(ui, &mut self.benchmark, self.paused);
+                                    max_fps_ui(ui, &mut self.benchmark, self.paused, experiment_fps.test_present_mode().is_some());
                                     if self.curve.xy_upright {
                                         let now = ui.input(|i| i.time);
                                         let label = if self.holiday.preview_active(now) {
