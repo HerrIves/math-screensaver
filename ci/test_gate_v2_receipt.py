@@ -87,17 +87,31 @@ class ReceiptReplay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp); n=policy.STARTUP_SAMPLES
             stats={"adapter":"llvmpipe","sha256":"a"*64,"wall_seconds":.4,"rss_kib":100000.0,
-                   "cpu_seconds":.2,"time_reported_seconds":.4}
+                   "cpu_seconds":.2,"time_reported_seconds":.4,"cache_hits":3,"cache_misses":0}
+            cold={**stats,"wall_seconds":2.5,"cache_entries":1,"cache_hits":0,"cache_misses":3}
             row={"raw":{"base":[dict(stats) for _ in range(n)],"candidate":[dict(stats) for _ in range(n)]},
+                 "cold_report":{"base":dict(cold),"candidate":dict(cold)},
+                 "protocol":"isolated_prefilled_mesa_cache_v1",
                  "candidate":policy.absolute_startup([.4]*n,[100000.0]*n)}
             data={"qualification_adapter":"llvmpipe","absolute":{"startup":{name:copy.deepcopy(row) for name in legacy.FIRST}}}
             for name in legacy.FIRST:
+                for v in ("base","candidate"):
+                    label=f"report-cold-start-{v}-{name}"
+                    (folder/f"{label}-process.json").write_text(json.dumps(cold))
+                    (folder/f"{label}.log").write_text('Offscreen adapter: AdapterInfo { name: "llvmpipe", device_type: Cpu, backend: Vulkan }\ndisk shader cache:  hits = 0, misses = 3\n')
                 for i,v in enumerate(series_order(n)):
                     label=f"absolute-start-1-{i+1}-{v}-{name}"
                     (folder/f"{label}-process.json").write_text(json.dumps(stats))
-                    (folder/f"{label}.log").write_text('Offscreen adapter: AdapterInfo { name: "llvmpipe", device_type: Cpu, backend: Vulkan }\n')
+                    (folder/f"{label}.log").write_text('Offscreen adapter: AdapterInfo { name: "llvmpipe", device_type: Cpu, backend: Vulkan }\ndisk shader cache:  hits = 3, misses = 0\n')
             self.assertTrue(all(x=="PASS" for x in receipt.replay_absolute_startup(data,folder)))
-            data["absolute"]["startup"][next(iter(legacy.FIRST))]["raw"]["candidate"][0]["rss_kib"]=90000
+            name=next(iter(legacy.FIRST))
+            mutated=copy.deepcopy(data)
+            mutated["absolute"]["startup"][name]["raw"]["candidate"][0]["cache_hits"]=0
+            with self.assertRaises(ValueError): receipt.replay_absolute_startup(mutated,folder)
+            mutated=copy.deepcopy(data)
+            del mutated["absolute"]["startup"][name]["cold_report"]
+            with self.assertRaises((ValueError,KeyError)): receipt.replay_absolute_startup(mutated,folder)
+            data["absolute"]["startup"][name]["raw"]["candidate"][0]["rss_kib"]=90000
             with self.assertRaises(ValueError): receipt.replay_absolute_startup(data,folder)
 
     def test_replay_original_rss_from_per_process_files(self):

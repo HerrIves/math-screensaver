@@ -200,17 +200,49 @@ def replay_absolute_startup(receipt,folder=None):
         raise ValueError("missing required startup workload")
     statuses=[]
     for name,row in absolute["startup"].items():
+        if row.get("protocol")!="isolated_prefilled_mesa_cache_v1":
+            raise ValueError("wrong startup cache protocol")
         result={}
-        for variant in ("base","candidate"):
-            raw=row["raw"][variant]
-            if any(r["adapter"]!=receipt["qualification_adapter"] for r in raw):
+        cold=row["cold_report"]
+        if set(cold)!={"base","candidate"}:
+            raise ValueError("missing cold startup diagnostic")
+        def check_capture(record):
+            if record["adapter"]!=receipt["qualification_adapter"]:
                 raise ValueError("startup adapter mismatch")
+            if not isinstance(record["sha256"],str) or not re.fullmatch(r"[a-f0-9]{64}",record["sha256"]):
+                raise ValueError("invalid startup image evidence")
+            for key in ("wall_seconds","rss_kib","cpu_seconds","time_reported_seconds"):
+                policy.positive(record[key])
+            for key in ("cache_hits","cache_misses"):
+                if type(record[key]) is not int or record[key]<0:
+                    raise ValueError("invalid Mesa startup cache statistics")
+        def check_file(label,record):
+            if folder is None: return
+            stats=json.loads((folder/f"{label}-process.json").read_text())
+            log=(folder/f"{label}.log").read_text()
+            matches=re.findall(r'^Offscreen adapter: AdapterInfo \{ name: "([^"]+)",([^\n]*)\}$',log,re.M)
+            if len(matches)!=1 or matches[0][0]!=stats["adapter"] or "backend: Vulkan" not in matches[0][1] or "device_type: Cpu" not in matches[0][1]:
+                raise ValueError("startup raw adapter mismatch")
+            cache_stats=re.findall(r"^disk shader cache:\s+hits = (\d+), misses = (\d+)$",log,re.M)
+            if (not cache_stats or sum(int(h) for h,_ in cache_stats)!=stats["cache_hits"] or
+                    sum(int(m) for _,m in cache_stats)!=stats["cache_misses"]):
+                raise ValueError("startup cache statistics differ from raw Mesa log")
+            if stats!=record:
+                raise ValueError("startup process receipt differs from per-run evidence")
+        for variant in ("base","candidate"):
+            check_capture(cold[variant])
+            if type(cold[variant]["cache_entries"]) is not int or cold[variant]["cache_entries"]<=0:
+                raise ValueError("prefill did not populate startup cache")
+            check_file(f"report-cold-start-{variant}-{name}",cold[variant])
+            raw=row["raw"][variant]
             n=policy.STARTUP_SAMPLES
             if len(raw) not in (n,2*n):
                 raise ValueError("wrong number of startup captures")
             a=raw[:n]; b=raw[n:] or None
-            if any(not isinstance(r["sha256"],str) or not re.fullmatch(r"[a-f0-9]{64}",r["sha256"]) for r in raw):
-                raise ValueError("invalid startup image evidence")
+            for record in raw:
+                check_capture(record)
+                if record["cache_hits"]<=0:
+                    raise ValueError("warm startup did not hit Mesa disk cache")
             result[variant]=policy.absolute_startup([r["wall_seconds"] for r in a],
                 [r["rss_kib"] for r in a],[r["wall_seconds"] for r in b] if b else None,
                 [r["rss_kib"] for r in b] if b else None)
@@ -219,13 +251,7 @@ def replay_absolute_startup(receipt,folder=None):
                 indexes={v:0 if series==1 else n for v in variants}
                 for i,v in enumerate(x for x in series_order(n) if x in variants):
                     label=f"absolute-start-{series}-{i+1}-{v}-{name}"
-                    stats=json.loads((folder/f"{label}-process.json").read_text())
-                    log=(folder/f"{label}.log").read_text()
-                    matches=re.findall(r'^Offscreen adapter: AdapterInfo \{ name: "([^"]+)",([^\n]*)\}$',log,re.M)
-                    if len(matches)!=1 or matches[0][0]!=stats["adapter"] or "backend: Vulkan" not in matches[0][1] or "device_type: Cpu" not in matches[0][1]:
-                        raise ValueError("startup raw adapter mismatch")
-                    if stats!=row["raw"][v][indexes[v]]:
-                        raise ValueError("startup process receipt differs from per-run evidence")
+                    check_file(label,row["raw"][v][indexes[v]])
                     indexes[v]+=1
         for k in ("latency","rss"):
             verdict=observed_growth(result["candidate"][k],result["base"][k])

@@ -26,14 +26,27 @@ class RunnerTests(unittest.TestCase):
     def test_confirm_absolute_startup(self):
         with tempfile.TemporaryDirectory() as d:
             out=Path(d); raw={"base":0,"candidate":0}
-            def first(build,*args):
-                v=build["ref"]; raw[v]+=1
+            paths={}
+            def first(build,options,root,env,out,label,name):
+                v=build["ref"]; cache=Path(env["MESA_SHADER_CACHE_DIR"])
+                self.assertEqual(env["MESA_SHADER_CACHE_DISABLE"],"false")
+                if label.startswith("report-cold"):
+                    self.assertFalse(list(cache.iterdir()))
+                    paths[v]=cache
+                    entry=cache/"aa"/("b"*38)
+                    entry.parent.mkdir(); entry.write_bytes(b"cache")
+                    return {"wall_seconds":2.5,"rss_kib":500000,"cpu_seconds":.3,"adapter":"llvmpipe"}
+                self.assertEqual(paths[v],cache)
+                raw[v]+=1
                 return {"wall_seconds": 1.01 if v=="candidate" and raw[v] in (1,21,22) else .4,
                         "rss_kib":100000,"cpu_seconds":.3,"adapter":"llvmpipe"}
             r={"absolute":{"startup":{}},"qualification_adapter":"llvmpipe"}
             with patch.object(run,"first_image",side_effect=first):
                 result=run.collect_first({"base":{"ref":"base"},"candidate":{"ref":"candidate"}},
                     "test",[],out,{},out,r)
+            self.assertNotEqual(paths["base"],paths["candidate"])
+            self.assertEqual(result["cold_report"]["candidate"]["wall_seconds"],2.5)
+            self.assertEqual(result["cold_report"]["candidate"]["cache_entries"],1)
             self.assertEqual(raw,{"base":20,"candidate":40})
             self.assertEqual(result["candidate"]["latency"]["status"],"FAIL")
             self.assertEqual(result["base"]["latency"]["status"],"PASS")

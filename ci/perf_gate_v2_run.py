@@ -143,6 +143,12 @@ def first_image(build, args, root, env, out, label, name):
         if not pixels.startswith(header) or len(pixels)!=len(header)+1920*1080*3 or not any(pixels[len(header):]):
             raise ValueError(f"{name}: invalid first-image dimensions or blank frame")
         stats["adapter"]=adapters[0][0]
+        cache_stats=re.findall(r"^disk shader cache:\s+hits = (\d+), misses = (\d+)$",text,re.M)
+        if not cache_stats: raise ValueError(f"{name}: missing Mesa disk cache statistics")
+        stats["cache_hits"]=sum(int(h) for h,_ in cache_stats)
+        stats["cache_misses"]=sum(int(m) for _,m in cache_stats)
+        if label.startswith("absolute-start-") and stats["cache_hits"]==0:
+            raise ValueError(f"{name}: warm startup did not hit Mesa disk cache")
         stats["sha256"]=hashlib.sha256(pixels).hexdigest()
         (out/f"{label}-{name}-process.json").write_text(json.dumps(stats))
         print(label, name, json.dumps(stats), flush=True)
@@ -157,15 +163,39 @@ def series_order(n, start=0):
 
 def collect_first(builds, name, args, root, env, out, receipt):
     raw={"base":[], "candidate":[]}
+    # Independent caches for each variant and workload. The first capture
+    # starts with an empty cache and is reported, not used for the latency
+    # cap. All subsequent fresh processes use that same pre-filled cache.
+    cold={}
+    warm_env={}
+    for v in raw:
+        cache=Path(tempfile.mkdtemp(prefix=f"startup-{name}-{v}-",dir=root))
+        warm_env[v]={**{k:x for k,x in env.items() if not k.startswith("MESA_SHADER_CACHE_") and not k.startswith("MESA_DISK_CACHE_")},
+                     "MESA_SHADER_CACHE_DISABLE":"false","MESA_SHADER_CACHE_DIR":str(cache),
+                     "MESA_DISK_CACHE_SINGLE_FILE":"false","MESA_DISK_CACHE_DATABASE":"false",
+                     "MESA_DISK_CACHE_MULTI_FILE":"true","MESA_SHADER_CACHE_SHOW_STATS":"true"}
+        cold[v]=first_image(builds[v],args,root,warm_env[v],out,f"report-cold-start-{v}",name)
+        if cold[v]["adapter"]!=receipt["qualification_adapter"]:
+            raise ValueError("cold first-image adapter changed")
+        # A cache directory or its index alone is not proof of populated
+        # multi-file shader data. Require entries before measuring warm starts.
+        entries=sum(1 for f in cache.rglob("*") if f.is_file() and
+                    re.fullmatch(r"[a-f0-9]{2}",f.parent.name) and
+                    re.fullmatch(r"[a-f0-9]{38}",f.name) and f.stat().st_size>0)
+        if entries==0: raise ValueError(f"{name}/{v}: Mesa startup cache was not populated")
+        cold[v]["cache_entries"]=entries
+        print("startup cache prefill",name,v,entries,"entries",flush=True)
+        (out/f"report-cold-start-{v}-{name}-process.json").write_text(json.dumps(cold[v]))
+    protocol="isolated_prefilled_mesa_cache_v1"
     def add(series, variants):
         order=[v for v in series_order(policy.STARTUP_SAMPLES) if v in variants]
         for i,v in enumerate(order):
             label=f"absolute-start-{series}-{i+1}-{v}"
-            observation=first_image(builds[v],args,root,env,out,label,name)
+            observation=first_image(builds[v],args,root,warm_env[v],out,label,name)
             if observation["adapter"]!=receipt["qualification_adapter"]:
                 raise ValueError("first-image adapter changed")
             raw[v].append(observation)
-            receipt["absolute"]["startup"][name]={"raw":raw,"status":"RUNNING"}
+            receipt["absolute"]["startup"][name]={"raw":raw,"cold_report":cold,"protocol":protocol,"status":"RUNNING"}
             write_receipt(out,receipt)
     add(1,set(raw))
     triggered={v for v in raw if any(r["wall_seconds"]>policy.STARTUP_P95_SECONDS or
@@ -189,6 +219,8 @@ def collect_first(builds, name, args, root, env, out, receipt):
             candidate["status"]="WARNING"
             candidate["reason"]="positive_observed_growth_within_cap"
     result["raw"]=raw
+    result["cold_report"]=cold
+    result["protocol"]=protocol
     return result
 
 
@@ -775,7 +807,7 @@ def main():
              "driver_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
              "cpu_model":next((l.split(":",1)[1].strip() for l in Path("/proc/cpuinfo").read_text().splitlines() if l.startswith("model name")),platform.machine()),
              "runner_image":os.environ.get("ImageOS"),"runner_image_version":os.environ.get("ImageVersion"),
-             "mesa_disk_cache":"disabled","inventories":{k:sorted(v) for k,v in inventories.items()},
+             "mesa_disk_cache":"disabled_except_isolated_prefilled_startup","inventories":{k:sorted(v) for k,v in inventories.items()},
              "comparisons":{},"absolute":{"startup":{}}}
     write_receipt(out,receipt)
     with tempfile.TemporaryDirectory(prefix="gate-v2-qualification-") as tmp:
