@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MathSaver
+Comment=Explore mathematical curves and patterns
+Exec=math-saver-native --window
+Icon=mathsaver
+Terminal=false
+Categories=Education;Math;
