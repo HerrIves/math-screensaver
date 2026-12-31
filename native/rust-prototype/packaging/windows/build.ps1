@@ -96,6 +96,14 @@ if ($setupSignature -ne 'NotSigned') { throw 'Unexpected setup signature status'
     note='Unsigned installer. SHA-256 integrity receipt, not executable signing or physical OS acceptance.'
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Output 'INSTALLER-BUILD-INFO.json') -Encoding utf8
 "$setupHash  MathSaver-1.0.0-Windows-x64-Setup.exe" | Set-Content -LiteralPath (Join-Path $Output 'SHA256SUMS.txt') -Encoding ascii
-& (Join-Path $PSScriptRoot 'smoke.ps1') -Setup $Setup -Output $Output -Payload $Payload
+# Compile a non-distributed QA variant only to drive the same uninstall
+# event/helper in the headless runner; the release Setup has no test hook.
+$QaOutput = Join-Path $Work 'settings-cleanup-qa'
+New-Item -ItemType Directory -Path $QaOutput | Out-Null
+& $ISCC "/DPayloadDir=$Payload" "/DOutputDir=$QaOutput" '/DSettingsCleanupTest=1' (Join-Path $PSScriptRoot 'MathSaver.iss') 2>&1 | Tee-Object -FilePath (Join-Path $Output 'settings-cleanup-qa-compiler.log')
+if ($LASTEXITCODE -ne 0) { throw 'Settings cleanup QA compiler failed' }
+$SettingsQaSetup = Join-Path $QaOutput 'MathSaver-settings-cleanup-QA.exe'
+if (!(Test-Path -LiteralPath $SettingsQaSetup)) { throw 'Settings cleanup QA installer not generated' }
+& (Join-Path $PSScriptRoot 'smoke.ps1') -Setup $Setup -Output $Output -Payload $Payload -SettingsQaSetup $SettingsQaSetup
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Get-Content -LiteralPath (Join-Path $Output 'INSTALLER-BUILD-INFO.json')

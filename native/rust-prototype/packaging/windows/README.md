@@ -28,8 +28,17 @@ their own timer/selection separately. Enterprise policy can override user
 selection. The previous string selection, or absence, is retained in an
 installer-only key, restored/removed on uninstall only if MathSaver is still
 selected, then the installer-only value is removed. If another saver is selected,
-uninstall leaves that setting untouched. Existing profile directories and
-other user files are not part of setup or uninstall.
+uninstall leaves that setting untouched. Existing profiles are retained by default. An interactive uninstall offers
+the unchecked **Delete all saved settings** checkbox. Continue and confirm
+the standard uninstall prompt to delete this Windows user's local MathSaver
+profile at %LOCALAPPDATA%\HerrIves\MathSaver\data (including its
+profile-v1.1 subdirectory). Cancel, leave the box unchecked, or use silent
+uninstall to keep it. In-place reinstall/update keeps settings. Deletion
+only runs after the installed executable and screensaver have been removed;
+the fixed local profile path and its ancestors must not be reparse points.
+Directory reparse points within the profile are removed without traversing
+their targets. Other directories and files outside the profile are retained.
+If cleanup cannot complete safely, it is skipped/reported.
 
 ## Provenance and reproducibility
 
@@ -65,7 +74,13 @@ provenance, SHA-256 and Authenticode status. `smoke.ps1` runs only on disposable
 GitHub-hosted Windows: real Setup install, installed binary hash/stamp/shortcut
 verification, exact installed executable offscreen WARP rendering, opt-in and
 default behavior, removal and restoration including a changed selection, and
-profile/lock/timeout preservation. The test additionally checks a real distinct
+profile/lock/timeout preservation. A separate QA-only build simulates unchecked,
+confirmed and cancelled cleanup selections through the actual uninstaller
+process, checks in-place reinstall, rejects a redirected profile root and
+verifies files outside the profile (including a nested junction target) are
+untouched. The production silent uninstaller has no test selection switch.
+The QA binary is built under the temporary work directory, never released.
+This verifies the event/helper, not the visible checkbox interaction. The test additionally checks a real distinct
 8.3 alias only if the hosted filesystem returns an existing alias that resolves
 back to the exact path; it explicitly skips that case when such an alias is not
 available. It never changes filesystem short-name policy. It does not claim that Windows actually
