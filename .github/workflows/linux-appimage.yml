@@ -27,9 +27,9 @@ jobs:
     timeout-minutes: 15
     env:
       PKG: native/rust-prototype/packaging/linux
-      SOURCE_RUN: ${{ inputs.source_run || '52882575274' }}
-      ZIP_SHA256: ${{ inputs.zip_sha256 || '6d6af33f8a45ea157fd5a5f3dcf39676e439d40c3ea5a120347d46d9fe382c91' }}
-      REVISION: ${{ inputs.revision || 'f88cc7f5f2d016000332a795112957fd9f17be11' }}
+      SOURCE_RUN: ${{ inputs.source_run || '53005394374' }}
+      ZIP_SHA256: ${{ inputs.zip_sha256 || 'a251d4e2af594885e8c53003a7660aa1451e7eb3dd7f8767dbab30f51a8b643b' }}
+      REVISION: ${{ inputs.revision || '33aa473fb4553f4b6352889c9ab833fbe7c8ae4e' }}
       VERSION: ${{ inputs.version || '1.0.0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
