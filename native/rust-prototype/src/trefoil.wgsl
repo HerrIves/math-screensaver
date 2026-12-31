@@ -1133,7 +1133,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let r=max(1.2*fade,0.00001);
     let glow_width=sqrt(glow0*glow0+1.44);
     let mid_width=sqrt(mid0*mid0+1.44);
-    let aa=mix(1.2,0.52,smoothstep(0.35,0.8,fade));
+    let aa=mix(1.2,0.80,smoothstep(0.35,0.8,fade));
     let footprint=sqrt(r*r+aa*aa);
     let outer=0.035*exp(-d2/(glow_width*glow_width)*4.0)*(glow0/glow_width);
     let middle=0.18*exp(-d2/(mid_width*mid_width)*4.0)*(mid0/mid_width);
