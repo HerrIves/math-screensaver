@@ -273,8 +273,8 @@ mod native_black {
                     DeleteDC(dc);
                     panic!("SelectObject failed");
                 }
-                let white = PatBlt(dc, 0, 0, 8, 8, 0x00ff0062) != 0
-                    && GetPixel(dc, 3, 3) == 0x00ffffff;
+                let white =
+                    PatBlt(dc, 0, 0, 8, 8, 0x00ff0062) != 0 && GetPixel(dc, 3, 3) == 0x00ffffff;
                 let result = fill_black(
                     dc,
                     &Rect {
