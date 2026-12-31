@@ -127,7 +127,7 @@ class ReceiptReplay(unittest.TestCase):
             data={"qualification_adapter":"llvmpipe","binaries":{v:{"specialized_ribbon":False} for v in ("base","candidate")},
                   "absolute":{"scene":{"raw":{v:[dict(stats) for _ in range(n)] for v in ("base","candidate")},
                   "cold_report":{v:dict(cold) for v in ("base","candidate")},
-                  "candidate":policy.absolute_scene([100000]*n),"protocol":"original_8_plus_48_no_rehearsal_prefilled_cache_v1"}}}
+                  "base":policy.absolute_scene([100000]*n),"candidate":{**policy.absolute_scene([100000]*n),"observed_median_delta_percent":0.0},"protocol":"original_8_plus_48_no_rehearsal_prefilled_cache_v1"}}}
             for v in ("base","candidate"):
                 label=f"report-cold-scene-{v}"
                 (folder/f"{label}-scene.log").write_text(log+"\ndisk shader cache:  hits = 0, misses = 3\n")
@@ -137,6 +137,10 @@ class ReceiptReplay(unittest.TestCase):
                 (folder/f"{label}-scene.log").write_text(log+"\ndisk shader cache:  hits = 3, misses = 0\n")
                 (folder/f"{label}-scene-process.json").write_text(json.dumps(stats))
             self.assertEqual(receipt.replay_scene_cap(data,folder),"PASS")
+            for key in ("mean","maximum","hard_cap","hard_breaches","first_mean","rss_policy"):
+                mutated=copy.deepcopy(data)
+                mutated["absolute"]["scene"]["candidate"][key]="tampered"
+                with self.assertRaises(ValueError): receipt.replay_scene_cap(mutated,folder)
             mutated=copy.deepcopy(data)
             mutated["absolute"]["scene"]["raw"]["candidate"][0]["cache_hits"]=0
             with self.assertRaises(ValueError): receipt.replay_scene_cap(mutated,folder)

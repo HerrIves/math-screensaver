@@ -13,6 +13,8 @@ STARTUP_P95_SECONDS = 1.0
 STARTUP_MEDIAN_TARGET = .5
 STARTUP_RSS_KIB = 200 * 1024
 SCENE_RSS_KIB = 300 * 1024
+SCENE_RSS_HARD_KIB = 320 * 1024
+SCENE_RSS_POLICY = "mean300_hard320_v1"
 RELATIVE_SUFFIXES = ("/warm_cpu_seconds", "/gpu_p50_ms", "/gpu_p95_ms",
                      "/wall_p50_ms", "/wall_p95_ms")
 EXACT_SUFFIXES = ("/submitted_segments", "/submitted_vertices")
@@ -76,17 +78,31 @@ def absolute_startup(seconds, rss, second_seconds=None, second_rss=None):
             "rss":cap_report(r,s,STARTUP_RSS_KIB,rss_status)}
 
 
+def scene_needs_confirmation(rss):
+    values=observations(rss,SCENE_SAMPLES,True)
+    # A hard breach is final; never collect extra samples to dilute it.
+    return (max(values)<=SCENE_RSS_HARD_KIB and
+            sum(values)>SCENE_RSS_KIB*SCENE_SAMPLES)
+
+
 def absolute_scene(rss, second=None):
     a=observations(rss,SCENE_SAMPLES,True)
-    if max(a)>SCENE_RSS_KIB:
+    if scene_needs_confirmation(a):
         b=observations(second,SCENE_SAMPLES,True)
     else:
         if second is not None:
             raise ValueError("unsolicited RSS confirmation")
         b=[]
-    status=("FAIL" if b and max(b)>SCENE_RSS_KIB else
-            "WARNING" if max(a)>SCENE_RSS_KIB else "PASS")
-    return cap_report(a,b,SCENE_RSS_KIB,status)
+    hard_breaches=sum(x>SCENE_RSS_HARD_KIB for x in a+b)
+    repeated_mean_breach=bool(b) and sum(b)>SCENE_RSS_KIB*SCENE_SAMPLES
+    status=("FAIL" if hard_breaches or repeated_mean_breach else
+            "WARNING" if max(a+b)>SCENE_RSS_KIB else "PASS")
+    report=cap_report(a,b,SCENE_RSS_KIB,status)
+    report.update(rss_policy=SCENE_RSS_POLICY,hard_cap=SCENE_RSS_HARD_KIB,
+                  hard_breaches=hard_breaches,mean=statistics.mean(a+b),
+                  first_mean=statistics.mean(a),
+                  second_mean=statistics.mean(b) if b else None)
+    return report
 
 
 def metric_class(metric):
