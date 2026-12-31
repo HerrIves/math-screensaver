@@ -2708,16 +2708,7 @@ impl SceneGpu {
                 (self.cache.segments) * 6..(self.cache.segments + 1) * 6,
                 0..1,
             );
-        } else if self.indexed_enabled && self.metal_absolute_indices.is_some() {
-            pass.set_pipeline(specialized.unwrap_or(core));
-            pass.set_index_buffer(
-                self.metal_absolute_indices.as_ref().unwrap().slice(..),
-                wgpu::IndexFormat::Uint32,
-            );
-            for range in &self.ranges {
-                pass.draw_indexed(range.start * 6..range.end * 6, 0, 0..1);
-            }
-        } else if self.indexed_enabled {
+        } else if self.indexed_enabled && self.metal_absolute_indices.is_none() {
             pass.set_pipeline(specialized.unwrap_or(compact_core));
             pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
             for range in &self.ranges {
@@ -2736,8 +2727,19 @@ impl SceneGpu {
             }
         } else {
             pass.set_pipeline(specialized.unwrap_or(core));
-            for range in &self.ranges {
-                pass.draw(range.start * 6..range.end * 6, 0..1);
+            if let Some(indices) = self
+                .metal_absolute_indices
+                .as_ref()
+                .filter(|_| self.indexed_enabled)
+            {
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                for range in &self.ranges {
+                    pass.draw_indexed(range.start * 6..range.end * 6, 0, 0..1);
+                }
+            } else {
+                for range in &self.ranges {
+                    pass.draw(range.start * 6..range.end * 6, 0..1);
+                }
             }
         }
         if let Some(discharge) = self.electric.as_ref().filter(|d| d.draw_edges > 0) {

@@ -55,7 +55,7 @@ The images are actual native development captures; the Settings image reflects t
 
 ## Run it
 
-The current test candidate is version 0.2.0. There is no published release yet. Successful [TEST package builds](https://github.com/HerrIves/math-screensaver/actions/workflows/owner-native-platform-packages.yml) may offer downloadable artifacts; GitHub sign-in is required and artifacts expire. To build from source, you need [Rust](https://rustup.rs/), and on Windows also the Visual Studio C++ Build Tools. The project is developed with Rust 1.101.0.
+The current test candidate targets the first public release, version 1.0.0. There is no published release yet. Successful [TEST package builds](https://github.com/HerrIves/math-screensaver/actions/workflows/owner-native-platform-packages.yml) may offer downloadable artifacts; GitHub sign-in is required and artifacts expire. To build from source, you need [Rust](https://rustup.rs/), and on Windows also the Visual Studio C++ Build Tools. The project is developed with Rust 1.101.0.
 
 ```text
 git clone https://github.com/HerrIves/math-screensaver
@@ -64,7 +64,7 @@ rustup toolchain install 1.101.0 --profile minimal
 cargo +1.101.0 run --release --locked -- --window
 ```
 
-To build the draft 0.2.0 candidate before it lands on `main`, run `git switch release/r130-specialized-candidate` in the cloned repository before running Cargo.
+To build the draft 1.0.0 candidate before it lands on `main`, run `git switch release/r130-specialized-candidate` in the cloned repository before running Cargo.
 
 Without `--window` it starts in full screen.
 
@@ -84,7 +84,7 @@ Settings and your own formulas stay in a folder on your computer. There is no au
 
 **Propose to collection** shows your formula first. A second click opens a GitHub issue form in your browser. The URL sends the proposal title and, when short enough, the formula to GitHub; it may remain in browser history. For longer formulas, only the title is sent and you can copy the body yourself. Nothing is posted automatically: only you can submit the issue.
 
-If you used version 1.0, see [Profiles and compatibility](docs/PROFILES.md).
+If you used the original frozen version 1.0 before this native release, see [Profiles and compatibility](docs/PROFILES.md).
 
 ## Add a shape
 
