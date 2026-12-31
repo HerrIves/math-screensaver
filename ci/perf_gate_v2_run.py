@@ -140,13 +140,107 @@ def scene_caps(builds,root,env,out,receipt):
     return result
 
 
+TRANSITION=re.compile(r"^GATE_TRANSITION (\S+) wall=(\[[^\]]*\]) programs=(\[[^\]]*\])$",re.M)
+LEAK=re.compile(r"^GATE_LEAK (\d+) rss_kib=(\d+) cache_entries=(\d+) specialized=(\d+)/(\d+) objects=(\[.*\])$",re.M)
+
+
+def parse_transition(text, case, specialized):
+    matches=TRANSITION.findall(text)
+    if len(matches)!=1 or text.count("GATE_TRANSITION")!=1 or matches[0][0]!=case:
+        raise ValueError("missing or malformed transition result")
+    _,wall,programs=matches[0]
+    wall=policy.observations(json.loads(wall),legacy.FRAMES)
+    programs=json.loads(programs)
+    if not isinstance(programs,list) or len(programs)!=legacy.FRAMES:
+        raise ValueError("incomplete transition trace")
+    first=None
+    if specialized:
+        if "specialized" not in programs:
+            raise ValueError("new material never reached specialization")
+        first=programs.index("specialized")
+        if programs!=["shared"]*first+["specialized"]*(legacy.FRAMES-first):
+            raise ValueError("wrong or reverted transition program")
+    elif programs!=["general"]*legacy.FRAMES:
+        raise ValueError("unexpected legacy transition program")
+    return {"wall_ms":wall,"programs":programs,"ready_frame":first,"worst_ms":max(wall)}
+
+
+def parse_leak(text, count, specialized):
+    rows=LEAK.findall(text)
+    if text.count("GATE_LEAK")!=12 or len(rows)!=12:
+        raise ValueError("incomplete leak trace")
+    values=[]
+    for i,(cycle,rss,cache,used,total,objects) in enumerate(rows,1):
+        cycle,rss,cache,used,total=map(int,(cycle,rss,cache,used,total))
+        objects=json.loads(objects)
+        if (cycle!=i or rss<=0 or cache>8 or total!=count or used!=(count if specialized else 0)
+                or not isinstance(objects,list) or len(objects)!=16 or
+                any(not isinstance(row,list) or len(row)!=2 or
+                    any(type(value)!=int or value<0 for value in row) for row in objects)):
+            raise ValueError("invalid leak observation")
+        values.append({"cycle":cycle,"rss_kib":rss,"cache_entries":cache,"objects":objects})
+    stable=[(v["cache_entries"],v["objects"]) for v in values[4:]]
+    if any(v!=stable[0] for v in stable):
+        raise ValueError("live object or bounded cache instability")
+    return values
+
+
+def leak_delta(records):
+    if len(records)!=12: raise ValueError("incorrect leak cycle count")
+    return min(r["rss_kib"] for r in records[9:12])-max(r["rss_kib"] for r in records[4:7])
+
+
+def mode_capture(build, env, out, label, mode, cases):
+    text,stats=legacy.timed([str(build["scene"])],build["tree"]/legacy.RUST,
+                            {**env,"PERF_GATE_CASES":",".join(cases),
+                             "PERF_GATE_FRAMES":str(legacy.FRAMES),mode:"1"},out/f"{label}.log")
+    for line in text.splitlines():
+        if line.startswith("GATE_"): print(line,flush=True)
+    adapters=legacy.ADAPTER.findall(text)
+    inventory=re.findall(r"^GATE_INVENTORY ([a-z0-9,-]+)$",text,re.M)
+    if len(adapters)!=1 or "llvmpipe" not in adapters[0].lower():
+        raise ValueError("unexpected transition/leak adapter")
+    if inventory!=[",".join(sorted(build["materials"]))] or text.count("GATE_INVENTORY")!=1:
+        raise ValueError("unexpected transition/leak inventory")
+    return text,stats,adapters[0]
+
+
+def smoke(builds,root,env,out,receipt):
+    results={}
+    for v,b in builds.items():
+        # Compile and execute the transplanted harness's own Rust unit tests
+        # on the very source tree used for the scene binary.
+        test=legacy.command(["cargo","+"+legacy.TOOLCHAIN,"test","--release","--locked",
+                             "--bin","math-saver-resource-gate","perf_gate_harness::tests"],
+                            b["tree"]/legacy.RUST,env=env,capture_output=True)
+        print(test.stdout, test.stderr,flush=True)
+        stats=legacy.measure(builds,v,["trefoil-orbit-fhd","material-teal"],root,env,out,
+                             "smoke-"+v,False)
+        text,transition_stats,adapter=mode_capture(b,env,out,"smoke-transition-"+v,
+                                                   "PERF_GATE_TRANSITION",["transition-material-teal"])
+        transition=parse_transition(text,"transition-material-teal",b["specialized_ribbon"])
+        if adapter!=stats["adapter"]: raise ValueError("adapter changed during smoke")
+        material_ids=["material-"+x for x in sorted(b["materials"])]
+        text,leak_stats,adapter=mode_capture(b,env,out,"smoke-leak-"+v,"PERF_GATE_LEAK",material_ids)
+        if adapter!=stats["adapter"]: raise ValueError("adapter changed during smoke")
+        trace=parse_leak(text,len(material_ids),b["specialized_ribbon"])
+        results[v]={"warm":stats,"transition":transition,"transition_process":transition_stats,
+                    "leak":trace,"leak_process":leak_stats,"leak_delta_kib":leak_delta(trace)}
+        receipt["smoke"]=results; write_receipt(out,receipt)
+    if results["base"]["warm"]["adapter"]!=results["candidate"]["warm"]["adapter"]:
+        raise ValueError("adapter differs between builds")
+    # These traces establish compatibility, not a fully calibrated transition
+    # or leak predicate. Preserve them for bounded-control qualification.
+    return "UNQUALIFIED_SMOKE"
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo",type=Path,default=Path("."))
     parser.add_argument("--base",required=True)
     parser.add_argument("--head",required=True)
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--group",choices=("original","materials","discovery"),required=True)
+    parser.add_argument("--group",choices=("original","materials","discovery","smoke"),required=True)
     parser.add_argument("--shard",type=int,default=0)
     parser.add_argument("--qualification-manifest",type=Path,
                         help="Explicit proposed manifest for qualification only; never trusted production policy")
@@ -187,7 +281,9 @@ def main():
                 byrev[r]["materials"]=inventories[r]
             builds={"base":byrev[base],"candidate":byrev[head]}
             receipt["binaries"]={v:{k:b[k] for k in ("ref","app_sha256","scene_sha256","specialized_ribbon")} for v,b in builds.items()}
-            if args.group=="original":
+            if args.group=="smoke":
+                receipt["subset_status"]=smoke(builds,root,env,out,receipt)
+            elif args.group=="original":
                 comparison=compare_group(builds,ORIGINAL,root,env,out,receipt,"original")
                 statuses=[comparison["status"]]
                 for name, options in legacy.FIRST.items():
@@ -232,8 +328,10 @@ def main():
             raise
         finally:
             write_receipt(out,receipt)
-            for r in byrev:
-                legacy.git(repo,"worktree","remove","--force",str(byrev[r]["tree"]))
+            for r in dict.fromkeys((base,head)):
+                tree=root/r[:12]
+                if (tree/".git").exists():
+                    legacy.git(repo,"worktree","remove","--force",str(tree))
         print(json.dumps({"scope":receipt["scope"],"subset_status":receipt["subset_status"]}),flush=True)
         if receipt["subset_status"]=="WARNING":
             print("::warning title=Gate v2 qualification::Complete measured subset with warnings")
