@@ -31,8 +31,9 @@ lvp=$(find /usr/share/vulkan/icd.d -type f -name 'lvp_icd*.json' -print -quit)
 test -n "$lvp"
 export VK_DRIVER_FILES="$lvp"
 export XDG_RUNTIME_DIR="$output/runtime"
-mkdir -m 700 "$XDG_RUNTIME_DIR"
-"$image" --appimage-extract-and-run --backend vulkan --profile "$output/profile" --curve 'Christmas tree' --garland --capture-size 1280x720 --capture "$output/tree.ppm" > capture.log 2>&1
+mkdir -m 700 "$XDG_RUNTIME_DIR" "$output/profile"
+"$image" --appimage-extract-and-run --backend vulkan --profile "$output/profile" --curve 'Christmas tree' --garland --capture-size 1280x720 --capture "$output/tree.ppm" 2>&1 | tee capture.log
+grep -q 'Offscreen adapter:.*llvmpipe.*backend: Vulkan' capture.log
 python3 - <<'PY'
 from pathlib import Path
 p = Path("tree.ppm").read_bytes()
