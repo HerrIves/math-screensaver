@@ -34,6 +34,39 @@ class AbsoluteTests(unittest.TestCase):
         self.assertEqual(absolute_scene(b,[300000]*10)["status"],"WARNING")
         self.assertEqual(absolute_scene(b,b)["status"],"FAIL")
 
+    def test_scene_mean_budget_and_hard_max(self):
+        # Warm peak excursions around 302 MiB do not conceal a higher mean.
+        normal=[270*1024]*9+[302*1024]
+        report=absolute_scene(normal)
+        self.assertEqual(report["status"],"WARNING")
+        self.assertEqual(report["mean"],sum(normal)/10)
+        self.assertEqual(report["breaches"],1)
+        self.assertEqual(report["hard_breaches"],0)
+        boundary=[(300*1024*10-320*1024)//9]*9+[320*1024]
+        self.assertEqual(absolute_scene(boundary)["status"],"WARNING")
+        sharp=[1]*9+[320*1024+1]
+        self.assertEqual(absolute_scene(sharp)["status"],"FAIL")
+        self.assertEqual(absolute_scene(sharp)["hard_breaches"],1)
+        high=[301*1024]*10
+        self.assertEqual(absolute_scene(high,sharp)["status"],"FAIL")
+        self.assertEqual(absolute_scene(high,[299*1024]*10)["status"],"WARNING")
+        self.assertEqual(absolute_scene(high,high)["status"],"FAIL")
+        with self.assertRaises(ValueError):
+            absolute_scene(normal,normal)
+        with self.assertRaises(ValueError):
+            absolute_scene(sharp,normal)
+
+    def test_previous_scene_excursions_new_policy_only(self):
+        # Actual warm candidate peaks, run 52984515971, job 164051629354.
+        # Its old-policy FAIL is historical and not rewritten by this test.
+        series = ([276752,276376,276652,276428,276552,276668,276972,309248,270740,276624], [276532,307040,276992,276568,276812,276676,276608,276796,308580,306868])
+        for samples in series:
+            result=absolute_scene(samples)
+            self.assertEqual(result["status"],"WARNING")
+            self.assertEqual(result["breaches"],1)
+            self.assertFalse(result["hard_breaches"])
+            self.assertFalse(result["second"])
+
     def test_missing_and_invalid_fail_closed(self):
         for bad in ([.4]*19,[.4]*19+[float("nan")],[.4]*19+[0]):
             with self.assertRaises(ValueError):

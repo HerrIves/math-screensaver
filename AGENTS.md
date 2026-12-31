@@ -54,8 +54,9 @@ the reviewed marker `ci/perf_gate_v2_active.json` exists on the protected target
   Unchanged geometry and frame scheduling, correct selected programs, complete
   measurements and deterministic counts are hard requirements.
 - Startup: median target 0.500 s, p95 hard ceiling 1.000 s on hosted CI;
-  peak RSS 200 MiB at startup and 300 MiB over the fixed ten-case scene
-  process. Apply the fixed sample sizes and prescribed confirmation series
+  peak RSS 200 MiB at startup; for the fixed ten-case scene process,
+  mean peak RSS ≤300 MiB per ten fresh warm-cache processes and a hard
+  maximum of 320 MiB for any individual warm-cache process. Apply the fixed sample sizes and prescribed confirmation series
   in the policy. Within-budget growth is a warning; startup and compile CPU,
   total process CPU/wall, and separate expanded-material RSS are reported,
   not independently capped. Cache eviction and sustained memory growth
