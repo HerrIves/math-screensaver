@@ -150,7 +150,7 @@ def build(args):
         capacity_mib = max(64, (sum(p.stat().st_size for p in stage.rglob('*')
             if p.is_file()) + 1024 * 1024 - 1) // (1024 * 1024) + 32)
         command('hdiutil', 'create', '-size', f'{capacity_mib}m', '-fs', 'HFS+',
-                '-volname', f'MathSaver {args.version}', '-format', 'UDRW', raw)
+                '-volname', f'MathSaver {args.version}', raw)
         raw_mount = temp / 'raw-mount'
         raw_mount.mkdir()
         try:
