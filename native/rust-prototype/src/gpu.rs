@@ -1670,6 +1670,17 @@ impl ElectricGpu {
     }
 }
 
+fn is_metal(device: &wgpu::Device) -> bool {
+    // SAFETY: check the backend handle's presence, without accessing it.
+    #[cfg(target_os = "macos")]
+    return unsafe { device.as_hal::<wgpu::hal::api::Metal, _, _>(|d| d.is_some()) }
+        .unwrap_or(false);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = device;
+        false
+    }
+}
 fn is_vulkan(device: &wgpu::Device) -> bool {
     // SAFETY: the handle is only checked for presence, never used or destroyed.
     #[cfg(not(target_os = "macos"))]
@@ -1716,6 +1727,7 @@ pub struct SceneGpu {
     transition_loading: Option<mpsc::Receiver<RibbonPipelines>>,
     transition_active: bool,
     quad_indices: wgpu::Buffer,
+    metal_absolute_indices: Option<wgpu::Buffer>,
     indexed_enabled: bool,
     mini_buffer: wgpu::Buffer,
     packed_count: u32,
@@ -1870,6 +1882,29 @@ impl SceneGpu {
             contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX,
         });
+        // Some Metal implementations lose the ribbon in the base-vertex/
+        // base-instance indexed draw. Use absolute direct-vertex IDs instead:
+        // same two triangles and four corners, no offset draw and no new shader.
+        let metal_absolute_indices = is_metal(device).then(|| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Metal absolute ribbon indices"),
+                size: u64::from(MAX_SEGMENTS + 1) * 6 * 4,
+                usage: wgpu::BufferUsages::INDEX,
+                mapped_at_creation: true,
+            });
+            {
+                let mut mapped = buffer.slice(..).get_mapped_range_mut();
+                for (seg, quad) in bytemuck::cast_slice_mut::<u8, u32>(&mut mapped)
+                    .chunks_exact_mut(6)
+                    .enumerate()
+                {
+                    let b = seg as u32 * 6;
+                    quad.copy_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 5]);
+                }
+            }
+            buffer.unmap();
+            buffer
+        });
         Self {
             // MATHSAVER_SPECIALIZED=0 keeps the shared program, for comparisons.
             specialized_enabled: std::env::var_os("MATHSAVER_SPECIALIZED")
@@ -1884,6 +1919,7 @@ impl SceneGpu {
             transition_loading: None,
             transition_active: false,
             quad_indices,
+            metal_absolute_indices,
             indexed_enabled: false,
             mini_buffer,
             packed_count: 0,
@@ -2096,7 +2132,8 @@ impl SceneGpu {
     fn specialized_key(&self) -> Option<RibbonKey> {
         let key = self.ribbon_key.filter(|_| self.specialized_enabled)?;
         Some(RibbonKey {
-            compact: self.packed_enabled || self.indexed_enabled,
+            compact: self.packed_enabled
+                || (self.indexed_enabled && self.metal_absolute_indices.is_none()),
             ..key
         })
     }
@@ -2671,6 +2708,15 @@ impl SceneGpu {
                 (self.cache.segments) * 6..(self.cache.segments + 1) * 6,
                 0..1,
             );
+        } else if self.indexed_enabled && self.metal_absolute_indices.is_some() {
+            pass.set_pipeline(specialized.unwrap_or(core));
+            pass.set_index_buffer(
+                self.metal_absolute_indices.as_ref().unwrap().slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            for range in &self.ranges {
+                pass.draw_indexed(range.start * 6..range.end * 6, 0, 0..1);
+            }
         } else if self.indexed_enabled {
             pass.set_pipeline(specialized.unwrap_or(compact_core));
             pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint16);

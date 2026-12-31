@@ -624,6 +624,19 @@ those separate workload results; no general GPU or Apple speed claim follows.
   GPU timestamp queries: record unsupported measurements as unavailable,
   not zero. A virtual Apple/ARM result is not physical Apple Silicon power,
   GPU performance or release qualification.
+- For Metal ribbon indexing, absolute 32-bit direct-corner indices with zero
+  base vertex and zero first instance can avoid the observed grouped-index
+  backend failure without changing the culled ranges, triangle order,
+  fragment specialization or shader source. The Metal-only static buffer
+  costs 6.00 MiB; retain the ordinary grouped 16-bit path on other backends.
+  Always compare actual indexed output against the same prepared culled direct
+  reference, including visible ribbon coverage and a temporal sequence. Keep
+  strict diagnostic parity results even when the unchanged owner-approved
+  perceptual static and temporal checks pass; do not treat either outcome as
+  physical energy evidence. See [R130 Metal correction evidence](native/rust-prototype/R130-RELEASE-CANDIDATE.md#metal-absolute-index-correction-2026-12-31).
+  Other independent indexed pipelines (including the trajectory-context
+  second group) need their own coverage; do not infer a defect or fix from
+  ribbon-only evidence.
 
 
 ### Energy-first acceptance (owner direction, 28 Dec 2026)
