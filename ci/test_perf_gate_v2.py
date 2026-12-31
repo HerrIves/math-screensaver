@@ -103,6 +103,11 @@ class ManifestTests(unittest.TestCase):
                       "submitted_segments":1,"submitted_vertices":1})
         m={"schema":1,"cases":[gold,new]}
         self.assertEqual(len(validate_manifest(m,{"gold"},{"gold","new"},"a"*40)),2)
+        self.assertEqual(len(validate_manifest(m,{"gold"},{"gold","new"},"c"*40,
+                                             approved_target_equivalent=lambda prior: prior=="a"*40)),2)
+        with self.assertRaises(ValueError):
+            validate_manifest(m,{"gold"},{"gold","new"},"c"*40,
+                              approved_target_equivalent=lambda prior: False)
         for changes in ({"approved_target":"b"*40},{"reference":"material-missing"},{"limits":{}},
                         {"state":"compare_target"}):
             with self.assertRaises(ValueError):

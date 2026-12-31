@@ -29,8 +29,8 @@ class RunnerTests(unittest.TestCase):
             def first(build,*args):
                 v=build["ref"]; raw[v]+=1
                 return {"wall_seconds": 1.01 if v=="candidate" and raw[v] in (1,21,22) else .4,
-                        "rss_kib":100000,"cpu_seconds":.3}
-            r={"absolute":{"startup":{}}}
+                        "rss_kib":100000,"cpu_seconds":.3,"adapter":"llvmpipe"}
+            r={"absolute":{"startup":{}},"qualification_adapter":"llvmpipe"}
             with patch.object(run,"first_image",side_effect=first):
                 result=run.collect_first({"base":{"ref":"base"},"candidate":{"ref":"candidate"}},
                     "test",[],out,{},out,r)
@@ -43,8 +43,8 @@ class RunnerTests(unittest.TestCase):
             out=Path(d); counts={"base":0,"candidate":0}
             def measure(builds,v,*args):
                 counts[v]+=1
-                return {"scene_process":{"rss_kib":307201 if v=="candidate" and counts[v] in (1,11) else 300000}}
-            r={"absolute":{}}
+                return {"adapter":"llvmpipe","scene_process":{"rss_kib":307201 if v=="candidate" and counts[v] in (1,11) else 300000}}
+            r={"absolute":{},"qualification_adapter":"llvmpipe"}
             with patch.object(run.legacy,"measure",side_effect=measure):
                 result=run.scene_caps({},out,{},out,r)
             self.assertEqual(counts,{"base":10,"candidate":20})
@@ -53,25 +53,82 @@ class RunnerTests(unittest.TestCase):
     def test_transition_program_sequence(self):
         def record(programs):
             import json
-            return ("GATE_TRANSITION transition-material-teal wall="+json.dumps([10.0]*len(programs))+
-                    " programs="+json.dumps(programs))
+            wall=json.dumps([10.0]*len(programs))
+            used=8+programs.count("specialized") if "general" not in programs else 0
+            return ("GATE_TRANSITION transition-material-teal wall="+wall+" programs="+json.dumps(programs)+
+                    "\nGATE_MATERIAL transition-material-teal palette=teal"+
+                    f"\nGATE_PROGRAM transition-material-teal specialized={used}/56 waits=[1.0]"+
+                    f"\nGATE_RAW transition-material-teal cold=1 prepare={wall} wall={wall} gpu={wall} submitted=48 vertices=288 total=100")
+
         self.assertEqual(run.parse_transition(record(["shared"]*3+["specialized"]*45),
                                               "transition-material-teal",True)["ready_frame"],3)
         for bad in (["shared"]*48,["specialized"]*47+["shared"],["general"]*48):
             with self.assertRaises(ValueError):
                 run.parse_transition(record(bad),"transition-material-teal",True)
-        self.assertIsNone(run.parse_transition(record(["general"]*48),
+        self.assertIsNone(run.parse_transition(record(["general"]*48).replace("waits=[1.0]","waits=[]"),
                                               "transition-material-teal",False)["ready_frame"])
+        with self.assertRaises(ValueError):
+            run.parse_transition(record(["shared"]*3+["specialized"]*45).replace("palette=teal","palette=gold"),
+                                 "transition-material-teal",True)
+        with self.assertRaises(ValueError):
+            run.parse_transition(record(["shared"]*3+["specialized"]*45).replace("specialized=53/56","specialized=56/56"),
+                                 "transition-material-teal",True)
 
     def test_leak_records_and_bounded_control(self):
         import json
         rows=[f"GATE_LEAK {i} rss_kib={20000+i} cache_entries=8 specialized=26/26 objects="+
-              json.dumps([[1,2]]*16) for i in range(1,13)]
+              json.dumps([[1,2,0]]*7+[[0,1,1]]+[[1,2,0]]*8) for i in range(1,13)]
         data=run.parse_leak("\n".join(rows),26,True)
         self.assertEqual(len(data),12)
         with self.assertRaises(ValueError): run.parse_leak("\n".join(rows[:-1]),26,True)
         with self.assertRaises(ValueError): run.parse_leak("\n".join(rows).replace("cache_entries=8","cache_entries=9"),26,True)
         self.assertEqual(run.leak_delta(data),3)
+        with self.assertRaises(ValueError): run.parse_leak("\n".join(rows).replace("[1, 2, 0]","[1, 2, 1]"),26,True)
+
+    def test_reference_budget_normalization_preserves_raw(self):
+        names=("warm_cpu_seconds","gpu_p50_ms","gpu_p95_ms","wall_p50_ms","wall_p95_ms",
+               "submitted_segments","submitted_vertices")
+        limits={k:2 for k in names}
+        original={"adapter":"llvmpipe","metrics":{f"material-new/{k}":4 for k in names}}
+        result=run.reference_metrics(original,"material-new","material-new",limits)
+        self.assertEqual(original["metrics"]["material-new/gpu_p50_ms"],4)
+        self.assertEqual(result["metrics"]["material-new/gpu_p50_ms"],2)
+        with self.assertRaises(ValueError):
+            run.reference_metrics(original,"material-missing","material-new",limits)
+
+    def test_reference_only_one_material_slow(self):
+        old={"adapter":"llvmpipe","metrics":{f"material-gold/{k}":10 for k in run.policy.BUDGET_METRICS}}
+        new={"adapter":"llvmpipe","metrics":{f"material-other/{k}":10 for k in run.policy.BUDGET_METRICS}}
+        new["metrics"]["material-other/gpu_p50_ms"]=30
+        limits={k:1.0 for k in run.policy.BUDGET_METRICS}
+        def b(a,c,i):
+            names=run.legacy.block_order(i)
+            return [{"variant":v,"result":a if v=="base" else c} for v in names]
+        a=run.reference_metrics(old,"material-gold","material-other",None)
+        c=run.reference_metrics(new,"material-other","material-other",limits)
+        calibration=run.legacy.calibrate_blocks([b(a,a,i) for i in range(3)])
+        summary=run.legacy.compare_calibrated([b(a,c,i) for i in range(5)],calibration)
+        self.assertEqual([k for k,v in summary.items() if v["verdict"]=="confirmed_regression"],
+                         ["material-other/gpu_p50_ms"])
+
+    def test_leak_calibration_and_negative_control(self):
+        def series(growth=0):
+            return [{"cycle":i,"rss_kib":100000+(i%2)*10+growth*i} for i in range(1,13)]
+        bounded=[series(),series()]
+        spread=run.bounded_spread(bounded)
+        self.assertEqual(spread,10)
+        self.assertEqual(run.leak_verdict(bounded,spread),"PASS")
+        self.assertEqual(run.leak_verdict([series(1024),series(1024)],spread),"FAIL")
+        self.assertEqual(run.leak_verdict([series(),series(1024)],spread),"WARNING")
+        with self.assertRaises(ValueError): run.bounded_spread([series(1024),series(1024)])
+
+    def test_transition_control(self):
+        good={"worst_ms":20}
+        bad={"worst_ms":502}
+        limits={"excess_ms":100,"multiple":10}
+        self.assertEqual(run.transition_verdict([good,good],[15,15],limits),"PASS")
+        self.assertEqual(run.transition_verdict([good,bad],[15,15],limits),"WARNING")
+        self.assertEqual(run.transition_verdict([bad,bad],[15,15],limits),"FAIL")
 
 if __name__=="__main__":
     unittest.main()

@@ -3,6 +3,13 @@
 use super::*;
 
 pub(super) fn performance_gate_render() {
+    // The isolated executable cannot link all unrelated product libtests.
+    // Exercise its pure helper checks in the actual measured binary instead.
+    if std::env::var("PERF_GATE_SELFTEST").as_deref() == Ok("1") {
+        verify_helpers();
+        eprintln!("GATE_SELFTEST 3/3");
+        return;
+    }
     let ids = std::env::var("PERF_GATE_CASES").expect("fixed cases");
     let warm_cpu = match std::env::var("PERF_GATE_WARM_CPU").as_deref() {
         Ok("1") => true,
@@ -20,6 +27,13 @@ pub(super) fn performance_gate_render() {
         _ => panic!("invalid PERF_GATE_LEAK"),
     };
     assert!(!leak || (warm_cpu && !transition), "leak mode requires warm mode only");
+    let inject_hitch = std::env::var("PERF_GATE_FAULT_HITCH").as_deref() == Ok("1");
+    let inject_leak = std::env::var("PERF_GATE_FAULT_LEAK").as_deref() == Ok("1");
+    assert!(!inject_hitch || transition, "hitch control requires transition mode");
+    assert!(!inject_leak || leak, "leak control requires leak mode");
+    if inject_hitch { eprintln!("GATE_FAULT transition-500ms"); }
+    if inject_leak { eprintln!("GATE_FAULT retained-1MiB-per-cycle"); }
+
     if warm_cpu {
         let mut supported: Vec<_> = Palette::ALL.into_iter().map(palette_slug).collect();
         supported.sort_unstable();
@@ -56,7 +70,7 @@ pub(super) fn performance_gate_render() {
     // The renderer hands its device to the background shader compilation.
     let device = std::sync::Arc::new(device);
     if leak {
-        leak_cycles(&instance, &device, &queue, &ids);
+        leak_cycles(&instance, &device, &queue, &ids, inject_leak);
         return;
     }
     let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -140,6 +154,9 @@ pub(super) fn performance_gate_render() {
             cam.phase = phase + elapsed * 21.6 / f64::from(zoom).sqrt();
             cam.yaw = if follow == Follow::Orbit { (elapsed * 0.12) as f32 } else { 0. };
             let begin = std::time::Instant::now();
+            if inject_hitch && i == 8 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
             let frame_palette = if transition && i < 8 { Palette::Gold } else { palette };
             scene.prepare(&queue,&curve,1,&mut cam,frame_palette,effect,vp,elapsed as f32);
             let prepare = begin.elapsed().as_secs_f64()*1000.;
@@ -226,7 +243,7 @@ pub(super) fn performance_gate_render() {
 // only repeated cycle boundaries of the same long-lived renderer are compared.
 fn leak_cycles(
     instance: &wgpu::Instance, device: &std::sync::Arc<wgpu::Device>,
-    queue: &wgpu::Queue, ids: &str,
+    queue: &wgpu::Queue, ids: &str, inject_leak: bool,
 ) {
     let ids: Vec<_> = ids.split(',').collect();
     let palettes: Vec<_> = ids.iter().map(|id| material_palette(id)).collect();
@@ -252,6 +269,7 @@ fn leak_cycles(
     cam.zoom = 1.;
     cam.phase = 165.;
     let mut baseline_objects = None;
+    let mut retained = Vec::new();
     for cycle in 1..=12 {
         let mut specialized = 0u32;
         for &palette in &palettes {
@@ -282,6 +300,15 @@ fn leak_cycles(
             device.poll(wgpu::Maintain::Wait);
         }
         device.poll(wgpu::Maintain::Wait);
+        if inject_leak {
+            // Touch physical pages and retain them through all samples.
+            let mut slab = vec![0u8; 1024*1024];
+            for index in (0..slab.len()).step_by(4096) {
+                slab[index] = cycle as u8;
+            }
+            retained.push(std::hint::black_box(slab));
+            std::hint::black_box(&retained);
+        }
         let entries = ready_cache_count(&scene);
         assert!(entries <= 8, "specialized cache exceeds reviewed capacity");
         // wgpu-core public registry report, not a physical driver/VRAM count.
@@ -290,14 +317,21 @@ fn leak_cycles(
         let report = instance.generate_report().expect("required wgpu live registry report");
         let hub = report.hub_report(wgpu::Backend::Vulkan);
         let objects = [
-            hub.adapters, hub.devices, hub.queues, hub.pipeline_layouts,
-            hub.shader_modules, hub.bind_group_layouts, hub.bind_groups,
-            hub.command_buffers, hub.render_bundles, hub.render_pipelines,
-            hub.compute_pipelines, hub.query_sets, hub.buffers, hub.textures,
-            hub.texture_views, hub.samplers,
-        ].map(|r| {
-            assert_eq!(r.num_error, 0, "error in GPU object registry");
-            [r.num_kept_from_user, r.num_allocated]
+            ("adapters",hub.adapters), ("devices",hub.devices), ("queues",hub.queues),
+            ("pipeline_layouts",hub.pipeline_layouts), ("shader_modules",hub.shader_modules),
+            ("bind_group_layouts",hub.bind_group_layouts), ("bind_groups",hub.bind_groups),
+            ("command_buffers",hub.command_buffers), ("render_bundles",hub.render_bundles),
+            ("render_pipelines",hub.render_pipelines), ("compute_pipelines",hub.compute_pipelines),
+            ("query_sets",hub.query_sets), ("buffers",hub.buffers), ("textures",hub.textures),
+            ("texture_views",hub.texture_views), ("samplers",hub.samplers),
+        ].map(|(name,r)| {
+            // wgpu-core 0.19.4 device/queue.rs:1144 replaces each submitted
+            // command buffer with an error-slot sentinel. It is not a GPU
+            // validation error. Exactly one command buffer may be consumed
+            // in this serial workload; any other error slot is unexpected.
+            assert!(r.num_error == 0 || (name == "command_buffers" && r.num_error == 1),
+                    "unexpected GPU registry error slots: {name} {r:?}");
+            [r.num_kept_from_user, r.num_allocated, r.num_error]
         });
         if cycle == 5 {
             baseline_objects = Some((entries, objects));
@@ -333,12 +367,16 @@ fn palette_slug(palette: Palette) -> String {
     palette.label().to_ascii_lowercase().replace(' ', "-")
 }
 
-fn material_palette(id: &str) -> Palette {
-    let name = id.strip_prefix("material-").expect("material case ID");
-    let mut found = Palette::ALL.into_iter().filter(|p| palette_slug(*p) == name);
-    let palette = found.next().unwrap_or_else(|| panic!("unknown material: {id}"));
+fn find_material(id: &str) -> Option<Palette> {
+    let name = id.strip_prefix("material-")?;
+    let mut found=Palette::ALL.into_iter().filter(|p| palette_slug(*p) == name);
+    let palette=found.next()?;
     assert!(found.next().is_none(), "ambiguous material: {id}");
-    palette
+    Some(palette)
+}
+
+fn material_palette(id: &str) -> Palette {
+    find_material(id).unwrap_or_else(|| panic!("unknown material: {id}"))
 }
 
 // The timed scene runner is Linux software Vulkan. Use the process CPU clock
@@ -366,39 +404,25 @@ fn process_cpu_ns() -> u64 {
         .expect("process CPU clock overflow")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn material_ids_round_trip_and_are_unique() {
-        let mut unique = std::collections::BTreeSet::new();
-        for palette in Palette::ALL {
-            let id = format!("material-{}", palette_slug(palette));
-            assert!(unique.insert(id.clone()), "ambiguous ID: {id}");
-            assert_eq!(material_palette(&id), palette);
+fn verify_helpers() {
+    let mut unique = std::collections::BTreeSet::new();
+    for palette in Palette::ALL {
+        let id = format!("material-{}", palette_slug(palette));
+        assert!(unique.insert(id.clone()), "ambiguous ID: {id}");
+        assert_eq!(material_palette(&id), palette);
+    }
+    assert!(find_material("material-not-in-the-renderer").is_none());
+    assert!(find_material("not-a-material-id").is_none());
+    let before = process_cpu_ns();
+    let worker = std::thread::spawn(|| {
+        let mut value = 0u64;
+        for x in 0..100_000 {
+            value = std::hint::black_box(value.wrapping_add(x));
         }
-    }
-
-    #[test]
-    #[should_panic(expected = "unknown material")]
-    fn unknown_material_is_not_gold() {
-        material_palette("material-not-in-the-renderer");
-    }
-
-    #[test]
-    fn process_cpu_clock_is_monotonic() {
-        let before = process_cpu_ns();
-        let worker = std::thread::spawn(|| {
-            let mut value = 0u64;
-            for x in 0..100_000 {
-                value = std::hint::black_box(value.wrapping_add(x));
-            }
-            value
-        });
-        let _ = worker.join().unwrap();
-        assert!(process_cpu_ns() > before);
-    }
+        value
+    });
+    let _ = worker.join().unwrap();
+    assert!(process_cpu_ns() > before);
 }
 
 static SPECIALIZED_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

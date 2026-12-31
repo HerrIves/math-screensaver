@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import subprocess
 import tempfile
 
 import perf_gate as legacy
@@ -43,6 +44,27 @@ def material_inventory(source):
     return set(slugs)
 
 
+def approval_target_equivalent(repo,approved,target):
+    """An approved exact product revision survives only policy/doc-only commits.
+
+    A manifest cannot embed its own commit hash. Verify the approved commit
+    is in the actual target ancestry and all application/build inputs are
+    identical. The budget expires as soon as the product changes.
+    """
+    if not re.fullmatch(r"[a-f0-9]{40}",approved):
+        return False
+    try:
+        if legacy.git(repo,"rev-parse",approved+"^{commit}")!=approved:
+            return False
+        legacy.git(repo,"merge-base","--is-ancestor",approved,target)
+    except Exception:
+        return False
+    changed=legacy.git(repo,"diff","--name-only",approved,target).splitlines()
+    # Deliberately conservative: only these non-product paths may differ.
+    return all(p.startswith(("ci/",".github/","docs/")) or
+               p in ("AGENTS.md","README.md","CONTRIBUTING.md") for p in changed)
+
+
 def write_receipt(out, data):
     (out / "evidence.json").write_text(json.dumps(data, indent=2, allow_nan=False))
 
@@ -54,10 +76,17 @@ def first_image(build, args, root, env, out, label, name):
         text, stats=legacy.timed([str(build["app"]), "--profile",str(path/"profile"),
                                   "--capture",str(img),"--capture-frames","1", *args],
                                  build["tree"]/legacy.RUST,env,out/f"{label}-{name}.log")
-        adapters = re.findall(r'llvmpipe[^"\n]*',text,re.I)
-        if not adapters or "Vulkan" not in text or not img.exists() or img.stat().st_size<1920*1080*3:
-            raise ValueError(f"{name}: invalid first-image evidence")
-        stats["sha256"]=hashlib.sha256(img.read_bytes()).hexdigest()
+        adapters=re.findall(r'^Offscreen adapter: AdapterInfo \{ name: "([^"]+)",([^\n]*)\}$',text,re.M)
+        if (len(adapters)!=1 or "llvmpipe" not in adapters[0][0].lower() or
+                "backend: Vulkan" not in adapters[0][1] or "device_type: Cpu" not in adapters[0][1]):
+            raise ValueError(f"{name}: invalid first-image adapter")
+        header=b"P6\n1920 1080\n255\n"
+        if not img.exists(): raise ValueError("first image missing")
+        pixels=img.read_bytes()
+        if not pixels.startswith(header) or len(pixels)!=len(header)+1920*1080*3 or not any(pixels[len(header):]):
+            raise ValueError(f"{name}: invalid first-image dimensions or blank frame")
+        stats["adapter"]=adapters[0][0]
+        stats["sha256"]=hashlib.sha256(pixels).hexdigest()
         print(label, name, json.dumps(stats), flush=True)
         return stats
 
@@ -74,7 +103,10 @@ def collect_first(builds, name, args, root, env, out, receipt):
         order=[v for v in series_order(policy.STARTUP_SAMPLES) if v in variants]
         for i,v in enumerate(order):
             label=f"absolute-start-{series}-{i+1}-{v}"
-            raw[v].append(first_image(builds[v],args,root,env,out,label,name))
+            observation=first_image(builds[v],args,root,env,out,label,name)
+            if observation["adapter"]!=receipt["qualification_adapter"]:
+                raise ValueError("first-image adapter changed")
+            raw[v].append(observation)
             receipt["absolute"]["startup"][name]={"raw":raw,"status":"RUNNING"}
             write_receipt(out,receipt)
     add(1,set(raw))
@@ -91,8 +123,13 @@ def collect_first(builds, name, args, root, env, out, receipt):
                                          [r["wall_seconds"] for r in b] if b else None,
                                          [r["rss_kib"] for r in b] if b else None)
     for metric in ("latency","rss"):
-        if result["candidate"][metric]["status"]=="FAIL" and result["base"][metric]["status"]=="FAIL":
-            result["candidate"][metric]["also_in_target"]=True
+        candidate,target=result["candidate"][metric],result["base"][metric]
+        candidate["observed_median_delta_percent"]=100*(candidate["median"]/target["median"]-1)
+        if candidate["status"]=="FAIL" and target["breaches"]>0:
+            candidate["also_in_target"]=True
+        if candidate["status"]=="PASS" and candidate["observed_median_delta_percent"]>0:
+            candidate["status"]="WARNING"
+            candidate["reason"]="positive_observed_growth_within_cap"
     result["raw"]=raw
     return result
 
@@ -104,6 +141,9 @@ def compare_group(builds,cases,root,env,out,receipt,name):
     receipt["comparisons"][aa]={"cases":cases,"base":builds["base"]["ref"],
                                 "candidate":builds["base"]["ref"]}
     calibration=legacy.run_calibration(builds["base"],cases,root,env,out,aa,False,receipt)
+    adapters={v["adapter"] for v in calibration.values()}
+    if len(adapters)!=1: raise ValueError("inconsistent calibration adapter")
+    receipt["qualification_adapter"]=next(iter(adapters))
     receipt["comparisons"][name]={"cases":cases,"calibration":aa}
     legacy.run_comparison(builds,cases,root,env,out,name,False,receipt,calibration)
     summary=receipt["comparisons"][name]["summary"]
@@ -116,6 +156,65 @@ def compare_group(builds,cases,root,env,out,receipt,name):
     return result
 
 
+def reference_metrics(record, source_case, case, limits):
+    if limits is not None and set(limits)!=policy.BUDGET_METRICS:
+        raise ValueError("unapproved reference budget metric")
+    metrics={}
+    for metric in sorted(policy.BUDGET_METRICS):
+        source=source_case+"/"+metric
+        if source not in record["metrics"]:
+            raise ValueError("reference measurement incomplete")
+        raw=policy.positive(record["metrics"][source])
+        divisor=policy.positive(limits[metric]) if limits is not None else 1.0
+        metrics[case+"/"+metric]=raw/divisor
+    return {"adapter":record["adapter"],"metrics":metrics}
+
+
+def compare_reference(build,case,root,env,out,receipt):
+    """Same-run candidate reference, normalized by explicit approved ratios.
+
+    Only normalized metrics are judged using the original paired calibration.
+    The input vectors remain intact in the receipt. No new material can be
+    assigned a measured-as-acceptable budget by the measurement itself.
+    """
+    cid,reference,limits=case["id"],case["reference"],case["limits"]
+    builds={"base":build,"candidate":build}
+    name="reference_"+cid
+    record={"case":case,"raw_and_scored":{}}
+    receipt["comparisons"][name]=record
+    def add(blocks,series,aa=False):
+        rows=[]; raw_rows=[]
+        for j,variant in enumerate(legacy.block_order(len(blocks))):
+            source=reference if aa or variant=="base" else cid
+            label=f"{name}-{series}-{len(blocks)+1}-{j+1}-{variant}"
+            raw=legacy.measure(builds,variant,[source],root,env,out,label,False)
+            scored=reference_metrics(raw,source,cid,limits if not aa and variant=="candidate" else None)
+            rows.append({"variant":variant,"result":scored})
+            raw_rows.append({"variant":variant,"source_case":source,"record":raw,"scored":scored})
+            record["raw_and_scored"].setdefault(series,[])
+            record["partial_block"]=raw_rows
+            write_receipt(out,receipt)
+        record["raw_and_scored"][series].append(raw_rows)
+        del record["partial_block"]; blocks.append(rows); write_receipt(out,receipt)
+    aa=[]
+    for _ in range(legacy.CALIBRATION_BLOCKS): add(aa,"calibration",True)
+    calibration=legacy.calibrate_blocks(aa); record["calibration"]=calibration
+    first=[]
+    for i in range(5):
+        add(first,"first")
+        summary=legacy.compare_calibrated(first,calibration)
+        if i>=1 and not any(v["verdict"]=="repeat_required" for v in summary.values()): break
+    if legacy.needs_second_series(summary):
+        second=[]
+        for _ in range(5): add(second,"second")
+        summary=legacy.apply_second_series(summary,legacy.compare_calibrated(second,calibration))
+    record["summary_normalized_to_budget"]=summary
+    record["v2_classification"]=policy.classify_relative_summary(summary)
+    write_receipt(out,receipt)
+    legacy.print_summary(name+" (normalized by approved ratio)",summary)
+    return record["v2_classification"]
+
+
 def scene_caps(builds,root,env,out,receipt):
     raw={"base":[],"candidate":[]}
     def add(series, variants):
@@ -123,6 +222,8 @@ def scene_caps(builds,root,env,out,receipt):
         for i,v in enumerate(order):
             label=f"absolute-scene-{series}-{i+1}-{v}"
             r=legacy.measure(builds,v,ORIGINAL,root,env,out,label,False)
+            if r["adapter"]!=receipt["qualification_adapter"]:
+                raise ValueError("scene cap adapter changed")
             raw[v].append(r["scene_process"]["rss_kib"])
             receipt["absolute"]["scene"]={"raw":raw,"status":"RUNNING"}
             write_receipt(out,receipt)
@@ -134,8 +235,13 @@ def scene_caps(builds,root,env,out,receipt):
         values=raw[v]
         result[v]=policy.absolute_scene(values[:policy.SCENE_SAMPLES],
                                          values[policy.SCENE_SAMPLES:] if v in triggered else None)
-    if result["candidate"]["status"]=="FAIL" and result["base"]["status"]=="FAIL":
-        result["candidate"]["also_in_target"]=True
+    candidate,target=result["candidate"],result["base"]
+    candidate["observed_median_delta_percent"]=100*(candidate["median"]/target["median"]-1)
+    if candidate["status"]=="FAIL" and target["breaches"]>0:
+        candidate["also_in_target"]=True
+    if candidate["status"]=="PASS" and candidate["observed_median_delta_percent"]>0:
+        candidate["status"]="WARNING"
+        candidate["reason"]="positive_observed_growth_within_cap"
     result["raw"]=raw
     return result
 
@@ -162,7 +268,25 @@ def parse_transition(text, case, specialized):
             raise ValueError("wrong or reverted transition program")
     elif programs!=["general"]*legacy.FRAMES:
         raise ValueError("unexpected legacy transition program")
-    return {"wall_ms":wall,"programs":programs,"ready_frame":first,"worst_ms":max(wall)}
+    material=policy.RECORD_MATERIAL.findall(text)
+    if text.count("GATE_MATERIAL")!=1 or material!=[(case,case.removeprefix("transition-material-"))]:
+        raise ValueError("transition material mismatch")
+    records=legacy.PROGRAM.findall(text)
+    if len(records)!=1 or text.count("GATE_PROGRAM")!=1:
+        raise ValueError("missing or duplicate transition program count")
+    row,used,total,waits=records[0]
+    waits=json.loads(waits)
+    if (row!=case or int(total)!=legacy.FRAMES+legacy.WARMUP or
+        int(used)!=(legacy.WARMUP+programs.count("specialized") if specialized else 0) or
+        not isinstance(waits,list) or (not specialized and waits)):
+        raise ValueError("transition program count mismatch")
+    for wait in waits: policy.positive(wait)
+    raw=legacy.RAW.findall(text)
+    if len(raw)!=1 or text.count("GATE_RAW")!=1 or raw[0][0]!=case or json.loads(raw[0][3])!=wall:
+        raise ValueError("transition raw frame record mismatch")
+    for values in (raw[0][2],raw[0][4]): policy.observations(json.loads(values),legacy.FRAMES)
+    return {"wall_ms":wall,"programs":programs,"ready_frame":first,"worst_ms":max(wall),
+            "warm_compilation_waits_ms":waits}
 
 
 def parse_leak(text, count, specialized):
@@ -175,8 +299,9 @@ def parse_leak(text, count, specialized):
         objects=json.loads(objects)
         if (cycle!=i or rss<=0 or cache>8 or total!=count or used!=(count if specialized else 0)
                 or not isinstance(objects,list) or len(objects)!=16 or
-                any(not isinstance(row,list) or len(row)!=2 or
-                    any(type(value)!=int or value<0 for value in row) for row in objects)):
+                any(not isinstance(row,list) or len(row)!=3 or
+                    any(type(value)!=int or value<0 for value in row) or
+                    row[2]>(1 if index==7 else 0) for index,row in enumerate(objects))):
             raise ValueError("invalid leak observation")
         values.append({"cycle":cycle,"rss_kib":rss,"cache_entries":cache,"objects":objects})
     stable=[(v["cache_entries"],v["objects"]) for v in values[4:]]
@@ -190,10 +315,45 @@ def leak_delta(records):
     return min(r["rss_kib"] for r in records[9:12])-max(r["rss_kib"] for r in records[4:7])
 
 
-def mode_capture(build, env, out, label, mode, cases):
+def bounded_spread(two_series):
+    if len(two_series)!=2 or any(len(r)!=12 for r in two_series):
+        raise ValueError("two complete bounded-control series required")
+    spread=max(max(r["rss_kib"] for r in series[4:7])-
+               min(r["rss_kib"] for r in series[4:7]) for series in two_series)
+    if any(leak_delta(series)>spread for series in two_series):
+        raise ValueError("reference does not demonstrate a bounded cache")
+    return spread
+
+
+def leak_verdict(two_series,spread):
+    if type(spread)!=int or spread<0 or len(two_series)!=2:
+        raise ValueError("leak rule not calibrated")
+    violations=[leak_delta(s)>spread for s in two_series]
+    return "FAIL" if all(violations) else "WARNING" if any(violations) else "PASS"
+
+
+def transition_verdict(two_traces,steady_p50,limits):
+    if len(two_traces)!=2 or len(steady_p50)!=2 or set(limits)!={"excess_ms","multiple"}:
+        raise ValueError("transition rule not qualified")
+    excess=policy.positive(limits["excess_ms"])
+    multiple=policy.positive(limits["multiple"])
+    violations=[]
+    for trace,steady in zip(two_traces,steady_p50,strict=True):
+        worst=policy.positive(trace["worst_ms"]); steady=policy.positive(steady)
+        violations.append(worst-steady>excess and worst>multiple*steady)
+    return "FAIL" if all(violations) else "WARNING" if any(violations) else "PASS"
+
+
+def mode_capture(build, env, out, label, mode, cases, fault=None):
     text,stats=legacy.timed([str(build["scene"])],build["tree"]/legacy.RUST,
                             {**env,"PERF_GATE_CASES":",".join(cases),
-                             "PERF_GATE_FRAMES":str(legacy.FRAMES),mode:"1"},out/f"{label}.log")
+                             "PERF_GATE_FRAMES":str(legacy.FRAMES),mode:"1",
+                             **({fault:"1"} if fault else {})},out/f"{label}.log")
+    expected_fault={"PERF_GATE_FAULT_HITCH":"transition-500ms",
+                    "PERF_GATE_FAULT_LEAK":"retained-1MiB-per-cycle"}.get(fault)
+    fault_rows=re.findall(r"^GATE_FAULT (\S+)$",text,re.M)
+    if fault_rows!=([expected_fault] if expected_fault else []):
+        raise ValueError("unexpected or missing injected fault record")
     for line in text.splitlines():
         if line.startswith("GATE_"): print(line,flush=True)
     adapters=legacy.ADAPTER.findall(text)
@@ -205,20 +365,87 @@ def mode_capture(build, env, out, label, mode, cases):
     return text,stats,adapters[0]
 
 
+def steady_after_ready(trace):
+    start=trace["ready_frame"]
+    if start is None: start=0
+    rest=trace["wall_ms"][start+1:]
+    if len(rest)<8:
+        raise ValueError("transition did not provide a steady interval")
+    return policy.nearest_rank(rest,.5)
+
+
+def qualify_transitions(build,env,out,receipt):
+    # This is the reviewer proposal, not an already activated threshold.
+    limits={"excess_ms":100,"multiple":10}
+    switch="transition-material-neon-tube" if "neon-tube" in build["materials"] else "transition-material-teal"
+    evidence={"proposed_limits":limits,"case":switch,"good":[],"fault":[]}
+    receipt["transition_control"]=evidence
+    adapter=None
+    for series,fault in (("good",None),("fault","PERF_GATE_FAULT_HITCH")):
+        if series=="fault" and evidence["good_verdict"]!="PASS":
+            raise ValueError("good transition controls not qualified")
+        for i in range(2):
+            text,stats,a=mode_capture(build,env,out,f"transition-{series}-{i+1}",
+                                      "PERF_GATE_TRANSITION",[switch],fault)
+            if adapter is not None and adapter!=a: raise ValueError("transition adapter changed")
+            adapter=a
+            trace=parse_transition(text,switch,build["specialized_ribbon"])
+            evidence[series].append({"trace":trace,"steady_p50_ms":steady_after_ready(trace),"process":stats})
+            write_receipt(out,receipt)
+        evidence[series+"_verdict"]=transition_verdict([r["trace"] for r in evidence[series]],
+                                                       [r["steady_p50_ms"] for r in evidence[series]],limits)
+        write_receipt(out,receipt)
+    if evidence["fault_verdict"]!="FAIL":
+        raise ValueError("500 ms transition control was not detected")
+    return "CONTROL_DETECTED_PROPOSAL_NOT_ACTIVE"
+
+
+def qualify_leak(build,env,out,receipt):
+    ids=["material-"+x for x in sorted(build["materials"])]
+    if not build["specialized_ribbon"] or len(ids)<=8:
+        raise ValueError("cache control must exercise eviction")
+    evidence={"good":[],"fault":[]}
+    receipt["leak_control"]=evidence
+    adapter=None
+    for series,fault in (("good",None),("fault","PERF_GATE_FAULT_LEAK")):
+        for i in range(2):
+            text,stats,a=mode_capture(build,env,out,f"leak-{series}-{i+1}","PERF_GATE_LEAK",ids,fault)
+            if adapter is not None and adapter!=a: raise ValueError("leak adapter changed")
+            adapter=a
+            trace=parse_leak(text,len(ids),True)
+            evidence[series].append({"trace":trace,"process":stats})
+            write_receipt(out,receipt)
+        traces=[r["trace"] for r in evidence[series]]
+        if series=="good":
+            # Freeze before the first retained-allocation run.
+            evidence["bounded_spread_kib"]=bounded_spread(traces)
+        evidence[series+"_verdict"]=leak_verdict(traces,evidence["bounded_spread_kib"])
+        write_receipt(out,receipt)
+    if evidence["fault_verdict"]!="FAIL":
+        raise ValueError("1 MiB/cycle leak control was not detected")
+    return "CONTROL_DETECTED"
+
+
 def smoke(builds,root,env,out,receipt):
     results={}
     for v,b in builds.items():
-        # Compile and execute the transplanted harness's own Rust unit tests
-        # on the very source tree used for the scene binary.
-        test=legacy.command(["cargo","+"+legacy.TOOLCHAIN,"test","--release","--locked",
-                             "--bin","math-saver-resource-gate","perf_gate_harness::tests"],
-                            b["tree"]/legacy.RUST,env=env,capture_output=True)
-        print(test.stdout, test.stderr,flush=True)
+        # Exercise the actual isolated release binary without linking unrelated
+        # product test modules (which still run in the product collection).
+        try:
+            selftest=legacy.command([str(b["scene"])],b["tree"]/legacy.RUST,
+                                    env={**env,"PERF_GATE_SELFTEST":"1"},capture_output=True)
+        except subprocess.CalledProcessError as exc:
+            print(exc.stdout or "",exc.stderr or "",flush=True)
+            raise
+        if selftest.stderr.count("GATE_SELFTEST 3/3")!=1:
+            raise ValueError("isolated harness helper checks incomplete")
+        print(selftest.stderr,flush=True)
         stats=legacy.measure(builds,v,["trefoil-orbit-fhd","material-teal"],root,env,out,
                              "smoke-"+v,False)
+        switch="transition-material-neon-tube" if "neon-tube" in b["materials"] else "transition-material-teal"
         text,transition_stats,adapter=mode_capture(b,env,out,"smoke-transition-"+v,
-                                                   "PERF_GATE_TRANSITION",["transition-material-teal"])
-        transition=parse_transition(text,"transition-material-teal",b["specialized_ribbon"])
+                                                   "PERF_GATE_TRANSITION",[switch])
+        transition=parse_transition(text,switch,b["specialized_ribbon"])
         if adapter!=stats["adapter"]: raise ValueError("adapter changed during smoke")
         material_ids=["material-"+x for x in sorted(b["materials"])]
         text,leak_stats,adapter=mode_capture(b,env,out,"smoke-leak-"+v,"PERF_GATE_LEAK",material_ids)
@@ -240,7 +467,7 @@ def main():
     parser.add_argument("--base",required=True)
     parser.add_argument("--head",required=True)
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--group",choices=("original","materials","discovery","smoke"),required=True)
+    parser.add_argument("--group",choices=("original","materials","discovery","smoke","transition-control","leak-control"),required=True)
     parser.add_argument("--shard",type=int,default=0)
     parser.add_argument("--qualification-manifest",type=Path,
                         help="Explicit proposed manifest for qualification only; never trusted production policy")
@@ -270,10 +497,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gate-v2-qualification-") as tmp:
         root=Path(tmp).resolve()
         runtime=root/"xdg"; runtime.mkdir(mode=0o700)
-        env={**os.environ,"CARGO_TARGET_DIR":str(root/"target"),"CARGO_BUILD_JOBS":"2",
+        env={**{k:v for k,v in os.environ.items() if not k.startswith("PERF_GATE_")},"CARGO_TARGET_DIR":str(root/"target"),"CARGO_BUILD_JOBS":"2",
              "WGPU_BACKEND":"vulkan","VK_DRIVER_FILES":str(icd),"VK_ICD_FILENAMES":str(icd),
              "LP_NUM_THREADS":str(len(affinity)),"XDG_RUNTIME_DIR":str(runtime),"LC_ALL":"C",
-             "MESA_SHADER_CACHE_DISABLE":"true","PERF_GATE_WARM_CPU":"1"}
+             "MESA_SHADER_CACHE_DISABLE":"true","PERF_GATE_WARM_CPU":"1",
+             "MATHSAVER_BUILD_STAMP":"0"}
         byrev={}
         try:
             for r in dict.fromkeys((base,head)):
@@ -283,6 +511,10 @@ def main():
             receipt["binaries"]={v:{k:b[k] for k in ("ref","app_sha256","scene_sha256","specialized_ribbon")} for v,b in builds.items()}
             if args.group=="smoke":
                 receipt["subset_status"]=smoke(builds,root,env,out,receipt)
+            elif args.group=="transition-control":
+                receipt["subset_status"]=qualify_transitions(builds["candidate"],env,out,receipt)
+            elif args.group=="leak-control":
+                receipt["subset_status"]=qualify_leak(builds["candidate"],env,out,receipt)
             elif args.group=="original":
                 comparison=compare_group(builds,ORIGINAL,root,env,out,receipt,"original")
                 statuses=[comparison["status"]]
@@ -298,29 +530,42 @@ def main():
                 manifest_text=(args.qualification_manifest.read_text() if args.qualification_manifest
                                else legacy.git(repo,"show",f"{base}:{MATERIAL_MANIFEST}"))
                 receipt["manifest_sha256"]=hashlib.sha256(manifest_text.encode()).hexdigest()
-                cases=policy.validate_manifest(json.loads(manifest_text),inventories[base],inventories[head],base)
-                if any(c["state"]!="compare_target" for c in cases):
-                    raise ValueError("reference-budget measurement not yet qualified")
-                ids=[c["id"] for c in cases]
-                shards=[ids[i:i+4] for i in range(0,len(ids),4)]
+                cases=policy.validate_manifest(json.loads(manifest_text),inventories[base],inventories[head],base,
+                    approved_target_equivalent=lambda prior: approval_target_equivalent(repo,prior,base))
+                active=[c for c in cases if c["state"]!="retired"]
+                shards=[active[i:i+4] for i in range(0,len(active),4)]
                 if not 0<=args.shard<len(shards): raise ValueError("unknown material shard")
                 receipt["expected_shards"]=len(shards); receipt["shard"]=args.shard
-                r=compare_group(builds,shards[args.shard],root,env,out,receipt,"materials")
-                receipt["subset_status"]=r["status"]
+                selected=shards[args.shard]
+                plain=[c["id"] for c in selected if c["state"]=="compare_target"]
+                statuses=[]
+                if plain:
+                    r=compare_group(builds,plain,root,env,out,receipt,"materials")
+                    statuses.append(r["status"])
+                for c in selected:
+                    if c["state"]=="compare_reference":
+                        r=compare_reference(builds["candidate"],c,root,env,out,receipt)
+                        statuses.append(r["status"])
+                receipt["subset_status"]=policy.status_for(statuses)
             else:
                 # Discovery is explicitly unqualified: measure all new materials
                 # against a named reference on the same candidate, never grant
                 # an automatic budget or emit a release verdict.
                 ids=["material-"+x for x in sorted(inventories[head])]
                 shards=[ids[i:i+4] for i in range(0,len(ids),4)]
-                if not 0<=args.shard<len(shards): raise ValueError("unknown discovery shard")
-                selected=list(dict.fromkeys(["material-gold",*shards[args.shard]]))
+                if args.shard==-1: chosen=range(len(shards))
+                elif 0<=args.shard<len(shards): chosen=[args.shard]
+                else: raise ValueError("unknown discovery shard")
                 receipt["shard"]=args.shard; receipt["expected_shards"]=len(shards)
-                records=[]
-                for i in range(4):
-                    records.append(legacy.measure(builds,"candidate",selected,root,env,out,
-                                                   f"discovery-{i+1}",False))
-                receipt["discovery"]=records
+                receipt["discovery"]={}
+                for j in chosen:
+                    selected=list(dict.fromkeys(["material-gold",*shards[j]]))
+                    records=[]
+                    for i in range(4):
+                        records.append(legacy.measure(builds,"candidate",selected,root,env,out,
+                                                       f"discovery-{j+1}-{i+1}",False))
+                    receipt["discovery"][str(j)]=records
+                    write_receipt(out,receipt)
                 receipt["subset_status"]="UNQUALIFIED_DISCOVERY"
             receipt["status"]="COMPLETE_SUBSET"
         except Exception as exc:

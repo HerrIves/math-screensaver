@@ -167,11 +167,16 @@ def parse_warm_records(text, expected):
 
 FIXED={"shape":"Trefoil","camera":"Orbit","width":1920,"height":1080,
        "zoom":1,"phase":165,"effect":"Comet","frames":48}
-def validate_manifest(manifest,target_materials,candidate_materials,target_sha):
+def validate_manifest(manifest,target_materials,candidate_materials,target_sha, *, approved_target_equivalent=None):
     if not isinstance(manifest,dict) or set(manifest)!={"schema","cases"} or manifest["schema"]!=1:
         raise ValueError("unknown manifest schema")
     if not re.fullmatch(r"[a-f0-9]{40}",target_sha):
         raise ValueError("invalid exact target")
+    def approved(c):
+        ref=c.get("approved_target")
+        return (isinstance(ref,str) and re.fullmatch(r"[a-f0-9]{40}",ref) and
+                (ref==target_sha or (approved_target_equivalent is not None and
+                                    approved_target_equivalent(ref))))
     cases=manifest["cases"]
     if not isinstance(cases,list) or not cases:
         raise ValueError("no material cases")
@@ -188,15 +193,20 @@ def validate_manifest(manifest,target_materials,candidate_materials,target_sha):
         if any(c.get(k)!=v or isinstance(c.get(k),bool) for k,v in FIXED.items()):
             raise ValueError("material workload changed")
         state=c.get("state")
+        common={"id","material","state",*FIXED}
+        extra={"compare_target":set(),"compare_reference":{"approved_target","reference","limits"},
+               "retired":{"approved_target"}}.get(state)
+        if extra is None or set(c)!=common|extra:
+            raise ValueError("unexpected material manifest fields")
         if state=="retired":
-            if material in candidate_materials or c.get("approved_target")!=target_sha:
+            if material not in target_materials or material in candidate_materials or not approved(c):
                 raise ValueError("retirement not applicable to exact target")
             continue
         if state=="compare_target":
             if material not in target_materials:
                 raise ValueError("missing target case or approved reference")
         elif state=="compare_reference":
-            if c.get("approved_target")!=target_sha:
+            if not approved(c):
                 raise ValueError("missing or expired approval")
             limits=c.get("limits")
             if not isinstance(limits,dict) or set(limits)!=BUDGET_METRICS:
