@@ -64,8 +64,19 @@ begin
 end;
 
 function OwnSaver(const Value: String): Boolean;
+var
+  OwnPath, ShortPath: String;
 begin
-  Result := CompareText(Value, ExpandConstant('{app}\MathSaver.scr')) = 0;
+  OwnPath := ExpandConstant('{app}\MathSaver.scr');
+  Result := CompareText(Value, OwnPath) = 0;
+  if not Result and FileExists(OwnPath) then begin
+    { Match only the actual short alias generated from our existing file.
+      Do not canonicalize an arbitrary registry value or recognize another
+      saver by its filename, contents or parent directory. }
+    ShortPath := GetShortName(OwnPath);
+    Result := (CompareText(ShortPath, OwnPath) <> 0) and
+      FileExists(ShortPath) and (CompareText(Value, ShortPath) = 0);
+  end;
 end;
 
 procedure WarnRegistration(const Reason: String);
