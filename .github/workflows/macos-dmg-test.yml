@@ -1,0 +1,143 @@
+name: macOS universal 1.0.0 disk image
+on:
+  push:
+    branches: [packaging/macos-dmg-final-1.0.0]
+    paths:
+      - '.github/workflows/macos-dmg-test.yml'
+      - 'native/rust-prototype/packaging/macos/**'
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_RUN: '52882575274'
+  SOURCE_ATTEMPT: '1'
+  INTEL_ARTIFACT_ID: '18296485800'
+  INTEL_ARTIFACT_SHA: 'acd03dc4cd10d0bcc6b02c253f4829d22dcef06e930f08736c8e1dd8289f4109'
+  ARM_ARTIFACT_ID: '18295487596'
+  ARM_ARTIFACT_SHA: '3ea3b23d430cb5cb51846a74c3cee0f7e3c8bd5232e0529547fb2b4e9c16eb85'
+  REVISION: 'f88cc7f5f2d016000332a795112957fd9f17be11'
+  VERSION: '1.0.0'
+jobs:
+  source-packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require exact candidate and successful original native tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
+          python3 -c 'import json,os; r=json.load(open("run.json")); assert r["head_sha"]==os.environ["REVISION"] and r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"] and r["path"]==".github/workflows/owner-native-platform-packages.yml" and r["id"]==int(os.environ["SOURCE_RUN"]) and r["run_attempt"]==int(os.environ["SOURCE_ATTEMPT"])'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/attempts/$SOURCE_ATTEMPT/jobs?per_page=100" > jobs.json
+          python3 - <<'PY'
+          import json, os
+          expected = {'packages (macos-26, aarch64-apple-darwin)': 163714658059,
+                      'packages (macos-15-intel, x86_64-apple-darwin)': 163714657994}
+          jobs = [j for j in json.load(open('jobs.json'))['jobs'] if j['name'] in expected]
+          assert len(jobs)==2
+          for j in jobs:
+              print(j['name'], j['id'], j['status'], j['conclusion'])
+              assert j['id']==expected[j['name']]
+              assert j['head_sha']==os.environ['REVISION']
+              assert j['status']=='completed' and j['conclusion']=='success'
+          PY
+  universal-image:
+    needs: source-packages
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch and verify exact original native artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir source
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
+          python3 - <<'PY'
+          import json, os
+          e = os.environ
+          pins = {
+              'x86_64-apple-darwin': {'id': int(e['INTEL_ARTIFACT_ID']), 'sha256': e['INTEL_ARTIFACT_SHA']},
+              'aarch64-apple-darwin': {'id': int(e['ARM_ARTIFACT_ID']), 'sha256': e['ARM_ARTIFACT_SHA']},
+          }
+          artifacts = json.load(open('artifacts.json'))['artifacts']
+          for target, pin in pins.items():
+              a = [a for a in artifacts if a['name']=='MathSaver-TEST-'+target and not a['expired']]
+              assert len(a)==1 and a[0]['id']==pin['id']
+              assert a[0]['workflow_run']['head_sha']==e['REVISION']
+              assert a[0]['workflow_run']['id']==int(e['SOURCE_RUN'])
+              assert a[0]['digest']=='sha256:'+pin['sha256']
+          with open('source/pinned-artifacts.json','w') as f:
+              json.dump({'source_run': int(e['SOURCE_RUN']), 'source_attempt': int(e['SOURCE_ATTEMPT']),
+                         'revision': e['REVISION'], 'artifacts': pins}, f, indent=2)
+          PY
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            case "$target" in
+              x86_64-apple-darwin) id="$INTEL_ARTIFACT_ID"; expected="$INTEL_ARTIFACT_SHA" ;;
+              aarch64-apple-darwin) id="$ARM_ARTIFACT_ID"; expected="$ARM_ARTIFACT_SHA" ;;
+              *) exit 2 ;;
+            esac
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "source/$target.zip"
+            actual=$(shasum -a 256 "source/$target.zip" | awk '{print $1}')
+            test "$actual" = "$expected"
+            python3 - "$target" <<'PY'
+          import pathlib, stat, sys, zipfile
+          t=sys.argv[1]
+          expected={f'MathSaver-TEST-{t}.zip', 'SHA256SUMS.txt', 'SMOKE-STATUS.txt', 'smoke.log'}
+          dest=pathlib.Path('source')/t
+          dest.mkdir()
+          with zipfile.ZipFile('source/'+t+'.zip') as z:
+              for n in expected:
+                  i=z.getinfo(n)
+                  assert not stat.S_ISLNK(i.external_attr >> 16)
+                  assert sum(j.filename==n for j in z.infolist())==1
+                  (dest/n).write_bytes(z.read(i))
+          PY
+          done
+          # Refuse a changed source run attempt even if its names or checksums look valid.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run-after.json
+          python3 -c 'import json,os; r=json.load(open("run-after.json")); assert r["head_sha"]==os.environ["REVISION"] and r["run_attempt"]==int(os.environ["SOURCE_ATTEMPT"])'
+      - name: Verify packaging logic, build and test universal DMG
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s native/rust-prototype/packaging/macos -p 'test_*.py'
+          p=native/rust-prototype/packaging/macos/dmg.py
+          python3 "$p" build --inputs source --source-evidence source/pinned-artifacts.json --output disk-image --source-run "$SOURCE_RUN" --revision "$REVISION" --version "$VERSION"
+          python3 "$p" verify --output disk-image --revision "$REVISION" --version "$VERSION"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MathSaver-1.0.0-macos-universal-dmg
+          path: disk-image/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+  silicon-smoke:
+    needs: universal-image
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify the exact same image on hosted Apple Silicon
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n MathSaver-1.0.0-macos-universal-dmg -D disk-image
+          (cd disk-image && shasum -a 256 -c SHA256SUMS.txt)
+          test "$(uname -m)" = arm64
+          python3 native/rust-prototype/packaging/macos/dmg.py verify --output disk-image --revision "$REVISION" --version "$VERSION"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: MathSaver-1.0.0-macos-universal-arm64-smoke
+          path: |
+            disk-image/smoke-arm64.log
+            disk-image/capture-arm64.ppm
+            disk-image/MANIFEST.json
+          retention-days: 7
+          if-no-files-found: error
