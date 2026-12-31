@@ -52,10 +52,19 @@ if ((Get-FileHash -LiteralPath $compilerInstaller -Algorithm SHA256).Hash.ToLowe
 $signature = Get-AuthenticodeSignature -LiteralPath $compilerInstaller
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Pyrsys B\.V\.(?:,|$)') { throw 'Pinned vendor compiler installer signature invalid' }
 $compilerDir = Join-Path $Work 'compiler'
-$p = Start-Process -FilePath $compilerInstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CURRENTUSER',('/DIR="' + $compilerDir + '"')) -Wait -PassThru -WindowStyle Hidden
+$vendorLog = Join-Path $Output 'compiler-install.log'
+$p = Start-Process -FilePath $compilerInstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CURRENTUSER','/PORTABLE=1',('/DIR="' + $compilerDir + '"'),('/LOG="' + $vendorLog + '"')) -Wait -PassThru -WindowStyle Hidden
 if ($p.ExitCode -ne 0) { throw "Verified Inno Setup installation failed ($($p.ExitCode))" }
 $ISCC = Join-Path $compilerDir 'ISCC.exe'
-if (!(Test-Path -LiteralPath $ISCC) -or (Get-Item -LiteralPath $ISCC).VersionInfo.FileVersion -notmatch '^7\.1\.1(?:\.|$)') { throw 'Expected pinned Inno Setup compiler 7.1.1' }
+if (!(Test-Path -LiteralPath $ISCC)) {
+    if (Test-Path -LiteralPath $vendorLog) { Get-Content -LiteralPath $vendorLog | Select-Object -Last 30 }
+    throw "Pinned compiler was not installed at $ISCC"
+}
+$compilerVersion = (Get-Item -LiteralPath $ISCC).VersionInfo
+Write-Output ("Installed compiler file version: " + $compilerVersion.FileVersion + "; numeric " + $compilerVersion.FileMajorPart + "." + $compilerVersion.FileMinorPart + "." + $compilerVersion.FileBuildPart)
+if ($compilerVersion.FileMajorPart -ne 7 -or $compilerVersion.FileMinorPart -ne 1 -or $compilerVersion.FileBuildPart -ne 1) { throw 'Expected pinned Inno Setup compiler numeric version 7.1.1' }
+$compilerSignature = Get-AuthenticodeSignature -LiteralPath $ISCC
+if ($compilerSignature.Status -ne 'Valid' -or $compilerSignature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Pyrsys B\.V\.(?:,|$)') { throw 'Installed compiler Authenticode signature invalid' }
 & $ISCC "/DPayloadDir=$Payload" "/DOutputDir=$Output" (Join-Path $PSScriptRoot 'MathSaver.iss') 2>&1 | Tee-Object -FilePath (Join-Path $Output 'compiler.log')
 if ($LASTEXITCODE -ne 0) { throw 'Inno compiler failed' }
 $Setup = Join-Path $Output 'MathSaver-1.0.0-Windows-x64-Setup-TEST.exe'
@@ -79,6 +88,7 @@ if ($setupSignature -ne 'NotSigned') { throw 'Unexpected setup signature status'
     compiler_download_sha256=$CompilerHash
     compiler_download_authenticode=[string]$signature.Status
     compiler_signer=$signature.SignerCertificate.Subject
+    installed_compiler_authenticode=[string]$compilerSignature.Status
     note='Unsigned TEST installer. SHA-256 integrity receipt, not executable signing or physical OS acceptance.'
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Output 'INSTALLER-BUILD-INFO.json') -Encoding utf8
 "$setupHash  MathSaver-1.0.0-Windows-x64-Setup-TEST.exe" | Set-Content -LiteralPath (Join-Path $Output 'SHA256SUMS.txt') -Encoding ascii

@@ -19,6 +19,7 @@ DisableProgramGroupPage=yes
 UsePreviousAppDir=no
 UsePreviousTasks=no
 PrivilegesRequired=lowest
+SetupArchitecture=x64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
