@@ -542,6 +542,158 @@ fn benchmark_scene_signature(
         ],
     )
 }
+fn startup_app(options: &host::Options) -> Result<App, String> {
+    // Only ordinary desktop/viewer launches get the interactive defaults.
+    // Keep explicit capture, camera and timed benchmark workloads unchanged.
+    let interactive = matches!(options.mode, Mode::Fullscreen | Mode::Window)
+        && options.capture.is_none()
+        && options.curve.is_none()
+        && options.seconds.is_none()
+        && !options.focus
+        && !options.follow
+        && !options.chase
+        && !options.auto_track
+        && options.experiment_fps == ExperimentFps::Current;
+    let mut app = if interactive {
+        App::new_interactive(options.profile.clone())?
+    } else {
+        App::new(options.profile.clone(), options.mode == Mode::Configure)?
+    };
+    app.experiment_fps_available = true;
+    app.experiment_fps = options.experiment_fps;
+    if options.follow {
+        app.camera.set_follow(Follow::Center);
+    }
+    if options.chase {
+        app.camera.set_follow(Follow::Chase);
+    }
+    if options.auto_track {
+        app.camera.enable_auto_tracking_from_current();
+    }
+    if let Some(name) = &options.curve {
+        app.choose_named(name)?;
+    }
+    app.focus = options.focus;
+    Ok(app)
+}
+
+#[cfg(test)]
+mod startup_defaults_tests {
+    use super::*;
+    use crate::{
+        camera::View,
+        gpu::{Palette, PointEffect},
+    };
+    use std::{fs, path::PathBuf};
+
+    fn profile(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mathsaver-startup-defaults-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn launch(path: &Path, args: &[&str]) -> App {
+        let mut arguments = vec!["--profile".to_string(), path.to_str().unwrap().to_string()];
+        arguments.extend(args.iter().map(|arg| arg.to_string()));
+        startup_app(&host::parse_options(&arguments).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn startup_defaults_fresh_window_and_fullscreen() {
+        for (name, args) in [("window", &["--window"][..]), ("fullscreen", &["/s"][..])] {
+            let path = profile(name);
+            let mut app = launch(&path, args);
+            assert_eq!(app.current_formula.name, "Christmas tree");
+            assert!(app.curve.xy_upright);
+            assert_eq!(app.palette, Palette::Garland);
+            assert_eq!(app.point_effect, PointEffect::ChristmasStar);
+            assert!(app.camera.auto_tracking());
+            assert_eq!(app.camera.follow, Follow::Orbit);
+            assert_eq!(app.camera.view, View::Iso);
+            assert_eq!(app.camera.view.shader_index(&app.curve), 0);
+            assert_eq!(
+                (app.camera.yaw, app.camera.pitch, app.camera.zoom),
+                (0., 0., 1.)
+            );
+            // First tour and initial camera advancement keep the upright pose.
+            app.start_tour();
+            app.camera.advance(1. / 30., true);
+            assert_eq!(app.camera.follow, Follow::Orbit);
+            assert_eq!(app.camera.pitch, 0.);
+            assert!(app.camera.auto_tracking());
+            // Auto advances directly to its first Center flight after the dwell;
+            // it does not start in a tilted/chase camera.
+            for _ in 0..(app.camera.auto_interval() * 2) {
+                app.camera.advance(0.5, true);
+            }
+            assert_eq!(app.camera.follow, Follow::Center);
+            assert!(app.camera.auto_tracking());
+            let head = app.curve.track(app.camera.phase);
+            let flight = app.camera.transition_pose(&app.curve, head, None).unwrap();
+            assert!(flight.up.dot(glam::Vec3::NEG_Y) > 0.999);
+            assert!(
+                !path.join("curves.json").exists(),
+                "opening must not rewrite a profile"
+            );
+            fs::remove_dir_all(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn startup_defaults_existing_profile_preserves_explicit_choices() {
+        let path = profile("saved");
+        let formula = crate::curve::builtin_formulas()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == "Trefoil")
+            .unwrap();
+        let data = serde_json::json!({
+            "selected": formula, "curves": [], "palette": "Silver",
+            "point_effect": "Spark Flint", "speed": 0.25
+        });
+        let file = path.join("curves.json");
+        let bytes = serde_json::to_vec(&data).unwrap();
+        fs::write(&file, &bytes).unwrap();
+        let app = launch(&path, &["--window"]);
+        assert_eq!(app.current_formula.name, "Trefoil");
+        assert_eq!(app.palette, Palette::Silver);
+        assert_eq!(app.point_effect, PointEffect::SparkFlint);
+        assert_eq!(app.camera.speed(), 0.25);
+        assert!(app.camera.auto_tracking());
+        assert_eq!(fs::read(file).unwrap(), bytes);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn startup_defaults_preserve_explicit_camera_and_capture_workloads() {
+        let path = profile("capture");
+        let capture = launch(&path, &["--capture", "unused.ppm"]);
+        assert_eq!(capture.camera.follow, Follow::Orbit);
+        assert!(!capture.camera.auto_tracking());
+        assert_eq!(capture.point_effect, PointEffect::Comet);
+        let explicit = launch(&path, &["--window", "--chase"]);
+        assert_eq!(explicit.camera.follow, Follow::Chase);
+        assert!(!explicit.camera.auto_tracking());
+        assert_eq!(explicit.point_effect, PointEffect::Comet);
+        let timed = launch(&path, &["--window", "--seconds", "2"]);
+        assert!(!timed.camera.auto_tracking());
+        assert_eq!(timed.point_effect, PointEffect::Comet);
+        let explicit_curve = launch(&path, &["--window", "--curve", "Trefoil"]);
+        assert_eq!(explicit_curve.current_formula.name, "Trefoil");
+        assert!(!explicit_curve.camera.auto_tracking());
+        assert_eq!(explicit_curve.point_effect, PointEffect::Comet);
+        let config = launch(&path, &["/c"]);
+        assert!(config.editor);
+        assert!(!config.camera.auto_tracking());
+        assert_eq!(config.point_effect, PointEffect::Comet);
+        fs::remove_dir_all(path).unwrap();
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--build-info") {
@@ -566,22 +718,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("MathSaver: --experiment-fps current|30|60|display (session only), --capture-refresh-hz N (display capture only), /s fullscreen, /c collection/settings, /p HWND embedded preview, --window, --backend auto|dx12|vulkan, --adapter-vendor nvidia, --seconds N, --profile SEPARATE_DIRECTORY, --export-stable-profile SOURCE.json NEW_DESTINATION.json, --build-info NEW_OUTPUT_FILE, --follow, --auto-track, --focus, --curve NAME, --garland, --capture FILE.ppm [--capture-phase N] [--capture-settings] [--capture-menu] [--capture-tour 1-4] [--capture-xy|--capture-xz|--capture-yz] [--capture-zoom N] [--capture-diagnostics] [--capture-palette] [--capture-size WIDTHxHEIGHT] [--capture-frames N] [--capture-idle-seconds N] [--capture-local-time YYYY-MM-DDTHH:MM:SS] [--capture-new-year-preview] [--capture-train-age -1..42]; Fade cycles Auto/Hide/Always; F figure-only toggle, G camera, Esc exit");
         return Ok(());
     }
-    let mut app = App::new(options.profile.clone(), options.mode == Mode::Configure)?;
-    app.experiment_fps_available = true;
-    app.experiment_fps = options.experiment_fps;
-    if options.follow {
-        app.camera.set_follow(Follow::Center);
-    }
-    if options.chase {
-        app.camera.set_follow(Follow::Chase);
-    }
-    if options.auto_track {
-        app.camera.enable_auto_tracking_from_current();
-    }
-    if let Some(name) = &options.curve {
-        app.choose_named(name)?;
-    }
-    app.focus = options.focus;
+    let mut app = startup_app(&options)?;
     if let Some(path) = &options.capture {
         app.benchmark.available = true; // Show the real desktop control in static capture, without starting it.
         if let Some(view) = options.capture_view {

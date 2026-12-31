@@ -560,6 +560,18 @@ impl App {
     }
 
     pub fn new(profile: Option<PathBuf>, configure: bool) -> Result<Self, String> {
+        Self::new_with_defaults(profile, configure, false)
+    }
+
+    pub fn new_interactive(profile: Option<PathBuf>) -> Result<Self, String> {
+        Self::new_with_defaults(profile, false, true)
+    }
+
+    fn new_with_defaults(
+        profile: Option<PathBuf>,
+        configure: bool,
+        interactive: bool,
+    ) -> Result<Self, String> {
         let store = Store::new(profile)?;
         let (data, message, persistence_ok) = match store.load() {
             Ok(d) => (d, String::new(), true),
@@ -569,8 +581,16 @@ impl App {
             && data.palette.is_none()
             && data.curves.is_empty()
             && persistence_ok;
-        let point_effect = PointEffect::from_label(data.point_effect.as_deref());
+        let point_effect = if interactive && fresh && data.point_effect.is_none() {
+            PointEffect::ChristmasStar
+        } else {
+            PointEffect::from_label(data.point_effect.as_deref())
+        };
         let mut camera = Camera::default();
+        if interactive {
+            // Begin Auto in the normal upright Orbit view, not a close chase.
+            camera.enable_auto_tracking_from_current();
+        }
         camera.initialize_speed(data.speed.unwrap_or(DEFAULT_SPEED));
         let auto_interval_error = match store.auto_interval() {
             Ok(seconds) => {
