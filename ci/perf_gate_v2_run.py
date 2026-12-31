@@ -353,7 +353,7 @@ def scene_caps(builds,root,env,out,receipt):
             receipt["absolute"]["scene"]={"raw":raw,"cold_report":cold,"protocol":protocol,"status":"RUNNING"}
             write_receipt(out,receipt)
     add(1,set(raw))
-    triggered={v for v in raw if max(r["rss_kib"] for r in raw[v])>policy.SCENE_RSS_KIB}
+    triggered={v for v in raw if policy.scene_needs_confirmation([r["rss_kib"] for r in raw[v]])}
     if triggered: add(2,triggered)
     result={}
     for v in raw:

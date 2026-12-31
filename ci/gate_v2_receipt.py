@@ -306,8 +306,17 @@ def replay_scene_cap(receipt,folder=None):
                 check_file(label,v,row["raw"][v][indexes[v]])
                 indexes[v]+=1
     verdict=observed_growth(results["candidate"],results["base"])
-    if verdict!=row["candidate"]["status"]:
-        raise ValueError("scene absolute verdict inconsistent")
+    # Check every reported policy field against the raw series, not just status.
+    # Old receipts retain their original policy and cannot be regraded here.
+    for variant,expected in results.items():
+        record=row[variant]
+        if variant=="candidate":
+            expected["status"]=verdict
+        if any(k not in record or record[k]!=v for k,v in expected.items()):
+            raise ValueError(f"{variant}: scene absolute report contradicts raw observations")
+    delta=100*(results["candidate"]["median"]/results["base"]["median"]-1)
+    if row["candidate"].get("observed_median_delta_percent")!=delta:
+        raise ValueError("scene RSS relative report contradicts raw observations")
     return verdict
 
 

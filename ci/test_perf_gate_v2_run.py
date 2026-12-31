@@ -72,7 +72,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(cache,paths[v])
                 counts[v]+=1
                 (out/f"{label}-scene.log").write_text("disk shader cache:  hits = 3, misses = 0\n")
-                return {"adapter":"llvmpipe","scene_process":{"rss_kib":307201 if v=="candidate" and counts[v] in (1,11) else 300000}}
+                return {"adapter":"llvmpipe","scene_process":{"rss_kib":307201 if v=="candidate" else 300000}}
             r={"absolute":{},"qualification_adapter":"llvmpipe"}
             with patch.object(run.legacy,"measure",side_effect=measure):
                 result=run.scene_caps({},out,{"PERF_GATE_WARM_CPU":"1","PERF_GATE_REQUIRE_PREWARM":"1"},out,r)
