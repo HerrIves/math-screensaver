@@ -10,7 +10,7 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     env:
-      REVISION: ${{ github.sha }}
+      REVISION: ca07f1f95bcb85d1c77e8d7e45221dd92fc9d741
       MATHSAVER_BUILD_STAMP: "1"
       RUSTFLAGS: '-C target-feature=+crt-static'
       RUST_BACKTRACE: full
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.REVISION }}
           persist-credentials: false
       - name: Pinned Rust, exact checkout and locked tests
         run: |
@@ -30,7 +30,7 @@ jobs:
           rustup toolchain install 1.101.0 --profile minimal
           rustup default 1.101.0
           rustc --version
-          foreach ($case in @('capped_presentation_test_never_catches_up','presentation_test_never_selects_unsupported_mode','experiment_fps_is_explicit_and_never_changes_default_policy','max_fps_overrides_then_restores_every_experimental_cap')) {
+          foreach ($case in @('native_black_fill_covers_every_pixel','background_is_opaque_black','fullscreen_plan_covers_all_other_usable_displays_only_in_fullscreen','experiment_fps_is_explicit_and_never_changes_default_policy')) {
             cargo test --release --locked --target x86_64-pc-windows-msvc $case -- --test-threads=1
             if ($LASTEXITCODE -ne 0) { throw "Pacing test failed: $case" }
           }
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: MathSaver-Windows-Pacing-DIAGNOSTIC
+          name: MathSaver-Windows-Blackout-PRODUCTION-TEST
           path: native/rust-prototype/owner-package/
           retention-days: 3
           compression-level: 0
