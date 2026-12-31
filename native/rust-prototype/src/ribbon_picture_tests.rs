@@ -934,3 +934,82 @@ fn specialized_ribbon_gpu_time() {
         );
     }
 }
+
+/// A tapered straight strip must keep its bright core on the actual centreline.
+/// Use the production vertex output encoding and fragment shader, replacing
+/// only the positions/width/freshness with a deterministic 12px -> 2px quad.
+/// The old normalized-side interpolation peaks five pixels off the centre
+/// where the diagonal joins the triangles.
+#[test]
+fn tapered_ribbon_core_follows_straight_centerline() {
+    let Some(lab) = Lab::new([256, 128]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    lab.prepare(
+        &mut scene,
+        &curve("Trefoil"),
+        1,
+        Follow::Orbit,
+        1.,
+        Palette::Blue,
+        PointEffect::Comet,
+    );
+    scene.specialized_enabled = false;
+    scene.packed_enabled = false;
+    scene.indexed_enabled = false;
+    scene.ranges = vec![1..2];
+    scene.ambient_count = 0;
+    scene.head_count = 0;
+
+    let mut source = include_str!("trefoil.wgsl").to_owned();
+    for (before, after) in [
+        (
+            "let freshness=clamp(1.0-(p.scene.x-q)/history_span(),0.0,1.0);",
+            "let freshness=0.9;",
+        ),
+        (
+            "let radius=width;",
+            "width=mix(12.0,2.0,endpoint); let radius=width;",
+        ),
+        (
+            "out.pos=clip(v,normal*side*width*pixel());",
+            "out.pos=vec4<f32>(mix(-0.75,0.75,endpoint),side*width*pixel().y,0.5,1.0);",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1);
+        source = source.replace(before, after);
+    }
+    let shader = lab
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Tapered ribbon centreline regression fixture"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+    let pipeline = ribbon_pipeline(
+        &lab.device,
+        &scene.pipeline_layout,
+        [&shader; 2],
+        FORMAT,
+        "Tapered ribbon",
+        "vs",
+    );
+    scene.core = pipeline;
+    let image = lab.image(&scene);
+    let stride = (lab.size[0] as usize * 4).next_multiple_of(256);
+    for x in (48..208).step_by(8) {
+        let light = |y: usize| {
+            let at = y * stride + x * 4;
+            u32::from(image[at]) + u32::from(image[at + 1]) + u32::from(image[at + 2])
+        };
+        let row = (48..80).max_by_key(|&y| light(y)).unwrap();
+        assert!(
+            light(row) > 40,
+            "fixture must have a visible ribbon at x={x}"
+        );
+        assert!(
+            (63..=64).contains(&row),
+            "brightest pixel at ({x}, {row}), should be on row 63 or 64"
+        );
+    }
+}

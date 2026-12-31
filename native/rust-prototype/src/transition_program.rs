@@ -293,13 +293,13 @@ fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
     replace(
         &mut shader,
         r#"    }
-    out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
+    out.uv=vec2<f32>(side*width,reflected_key);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
     return out;
 }
 "#,
         r#"    }
-    out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
+    out.uv=vec2<f32>(side*width,reflected_key);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=projection_w(v);
     return out;
 }
