@@ -62,9 +62,13 @@ if (!(Test-Path -LiteralPath $ISCC)) {
 }
 $compilerVersion = (Get-Item -LiteralPath $ISCC).VersionInfo
 Write-Output ("Installed compiler file version: " + $compilerVersion.FileVersion + "; numeric " + $compilerVersion.FileMajorPart + "." + $compilerVersion.FileMinorPart + "." + $compilerVersion.FileBuildPart)
-if ($compilerVersion.FileMajorPart -ne 7 -or $compilerVersion.FileMinorPart -ne 1 -or $compilerVersion.FileBuildPart -ne 1) { throw 'Expected pinned Inno Setup compiler numeric version 7.1.1' }
+# The vendor's CLI reports the engine version; ISCC.exe's PE version
+# resource is 0.0.0.0 in the verified official distribution.
 $compilerSignature = Get-AuthenticodeSignature -LiteralPath $ISCC
 if ($compilerSignature.Status -ne 'Valid' -or $compilerSignature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Pyrsys B\.V\.(?:,|$)') { throw 'Installed compiler Authenticode signature invalid' }
+$engineVersion = (& $ISCC --version | Out-String).Trim()
+Write-Output ("Verified compiler engine version: " + $engineVersion)
+if ($LASTEXITCODE -ne 0 -or $engineVersion -ne '7.1.1') { throw 'Pinned Inno Setup compiler engine version mismatch' }
 & $ISCC "/DPayloadDir=$Payload" "/DOutputDir=$Output" (Join-Path $PSScriptRoot 'MathSaver.iss') 2>&1 | Tee-Object -FilePath (Join-Path $Output 'compiler.log')
 if ($LASTEXITCODE -ne 0) { throw 'Inno compiler failed' }
 $Setup = Join-Path $Output 'MathSaver-1.0.0-Windows-x64-Setup-TEST.exe'
@@ -83,7 +87,7 @@ if ($setupSignature -ne 'NotSigned') { throw 'Unexpected setup signature status'
     setup_bytes=(Get-Item -LiteralPath $Setup).Length
     setup_authenticode=$setupSignature
     app_authenticode='NotSigned'
-    compiler_version='7.1.1'
+    compiler_version=$engineVersion
     compiler_download_url=$CompilerUrl
     compiler_download_sha256=$CompilerHash
     compiler_download_authenticode=[string]$signature.Status
