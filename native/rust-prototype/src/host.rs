@@ -22,22 +22,36 @@ pub enum ExperimentFps {
     Thirty,
     Sixty,
     Display,
+    TestFifo60,
+    TestMailbox60,
+    TestImmediate60,
 }
 impl ExperimentFps {
-    pub const ALL: [Self; 4] = [Self::Current, Self::Thirty, Self::Sixty, Self::Display];
+    pub const ALL: [Self; 7] = [Self::Current, Self::Thirty, Self::Sixty, Self::Display, Self::TestFifo60, Self::TestMailbox60, Self::TestImmediate60];
     pub fn label(self) -> &'static str {
         match self {
             Self::Current => "Current (automatic)",
             Self::Thirty => "30 FPS",
             Self::Sixty => "60 FPS",
             Self::Display => "Display rate",
+            Self::TestFifo60 => "60 FPS · FIFO test",
+            Self::TestMailbox60 => "60 FPS · Mailbox test",
+            Self::TestImmediate60 => "60 FPS · Immediate test (tearing possible)",
+        }
+    }
+    pub fn test_present_mode(self) -> Option<wgpu::PresentMode> {
+        match self {
+            Self::TestFifo60 => Some(wgpu::PresentMode::Fifo),
+            Self::TestMailbox60 => Some(wgpu::PresentMode::Mailbox),
+            Self::TestImmediate60 => Some(wgpu::PresentMode::Immediate),
+            _ => None,
         }
     }
     pub fn timer_hz(self, full_rate: bool) -> Option<u32> {
         match self {
             Self::Current if full_rate => None,
             Self::Current | Self::Thirty => Some(30),
-            Self::Sixty => Some(60),
+            Self::Sixty | Self::TestFifo60 | Self::TestMailbox60 | Self::TestImmediate60 => Some(60),
             Self::Display => None,
         }
     }
@@ -50,7 +64,7 @@ impl ExperimentFps {
     }
     pub fn capture_hz(self, display_hz: u32) -> u32 {
         match self {
-            Self::Current | Self::Sixty => 60,
+            Self::Current | Self::Sixty | Self::TestFifo60 | Self::TestMailbox60 | Self::TestImmediate60 => 60,
             Self::Thirty => 30,
             Self::Display => display_hz,
         }
@@ -159,7 +173,10 @@ pub fn parse_options(args: &[String]) -> Result<Options, String> {
                     Some("30") => ExperimentFps::Thirty,
                     Some("60") => ExperimentFps::Sixty,
                     Some("display") => ExperimentFps::Display,
-                    _ => return Err("Experiment FPS: choose current, 30, 60 or display".into()),
+                    Some("60-fifo-test") => ExperimentFps::TestFifo60,
+                    Some("60-mailbox-test") => ExperimentFps::TestMailbox60,
+                    Some("60-immediate-test") => ExperimentFps::TestImmediate60,
+                    _ => return Err("Experiment FPS: choose current, 30, 60, display, 60-fifo-test, 60-mailbox-test or 60-immediate-test".into()),
                 };
             }
             "--capture-refresh-hz" => {
@@ -1049,6 +1066,9 @@ mod tests {
             ("30", ExperimentFps::Thirty, Some(30)),
             ("60", ExperimentFps::Sixty, Some(60)),
             ("display", ExperimentFps::Display, None),
+            ("60-fifo-test", ExperimentFps::TestFifo60, Some(60)),
+            ("60-mailbox-test", ExperimentFps::TestMailbox60, Some(60)),
+            ("60-immediate-test", ExperimentFps::TestImmediate60, Some(60)),
         ] {
             let got = parse(&["--experiment-fps", text]).unwrap().experiment_fps;
             assert_eq!(got, mode);

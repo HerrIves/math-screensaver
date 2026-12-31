@@ -5,6 +5,7 @@ use std::sync::Arc;
 use winit::{dpi::PhysicalSize, window::Window};
 
 const BACKGROUND: wgpu::Color = wgpu::Color::BLACK;
+#[cfg(not(windows))]
 pub struct BlackWindow {
     pub window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -14,6 +15,7 @@ pub struct BlackWindow {
     own: Option<(wgpu::Device, wgpu::Queue)>,
     drawable: bool,
 }
+#[cfg(not(windows))]
 impl BlackWindow {
     pub async fn new(
         window: Arc<Window>,
@@ -119,6 +121,83 @@ impl BlackWindow {
         Ok(())
     }
 }
+// Windows diagnostic: retain the same opaque fullscreen secondary windows,
+// but use a native black fill rather than a second graphics presentation queue.
+// This isolates the secondary swapchain without exposing other displays.
+#[cfg(windows)]
+pub struct BlackWindow {
+    pub window: Arc<Window>,
+    drawable: bool,
+}
+#[cfg(windows)]
+impl BlackWindow {
+    pub async fn new(
+        window: Arc<Window>,
+        _renderer: &Renderer,
+        monitor_size: PhysicalSize<u32>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        if monitor_size.width == 0 || monitor_size.height == 0 {
+            return Err("Invalid secondary display dimensions".into());
+        }
+        let result = Self { window, drawable: true };
+        result.paint_native()?;
+        Ok(result)
+    }
+    pub fn show(&self) {
+        self.window.set_visible(true);
+        self.window.request_redraw();
+    }
+    pub fn resize(
+        &mut self,
+        _renderer: &Renderer,
+        size: PhysicalSize<u32>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.drawable = size.width > 0 && size.height > 0;
+        if self.drawable { self.window.request_redraw(); }
+        Ok(())
+    }
+    pub fn paint(&mut self, _renderer: &Renderer) -> Result<(), std::io::Error> {
+        if self.drawable { self.paint_native()?; }
+        Ok(())
+    }
+    fn paint_native(&self) -> Result<(), std::io::Error> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use std::io::{Error, ErrorKind};
+        #[repr(C)]
+        struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
+            fn GetDC(hwnd: isize) -> isize;
+            fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
+            fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
+        }
+        #[link(name = "gdi32")]
+        extern "system" { fn GetStockObject(index: i32) -> isize; }
+        let handle = self.window.window_handle().map_err(Error::other)?;
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return Err(Error::new(ErrorKind::Unsupported, "Expected Win32 secondary window"));
+        };
+        let hwnd = handle.hwnd.get();
+        let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: hwnd belongs to our live winit Window. The non-owning stock
+        // brush is never deleted; the acquired window DC is always released.
+        unsafe {
+            if GetClientRect(hwnd, &mut rect) == 0 { return Err(Error::last_os_error()); }
+            let brush = GetStockObject(4); // BLACK_BRUSH
+            if brush == 0 { return Err(Error::other("BLACK_BRUSH unavailable")); }
+            let dc = GetDC(hwnd);
+            if dc == 0 { return Err(Error::last_os_error()); }
+            let filled = FillRect(dc, &rect, brush);
+            let released = ReleaseDC(hwnd, dc);
+            if filled == 0 || released == 0 {
+                return Err(Error::other("Native secondary black fill failed"));
+            }
+        }
+        Ok(())
+    }
+}
+
 fn clear_target(device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView) {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("Secondary display black clear"),

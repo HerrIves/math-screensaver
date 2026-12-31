@@ -285,6 +285,14 @@ fn next_experiment_deadline(deadline: Instant, now: Instant, interval: Duration)
         next
     }
 }
+// Isolate presentation modes using an identical hard cap without catch-up.
+fn consume_test_redraw(next: &mut Instant, now: Instant, interval: Duration) -> bool {
+    if now < *next {
+        return false;
+    }
+    *next = now + interval;
+    true
+}
 // The normal camera already advances from elapsed time. The experiment keeps
 // that speed across rates and subdivides occasional missed frames so its
 // internal tracking clamp does not turn a missed presentation into slow motion.
@@ -315,6 +323,22 @@ fn advance_playback(
 #[cfg(test)]
 mod pacing_tests {
     use super::*;
+    #[test]
+    fn capped_presentation_test_never_catches_up() {
+        let start = Instant::now();
+        let period = Duration::from_secs_f64(1. / 60.);
+        let mut next = start;
+        let mut accepted = Vec::new();
+        for ticks in 0..=240 {
+            let now = start + Duration::from_secs_f64(ticks as f64 / 240.);
+            if consume_test_redraw(&mut next, now, period) { accepted.push(now); }
+        }
+        assert!(accepted.len() <= 61 && accepted.len() >= 48);
+        assert!(accepted.windows(2).all(|pair| pair[1].duration_since(pair[0]) >= period));
+        let late = start + Duration::from_secs(2);
+        assert!(consume_test_redraw(&mut next, late, period));
+        assert!(!consume_test_redraw(&mut next, late + period / 2, period));
+    }
     #[test]
     fn experiment_30fps_at_100hz_has_bounded_vblank_cadence() {
         let start = Instant::now();
@@ -494,7 +518,9 @@ fn paused_event_needs_redraw(event: &WindowEvent, egui_repaint: bool) -> bool {
             ))
 }
 fn effective_timer_hz(rate: ExperimentFps, full_rate: bool, max_active: bool) -> Option<u32> {
-    if max_active {
+    if rate.test_present_mode().is_some() {
+        Some(60)
+    } else if max_active {
         None
     } else {
         rate.timer_hz(full_rate)
@@ -505,7 +531,7 @@ fn effective_timer_hz(rate: ExperimentFps, full_rate: bool, max_active: bool) ->
 fn max_fps_overrides_then_restores_every_experimental_cap() {
     for rate in ExperimentFps::ALL {
         for full_rate in [false, true] {
-            assert_eq!(effective_timer_hz(rate, full_rate, true), None);
+            assert_eq!(effective_timer_hz(rate, full_rate, true), rate.test_present_mode().map(|_| 60));
             assert_eq!(
                 effective_timer_hz(rate, full_rate, false),
                 rate.timer_hz(full_rate)
@@ -862,6 +888,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut shortcuts = Vec::new();
     let mut benchmark_signature = None;
     let mut max_fps_active = false;
+    let mut active_test_mode = None;
     let mut previous_max_fps_active = false;
     let mut playback_clock = PlaybackClock::default();
     let mut paused_repaint_at: Option<Instant> = None;
@@ -1037,14 +1064,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             ) {
                                 // Unsolicited redraws are also bounded; consume
                                 // the deadline on actual render, not its request.
-                                if now < next {
-                                    return;
+                                let interval = Duration::from_secs_f64(1. / f64::from(hz));
+                                if app.experiment_fps.test_present_mode().is_some() {
+                                    if !consume_test_redraw(&mut next, now, interval) { return; }
+                                } else {
+                                    if now < next { return; }
+                                    next = next_experiment_deadline(next, now, interval);
                                 }
-                                next = next_experiment_deadline(
-                                    next,
-                                    now,
-                                    Duration::from_secs_f64(1. / f64::from(hz)),
-                                );
                             }
                         }
                         advance_playback(
@@ -1149,7 +1175,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             app.benchmark.reset_comparison();
                             benchmark_signature = signature;
                         }
-                        if app.paused {
+                        if app.experiment_fps.test_present_mode().is_some() {
+                            app.benchmark.stop("presentation test");
+                        } else if app.paused {
                             app.benchmark.stop("motion paused");
                         } else if app.benchmark.requested && !app.benchmark.active() {
                             app.benchmark.start(renderer.benchmark_mode_name());
@@ -1162,6 +1190,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if desired && !max_fps_active {
                                 app.benchmark.stop("non-FIFO mode unavailable");
                             }
+                            app.reset_present_clock();
+                        }
+                        let requested_test = if app.paused { None } else { app.experiment_fps.test_present_mode() };
+                        if !max_fps_active && active_test_mode != requested_test {
+                            renderer.set_test_present_mode(requested_test);
+                            active_test_mode = requested_test;
                             app.reset_present_clock();
                         }
                         let [w, h] = renderer.dimensions();
@@ -1224,8 +1258,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         );
                         app.record_cache_update(renderer.scene.take_cache_event());
                         renderer.scene.poll_specialized_ribbon(&renderer.device);
-                        match renderer.render(vp, &context, output) {
-                            Ok(()) => {
+                        let test_diagnostics = app.diagnostics_enabled() && app.experiment_fps.test_present_mode().is_some() && !app.paused;
+                        let prepare_ms = test_diagnostics.then(|| now.elapsed().as_secs_f64() * 1000.);
+                        match renderer.render(vp, &context, output, test_diagnostics) {
+                            Ok(phases) => {
+                                if let (Some(phases), Some(prepare_ms)) = (phases, prepare_ms) {
+                                    app.record_test_phases(prepare_ms, phases, renderer.present_mode(), renderer.dimensions());
+                                }
                                 frames += 1;
                                 let elapsed = start.elapsed().as_secs_f64();
                                 app.record_present(elapsed);
