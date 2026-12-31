@@ -10,6 +10,8 @@ labels: bug
 
 **Steps to repeat it**
 
+**Version and build revision**
+
 **System and graphics card**
 
-<!-- A screenshot helps. Remove your user name from file paths. -->
+<!-- A screenshot helps. Remove usernames, private file paths, tokens and personal data from logs. Vulnerabilities: see SECURITY.md; do not post exploit details publicly. -->

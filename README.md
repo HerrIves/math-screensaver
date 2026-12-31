@@ -55,7 +55,7 @@ The images are actual native development captures; the Settings image reflects t
 
 ## Run it
 
-The current test candidate targets the first public release, version 1.0.0. There is no published release yet. Successful [TEST package builds](https://github.com/HerrIves/math-screensaver/actions/workflows/owner-native-platform-packages.yml) may offer downloadable artifacts; GitHub sign-in is required and artifacts expire. To build from source, you need [Rust](https://rustup.rs/), and on Windows also the Visual Studio C++ Build Tools. The project is developed with Rust 1.101.0.
+The current test candidate targets the first public release, version 1.0.0. There is no published release yet. Successful [TEST package builds](https://github.com/HerrIves/math-screensaver/actions/workflows/owner-native-platform-packages.yml) may offer downloadable artifacts; GitHub sign-in is required and artifacts expire. To build from source, use [Rust](https://rustup.rs/) 1.101.0 and the platform prerequisites listed in [Contributing](CONTRIBUTING.md#build-from-source).
 
 ```text
 git clone https://github.com/HerrIves/math-screensaver
@@ -111,9 +111,12 @@ A shape is one small file in [`native/rust-prototype/collections/`](native/rust-
 | [`native/rust-prototype/collections/`](native/rust-prototype/collections/) | Shapes added for the Rust program |
 | [`collections/`](collections/) | The seven original shapes. They are frozen, because the first version uses them too |
 | [`legacy/`](legacy/) | The first version, which ran in a browser. It is archived and gets no new features. You can still open its [offline preview](legacy/preview.html) |
-| [`requirements.md`](requirements.md) | Requirements |
+| [`docs/`](docs/) | [Requirements](docs/requirements.md), [profile compatibility](docs/PROFILES.md) and images |
+| [`ci/`](ci/) | Mandatory resource-regression checks |
 
 Some working notes are in Russian.
+
+Want to help? Start with [Contributing](CONTRIBUTING.md). Please report vulnerabilities privately using our [security guidance](SECURITY.md).
 
 ## License
 
