@@ -1,0 +1,35 @@
+name: Windows x64 installer
+on:
+  push:
+    branches: [packaging/windows-1.0.0-final]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  setup:
+    if: github.ref == 'refs/heads/packaging/windows-1.0.0-final'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: native/rust-prototype/packaging/windows
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify payload parser against rejection cases
+        run: python -B -m unittest -v test_prepare_payload.py
+      - name: Build exact approved Setup and exercise install/uninstall
+        run: ./build.ps1 -Output "$env:RUNNER_TEMP\mathsaver-windows-setup"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: MathSaver-1.0.0-Windows-x64-Setup
+          path: ${{ runner.temp }}/mathsaver-windows-setup
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: warn
