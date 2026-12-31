@@ -74,7 +74,7 @@ def rust_affected(repo, base, head):
     paths = git(repo, "diff", "--name-only", base, head).splitlines()
     def relevant(p):
         return (
-            p.startswith(("collections/", "ci/perf", ".github/workflows/"))
+            p.startswith(("collections/", "ci/", ".cargo/", ".github/workflows/"))
             or p in ("rust-toolchain.toml", "rust-toolchain", "Cargo.toml", "Cargo.lock")
             or p.startswith(RUST + "/") and not (
                 p.endswith((".md", ".png", ".gif")) or "/PERFORMANCE-" in p
@@ -198,6 +198,7 @@ def require_specialized_ribbon_kept(base, candidate):
 
 SPECIALIZED_READY = '''
     scene.poll_specialized_ribbon(device);
+    if request_only { return 0.; }
     if scene.specialized_ribbon().is_some() { return 0.; }
     let begin = std::time::Instant::now();
     while scene.specialized_ribbon().is_none() {
@@ -238,12 +239,32 @@ def install_harness(tree, fixed):
                      Palette::Garland, PointEffect::ChristmasStar, 320.),''' if re.search(
                          r"\bChristmasStar\b", original) else ""
     specialized = has_specialized_ribbon(original)
+    ready = SPECIALIZED_READY if "__CACHE_COUNT__" in fixed else SPECIALIZED_READY.replace(
+        "    if request_only { return 0.; }\n", "")
+    cache_count = "0"
+    if "__CACHE_COUNT__" in fixed and specialized:
+        ribbon = src / "ribbon_program.rs"
+        source = ribbon.read_text()
+        marker = "impl<T> RibbonCache<T> {"
+        if source.count(marker) != 1 or "gate_ready_len" in source:
+            raise ValueError("unknown ribbon cache layout")
+        source = source.replace(marker, marker + "\n    pub(super) fn gate_ready_len(&self) -> usize { self.ready.len() }", 1)
+        ribbon.write_text(source)
+        cache_count = "scene.specialized.gate_ready_len()"
     (src / "perf_gate_harness.rs").write_text(fixed.replace("__GEOMETRY__", geometry)
+                                             .replace("__CACHE_COUNT__", cache_count)
                                              .replace("__SPECIALIZED__",
-                                                      SPECIALIZED_READY if specialized else "0.")
+                                                      ready if specialized else "0.")
                                              .replace("__CHRISTMAS_CASE__", christmas))
     # The harness counts which program each ribbon draw really selects.
     counted = original
+    if "__CACHE_COUNT__" in fixed:
+        write = "queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&v));"
+        if counted.count(write) != 1:
+            raise ValueError("unrecognized palette uniform write")
+        material = "palette.material_id()" if "fn material_id(self) -> f32" in original else "0."
+        verification = "assert_eq!(v.tint, palette.rgb()); assert_eq!(v.geometry[3], " + material + "); "
+        counted = counted.replace(write, verification + write)
     for draw in SPECIALIZED_DRAWS if specialized else ():
         counted = counted.replace(draw, draw.replace(
             "specialized.unwrap_or(", "perf_gate_harness::drawn(specialized, "))
@@ -300,7 +321,10 @@ def parse_scene(text, cases, frames=FRAMES, specialized=False):
     if len(adapters) != 1 or "llvmpipe" not in adapters[0].lower():
         raise ValueError("expected exactly one llvmpipe Vulkan adapter")
     raw, metrics = {}, {}
-    for case, cold, prepare, wall, gpu, submitted, vertices, total in RAW.findall(text):
+    rows = RAW.findall(text)
+    if text.count("GATE_RAW") != len(rows):
+        raise ValueError("malformed scene record")
+    for case, cold, prepare, wall, gpu, submitted, vertices, total in rows:
         if case in raw or case not in cases:
             raise ValueError(f"unexpected/duplicate scene {case}")
         data = {"cold": finite_positive(cold, case)}
@@ -399,12 +423,30 @@ def measure(builds, variant, cases, root, env, output, label, with_first=True):
     text, stats = timed([str(b["scene"])],
                         b["tree"] / RUST, scene_env, output / f"{label}-scene.log")
     # Raw per-frame timings survive an Actions artifact quota/upload failure.
+    warm_v2 = env.get("PERF_GATE_WARM_CPU") == "1"
     for line in text.splitlines():
-        if any(tag in line for tag in ("GATE_RAW ", "GATE_ADAPTER ", "GATE_PROGRAM ")):
+        if any(tag in line for tag in ("GATE_RAW ", "GATE_ADAPTER ", "GATE_PROGRAM ",
+                                       "GATE_CPU ", "GATE_MATERIAL ", "GATE_INVENTORY ")):
             print(line, flush=True)
     record = parse_scene(text, cases, specialized=b["specialized_ribbon"])
+    if warm_v2:
+        from perf_gate_v2 import parse_warm_records, nearest_rank
+        inventory = re.findall(r"^GATE_INVENTORY ([a-z0-9,-]+)$", text, re.MULTILINE)
+        expected_inventory = ",".join(sorted(b["materials"]))
+        if text.count("GATE_INVENTORY") != 1 or inventory != [expected_inventory]:
+            raise ValueError("missing/mismatched material inventory")
+        expected_materials = {c: (c.removeprefix("material-") if c.startswith("material-")
+                                  else "gold" if c in ("trefoil-orbit-fhd", "map-chase16")
+                                  else "garland") for c in cases}
+        for c, cpu in parse_warm_records(text, expected_materials).items():
+            record["metrics"][f"{c}/warm_cpu_seconds"] = cpu
+        for c, values in record["cases"].items():
+            for kind in ("prepare", "wall", "gpu"):
+                for q in (.5, .95):
+                    record["metrics"][f"{c}/{kind}_p{int(q*100)}_ms"] = nearest_rank(values[kind],q)
     record["metrics"].update({f"scene_process/{k}": stats[k]
                               for k in ("cpu_seconds", "rss_kib", "wall_seconds")})
+    print(label, "scene_process", json.dumps(stats), flush=True)
     record["scene_process"] = stats
     record["first_images"] = {}
     if with_first:
