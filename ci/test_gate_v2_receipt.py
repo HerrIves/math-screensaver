@@ -121,15 +121,29 @@ class ReceiptReplay(unittest.TestCase):
             vector=json.dumps([1]*legacy.FRAMES)
             log='GATE_ADAPTER Vulkan "llvmpipe"\n'+"\n".join(
                 f"GATE_PROGRAM {c} specialized=0/56 waits=[]\nGATE_RAW {c} cold=1 prepare={vector} wall={vector} gpu={vector} submitted=1 vertices=6 total=1" for c in ORIGINAL)
+            stats={"rss_kib":100000,"cache_hits":3,"cache_misses":0,
+                   "cpu_seconds":1.0,"wall_seconds":1.0,"time_reported_seconds":1.0}
+            cold={**stats,"rss_kib":500000,"cache_hits":0,"cache_misses":3,"cache_entries":1}
             data={"qualification_adapter":"llvmpipe","binaries":{v:{"specialized_ribbon":False} for v in ("base","candidate")},
-                  "absolute":{"scene":{"raw":{"base":[100000]*n,"candidate":[100000]*n},
-                  "candidate":policy.absolute_scene([100000]*n),"protocol":"original_8_plus_48_no_rehearsal"}}}
+                  "absolute":{"scene":{"raw":{v:[dict(stats) for _ in range(n)] for v in ("base","candidate")},
+                  "cold_report":{v:dict(cold) for v in ("base","candidate")},
+                  "candidate":policy.absolute_scene([100000]*n),"protocol":"original_8_plus_48_no_rehearsal_prefilled_cache_v1"}}}
+            for v in ("base","candidate"):
+                label=f"report-cold-scene-{v}"
+                (folder/f"{label}-scene.log").write_text(log+"\ndisk shader cache:  hits = 0, misses = 3\n")
+                (folder/f"{label}-scene-process.json").write_text(json.dumps(cold))
             for i,v in enumerate(series_order(n)):
                 label=f"absolute-scene-1-{i+1}-{v}"
-                (folder/f"{label}-scene.log").write_text(log)
-                (folder/f"{label}-scene-process.json").write_text(json.dumps({"rss_kib":100000}))
+                (folder/f"{label}-scene.log").write_text(log+"\ndisk shader cache:  hits = 3, misses = 0\n")
+                (folder/f"{label}-scene-process.json").write_text(json.dumps(stats))
             self.assertEqual(receipt.replay_scene_cap(data,folder),"PASS")
-            data["absolute"]["scene"]["raw"]["candidate"][0]=90000
+            mutated=copy.deepcopy(data)
+            mutated["absolute"]["scene"]["raw"]["candidate"][0]["cache_hits"]=0
+            with self.assertRaises(ValueError): receipt.replay_scene_cap(mutated,folder)
+            mutated=copy.deepcopy(data)
+            mutated["absolute"]["scene"]["cold_report"]["candidate"]["rss_kib"]=100000
+            with self.assertRaises(ValueError): receipt.replay_scene_cap(mutated,folder)
+            data["absolute"]["scene"]["raw"]["candidate"][0]["rss_kib"]=90000
             with self.assertRaises(ValueError): receipt.replay_scene_cap(data,folder)
 
     def test_summary_tampering_invalid(self):

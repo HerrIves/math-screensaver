@@ -54,17 +54,34 @@ class RunnerTests(unittest.TestCase):
     def test_confirm_scene(self):
         with tempfile.TemporaryDirectory() as d:
             out=Path(d); counts={"base":0,"candidate":0}
-            def measure(builds,v,cases,root,env,*args):
+            paths={}
+            def measure(builds,v,cases,root,env,out,label,with_first):
                 self.assertEqual(cases,run.ORIGINAL)
                 self.assertNotIn("PERF_GATE_WARM_CPU",env)
                 self.assertNotIn("PERF_GATE_REQUIRE_PREWARM",env)
+                self.assertFalse(with_first)
+                self.assertEqual(env["MESA_SHADER_CACHE_DISABLE"],"false")
+                cache=Path(env["MESA_SHADER_CACHE_DIR"])
+                if label.startswith("report-cold"):
+                    self.assertFalse(list(cache.iterdir()))
+                    paths[v]=cache
+                    entry=cache/"aa"/("b"*38)
+                    entry.parent.mkdir(); entry.write_bytes(b"cache")
+                    (out/f"{label}-scene.log").write_text("disk shader cache:  hits = 0, misses = 3\n")
+                    return {"adapter":"llvmpipe","scene_process":{"rss_kib":500000}}
+                self.assertEqual(cache,paths[v])
                 counts[v]+=1
+                (out/f"{label}-scene.log").write_text("disk shader cache:  hits = 3, misses = 0\n")
                 return {"adapter":"llvmpipe","scene_process":{"rss_kib":307201 if v=="candidate" and counts[v] in (1,11) else 300000}}
             r={"absolute":{},"qualification_adapter":"llvmpipe"}
             with patch.object(run.legacy,"measure",side_effect=measure):
                 result=run.scene_caps({},out,{"PERF_GATE_WARM_CPU":"1","PERF_GATE_REQUIRE_PREWARM":"1"},out,r)
+            self.assertNotEqual(paths["base"],paths["candidate"])
+            self.assertEqual(result["cold_report"]["candidate"]["rss_kib"],500000)
+            self.assertEqual(result["cold_report"]["candidate"]["cache_entries"],1)
             self.assertEqual(counts,{"base":10,"candidate":20})
             self.assertEqual(result["candidate"]["status"],"FAIL")
+            self.assertEqual(result["base"]["status"],"PASS")
 
     def test_transition_program_sequence(self):
         def record(programs):

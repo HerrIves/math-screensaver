@@ -264,24 +264,46 @@ def replay_absolute_startup(receipt,folder=None):
 def replay_scene_cap(receipt,folder=None):
     row=receipt["absolute"]["scene"]
     results={}
+    if row.get("protocol")!="original_8_plus_48_no_rehearsal_prefilled_cache_v1":
+        raise ValueError("wrong original scene RSS protocol")
+    cold=row["cold_report"]
+    if set(cold)!={"base","candidate"}:
+        raise ValueError("missing cold scene diagnostic")
+    def check_sample(stats,warm):
+        for k in ("rss_kib","cpu_seconds","wall_seconds","time_reported_seconds"):
+            policy.positive(stats[k])
+        for k in ("cache_hits","cache_misses"):
+            if type(stats[k]) is not int or stats[k]<0: raise ValueError("invalid scene cache counters")
+        if warm and stats["cache_hits"]<=0: raise ValueError("warm scene cache miss")
+        if not warm and (type(stats["cache_entries"]) is not int or stats["cache_entries"]<=0):
+            raise ValueError("prefill did not populate scene cache")
+    def check_file(label,variant,expected):
+        if folder is None: return
+        stats=json.loads((folder/f"{label}-scene-process.json").read_text())
+        log=(folder/f"{label}-scene.log").read_text()
+        if "GATE_PREWARM" in log or "GATE_CPU" in log or "GATE_FAULT" in log:
+            raise ValueError("extra workload in frozen scene RSS process")
+        record=legacy.parse_scene(log,ORIGINAL,specialized=receipt["binaries"][variant]["specialized_ribbon"])
+        cache_stats=re.findall(r"^disk shader cache:\s+hits = (\d+), misses = (\d+)$",log,re.M)
+        if (not cache_stats or sum(int(h) for h,_ in cache_stats)!=stats["cache_hits"] or
+                sum(int(m) for _,m in cache_stats)!=stats["cache_misses"]):
+            raise ValueError("scene cache statistics differ from raw Mesa log")
+        if record["adapter"]!=receipt["qualification_adapter"] or stats!=expected:
+            raise ValueError("scene RSS differs from per-process evidence")
     for variant in ("base","candidate"):
+        check_sample(cold[variant],False)
+        check_file(f"report-cold-scene-{variant}",variant,cold[variant])
         raw=row["raw"][variant]; n=policy.SCENE_SAMPLES
         if len(raw) not in (n,n*2): raise ValueError("wrong scene-cap sample count")
-        results[variant]=policy.absolute_scene(raw[:n],raw[n:] or None)
-    if row.get("protocol")!="original_8_plus_48_no_rehearsal":
-        raise ValueError("wrong original scene RSS protocol")
+        for sample in raw: check_sample(sample,True)
+        values=[r["rss_kib"] for r in raw]
+        results[variant]=policy.absolute_scene(values[:n],values[n:] or None)
     if folder is not None:
         for series,variants in ((1,{"base","candidate"}),(2,{v for v in ("base","candidate") if len(row["raw"][v])==2*n})):
             indexes={v:0 if series==1 else n for v in variants}
             for i,v in enumerate(x for x in series_order(n) if x in variants):
                 label=f"absolute-scene-{series}-{i+1}-{v}"
-                stats=json.loads((folder/f"{label}-scene-process.json").read_text())
-                log=(folder/f"{label}-scene.log").read_text()
-                if "GATE_PREWARM" in log or "GATE_CPU" in log or "GATE_FAULT" in log:
-                    raise ValueError("extra workload in frozen scene RSS process")
-                record=legacy.parse_scene(log,ORIGINAL,specialized=receipt["binaries"][v]["specialized_ribbon"])
-                if record["adapter"]!=receipt["qualification_adapter"] or stats["rss_kib"]!=row["raw"][v][indexes[v]]:
-                    raise ValueError("scene RSS differs from per-process evidence")
+                check_file(label,v,row["raw"][v][indexes[v]])
                 indexes[v]+=1
     verdict=observed_growth(results["candidate"],results["base"])
     if verdict!=row["candidate"]["status"]:

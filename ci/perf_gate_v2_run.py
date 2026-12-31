@@ -308,28 +308,56 @@ def compare_reference(build,case,root,env,out,receipt):
     return record["v2_classification"]
 
 
+def scene_cap_capture(builds,v,root,env,out,label,adapter,warm):
+    r=legacy.measure(builds,v,ORIGINAL,root,env,out,label,False)
+    if r["adapter"]!=adapter:
+        raise ValueError("scene cap adapter changed")
+    log=(out/f"{label}-scene.log").read_text()
+    cache_stats=re.findall(r"^disk shader cache:\s+hits = (\d+), misses = (\d+)$",log,re.M)
+    if not cache_stats: raise ValueError("missing Mesa scene cache statistics")
+    stats=dict(r["scene_process"],cache_hits=sum(int(h) for h,_ in cache_stats),
+               cache_misses=sum(int(m) for _,m in cache_stats))
+    if warm and stats["cache_hits"]==0: raise ValueError("warm scene did not hit Mesa disk cache")
+    (out/f"{label}-scene-process.json").write_text(json.dumps(stats))
+    print(label,"scene cache",json.dumps(stats),flush=True)
+    return stats
+
+
 def scene_caps(builds,root,env,out,receipt):
-    raw={"base":[],"candidate":[]}
-    # The approved cap refers to the original ten-case process, without the
-    # additional rehearsal used only to isolate steady timing. Retain all
-    # rehearsal-inclusive RSS separately in compare_group diagnostics.
+    raw={"base":[], "candidate":[]}
+    # Original ten-case process, without the additional steady-timing
+    # rehearsal. Separate cold capture populates only this variant's cache.
     cap_env={k:v for k,v in env.items() if k not in ("PERF_GATE_WARM_CPU","PERF_GATE_REQUIRE_PREWARM")}
+    cold={}; warm_env={}
+    protocol="original_8_plus_48_no_rehearsal_prefilled_cache_v1"
+    for v in raw:
+        cache=Path(tempfile.mkdtemp(prefix=f"scene-cap-{v}-",dir=root))
+        warm_env[v]={**{k:x for k,x in cap_env.items() if not k.startswith("MESA_SHADER_CACHE_") and not k.startswith("MESA_DISK_CACHE_")},
+                     "MESA_SHADER_CACHE_DISABLE":"false","MESA_SHADER_CACHE_DIR":str(cache),
+                     "MESA_DISK_CACHE_SINGLE_FILE":"false","MESA_DISK_CACHE_DATABASE":"false",
+                     "MESA_DISK_CACHE_MULTI_FILE":"true","MESA_SHADER_CACHE_SHOW_STATS":"true"}
+        label=f"report-cold-scene-{v}"
+        cold[v]=scene_cap_capture(builds,v,root,warm_env[v],out,label,receipt["qualification_adapter"],False)
+        entries=sum(1 for f in cache.rglob("*") if f.is_file() and
+                    re.fullmatch(r"[a-f0-9]{2}",f.parent.name) and
+                    re.fullmatch(r"[a-f0-9]{38}",f.name) and f.stat().st_size>0)
+        if entries==0: raise ValueError(f"{v}: Mesa scene cache was not populated")
+        cold[v]["cache_entries"]=entries
+        print("scene cache prefill",v,entries,"entries",flush=True)
+        (out/f"{label}-scene-process.json").write_text(json.dumps(cold[v]))
     def add(series, variants):
         order=[v for v in series_order(policy.SCENE_SAMPLES) if v in variants]
         for i,v in enumerate(order):
             label=f"absolute-scene-{series}-{i+1}-{v}"
-            r=legacy.measure(builds,v,ORIGINAL,root,cap_env,out,label,False)
-            if r["adapter"]!=receipt["qualification_adapter"]:
-                raise ValueError("scene cap adapter changed")
-            raw[v].append(r["scene_process"]["rss_kib"])
-            receipt["absolute"]["scene"]={"raw":raw,"status":"RUNNING"}
+            raw[v].append(scene_cap_capture(builds,v,root,warm_env[v],out,label,receipt["qualification_adapter"],True))
+            receipt["absolute"]["scene"]={"raw":raw,"cold_report":cold,"protocol":protocol,"status":"RUNNING"}
             write_receipt(out,receipt)
     add(1,set(raw))
-    triggered={v for v in raw if max(raw[v])>policy.SCENE_RSS_KIB}
+    triggered={v for v in raw if max(r["rss_kib"] for r in raw[v])>policy.SCENE_RSS_KIB}
     if triggered: add(2,triggered)
     result={}
     for v in raw:
-        values=raw[v]
+        values=[r["rss_kib"] for r in raw[v]]
         result[v]=policy.absolute_scene(values[:policy.SCENE_SAMPLES],
                                          values[policy.SCENE_SAMPLES:] if v in triggered else None)
     candidate,target=result["candidate"],result["base"]
@@ -340,7 +368,8 @@ def scene_caps(builds,root,env,out,receipt):
         candidate["status"]="WARNING"
         candidate["reason"]="positive_observed_growth_within_cap"
     result["raw"]=raw
-    result["protocol"]="original_8_plus_48_no_rehearsal"
+    result["cold_report"]=cold
+    result["protocol"]=protocol
     return result
 
 
@@ -807,7 +836,7 @@ def main():
              "driver_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
              "cpu_model":next((l.split(":",1)[1].strip() for l in Path("/proc/cpuinfo").read_text().splitlines() if l.startswith("model name")),platform.machine()),
              "runner_image":os.environ.get("ImageOS"),"runner_image_version":os.environ.get("ImageVersion"),
-             "mesa_disk_cache":"disabled_except_isolated_prefilled_startup","inventories":{k:sorted(v) for k,v in inventories.items()},
+             "mesa_disk_cache":"disabled_except_isolated_prefilled_absolute_caps","inventories":{k:sorted(v) for k,v in inventories.items()},
              "comparisons":{},"absolute":{"startup":{}}}
     write_receipt(out,receipt)
     with tempfile.TemporaryDirectory(prefix="gate-v2-qualification-") as tmp:
