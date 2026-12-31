@@ -380,6 +380,9 @@ fn vertex(i:u32)->VertexOut{
         reflected_key=dot(normal,vec2<f32>(0.66,-0.75));
     } else if p.geometry.w==10.0 || p.geometry.w==11.0 {
         reflected_key=normal.y;
+    } else if p.geometry.w==7.0 {
+        // Keep Nebula's normalized coverage coordinate without a fragment divide.
+        reflected_key=side;
     }
     out.uv=vec2<f32>(side*width,reflected_key);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
@@ -528,7 +531,7 @@ fn shade_stardust_material(v:VertexOut, q_pixel:f32, fade:f32, value:f32,
         let width=max(1.1,6.6*fade);
         // Taper inside the original visibility mask: a diffuse cloud
         // must never expose a hard ribbon edge at high magnification.
-        let coverage=(1.0-smoothstep(0.54,0.96,abs(v.uv.x)/max(v.radius,0.00001)))
+        let coverage=(1.0-smoothstep(0.54,0.96,abs(v.uv.y)))
             *smoothstep(0.002,0.016,(outer+middle+core)*value);
         let wisp=exp(-offset*offset/(width*width)*2.1)*coverage;
         let mist=ink*(outer*2.15+middle*0.69+wisp*0.43*fade*(0.24+cloud*0.76));
