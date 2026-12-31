@@ -4,11 +4,11 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'This build script downloads the pinned installer compiler only on a disposable GitHub-hosted runner.'
 }
 $Repo = 'HerrIves/math-screensaver'
-$RunId = 52882575274
-$ArtifactId = 18295153859
-$Revision = 'f88cc7f5f2d016000332a795112957fd9f17be11'
-$ArtifactHash = '7216e235f7015a19ec9d55c1c9220e682948d609420fc366794bc72f479c49a0'
-$PackageHash = '6a5121e4add78130b065a5c7a1029e2b981f32d3028c22b18dca236bfb084720'
+$RunId = 53005394374
+$ArtifactId = 18347197029
+$Revision = '33aa473fb4553f4b6352889c9ab833fbe7c8ae4e'
+$ArtifactHash = '1ed40aec326d6f78d06d1a02da8c1ff4b37fa5738c846cf4cfc38615eeaf42de'
+$PackageHash = '4f44ebb7646bee2bb05b97b7bfc3cbf4d7c80ad1be0519eb57f57ca23fde50a2'
 $CompilerUrl = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
 $CompilerHash = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
 $Headers = @{Authorization="Bearer $env:GH_TOKEN";Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
@@ -18,15 +18,15 @@ $Output = (Resolve-Path -LiteralPath $Output).Path
 $Work = Join-Path $env:RUNNER_TEMP 'mathsaver-exact-installer'
 New-Item -ItemType Directory -Path $Work | Out-Null
 $run = Invoke-RestMethod -Headers $Headers -Uri "$Api/actions/runs/$RunId"
-if ($run.head_sha -ne $Revision -or $run.run_attempt -ne 1 -or $run.event -ne 'pull_request' -or $run.name -ne 'Owner native platform TEST packages') {
+if ($run.head_sha -ne 'a4abc4449ee6fa07c201e1b2161335ae77c01546' -or $run.head_repository.full_name -ne $Repo -or $run.path -ne '.github/workflows/owner-final-packages.yml' -or $run.run_attempt -ne 1 -or $run.event -ne 'push' -or $run.name -ne 'Final exact-source native packages (staging only)') {
     throw 'Package run does not identify the approved source and workflow'
 }
 $jobs = (Invoke-RestMethod -Headers $Headers -Uri "$Api/actions/runs/$RunId/jobs?per_page=100").jobs
 $WindowsJob = @($jobs | Where-Object { $_.name -eq 'windows-package' })
-if ($WindowsJob.Count -ne 1 -or $WindowsJob[0].conclusion -ne 'success') { throw 'Approved Windows package job did not pass' }
+if ($WindowsJob.Count -ne 1 -or $WindowsJob[0].id -ne 164121673154 -or $WindowsJob[0].head_sha -ne 'a4abc4449ee6fa07c201e1b2161335ae77c01546' -or $WindowsJob[0].status -ne 'completed' -or $WindowsJob[0].conclusion -ne 'success') { throw 'Approved Windows package job did not pass' }
 $artifacts = (Invoke-RestMethod -Headers $Headers -Uri "$Api/actions/runs/$RunId/artifacts?per_page=100").artifacts
 $artifact = @($artifacts | Where-Object { $_.id -eq $ArtifactId })
-if ($artifact.Count -ne 1 -or $artifact[0].expired -or $artifact[0].name -ne 'MathSaver-TEST-x86_64-pc-windows-msvc' -or $artifact[0].digest -ne "sha256:$ArtifactHash") {
+if ($artifact.Count -ne 1 -or $artifact[0].expired -or $artifact[0].name -ne 'MathSaver-TEST-x86_64-pc-windows-msvc' -or $artifact[0].workflow_run.head_sha -ne 'a4abc4449ee6fa07c201e1b2161335ae77c01546' -or $artifact[0].workflow_run.id -ne $RunId -or $artifact[0].digest -ne "sha256:$ArtifactHash") {
     throw 'Expected exact verified Windows artifact (not expired)'
 }
 $outer = Join-Path $Work 'native-artifact.zip'
