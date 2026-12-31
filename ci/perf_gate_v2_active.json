@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "material_admission": {
+    "approved_product": "f88cc7f5f2d016000332a795112957fd9f17be11",
+    "new_materials": [
+      "electric-corona",
+      "electric-lightning",
+      "fire-ember",
+      "fire-molten",
+      "gold-mirror",
+      "gold-satin",
+      "neon",
+      "neon-arc",
+      "neon-tube",
+      "silver",
+      "silver-chrome",
+      "silver-mercury",
+      "stardust",
+      "stardust-nebula",
+      "stardust-trail",
+      "water-caustic",
+      "water-current",
+      "wind-sirocco",
+      "wind-zephyr",
+      "yellow-arrow"
+    ]
+  },
+  "temporal_policy": "diagnostic_pending_175"
+}
