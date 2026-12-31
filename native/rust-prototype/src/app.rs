@@ -1094,7 +1094,7 @@ impl App {
         if let Some(gpu) = phases.gpu_scene_ms {
             if d.test_gpu.len() < 512 { d.test_gpu.push(gpu); }
         }
-        d.test_context = format!("test={:?} actual={:?} refresh={:.1} size={}x{}", self.experiment_fps, actual, self.refresh_hz, dim[0], dim[1]);
+        d.test_context = format!("test={:?} actual={:?} refresh={:.1} size={}x{} blackout={}", self.experiment_fps, actual, self.refresh_hz, dim[0], dim[1], if cfg!(windows) { "native-gdi" } else { "gpu" });
     }
     pub fn record_present(&mut self, elapsed: f64) {
         let target = if self.paused || self.benchmark.active() {
