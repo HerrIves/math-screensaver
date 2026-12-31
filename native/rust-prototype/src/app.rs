@@ -490,6 +490,13 @@ fn max_fps_ui(ui: &mut egui::Ui, benchmark: &mut benchmark::Benchmark, paused: b
     }
 }
 
+#[derive(Clone, Copy)]
+struct TrainCameraRestore {
+    follow: Follow,
+    zoom: f32,
+    auto: bool,
+}
+
 pub struct App {
     builtins: Vec<Entry>,
     christmas_tree_index: Option<usize>,
@@ -524,6 +531,7 @@ pub struct App {
     pub holiday: HolidayClock,
     train: Option<Box<TrainClock>>,
     train_armed: bool,
+    train_camera: Option<TrainCameraRestore>,
     fade_always: bool,
     last_ui_activity: Option<f64>,
     track_press: Option<Pos2>,
@@ -717,6 +725,7 @@ impl App {
             holiday: HolidayClock::default(),
             train: None,
             train_armed: false,
+            train_camera: None,
             fade_always: false,
             last_ui_activity: None,
             track_press: None,
@@ -777,6 +786,10 @@ impl App {
         }
     }
     fn update_curve(&mut self, formula: Formula, curve: Arc<Curve>) {
+        if self.train_camera.is_some() && formula != self.current_formula {
+            // End the station before reframing for the newly selected curve.
+            self.finish_train(true);
+        }
         if formula.is_discrete()
             && (!self.current_formula.is_discrete()
                 || spatial_fractal_zoom(&formula).is_some()
@@ -823,6 +836,11 @@ impl App {
         }
     }
     fn cycle_tracking(&mut self) {
+        if self.train_camera.is_some() {
+            // An explicit camera choice interrupts the scene, never resumes
+            // the suspended automatic mode behind the user's choice.
+            self.finish_train(false);
+        }
         self.camera.cycle_control();
         self.apply_fractal_tracking_zoom();
     }
@@ -1507,8 +1525,46 @@ impl App {
         self.train_armed
     }
     fn choose_train_clock(&mut self, visible: bool) {
-        self.train_armed = visible;
+        if visible {
+            self.train_armed = true;
+            self.train = None;
+        } else {
+            self.finish_train(true);
+        }
+    }
+
+    fn lock_train_camera(&mut self) {
+        if self.train_camera.is_some() {
+            return;
+        }
+        self.train_camera = Some(TrainCameraRestore {
+            follow: self.camera.follow,
+            zoom: self.camera.zoom,
+            auto: self.camera.auto_tracking(),
+        });
+        // A flat YZ Center view follows the moving point and slides the
+        // platform. Orbit has a fixed target; the flat view does not rotate.
+        if self.camera.follow != Follow::Orbit {
+            self.camera.set_follow(Follow::Orbit);
+        } else if self.camera.auto_tracking() {
+            self.camera.cancel_auto_pipeline();
+        }
+    }
+
+    fn finish_train(&mut self, restore: bool) {
+        self.train_armed = false;
         self.train = None;
+        if let Some(previous) = self.train_camera.take() {
+            if restore && self.camera.flat_yz() && self.camera.follow == Follow::Orbit {
+                if previous.follow != Follow::Orbit {
+                    self.camera.set_follow(previous.follow);
+                    self.camera.capture_zoom(previous.zoom);
+                }
+                if previous.auto {
+                    self.camera.enable_auto_tracking_from_current();
+                }
+            }
+        }
     }
 
     // Session-local trigger, not a persistent true value. When enabled
@@ -1519,12 +1575,14 @@ impl App {
             return false;
         }
         if !self.train_map() {
-            self.choose_train_clock(false);
+            self.finish_train(true);
             return false;
         }
-        if !self.camera.flat_yz() {
-            if self.train.take().is_some() {
-                self.train_armed = false;
+        if !self.camera.flat_yz()
+            || (self.train_camera.is_some() && self.camera.follow != Follow::Orbit)
+        {
+            if self.train.is_some() || self.train_camera.is_some() {
+                self.finish_train(false);
             }
             return false;
         }
@@ -1538,7 +1596,14 @@ impl App {
                 .as_ref()
                 .is_some_and(|t| !t.preview_active() && !t.capture)
         {
-            self.train = None;
+            self.finish_train(true);
+        }
+        if self
+            .train
+            .as_ref()
+            .is_some_and(|train| self.train_armed || train.preview_active())
+        {
+            self.lock_train_camera();
         }
         self.train.is_some()
     }
@@ -1558,8 +1623,10 @@ impl App {
             return;
         }
         let train = self.train.as_mut().unwrap();
-        if train.tick(ctx.input(|i| i.time), self.paused) {
-            self.choose_train_clock(false);
+        if train.tick(ctx.input(|i| i.time), self.paused)
+            || (!self.train_armed && !train.preview_active() && !train.capture)
+        {
+            self.finish_train(true);
             return;
         }
         if self.focus {
@@ -2490,7 +2557,7 @@ impl App {
             if train.preview_active() {
                 train.cancel_preview();
                 if !self.train_armed() {
-                    self.train = None;
+                    self.finish_train(true);
                 }
             } else {
                 train.preview();
@@ -3775,6 +3842,118 @@ mod tests {
         let mut reopened = App::new(Some(path), false).unwrap();
         reopened.choose_named("Sin-Cos Map").unwrap();
         assert!(!reopened.train_armed());
+    }
+
+    #[test]
+    fn train_camera_locks_flat_station_and_restores_prior_tracking_at_finish() {
+        for auto in [false, true] {
+            let mut a = app();
+            a.choose_named("Sin-Cos Map").unwrap();
+            a.camera.set_follow(Follow::Center);
+            a.camera.choose_projection(View::Yz);
+            a.camera.capture_zoom(3.);
+            if auto {
+                a.camera.enable_auto_tracking_from_current();
+            }
+            assert!(a.camera.flat_yz());
+            assert_eq!(a.camera.follow, Follow::Center);
+            a.choose_train_clock(true);
+            a.update_train_capture(LocalTime::parse("2026-12-30T14:30:07").unwrap(), None);
+            assert!(a.train_armed() && a.train.is_some());
+            assert!(a.camera.flat_yz());
+            assert_eq!(a.camera.follow, Follow::Orbit);
+            assert!(!a.camera.auto_tracking());
+            let zoom = a.camera.zoom;
+            let ctx = crate::fonts::context();
+            App::apply_style(&ctx);
+            let input = |time| egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut time = 0.;
+            for n in 0..=170 {
+                if n == 20 {
+                    a.paused = true;
+                    let age = a.train.as_ref().unwrap().presented().unwrap().1;
+                    time += 5.;
+                    let _ = ctx.run(input(time), |ctx| a.paint_train(ctx));
+                    assert_eq!(a.train.as_ref().unwrap().presented().unwrap().1, age);
+                    assert!(!a.camera.auto_tracking());
+                    a.paused = false;
+                }
+                a.camera.advance(0.25, true);
+                let _ = ctx.run(input(time), |ctx| a.paint_train(ctx));
+                time += 0.25;
+                if !a.train_armed() {
+                    break;
+                }
+                assert!(a.camera.flat_yz());
+                assert_eq!(a.camera.follow, Follow::Orbit);
+                assert_eq!(a.camera.zoom, zoom);
+                assert_eq!(
+                    a.camera.center_target(a.curve.track(a.camera.phase)),
+                    glam::Vec3::ZERO
+                );
+                assert!(!a.camera.auto_tracking());
+            }
+            assert!(!a.train_armed() && a.train.is_none());
+            assert_eq!(a.camera.follow, Follow::Center);
+            assert_eq!(a.camera.zoom, 3.);
+            assert_eq!(a.camera.auto_tracking(), auto);
+        }
+    }
+
+    #[test]
+    fn train_camera_explicit_camera_control_cancels_without_resuming_auto() {
+        let mut a = app();
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.camera.choose_projection(View::Yz);
+        a.camera.enable_auto_tracking_from_current();
+        a.choose_train_clock(true);
+        assert!(a.maintain_train());
+        assert!(!a.camera.auto_tracking());
+        a.shortcut(egui::Key::G);
+        assert!(!a.train_armed() && a.train.is_none());
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.follow, Follow::Center);
+
+        a.camera.set_follow(Follow::Orbit);
+        a.camera.enable_auto_tracking_from_current();
+        a.choose_train_clock(true);
+        assert!(a.maintain_train());
+        a.camera.choose_projection(View::Xy);
+        assert!(!a.maintain_train());
+        assert!(!a.train_armed() && a.train.is_none());
+        assert!(!a.camera.auto_tracking());
+        assert_eq!(a.camera.view, View::Xy);
+    }
+
+    #[test]
+    fn train_camera_checkbox_and_preview_cancel_restore_preexisting_auto() {
+        let mut a = app();
+        a.choose_named("Sin-Cos Map").unwrap();
+        a.camera.choose_projection(View::Yz);
+        a.camera.enable_auto_tracking_from_current();
+        a.choose_train_clock(true);
+        assert!(a.maintain_train());
+        assert!(!a.camera.auto_tracking());
+        a.choose_train_clock(false);
+        assert!(!a.train_armed() && a.train.is_none());
+        assert!(a.camera.auto_tracking());
+
+        a.train.get_or_insert_with(Box::default).preview();
+        assert!(a.maintain_train());
+        assert!(!a.camera.auto_tracking());
+        a.train.as_mut().unwrap().cancel_preview();
+        assert!(!a.maintain_train());
+        assert!(a.camera.auto_tracking());
+
+        a.camera.set_follow(Follow::Orbit);
+        a.choose_train_clock(true);
+        assert!(a.maintain_train());
+        a.choose_train_clock(false);
+        assert!(!a.camera.auto_tracking());
     }
 
     #[test]
