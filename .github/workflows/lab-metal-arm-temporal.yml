@@ -1,0 +1,84 @@
+name: ARM Metal absolute-index unchanged perceptual qualification
+on:
+  push:
+    branches: [lab/metal-arm-temporal]
+    paths: ["ci/metal-arm-temporal/**", ".github/workflows/lab-metal-arm-temporal.yml"]
+permissions:
+  contents: read
+jobs:
+  arm-metal:
+    runs-on: macos-26
+    timeout-minutes: 50
+    env:
+      WGPU_BACKEND: metal
+      CARGO_TERM_COLOR: never
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt
+      - name: Independently run unchanged standard package-filtered Rust tests
+        shell: bash
+        run: |
+          set -uo pipefail
+          W="$RUNNER_TEMP/arm-motion"; mkdir -p "$W/out"
+          export CARGO_TARGET_DIR="$W/target"
+          test "$(git hash-object native/rust-prototype/src/gpu.rs)" = 17bc42ea6959a914fb83b63e93e891af65218746 || exit 1
+          test "$(git hash-object native/rust-prototype/src/ribbon_picture_tests.rs)" = "$(git rev-parse 4488706d0dcd5051e9fd31e9a35933fe3acdb63c:native/rust-prototype/src/ribbon_picture_tests.rs)" || exit 1
+          test "$(git hash-object native/rust-prototype/src/picture_check.rs)" = "$(git rev-parse 4488706d0dcd5051e9fd31e9a35933fe3acdb63c:native/rust-prototype/src/picture_check.rs)" || exit 1
+          printf 'BASE 4488706d0dcd5051e9fd31e9a35933fe3acdb63c\nCANDIDATE af89be54be7f37c982a15575181bdd1dd0c68c01\nLAB %s\nGPU %s\nPICTURE_CHECK %s\nSTANDARD_PICTURE_TESTS %s\n' "$(git rev-parse HEAD)" "$(git hash-object native/rust-prototype/src/gpu.rs)" "$(git hash-object native/rust-prototype/src/picture_check.rs)" "$(git hash-object native/rust-prototype/src/ribbon_picture_tests.rs)" | tee "$W/out/revisions.txt"
+          # The original strict lab parity RED is separate and stays RED.
+          # Explicitly disable shell errexit: both suites must execute separately.
+          set +e
+          (cd native/rust-prototype && cargo +1.101.0 fmt --check) 2>&1 | tee "$W/out/fmt.log"
+          fmt=${PIPESTATUS[0]}
+          (cd native/rust-prototype && cargo +1.101.0 test --release --locked -- --skip gpu::tests --skip blackout::tests --test-threads=1) 2>&1 | tee "$W/out/standard-tests.log"
+          standard=${PIPESTATUS[0]}
+          printf 'fmt=%s\nstandard_tests=%s\n' "$fmt" "$standard" | tee "$W/out/standard-status.txt"
+          [[ "$fmt" == 0 && "$standard" == 0 ]]
+      - name: Actual unchanged perceptual static and temporal RGB-alpha checks
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          W="$RUNNER_TEMP/arm-motion"; mkdir -p "$W/out"
+          export CARGO_TARGET_DIR="$W/target" METAL_MOTION_DIR="$W/out"
+          # Original production/test sources remain unchanged in Git. Append
+          # a laboratory-only ignored test after the standard suite has run.
+          test "$(git hash-object native/rust-prototype/src/gpu.rs)" = 17bc42ea6959a914fb83b63e93e891af65218746 || exit 1
+          cat ci/metal-arm-temporal/motion.rs >> native/rust-prototype/src/ribbon_picture_tests.rs
+          set +e
+          (cd native/rust-prototype && cargo +1.101.0 test --release --locked --bin math-saver-native -- --exact gpu::ribbon_picture_tests::metal_absolute_index_perceptual_motion --ignored --nocapture --test-threads=1) 2>&1 | tee "$W/out/motion.log"
+          motion=${PIPESTATUS[0]}
+          printf 'motion=%s\n' "$motion" | tee "$W/out/motion-status.txt"
+          [[ "$motion" == 0 ]]
+      - name: Encode actual paired native still sequences regardless of verdict
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          W="$RUNNER_TEMP/arm-motion"
+          set +e
+          for dir in "$W/out"/rose-chase64 "$W/out"/tree-center6 "$W/out"/tree-orbit16-clock-off "$W/out"/tree-orbit16-clock-on; do
+            [[ -f "$dir/pair-119.ppm" ]] || continue
+            if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+              ffmpeg -y -v error -framerate 60 -start_number 0 -i "$dir/pair-%03d.ppm" -frames:v 120 -c:v libx264 -crf 15 -pix_fmt yuv420p -movflags +faststart "$dir/paired-direct-left-absolute-right.mp4"
+              frames=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 "$dir/paired-direct-left-absolute-right.mp4" 2>/dev/null)
+              if [[ "$frames" == 120 ]] && ffmpeg -v error -i "$dir/paired-direct-left-absolute-right.mp4" -f null - >/dev/null 2>&1; then
+                printf 'Native 1280x720 each, 2560x720 combined, 120 frames at 60Hz, full decode success\n' > "$dir/video-status.txt"
+                rm "$dir"/pair-*.ppm
+              fi
+            fi
+          done
+          # Missing/failed encoder leaves raw native pairs for offline encoding,
+          # not a reason to mask image or motion test failure.
+          exit 0
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: arm-metal-absolute-perceptual-motion
+          path: ${{ runner.temp }}/arm-motion/out
+          retention-days: 7
+          if-no-files-found: warn
