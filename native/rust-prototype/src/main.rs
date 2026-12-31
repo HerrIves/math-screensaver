@@ -1010,7 +1010,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             now.duration_since(t) < Duration::from_millis(400)
                                 && (p.x - cursor.x).hypot(p.y - cursor.y) < 6.
                         }) {
-                            app.camera.reset();
+                            app.reset_camera();
                             last_left = None;
                         } else {
                             last_left = Some((now, cursor));

@@ -844,6 +844,13 @@ impl App {
         self.camera.cycle_control();
         self.apply_fractal_tracking_zoom();
     }
+    /// Double click. The scene must not later undo this explicit choice.
+    pub fn reset_camera(&mut self) {
+        if self.train_camera.is_some() {
+            self.finish_train(false);
+        }
+        self.camera.reset();
+    }
     fn data(&self) -> LocalData {
         LocalData {
             curves: self.local.iter().map(|e| e.formula.clone()).collect(),
@@ -3927,6 +3934,29 @@ mod tests {
         assert!(!a.train_armed() && a.train.is_none());
         assert!(!a.camera.auto_tracking());
         assert_eq!(a.camera.view, View::Xy);
+    }
+
+    #[test]
+    fn train_camera_double_click_reset_cancels_without_restoring_tracking() {
+        for preview in [false, true] {
+            let mut a = app();
+            a.choose_named("Sin-Cos Map").unwrap();
+            a.camera.set_follow(Follow::Center);
+            a.camera.choose_projection(View::Yz);
+            if preview {
+                a.train.get_or_insert_with(Box::default).preview();
+            } else {
+                a.choose_train_clock(true);
+            }
+            assert!(a.maintain_train());
+            assert_eq!(a.camera.follow, Follow::Orbit);
+            a.reset_camera();
+            assert!(!a.train_armed() && a.train.is_none());
+            assert!(!a.maintain_train());
+            assert_eq!(a.camera.follow, Follow::Orbit);
+            assert_eq!(a.camera.zoom, 1.);
+            assert!(!a.camera.auto_tracking());
+        }
     }
 
     #[test]
