@@ -307,18 +307,12 @@ fn screen_delta(v:vec3<f32>,head:vec3<f32>)->vec2<f32>{
     );
     replace(
         &mut shader,
-        r#"    // close zoom, especially in the dark reflector bands; the nucleus and
-    // older cull envelope are unaffected (lift = 1 for fade <= .10).
-    let close=select(0.0,smoothstep(1.0,12.0,p.scene.w),p.camera.z>0.5);
-    let lift=1.0+close*smoothstep(0.10,0.65,fade)*(1.0-0.44*key)*select(0.90,1.28,chrome);
-    let gain=fade*near_visibility*clamp(0.90+0.10*v.depth,0.65,1.05)*lift;
+        r#"    let close=select(0.0,smoothstep(1.0,12.0,p.scene.w),p.camera.z>0.5);
+    let close_key=close*key*smoothstep(0.55,0.90,fade);
 "#,
-        r#"    // close zoom, especially in the dark reflector bands; the nucleus and
-    // older cull envelope are unaffected (lift = 1 for fade <= .10).
-    let track=select(select(0.0,1.0,p.camera.z>0.5),p.transition.z,in_transition());
+        r#"    let track=select(select(0.0,1.0,p.camera.z>0.5),p.transition.z,in_transition());
     let close=track*smoothstep(1.0,12.0,p.scene.w);
-    let lift=1.0+close*smoothstep(0.10,0.65,fade)*(1.0-0.44*key)*select(0.90,1.28,chrome);
-    let gain=fade*near_visibility*clamp(0.90+0.10*v.depth,0.65,1.05)*lift;
+    let close_key=close*key*smoothstep(0.55,0.90,fade);
 "#,
     );
     replace(

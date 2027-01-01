@@ -1040,3 +1040,156 @@ fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
         );
     }
 }
+
+#[test]
+fn optical_materials_resist_subpixel_aliasing() {
+    let Some(lab) = Lab::new([64, 64]) else {
+        return;
+    };
+    let scene = SceneGpu::new(&lab.device, FORMAT);
+    // Isolate a straight, constant-width cross-section of the actual fragment
+    // shader. The quad uses the ordinary ribbon width; only its subpixel
+    // displacement and freshness change. No camera, points or overlap.
+    let shader = lab
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Optical subpixel ribbon fixture"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "{}\n{}",
+                    include_str!("trefoil.wgsl"),
+                    r#"
+@vertex
+fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
+    let endpoint=select(-1.0,1.0,i==1u||i==2u||i==4u);
+    let side=select(-1.0,1.0,i==2u||i==4u||i==5u);
+    let fresh=p.focus.y;
+    let fade=pow(fresh,1.5);
+    let radius=max(12.0*fade,1.2*fade+2.4);
+    var out:VertexOut;
+    out.pos=vec4<f32>(endpoint,(side*radius+p.focus.x)*2.0/p.scene.z,0.5,1.0);
+    out.uv=vec2<f32>(side,0.0);
+    out.freshness=fresh;out.depth=0.0;out.spot=p.focus.z;
+    out.kind=0u;out.radius=radius;out.camera_z=1.3;
+    return out;
+}
+"#,
+                )
+                .into(),
+            ),
+        });
+    let pipeline = ribbon_pipeline(
+        &lab.device,
+        &scene.pipeline_layout,
+        [&shader; 2],
+        FORMAT,
+        "Optical subpixel ribbon fixture",
+        "stripe",
+    );
+    let linear = |v: u8| {
+        let x = f64::from(v) / 255.;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let mut failures = Vec::new();
+    // Two studio/phase positions per material: not just the brightest stripe.
+    for (material, phase, label) in [
+        (6., 0., "Chrome-key"),
+        (6., 40., "Chrome-half"),
+        (6., 0., "Chrome-close-key"),
+        (6., 120., "Chrome-close-dark"),
+        (6., 120., "Chrome-dark"),
+        (12., -1.80, "Caustic-key"),
+        (12., -1.62, "Caustic-mid"),
+        (12., -1.92, "Caustic-holdout1"),
+        (12., -1.48, "Caustic-holdout2"),
+        (12., -0.7692308, "Caustic-bead"),
+        (13., -1.80, "Current-key"),
+        (13., -1.62, "Current-mid"),
+        (13., -1.92, "Current-holdout1"),
+        (13., -1.48, "Current-holdout2"),
+        (13., -0.7692308, "Current-bead"),
+    ] {
+        for fade in [0.5_f32, 0.7, 0.85, 1.0] {
+            let mut light = Vec::new();
+            for shift in 0..16 {
+                let mut params: Params = bytemuck::Zeroable::zeroed();
+                params.scene = [0., 64., 64., 1.];
+                let fresh = fade.powf(2. / 3.);
+                params.focus = [shift as f32 / 16., fresh, phase, 0.];
+                params.geometry[3] = material;
+                if label.starts_with("Chrome-close") {
+                    params.scene[3] = 32.;
+                    params.camera[2] = 1.;
+                }
+                if material >= 12. {
+                    params.right[3] = ((1. - fresh) * 110. - phase) / 0.105;
+                }
+                params.tint = [0.7, 0.7, 0.7, 0.];
+                lab.queue
+                    .write_buffer(&scene.uniforms, 0, bytemuck::bytes_of(&params));
+                let image = lab.image_with(|enc| {
+                    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: None,
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &lab.view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &lab.depth,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(1.),
+                                store: wgpu::StoreOp::Discard,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    pass.set_pipeline(&pipeline);
+                    pass.set_bind_group(0, &scene.bind, &[]);
+                    pass.draw(0..6, 0..1);
+                });
+                light.push(
+                    image
+                        .chunks_exact(4)
+                        .map(|p| linear(p[0]) + linear(p[1]) + linear(p[2]))
+                        .sum::<f64>()
+                        / 64.,
+                );
+                if material == 6. && fade == 1. && shift == 8 {
+                    // The center lies on a pixel center at this shift; sample the
+                    // two bright bands on opposite sides in an unchanged quad.
+                    let sample = |y: usize| f64::from(image[(y * 64 + 32) * 4]);
+                    let center = sample(31);
+                    let left = (26..31).map(sample).fold(0., f64::max);
+                    let right = (32..37).map(sample).fold(0., f64::max);
+                    let ratio = center / left.min(right).max(1.);
+                    eprintln!("OPTICAL_CONTRAST {label}: center={center} peaks={left}/{right} ratio={ratio:.4}");
+                    if ratio > 0.50 {
+                        failures.push(format!("{label}: dark interval {ratio:.3}"));
+                    }
+                }
+            }
+            let mean = light.iter().sum::<f64>() / light.len() as f64;
+            let span = (light.iter().copied().fold(0., f64::max)
+                - light.iter().copied().fold(f64::INFINITY, f64::min))
+                / mean;
+            eprintln!("OPTICAL {label} fade={fade} linear_mean={mean:.6} span={span:.4}");
+            if mean < 0.01 || span > 0.12 {
+                failures.push(format!(
+                    "{label} fade {fade}: variation {:.1}%",
+                    span * 100.
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

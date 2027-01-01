@@ -459,18 +459,21 @@ fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> 
     let studio=0.5+0.5*cos(along*0.026179939+v.depth*0.72);
     let key=select(smoothstep(0.07,0.87,studio),smoothstep(0.58,0.91,studio),chrome);
     let shift=clamp(v.depth*0.14,-0.34,0.34);
-    let aa=mix(0.90,0.54,fade);
+    let close=select(0.0,smoothstep(1.0,12.0,p.scene.w),p.camera.z>0.5);
+    let close_key=close*key*smoothstep(0.55,0.90,fade);
+    let chrome_resolved=smoothstep(0.1,0.5,fade);
+    let aa=select(mix(0.90,0.54,fade),mix(1.2,1.1,chrome_resolved)+0.15*close_key,chrome);
+    let sep=select(1.0,1.0+0.60*chrome_resolved+0.2*close_key,chrome);
     let body=silver_lobe(distance,0.0,select(2.0,1.9,chrome)*cross,aa);
-    let bright=silver_lobe(distance,(select(0.66,0.95,chrome)+shift)*cross,select(1.20,0.48,chrome)*cross,aa);
-    let rim=silver_lobe(distance,(-1.05+shift)*cross,select(0.65,0.52,chrome)*cross,aa);
-    let dark=body*select(0.18,0.13,chrome);
+    let bright=silver_lobe(distance,(select(0.66,0.95*sep,chrome)+shift)*cross,select(1.20,0.48,chrome)*cross,aa);
+    let rim=silver_lobe(distance,(-1.05*sep+shift)*cross,select(0.65,0.52,chrome)*cross,aa);
+    let dark=body*select(0.18,0.05,chrome);
     let reflected=bright*(select(0.38,0.32,chrome)+key*select(0.94,1.65,chrome));
     let edge=rim*(select(0.34,0.68,chrome)+key*select(0.18,0.19,chrome));
     // Tracking magnifies the gaps between strands but deliberately keeps
     // their pixel widths unchanged. Lift only recent metal reflection at
     // close zoom, especially in the dark reflector bands; the nucleus and
     // older cull envelope are unaffected (lift = 1 for fade <= .10).
-    let close=select(0.0,smoothstep(1.0,12.0,p.scene.w),p.camera.z>0.5);
     let lift=1.0+close*smoothstep(0.10,0.65,fade)*(1.0-0.44*key)*select(0.90,1.28,chrome);
     let gain=fade*near_visibility*clamp(0.90+0.10*v.depth,0.65,1.05)*lift;
     // Achromatic white reflection with just a cold highlight and dark steel
@@ -478,7 +481,23 @@ fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> 
     let rgb=vec3<f32>(0.53,0.59,0.66)*dark
         + vec3<f32>(0.96,0.98,1.0)*reflected
         + vec3<f32>(0.70,0.80,0.91)*edge;
-    return rgb*gain;
+    // Chrome alone: the extra compensation is unit below fade .10 and
+    // reduced for close, already-bright reflectors. Preserve Mercury exactly.
+    let chrome_gain=1.0+(0.55-0.18*close*key)*smoothstep(0.10,0.70,fade);
+    let coverage=1.0-smoothstep(max(0.0,v.radius-0.85),v.radius,abs(distance));
+    if !chrome {return rgb*gain;}
+    // Bound the two separated peaks before UNORM clipping. At either
+    // side of their midpoint the other peak is at least sep*cross away.
+    let left_var=0.52*0.52*cross*cross+aa*aa;
+    let right_var=0.48*0.48*cross*cross+aa*aa;
+    let left_peak=0.91*(0.68+0.19*key)*0.52*cross*inverseSqrt(left_var);
+    let right_peak=(0.32+1.65*key)*0.48*cross*inverseSqrt(right_var);
+    let middle_d=sep*cross;
+    let bound=max(left_peak+right_peak*exp(-1.6*middle_d*middle_d/right_var),
+        right_peak+left_peak*exp(-1.6*middle_d*middle_d/left_var))
+        +0.66*0.05*1.9*cross*inverseSqrt(1.9*1.9*cross*cross+aa*aa);
+    let combined=gain*chrome_gain;
+    return rgb*min(combined,0.98/max(bound,0.00001))*coverage;
 }
 // Only the two Stardust materials enter this optical profile. The same
 // anti-aliased ribbon footprint transports a faint nebular filament or a
@@ -639,22 +658,51 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
 // The dark body and signed displaced Fresnel-ish bands read as a material,
 // rather than as an emissive tube. No actual background sampling or fluid
 // simulation: a sparse advected cell provides isolated bead/foam silhouettes.
+// Pixel-scale Gaussian bands: broaden the footprint and lower the peak
+// proportionally, preserving the integral of each unconstrained band.
+fn water_band(distance:f32,center:f32,s:f32,aa:f32,limit:f32)->f32 {
+    let inside=clamp(center,-limit,limit);
+    let d=distance-inside;
+    let moved=center-inside;
+    let variance=s*s+aa*aa;
+    return exp(-(d*d+0.65*moved*moved)/variance)*s*inverseSqrt(variance);
+}
+// The ripple moves a band center, not the sample coordinate inside that
+// band. Evaluating it at each fragment made the warp locally compress/fold
+// subpixel highlights. Anchor it to the nominal band, then convolve in pixels.
+fn water_ripple(phase:f32,center:f32,resolved:f32)->f32 {
+    return sin(phase+center*0.68)*resolved;
+}
+fn water_glint(wave:f32,ripple:f32)->f32 {
+    return smoothstep(-0.24,0.62,0.62*wave+0.38*ripple);
+}
 fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middle:f32, core:f32, value:f32)->vec3<f32>{
     let clear=id==12.0;
     let resolved=1.0-smoothstep(0.10,0.42,aa);
     let phase=age*110.0*p.scene.w-p.right.w*0.105;
     let wave=sin(phase*6.2831853)*resolved;
-    let ripple=sin(phase*28.274334+distance*0.68)*resolved;
+    let ripple_resolved=1.0-smoothstep(0.25,0.90,aa*4.5);
+    let ripple_phase=phase*28.274334;
     let fresh=smoothstep(0.08,0.40,fade);
-    let shift=fade*(1.55*wave+0.72*ripple);
+    let base_shift=fade*1.55*wave;
+    let warp=0.72*fade;
+    let band_limit=fade*(3.0+(6.8-3.0)*smoothstep(0.60,1.0,fade));
     let width=max(0.75,select(6.6,4.0,clear)*fade*(0.87+0.22*wave));
-    let x=(distance-shift)/width;
-    let ax=abs(x);
-    let body=(1.0-smoothstep(0.78,1.12,ax))*fresh;
-    let rim=(1.0-smoothstep(0.12,0.47,abs(ax-0.84)))*fresh;
-    let glint=smoothstep(-0.24,0.62,0.62*wave+0.38*ripple);
+    let ripple=water_ripple(ripple_phase,base_shift,ripple_resolved);
+    let shift=base_shift+warp*ripple;
+    let pixel_distance=abs(distance-shift);
+    let body_feather=max(0.50,0.17*width);
+    let body=(1.0-smoothstep(max(0.0,0.95*width-body_feather),0.95*width+body_feather,pixel_distance))*fresh;
+    let nominal_l=base_shift-0.92*width;
+    let nominal_r=base_shift+0.92*width;
+    let ripple_l=water_ripple(ripple_phase,nominal_l,ripple_resolved);
+    let ripple_r=water_ripple(ripple_phase,nominal_r,ripple_resolved);
+    let rim_l=water_band(distance,nominal_l+warp*ripple_l,0.26*width,1.35,band_limit)*fresh;
+    let rim_r=water_band(distance,nominal_r+warp*ripple_r,0.26*width,1.35,band_limit)*fresh;
+    let glint_l=water_glint(wave,ripple_l);
+    let glint_r=water_glint(wave,ripple_r);
+    let glint=water_glint(wave,ripple);
     // Cell-to-cell spacing, position and bead size vary without new vertices.
-    // Approximate screen-space length from the existing longitudinal AA.
     let cell=phase*0.65;
     let seed=fract(floor(cell)*0.61803398875);
     let along=(fract(cell)-0.50)/max(0.009,aa*0.65);
@@ -662,33 +710,36 @@ fn shade_water(id:f32, age:f32, aa:f32, fade:f32, distance:f32, outer:f32, middl
     let radius=max(0.7,select(1.35,1.65,clear)*fade);
     let bead_center=side*(width+2.7*fade);
     let local=vec2<f32>(along,distance-bead_center);
-    let bead=(1.0-smoothstep(0.20,0.82,abs(length(local)-radius)))
+    let bead_delta=length(local)-radius;
+    let bead_variance=0.48*0.48+0.85*0.85;
+    let bead=exp(-bead_delta*bead_delta/bead_variance)*0.48*inverseSqrt(bead_variance)
         *fresh*resolved*step(0.28,seed);
     let bead_light=0.25+0.75*smoothstep(-0.5,0.7,-local.y/max(radius,0.65));
     if clear {
-        // Clear filament: nearly black interior, broken white specular
-        // edges, cold dark reflected alternate side, distinct hollow beads.
-        let key=smoothstep(-0.35,0.45,x*wave+0.18*ripple);
-        let streak=(1.0-smoothstep(0.05,0.29,abs(x-0.34*ripple)))*
+        let key_l=smoothstep(-0.35,0.45,-0.92*wave+0.18*ripple_l);
+        let key_r=smoothstep(-0.35,0.45,0.92*wave+0.18*ripple_r);
+        let streak=water_band(distance,base_shift+(warp+0.34*width)*ripple,0.17*width,1.35,band_limit)*
             smoothstep(0.18,0.78,wave)*fresh;
-        let glass=vec3<f32>(0.025,0.056,0.087)*body*0.62;
-        let blue_rim=vec3<f32>(0.19,0.31,0.48)*rim*(0.38+0.43*(1.0-key));
-        let silver=vec3<f32>(0.96,0.98,1.0)*rim*(0.27+0.73*key)*(0.35+1.25*glint);
+        let glass=vec3<f32>(0.025,0.056,0.087)*body*0.31;
+        let blue_rim=vec3<f32>(0.19,0.31,0.48)*(rim_l*(0.38+0.43*(1.0-key_l))+rim_r*(0.38+0.43*(1.0-key_r)));
+        let silver=vec3<f32>(0.96,0.98,1.0)*(rim_l*(0.27+0.73*key_l)*(0.12+1.75*glint_l)
+            +rim_r*(0.27+0.73*key_r)*(0.12+1.75*glint_r));
         let facet=vec3<f32>(1.0,0.91,0.77)*streak*0.78;
         let droplets=vec3<f32>(0.85,0.93,1.0)*bead*bead_light*1.35;
         return (glass+blue_rim+silver+facet+droplets+vec3<f32>(0.17,0.25,0.34)*core*0.17)*value;
     }
-    // Deep ocean current: a dark asymmetric wave with pale, discontinuous
-    // white foam crest, diagonal refraction streaks and separated fragments.
-    let crest=0.61+0.19*wave+0.22*ripple;
-    let crest_band=(1.0-smoothstep(0.10,0.46,abs(x-crest)))*fresh;
-    let foam=smoothstep(-0.34,0.42,0.54*wave+0.46*ripple);
-    let stream=(1.0-smoothstep(0.06,0.27,abs(x+0.28+0.24*ripple)))*fresh;
-    let deep=vec3<f32>(0.018,0.075,0.14)*body*0.72;
-    let blue=vec3<f32>(0.009,0.075,0.16)*body*(0.34+0.46*glint);
-    let edge=vec3<f32>(0.13,0.29,0.42)*rim*(0.15+0.24*glint);
-    let surface=vec3<f32>(0.98,0.99,1.0)*crest_band*(0.12+1.48*foam);
-    let current=vec3<f32>(0.11,0.27,0.42)*stream*(0.21+0.47*glint);
+    let nominal_crest=base_shift+(0.61+0.19*wave)*width;
+    let ripple_crest=water_ripple(ripple_phase,nominal_crest,ripple_resolved);
+    let crest_band=water_band(distance,nominal_crest+(warp+0.22*width)*ripple_crest,0.25*width,1.35,band_limit)*fresh;
+    let foam=smoothstep(-0.34,0.42,0.54*wave+0.46*ripple_crest);
+    let nominal_stream=base_shift-0.28*width;
+    let ripple_stream=water_ripple(ripple_phase,nominal_stream,ripple_resolved);
+    let stream=water_band(distance,nominal_stream+(warp-0.24*width)*ripple_stream,0.17*width,1.35,band_limit)*fresh;
+    let deep=vec3<f32>(0.018,0.075,0.14)*body*0.36;
+    let blue=vec3<f32>(0.009,0.075,0.16)*body*(0.17+0.23*glint);
+    let edge=vec3<f32>(0.13,0.29,0.42)*(rim_l*(0.15+0.24*glint_l)+rim_r*(0.15+0.24*glint_r));
+    let surface=vec3<f32>(0.98,0.99,1.0)*crest_band*(0.05+1.75*foam);
+    let current=vec3<f32>(0.11,0.27,0.42)*stream*(0.21+0.47*water_glint(wave,ripple_stream));
     let spray=vec3<f32>(0.92,0.97,1.0)*bead*bead_light*foam*1.15;
     return (deep+blue+edge+surface+current+spray+vec3<f32>(0.09,0.23,0.35)*core*0.22)*value;
 }
@@ -1163,8 +1214,10 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
     }
     if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
-        let edge=smoothstep(0.002,0.012,visibility);
-        return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
+        let edge=smoothstep(0.002,0.012,visibility)
+            *(1.0-smoothstep(max(0.0,v.radius-0.85),v.radius,abs(distance)));
+        let water_gain=1.0+select(0.75,0.9,p.geometry.w==12.0)*smoothstep(0.15,0.30,fade)*(1.0-0.5*smoothstep(0.60,1.0,fade));
+        return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value*water_gain)*edge,1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
     return vec4<f32>(ink*strength*value,1.0);

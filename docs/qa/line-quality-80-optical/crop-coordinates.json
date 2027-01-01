@@ -1,0 +1,92 @@
+{
+  "silver-chrome-orbit": [
+    760,
+    400,
+    560,
+    320
+  ],
+  "water-caustic-orbit": [
+    760,
+    560,
+    560,
+    320
+  ],
+  "water-current-orbit": [
+    760,
+    560,
+    560,
+    320
+  ],
+  "silver-chrome-chase": [
+    680,
+    390,
+    560,
+    320
+  ],
+  "water-caustic-chase": [
+    680,
+    390,
+    560,
+    320
+  ],
+  "water-current-chase": [
+    680,
+    390,
+    560,
+    320
+  ],
+  "silver-chrome-dense": [
+    680,
+    560,
+    560,
+    320
+  ],
+  "water-caustic-dense": [
+    680,
+    560,
+    560,
+    320
+  ],
+  "water-current-dense": [
+    680,
+    560,
+    560,
+    320
+  ],
+  "silver-chrome-close64": [
+    680,
+    390,
+    560,
+    320
+  ],
+  "water-caustic-close64": [
+    680,
+    390,
+    560,
+    320
+  ],
+  "water-current-close64": [
+    680,
+    390,
+    560,
+    320
+  ],
+  "silver-chrome-motion": [
+    600,
+    340,
+    720,
+    400
+  ],
+  "water-caustic-motion": [
+    600,
+    340,
+    720,
+    400
+  ],
+  "water-current-motion": [
+    600,
+    340,
+    720,
+    400
+  ]
+}

@@ -3519,14 +3519,17 @@ mod tests {
         // The shader's RGB components, near visibility, and studio key are
         // <= 1, and its final gain <= 1.05*fade.
         let mercury_width_sum = 2.0 * 0.18 + 1.20 * 1.32 + 0.65 * 0.52;
-        let chrome_width_sum = 1.9 * 0.13 + 0.48 * 1.97 + 0.52 * 0.87;
+        let chrome_width_sum = 1.9 * 0.05 + 0.48 * 1.97 + 0.52 * 0.87;
         for freshness in [0.0_f32, 0.0649, 0.065, 0.0651, 0.0699, 0.07] {
             let fade = freshness.powf(1.5);
             // Every tracking mode and zoom has exactly unit optical lift
             // below fade .10 (smoothstep lower bound). No cull change.
             assert!(fade <= 0.10);
-            let aa = 0.90 - 0.36 * fade;
-            for width_sum in [mercury_width_sum, chrome_width_sum] {
+            let mercury_aa = 0.90 - 0.36 * fade;
+            // Chrome's wider AA is exactly 1.2 at fade <= .10; both
+            // additional gain and close-key separation are inactive there.
+            // Rim taper and the new peak cap only lower the bound.
+            for (width_sum, aa) in [(mercury_width_sum, mercury_aa), (chrome_width_sum, 1.2)] {
                 for depth in [-100., -3., 0., 3., 100.] {
                     for near_visibility in [0.0_f32, 0.002, 0.5, 1.] {
                         let depth_gain = (0.90_f32 + 0.10 * depth).clamp(0.65, 1.05);
