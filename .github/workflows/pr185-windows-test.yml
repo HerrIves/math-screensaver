@@ -1,0 +1,82 @@
+name: PR185 Windows test package (staging only)
+on:
+  push:
+    branches: [packaging/pr185-windows-test]
+permissions:
+  contents: read
+jobs:
+  windows-package:
+    if: github.repository == 'HerrIves/math-screensaver'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    env:
+      REVISION: c2db78fc55eaff049ca1504ec547918fe9c079e5
+      MATHSAVER_BUILD_STAMP: "1"
+      # Scope static CRT to this owner TEST package and its tests only.
+      RUSTFLAGS: '-C target-feature=+crt-static'
+      RUST_BACKTRACE: full
+    defaults:
+      run:
+        working-directory: native/rust-prototype
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - name: Pinned Rust, exact checkout and locked tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:REVISION) { throw 'Wrong checkout' }
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustc --version
+          cargo test --release --locked --target x86_64-pc-windows-msvc --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Preserve the identical test set; execute the GPU picture suite alone
+          # rather than creating multiple WARP devices in parallel.
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --skip gpu::tests --skip gpu::ribbon_picture_tests
+          $otherTestExit = $LASTEXITCODE
+          cargo test --release --locked --target x86_64-pc-windows-msvc gpu::ribbon_picture_tests -- --test-threads=1
+          $pictureTestExit = $LASTEXITCODE
+          if ($otherTestExit -ne 0 -or $pictureTestExit -ne 0) { throw "Windows tests failed: other=$otherTestExit picture=$pictureTestExit" }
+      - name: Build exact static-CRT Windows TEST executable, inspect imports and capture
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = 'target/x86_64-pc-windows-msvc/release/math-saver-native.exe'
+          New-Item -ItemType Directory -Force owner-package | Out-Null
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$dumpbin) { throw 'dumpbin not found' }
+          & $dumpbin.FullName /DEPENDENTS /IMPORTS $bin | Out-File owner-package/windows-imports.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'Import inspection failed' }
+          if (Select-String -Quiet -Path owner-package/windows-imports.txt -Pattern '(?i)VCRUNTIME\d+[^.]*\.DLL|MSVCP\d+[^.]*\.DLL|CONCRT\d+[^.]*\.DLL|MSVCR\d+[^.]*\.DLL') { throw 'Static executable retains direct Visual C++ runtime DLL import' }
+          # Same seeded capture that passed the independent Windows 2025 cohort.
+          # The exact executable packaged below must itself render both frames.
+          $profile = Join-Path $env:RUNNER_TEMP 'owner-package-static-crt-seed'
+          New-Item -ItemType Directory -Force $profile | Out-Null
+          '{"palette":"Stardust Nebula","point_effect":"Comet","speed":0.6}' | Set-Content -Encoding utf8 -NoNewline (Join-Path $profile 'curves.json')
+          '1' | Set-Content -NoNewline (Join-Path $profile 'tour-seen')
+          & $bin --backend auto --profile $profile --curve Trefoil --capture-size 1280x720 --capture-phase 1370 --capture-frames 2 --capture-local-time '2026-12-29T14:30:07' --capture owner-package/seeded.ppm 2>&1 | Out-File owner-package/seeded-smoke.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Package executable seeded capture failed' }
+          python -c "import pathlib; paths=[pathlib.Path('owner-package/seeded-000.ppm'),pathlib.Path('owner-package/seeded-001.ppm')]; data=[p.read_bytes() for p in paths]; header=bytes([10]).join([b'P6',b'1280 720',b'255',b'']); assert all(d.startswith(header) and len(d)==len(header)+1280*720*3 for d in data); assert all(sum(any(rgb) for rgb in zip(d[len(header)::3],d[len(header)+1::3],d[len(header)+2::3]))>1000 for d in data), 'empty seeded capture'; assert data[0]!=data[1], 'seeded frames did not change'"
+          if ($LASTEXITCODE -ne 0) { throw 'Missing, malformed, empty or identical seeded capture' }
+          Get-FileHash owner-package/seeded-000.ppm,owner-package/seeded-001.ppm -Algorithm SHA256 | Format-List | Out-File owner-package/seeded-sha.txt
+          # Packaging happens only after tests, import check and actual smoke passed.
+          python package.py --target x86_64-pc-windows-msvc --binary $bin --output owner-package/MathSaver-TEST-PR185-c2db78fc-x86_64-pc-windows-msvc.zip --revision $env:REVISION --static-crt-import-report owner-package/windows-imports.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import zipfile,json; z=zipfile.ZipFile('owner-package/MathSaver-TEST-PR185-c2db78fc-x86_64-pc-windows-msvc.zip'); assert z.testzip() is None; p=json.loads(z.read('BUILD-INFO.json')); assert p['crt_mode']=='msvc-static' and p['source_revision']==__import__('os').environ['REVISION']"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-AuthenticodeSignature $bin | Select-Object Status | Format-List | Tee-Object owner-package/signature.txt
+          Get-FileHash owner-package/MathSaver-TEST-PR185-c2db78fc-x86_64-pc-windows-msvc.zip -Algorithm SHA256 | Format-List | Tee-Object owner-package/package-sha.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: MathSaver-TEST-PR185-c2db78fc-x86_64-pc-windows-msvc
+          path: native/rust-prototype/owner-package/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
