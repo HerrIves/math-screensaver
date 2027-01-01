@@ -1122,7 +1122,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(material,1.0);
     }
     let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
-    let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
+    let base_value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
     let distance=v.uv.x*v.radius;
     let d2=distance*distance;
     // Convolve each Gaussian with a minimum pixel footprint; scale peak
@@ -1133,20 +1133,22 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let r=max(1.2*fade,0.00001);
     let glow_width=sqrt(glow0*glow0+1.44);
     let mid_width=sqrt(mid0*mid0+1.44);
-    let aa=mix(1.2,0.52,smoothstep(0.35,0.8,fade));
+    let aa=1.4;
     let footprint=sqrt(r*r+aa*aa);
     let outer=0.035*exp(-d2/(glow_width*glow_width)*4.0)*(glow0/glow_width);
     let middle=0.18*exp(-d2/(mid_width*mid_width)*4.0)*(mid0/mid_width);
     let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
     let strength=outer+middle+core;
-    // Preserve the exact R44 visible-fragment mask and oldest-history cull
-    // proof. New optical color can never revive a discarded fragment.
-    if strength*value<0.002{discard;}
+    // The widened core has a lower peak at the oldest-history cutoff.
+    // Keep the 0.002 cutoff before brightness compensation.
+    let visibility=strength*base_value;
+    if visibility<0.002{discard;}
+    let offset=fade-0.75;
+    let gain=1.0+max(0.0,0.075-0.72*offset*offset);
+    let value=base_value*gain;
     if p.geometry.w>0.5 && p.geometry.w<2.5 {
-        // Preserve the exact R44 discard mask; its conservative culling
-        // proof depends on the original strength*value threshold. Smoothly
-        // taper amplified colours at that boundary rather than exposing a cut.
-        let edge=smoothstep(0.002,0.012,strength*value);
+        // Taper amplified colours at the unamplified visibility boundary.
+        let edge=smoothstep(0.002,0.012,visibility);
         return vec4<f32>(shade_neon_material(p.geometry.w,outer,middle,core,v.spot,value)*edge,1.0);
     }
     if p.geometry.w==3.0 || p.geometry.w==4.0 {
@@ -1161,7 +1163,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
     }
     if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
-        let edge=smoothstep(0.002,0.012,strength*value);
+        let edge=smoothstep(0.002,0.012,visibility);
         return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
