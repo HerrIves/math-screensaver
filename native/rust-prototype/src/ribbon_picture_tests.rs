@@ -125,6 +125,9 @@ impl Lab {
         bytes
     }
     fn image(&self, scene: &SceneGpu) -> Vec<u8> {
+        self.image_with(|enc| self.draw(enc, scene, None))
+    }
+    fn image_with(&self, draw: impl FnOnce(&mut wgpu::CommandEncoder)) -> Vec<u8> {
         let row = (self.size[0] * 4).next_multiple_of(256);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -133,7 +136,7 @@ impl Lab {
             mapped_at_creation: false,
         });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut enc, scene, None);
+        draw(&mut enc);
         enc.copy_texture_to_buffer(
             self.color.as_image_copy(),
             wgpu::ImageCopyBuffer {
@@ -931,6 +934,109 @@ fn specialized_ribbon_gpu_time() {
             "TIME {palette:?} {follow:?} {zoom}x gpu_ms {:.3} -> {:.3} ({:.1}%) wall_ms {:.3} -> {:.3} ({:.1}%) compile_ms={compile}",
             median(&ms[0][0]), median(&ms[1][0]), ratio(0),
             median(&ms[0][1]), median(&ms[1][1]), ratio(1),
+        );
+    }
+}
+
+#[test]
+fn moving_thin_ribbon_preserves_linear_light() {
+    let Some(lab) = Lab::new([64, 64]) else {
+        return;
+    };
+    let scene = SceneGpu::new(&lab.device, FORMAT);
+    // Isolate a straight, constant-width cross-section of the actual fragment
+    // shader. The quad uses the ordinary ribbon width; only its subpixel
+    // displacement and freshness change. No camera, points or overlap.
+    let shader = lab
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Subpixel ribbon fixture"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "{}\n{}",
+                    include_str!("trefoil.wgsl"),
+                    r#"
+@vertex
+fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
+    let endpoint=select(-1.0,1.0,i==1u||i==2u||i==4u);
+    let side=select(-1.0,1.0,i==2u||i==4u||i==5u);
+    let fresh=p.focus.y;
+    let fade=pow(fresh,1.5);
+    let radius=max(12.0*fade,1.2*fade+2.4);
+    var out:VertexOut;
+    out.pos=vec4<f32>(endpoint,(side*radius+p.focus.x)*2.0/p.scene.z,0.5,1.0);
+    out.uv=vec2<f32>(side,0.0);
+    out.freshness=fresh;out.depth=-0.6;out.spot=0.0;
+    out.kind=0u;out.radius=radius;out.camera_z=1.3;
+    return out;
+}
+"#,
+                )
+                .into(),
+            ),
+        });
+    let pipeline = ribbon_pipeline(
+        &lab.device,
+        &scene.pipeline_layout,
+        [&shader; 2],
+        FORMAT,
+        "Subpixel ribbon fixture",
+        "stripe",
+    );
+    let linear = |v: u8| {
+        let x = f64::from(v) / 255.;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    for fade in [0.5_f32, 0.7, 0.85, 1.0] {
+        let mut light = Vec::new();
+        for phase in 0..16 {
+            let mut params: Params = bytemuck::Zeroable::zeroed();
+            params.scene = [0., 64., 64., 1.];
+            params.focus = [phase as f32 / 16., fade.powf(2. / 3.), 0., 0.];
+            params.tint = [0.7, 0.7, 0.7, 0.];
+            lab.queue
+                .write_buffer(&scene.uniforms, 0, bytemuck::bytes_of(&params));
+            let image = lab.image_with(|enc| {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &lab.view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &lab.depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &scene.bind, &[]);
+                pass.draw(0..6, 0..1);
+            });
+            light.push(image.chunks_exact(4).map(|p| linear(p[1])).sum::<f64>() / 64.);
+        }
+        let mean = light.iter().sum::<f64>() / light.len() as f64;
+        let span = (light.iter().copied().fold(0., f64::max)
+            - light.iter().copied().fold(f64::INFINITY, f64::min))
+            / mean;
+        eprintln!("SUBPIXEL fade={fade} linear_mean={mean:.6} span={span:.4}");
+        assert!(
+            mean > 0.01 && span <= 0.08,
+            "fade={fade}: linear light varies by {:.1}%",
+            span * 100.
         );
     }
 }
