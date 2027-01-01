@@ -31,7 +31,7 @@ cargo fmt --check
 cargo test --locked
 ```
 
-Follow [development rules and the mandatory paired resource gate](AGENTS.md). There must be no confirmed resource increase. State the exact compared revisions, checked modes, tests, and system in the pull request. Attach real before/after screenshots and motion evidence for graphics changes. Do not reduce image quality, resolution, or frame rate to pass the gate.
+Follow the [development rules](AGENTS.md) and [mandatory release gate v2](ci/RELEASE-GATE-V2.md). Unchanged workloads must have no confirmed increase in warmed steady CPU, GPU or synchronized frame times; new or deliberately changed materials require an explicitly approved workload budget. Startup, memory and leak checks use the separate limits defined in the policy. State exact compared revisions, modes, tests and anonymized system/adapter details in the pull request. Physical measurements are optional; hosted results are not physical energy measurements. Attach real before/after screenshots and motion evidence for graphics changes. Do not reduce image quality, resolution or frame rate to pass the gate.
 
 ## Report a problem
 

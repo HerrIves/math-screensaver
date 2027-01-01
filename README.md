@@ -2,9 +2,25 @@
 
 **Mathematical curves drawn as glowing threads of light.** Every shape is a formula. Pick one, fly along it, change what it is made of, or write your own.
 
+**[Download 1.0.0](#download-mathsaver-100) · [Watch the New Year trailer ▶](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-Deep-Space-HNY-V12.mp4)**
+
 ![A star knot drawn in blue and violet neon light, with its formula and three flat projections](docs/images/hero.png)
 
 A native program in Rust and wgpu for Windows, macOS and Linux. It needs no browser, account or internet connection.
+
+## Download MathSaver 1.0.0
+
+| Platform | Download | How to start |
+|---|---|---|
+| Windows 10/11 x64 | [Setup.exe](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-1.0.0-Windows-x64-Setup.exe) · [Standalone .scr](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-1.0.0-Windows-x64.scr) | Run Setup or double-click the standalone file. To use the standalone file as a system screensaver, right-click it and select **Install**. |
+| macOS 11+ (Intel and Apple Silicon) | [Universal DMG](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-1.0.0-macos-universal.dmg) | Open the DMG and copy MathSaver to Applications. Runs in a window or full screen, not as a system `.saver`. |
+| Linux x86-64 | [AppImage](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-1.0.0-linux-x64.AppImage) | Make the file executable and run it (requires glibc 2.39+). |
+
+[All release files and portable ZIPs](https://github.com/HerrIves/math-screensaver/releases/tag/v1.0.0) · [SHA-256 checksums](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/SHA256SUMS.txt) · [Standalone SCR checksum](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/SHA256SUMS-standalone.txt)
+
+The 47-second Full HD trailer includes an animated promotional New Year finale. [Original 42-second trailer](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/MathSaver-trailer-42s.mp4) · [New Year trailer checksum](https://github.com/HerrIves/math-screensaver/releases/download/v1.0.0/SHA256SUMS-trailer-v12.txt)
+
+Windows files are unsigned; macOS builds are ad-hoc signed and not notarized. Your OS may show a security warning. Only run trusted files and keep your system security protections enabled.
 
 ## Materials
 
@@ -28,8 +44,13 @@ The camera can circle the shape, follow the moving point, chase it along the thr
 
 - **Write a formula.** Type x(t), y(t) and z(t) and see the shape at once.
 - **Change the point of light:** Comet, Spark Needle, Spark Flint or Christmas Star.
-- **Wait for midnight.** The Christmas tree can show the local time. At New Year it gets fireworks and a greeting.
 - **Take the tour.** It starts with the program the first time. You can open it again from Settings.
+
+## Celebrate New Year 🎆
+
+Choose **Christmas tree** and the **Garland** palette, and leave the scene running in its normal view (not the figure-only mode toggled by `F`). At **00:00 on January 1st, local time**, fireworks start automatically and last for one minute. The greeting stays until 00:00 on January 2nd.
+
+The **Show clock** setting is optional for the celebration; the clock is on by default for Garland on a fresh profile and can stay visible year-round. Want to see the show before midnight? Select the tree and open **Settings → Advanced → Preview New Year**. It starts with a two-second countdown and does not change your system clock.
 
 ![The Christmas tree at midnight, with fireworks and a greeting](docs/images/new-year.png)
 
@@ -37,7 +58,7 @@ The camera can circle the shape, follow the moving point, chase it along the thr
 |---|---|
 | ![Collection of shapes and the formula editor](docs/images/collection.png) | ![Settings with point effects and materials](docs/images/settings.png) |
 
-The images are actual native development captures; the Settings image reflects the removal of the retired material.
+The images are actual native development captures. The Settings screenshot shows the earlier development version label; the released app is 1.0.0.
 
 ## Controls
 
@@ -53,30 +74,22 @@ The images are actual native development captures; the Settings image reflects t
 | Choose or write a formula, open Settings | Click the formula or the curve icon at the top left |
 | Leave | `Esc` |
 
-## Run it
+## Build from source
 
-The current test candidate targets the first public release, version 1.0.0. There is no published release yet. Successful [TEST package builds](https://github.com/HerrIves/math-screensaver/actions/workflows/owner-native-platform-packages.yml) may offer downloadable artifacts; GitHub sign-in is required and artifacts expire. To build from source, you need [Rust](https://rustup.rs/), and on Windows also the Visual Studio C++ Build Tools. The project is developed with Rust 1.101.0.
+The downloads above do not require Rust. To build the released version yourself, install [Rust](https://rustup.rs/) and, on Windows, the Visual Studio C++ Build Tools and Windows SDK.
 
 ```text
 git clone https://github.com/HerrIves/math-screensaver
-cd math-screensaver/native/rust-prototype
+cd math-screensaver
+git checkout v1.0.0
+cd native/rust-prototype
 rustup toolchain install 1.101.0 --profile minimal
 cargo +1.101.0 run --release --locked -- --window
 ```
 
-To build the draft 1.0.0 candidate before it lands on `main`, run `git switch release/r130-specialized-candidate` in the cloned repository before running Cargo.
+Without `--window`, it starts in full screen. Windows supports the native system screensaver and embedded preview. The Linux viewer supports X11 and Wayland; XScreenSaver integration exists but real-desktop acceptance remains open. macOS currently provides a standalone Metal viewer, not a system screensaver. MathSaver does not replace the lock screen; keep your system password and lock settings on.
 
-Without `--window` it starts in full screen.
-
-To use it as a Windows screensaver, build it with `cargo +1.101.0 build --release --locked`. Copy `math-saver-native.exe` from `target/release`, rename the copy to `MathSaver.scr`, right-click it and choose **Install**.
-
-| System | State |
-|---|---|
-| Windows 10/11 x64 | Program and screensaver file. The files are not signed, so Windows may show a warning. |
-| macOS, Apple Silicon and Intel | Program in its own window or full screen. A system screensaver (`.saver`) does not exist yet. |
-| Linux x86-64 | Program for X11 and Wayland. XScreenSaver support is in the code but still needs tests on real desktops. |
-
-This is a test version. It does not replace the lock screen, so keep your system password and lock settings on.
+See the [technical notes](native/rust-prototype/README.md) for development and testing instructions.
 
 ## Your data
 
