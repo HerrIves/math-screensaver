@@ -1113,8 +1113,9 @@ fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
         (13., -1.48, "Current-holdout2"),
         (13., -0.7692308, "Current-bead"),
     ] {
-        for fade in [0.5_f32, 0.7, 0.85, 1.0] {
+        for fade in [0.5_f32, 0.7, 0.75, 0.85, 1.0] {
             let mut light = Vec::new();
+            let mut cvs = Vec::new();
             for shift in 0..16 {
                 let mut params: Params = bytemuck::Zeroable::zeroed();
                 params.scene = [0., 64., 64., 1.];
@@ -1164,6 +1165,25 @@ fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
                         .sum::<f64>()
                         / 64.,
                 );
+                // Measure encoded luminance variation across the same physical
+                // ribbon interval in every revision; never select pixels by
+                // their brightness. Average std/mean over all 16 offsets.
+                let radius = (12. * fade).max(1.2 * fade + 2.4);
+                let pixels: Vec<f64> = (0..64)
+                    .filter(|&y| ((31.5 - y as f32) - shift as f32 / 16.).abs() <= radius)
+                    .map(|y| {
+                        let p = &image[(y * 64 + 32) * 4..];
+                        0.2126 * f64::from(p[0])
+                            + 0.7152 * f64::from(p[1])
+                            + 0.0722 * f64::from(p[2])
+                    })
+                    .collect();
+                let mu = pixels.iter().sum::<f64>() / pixels.len() as f64;
+                cvs.push(
+                    (pixels.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / pixels.len() as f64)
+                        .sqrt()
+                        / mu.max(1e-10),
+                );
                 if material == 6. && fade == 1. && shift == 8 {
                     // The center lies on a pixel center at this shift; sample the
                     // two bright bands on opposite sides in an unchanged quad.
@@ -1182,12 +1202,66 @@ fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
             let span = (light.iter().copied().fold(0., f64::max)
                 - light.iter().copied().fold(f64::INFINITY, f64::min))
                 / mean;
-            eprintln!("OPTICAL {label} fade={fade} linear_mean={mean:.6} span={span:.4}");
-            if mean < 0.01 || span > 0.12 {
+            let cv = cvs.iter().sum::<f64>() / cvs.len() as f64;
+            eprintln!(
+                "OPTICAL {label} fade={fade} linear_mean={mean:.6} span={span:.4} cv={cv:.6}"
+            );
+            // Visual tradeoff approved for investigation in #80: a deliberately
+            // sharper band can vary more than the previously blurred fixture.
+            // These are picture-test limits, not resource policy or a claim of
+            // perceptual invisibility. See the exact baseline receipt.
+            let span_limit = if material == 13. { 0.35 } else { 0.40 };
+            if mean < 0.01 || span > span_limit {
                 failures.push(format!(
                     "{label} fade {fade}: variation {:.1}%",
                     span * 100.
                 ));
+            }
+            // Baseline values are from #184 (773f549b), exact same shader
+            // fixture, fixed interval and shifts. Do not derive them from the
+            // candidate. Preserve at least 85% of water contrast and at least
+            // 90% of bright Chrome linear stripe energy at fades .75-1.
+            if fade >= 0.75 {
+                let index = if fade == 0.75 {
+                    0
+                } else if fade == 0.85 {
+                    1
+                } else {
+                    2
+                };
+                if material >= 12. {
+                    let baseline: [f64; 3] = match label {
+                        "Caustic-key" => [1.281617, 1.305915, 1.264152],
+                        "Caustic-mid" => [1.746378, 1.759102, 1.611780],
+                        "Caustic-holdout1" => [1.692393, 1.635346, 1.493248],
+                        "Caustic-holdout2" => [2.105258, 2.035516, 1.848751],
+                        "Caustic-bead" => [1.541107, 1.525109, 1.209242],
+                        "Current-key" => [1.338363, 1.728524, 1.326267],
+                        "Current-mid" => [1.140580, 1.392709, 1.266171],
+                        "Current-holdout1" => [1.158792, 1.014281, 1.066437],
+                        "Current-holdout2" => [1.276826, 1.210127, 1.125084],
+                        "Current-bead" => [1.315867, 1.025330, 0.924819],
+                        _ => unreachable!(),
+                    };
+                    if cv < 0.85 * baseline[index] {
+                        failures.push(format!(
+                            "{label} fade {fade}: water contrast {cv:.3} < 85% of #184 ({:.3})",
+                            baseline[index]
+                        ));
+                    }
+                } else {
+                    let baseline: Option<[f64; 3]> = match label {
+                        "Chrome-key" => Some([1.091217, 1.832741, 3.153289]),
+                        "Chrome-half" => Some([0.486211, 0.782459, 1.492868]),
+                        "Chrome-close-key" => Some([3.166185, 4.020817, 5.336672]),
+                        _ => None,
+                    };
+                    if let Some(baseline) = baseline {
+                        if mean < 0.90 * baseline[index] {
+                            failures.push(format!("{label} fade {fade}: bright Chrome energy {mean:.3} < 90% of #184 ({:.3})", baseline[index]));
+                        }
+                    }
+                }
             }
         }
     }
