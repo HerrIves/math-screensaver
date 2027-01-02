@@ -125,6 +125,9 @@ impl Lab {
         bytes
     }
     fn image(&self, scene: &SceneGpu) -> Vec<u8> {
+        self.image_with(|enc| self.draw(enc, scene, None))
+    }
+    fn image_with(&self, draw: impl FnOnce(&mut wgpu::CommandEncoder)) -> Vec<u8> {
         let row = (self.size[0] * 4).next_multiple_of(256);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -133,7 +136,7 @@ impl Lab {
             mapped_at_creation: false,
         });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut enc, scene, None);
+        draw(&mut enc);
         enc.copy_texture_to_buffer(
             self.color.as_image_copy(),
             wgpu::ImageCopyBuffer {
@@ -933,4 +936,571 @@ fn specialized_ribbon_gpu_time() {
             median(&ms[0][1]), median(&ms[1][1]), ratio(1),
         );
     }
+}
+
+/// A tapered straight strip must keep its bright core on the actual centreline.
+/// Use the production vertex output encoding and fragment shader, replacing
+/// only the positions/width/freshness with a deterministic 12px -> 2px quad.
+/// The old normalized-side interpolation peaks five pixels off the centre
+/// where the diagonal joins the triangles.
+#[test]
+fn tapered_ribbon_core_follows_straight_centerline() {
+    let Some(lab) = Lab::new([256, 128]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    lab.prepare(
+        &mut scene,
+        &curve("Trefoil"),
+        1,
+        Follow::Orbit,
+        1.,
+        Palette::Blue,
+        PointEffect::Comet,
+    );
+    scene.specialized_enabled = false;
+    scene.packed_enabled = false;
+    scene.indexed_enabled = false;
+    scene.ranges = vec![1..2];
+    scene.ambient_count = 0;
+    scene.head_count = 0;
+
+    let mut source = include_str!("trefoil.wgsl").to_owned();
+    for (before, after) in [
+        (
+            "let freshness=clamp(1.0-(p.scene.x-q)/history_span(),0.0,1.0);",
+            "let freshness=0.9;",
+        ),
+        (
+            "let radius=width;",
+            "width=mix(12.0,2.0,endpoint); let radius=width;",
+        ),
+        (
+            "out.pos=clip(v,normal*side*width*pixel());",
+            "out.pos=vec4<f32>(mix(-0.75,0.75,endpoint),side*width*pixel().y,0.5,1.0);",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1);
+        source = source.replace(before, after);
+    }
+    let shader = lab
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Tapered ribbon centreline regression fixture"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+    let pipeline = ribbon_pipeline(
+        &lab.device,
+        &scene.pipeline_layout,
+        [&shader; 2],
+        FORMAT,
+        "Tapered ribbon",
+        "vs",
+    );
+    scene.core = pipeline;
+    let image = lab.image(&scene);
+    let stride = (lab.size[0] as usize * 4).next_multiple_of(256);
+    for x in (48..208).step_by(8) {
+        let light = |y: usize| {
+            let at = y * stride + x * 4;
+            u32::from(image[at]) + u32::from(image[at + 1]) + u32::from(image[at + 2])
+        };
+        let row = (48..80).max_by_key(|&y| light(y)).unwrap();
+        assert!(
+            light(row) > 40,
+            "fixture must have a visible ribbon at x={x}"
+        );
+        assert!(
+            (63..=64).contains(&row),
+            "brightest pixel at ({x}, {row}), should be on row 63 or 64"
+        );
+    }
+}
+
+#[test]
+fn moving_thin_ribbon_preserves_linear_light() {
+    let Some(lab) = Lab::new([64, 64]) else {
+        return;
+    };
+    let scene = SceneGpu::new(&lab.device, FORMAT);
+    // Isolate a straight, constant-width cross-section of the actual fragment
+    // shader. The quad uses the ordinary ribbon width; only its subpixel
+    // displacement and freshness change. No camera, points or overlap.
+    let shader = lab
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Subpixel ribbon fixture"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "{}\n{}",
+                    include_str!("trefoil.wgsl"),
+                    r#"
+@vertex
+fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
+    let endpoint=select(-1.0,1.0,i==1u||i==2u||i==4u);
+    let side=select(-1.0,1.0,i==2u||i==4u||i==5u);
+    let fresh=p.focus.y;
+    let fade=pow(fresh,1.5);
+    let radius=max(12.0*fade,1.2*fade+2.4);
+    var out:VertexOut;
+    out.pos=vec4<f32>(endpoint,(side*radius+p.focus.x)*2.0/p.scene.z,0.5,1.0);
+    out.uv=vec2<f32>(side*radius,0.0);
+    out.freshness=fresh;out.depth=-0.6;out.spot=0.0;
+    out.kind=0u;out.radius=radius;out.camera_z=1.3;
+    return out;
+}
+"#,
+                )
+                .into(),
+            ),
+        });
+    let pipeline = ribbon_pipeline(
+        &lab.device,
+        &scene.pipeline_layout,
+        [&shader; 2],
+        FORMAT,
+        "Subpixel ribbon fixture",
+        "stripe",
+    );
+    let linear = |v: u8| {
+        let x = f64::from(v) / 255.;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    for fade in [0.5_f32, 0.7, 0.85, 1.0] {
+        let mut light = Vec::new();
+        for phase in 0..16 {
+            let mut params: Params = bytemuck::Zeroable::zeroed();
+            params.scene = [0., 64., 64., 1.];
+            params.focus = [phase as f32 / 16., fade.powf(2. / 3.), 0., 0.];
+            params.tint = [0.7, 0.7, 0.7, 0.];
+            lab.queue
+                .write_buffer(&scene.uniforms, 0, bytemuck::bytes_of(&params));
+            let image = lab.image_with(|enc| {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &lab.view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &lab.depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &scene.bind, &[]);
+                pass.draw(0..6, 0..1);
+            });
+            light.push(image.chunks_exact(4).map(|p| linear(p[1])).sum::<f64>() / 64.);
+        }
+        let mean = light.iter().sum::<f64>() / light.len() as f64;
+        let span = (light.iter().copied().fold(0., f64::max)
+            - light.iter().copied().fold(f64::INFINITY, f64::min))
+            / mean;
+        eprintln!("SUBPIXEL fade={fade} linear_mean={mean:.6} span={span:.4}");
+        assert!(
+            mean > 0.01 && span <= 0.08,
+            "fade={fade}: linear light varies by {:.1}%",
+            span * 100.
+        );
+    }
+}
+
+/// Reconstruct the previous expression from the actual shader generator,
+/// checking every anchor before changing it. Specialized shaders have one
+/// material constant in place of the shared uniform.
+fn restore_fire_reference(source: &str, expressions: &[(&str, &str)]) -> String {
+    let mut reference = source.replace("\r\n", "\n");
+    let specialized = reference.contains("const RIBBON_MATERIAL:");
+    for (optimized, original) in expressions {
+        let translate = |text: &str| {
+            if specialized {
+                text.replace("p.geometry.w", "RIBBON_MATERIAL")
+            } else {
+                text.to_owned()
+            }
+        };
+        let optimized = translate(optimized);
+        let original = translate(original);
+        assert_eq!(reference.matches(&optimized).count(), 1);
+        reference = reference.replace(&optimized, &original);
+    }
+    reference
+}
+
+/// The exact expressions before the Molten guard elimination (8d4c4756).
+fn reference_before_molten(source: &str) -> String {
+    restore_fire_reference(
+        source,
+        &[
+            (
+                r#"    // an average instead of blinking when crossing the pixel grid.
+    let x=d/v.radius;
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+                r#"    // an average instead of blinking when crossing the pixel grid.
+    let x=v.uv.x/max(v.radius,0.00001);
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+            ),
+            (
+                r#"    var fire_footprint=0.0;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        // Ember's filter saturates at .14/.48, Molten's at .22/8 and 1.35/8.
+        // Neither old footprint clamp can affect either saturated filter.
+        fire_footprint=fwidth(v.freshness)*215.0*p.scene.w;
+    }
+"#,
+                r#"    var fire_footprint=0.0;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let footprint=fwidth(v.freshness)*215.0*p.scene.w;
+        // Ember's smoothstep(0.14, 0.48, ...) already saturates before
+        // either clamp limit; retain the old mapping for Molten.
+        fire_footprint=select(clamp(footprint,0.001,0.5),footprint,p.geometry.w==10.0);
+    }
+"#,
+            ),
+            (
+                r#"    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
+        // Each nonnegative Fire RGB term has red >= green >= blue;
+        // red is therefore the exact maximum for both materials.
+        if material.r<0.002{discard;}
+"#,
+                r#"    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
+        // Every Ember RGB term is nonnegative, with red >= green >= blue.
+        // The red channel is therefore the exact maximum. Molten retains
+        // its original three-channel test.
+        if p.geometry.w==10.0 {
+            if material.r<0.002{discard;}
+        } else if max(max(material.r,material.g),material.b)<0.002{discard;}
+"#,
+            ),
+        ],
+    )
+}
+
+/// The preceding Ember test must still compare the actual pre-Ember
+/// expressions (ce9b57fe), not a hybrid of old Ember and optimized Molten.
+fn reference_before_ember(source: &str) -> String {
+    restore_fire_reference(
+        &reference_before_molten(source),
+        &[
+            (
+                r#"fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
+"#,
+                r#"fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
+    let x=v.uv.x/max(v.radius,0.00001);
+"#,
+            ),
+            (
+                r#"    let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
+"#,
+                r#"    let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+            ),
+            (
+                r#"    if p.geometry.w==10.0 {
+        // A visible Fire ribbon radius is >= 4.2 * 0.14 = 0.588 px:
+        // both endpoint widths obey the bound, and clipped, fully hidden
+        // primitives never rasterize. The old 0.00001 guard cannot bind.
+        let x=d/v.radius;
+        let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+                r#"    if p.geometry.w==10.0 {
+"#,
+            ),
+            (
+                r#"        // Pulse is nonnegative, so each Ember tongue width is already
+        // above flame_shape's 0.07 guard (minima .14, .08, .23).
+        let fold=(1.0-smoothstep(0.1,1.0,abs(x-rise)/(0.14+0.46*pulse)))*pulse;
+        let lick=(1.0-smoothstep(0.1,1.0,abs(x-rise*1.46)/(0.08+0.15*pulse)))*(0.21+0.79*pulse);
+        let mantle=1.0-smoothstep(0.1,1.0,abs(x-rise*0.64)/(0.23+0.43*pulse));
+"#,
+                r#"        let fold=flame_shape(x,rise,0.14+0.46*pulse)*pulse;
+        let lick=flame_shape(x,rise*1.46,0.08+0.15*pulse)*(0.21+0.79*pulse);
+        let mantle=flame_shape(x,rise*0.64,0.23+0.43*pulse);
+"#,
+            ),
+            (
+                r#"    // an average instead of blinking when crossing the pixel grid.
+    let x=v.uv.x/max(v.radius,0.00001);
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+                r#"    // an average instead of blinking when crossing the pixel grid.
+"#,
+            ),
+            (
+                r#"        let footprint=fwidth(v.freshness)*215.0*p.scene.w;
+        // Ember's smoothstep(0.14, 0.48, ...) already saturates before
+        // either clamp limit; retain the old mapping for Molten.
+        fire_footprint=select(clamp(footprint,0.001,0.5),footprint,p.geometry.w==10.0);
+"#,
+                r#"        fire_footprint=clamp(fwidth(v.freshness)*215.0*p.scene.w,0.001,0.5);
+"#,
+            ),
+            (
+                r#"        // Every Ember RGB term is nonnegative, with red >= green >= blue.
+        // The red channel is therefore the exact maximum. Molten retains
+        // its original three-channel test.
+        if p.geometry.w==10.0 {
+            if material.r<0.002{discard;}
+        } else if max(max(material.r,material.g),material.b)<0.002{discard;}
+"#,
+                r#"        if max(max(material.r,material.g),material.b)<0.002{discard;}
+"#,
+            ),
+        ],
+    )
+}
+
+/// Compare actual same-backend reference images with unchanged strict byte
+/// equality, using the existing shared, specialized and transition generators.
+fn compare_fire_reference(
+    label: &str,
+    reference: fn(&str) -> String,
+    cases: &[(&str, Follow, f32, Palette)],
+    flight_palette: Palette,
+    flights: &[(u32, Follow)],
+) {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let reference_module = |label, source: String| {
+        lab.device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+    };
+    let vertex_and_fragment =
+        reference_module("Fire reference", reference(include_str!("trefoil.wgsl")));
+    let mut reference_core = ribbon_pipeline(
+        &lab.device,
+        &scene.pipeline_layout,
+        [&vertex_and_fragment; 2],
+        FORMAT,
+        "Fire reference core",
+        "vs",
+    );
+    let mut reference_cache = RibbonCache::new();
+    let mut frames = 0;
+    let mut paths = std::collections::BTreeSet::new();
+    for &(name, follow, zoom, palette) in cases {
+        let curve = curve(name);
+        let mut camera = Camera::default();
+        camera.set_follow(follow);
+        camera.capture_zoom(zoom);
+        camera.phase = 320.;
+        if name == "Sin-Cos Map" {
+            camera.view = crate::camera::View::Yz;
+        }
+        for frame in 1..=3 {
+            camera.advance(1. / 60., true);
+            lab.prepare_camera(
+                &mut scene,
+                &curve,
+                frames + 1,
+                &mut camera,
+                palette,
+                PointEffect::Comet,
+                frame as f32 / 60.,
+            );
+            let path = draw_path(&scene).expect("nonempty steady ribbon geometry");
+            paths.insert(path);
+            scene.specialized_enabled = false;
+            let shared = lab.image(&scene);
+            assert!(
+                shared
+                    .chunks_exact(4)
+                    .any(|p| p[0..3].iter().any(|&v| v > 4)),
+                "empty {label} {name} {palette:?} {follow:?} {path}"
+            );
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            let expected = lab.image(&scene);
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            assert!(
+                shared == expected,
+                "{label} reference shared image changed: {name} {palette:?} {follow:?} {path} frame {frame}"
+            );
+
+            lab.specialize(&mut scene);
+            assert!(scene.specialized_ribbon().is_some());
+            let key = scene.specialized_key().expect("specialized material");
+            let specialized = lab.image(&scene);
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            std::mem::swap(&mut scene.specialized, &mut reference_cache);
+            scene.specialized.poll(key, Instant::now(), |key| {
+                let module = reference_module(
+                    "Fire reference specialization",
+                    reference(&ribbon_program::source(key, is_vulkan(&lab.device))),
+                );
+                let pipeline = ribbon_pipeline(
+                    &lab.device,
+                    &scene.pipeline_layout,
+                    [&vertex_and_fragment, &module],
+                    FORMAT,
+                    "Fire reference specialized",
+                    if key.compact { "compact_vs" } else { "vs" },
+                );
+                let (tx, rx) = mpsc::channel();
+                tx.send(pipeline).unwrap();
+                Ok(rx)
+            });
+            scene.specialized.poll(key, Instant::now(), |_| {
+                unreachable!("reference channel already filled")
+            });
+            assert!(scene.specialized_ribbon().is_some());
+            let expected = lab.image(&scene);
+            std::mem::swap(&mut scene.specialized, &mut reference_cache);
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            assert!(
+                specialized == expected,
+                "{label} reference specialized image changed: {name} {palette:?} {follow:?} {path} frame {frame}"
+            );
+        }
+        frames += 1;
+    }
+
+    scene.prepare_auto_capture(&lab.device);
+    let reference_transition = reference_module(
+        "Fire reference camera transition",
+        reference(&transition_program::source()),
+    );
+    let mut reference_transition = (
+        ribbon_pipeline(
+            &lab.device,
+            &scene.pipeline_layout,
+            [&reference_transition; 2],
+            FORMAT,
+            "Fire reference flight",
+            "vs",
+        ),
+        ribbon_pipeline(
+            &lab.device,
+            &scene.pipeline_layout,
+            [&reference_transition; 2],
+            FORMAT,
+            "Fire reference compact flight",
+            "compact_vs",
+        ),
+    );
+    let curve = curve("Trefoil");
+    for &(steps, target) in flights {
+        let mut camera = Camera::default();
+        camera.capture_zoom(16.);
+        camera.set_auto_interval(5);
+        camera.enable_auto_tracking();
+        for _ in 0..steps {
+            camera.advance(0.1, true);
+        }
+        assert_eq!(camera.follow, target);
+        for i in 0..3 {
+            camera.advance(1. / 60., true);
+            lab.prepare_camera(
+                &mut scene,
+                &curve,
+                frames + 1,
+                &mut camera,
+                flight_palette,
+                PointEffect::Comet,
+                steps as f32 / 10. + i as f32 / 60.,
+            );
+            assert!(scene.transition_active);
+            scene.specialized_enabled = true;
+            scene.poll_specialized_ribbon(&lab.device);
+            assert!(scene.specialized_ribbon().is_none());
+            let path = draw_path(&scene).expect("nonempty flight ribbon geometry");
+            paths.insert(path);
+            // A visible ribbon must not be hidden by particles/ambient stars.
+            // Trefoil has no separate static context geometry.
+            scene.ambient_count = 0;
+            scene.head_count = 0;
+            assert!(scene.context_ranges.is_empty());
+            let actual = lab.image(&scene);
+            assert!(
+                actual
+                    .chunks_exact(4)
+                    .any(|p| p[0..3].iter().any(|&v| v > 4)),
+                "empty {label} {target:?} flight ribbon"
+            );
+            std::mem::swap(
+                scene.transition_core.as_mut().unwrap(),
+                &mut reference_transition,
+            );
+            let expected = lab.image(&scene);
+            std::mem::swap(
+                scene.transition_core.as_mut().unwrap(),
+                &mut reference_transition,
+            );
+            assert!(
+                actual == expected,
+                "{label} reference flight image changed {target:?} {path} frame {i}"
+            );
+        }
+    }
+    eprintln!(
+        "Reference {label}: {} steady shared/specialized and {} flight images are byte-identical; paths {paths:?}",
+        frames * 3 * 2,
+        flights.len() * 3
+    );
+}
+
+#[test]
+fn fire_ember_optimization_matches_reference() {
+    compare_fire_reference(
+        "Fire Ember",
+        reference_before_ember,
+        &[
+            ("Trefoil", Follow::Orbit, 1., Palette::FireEmber),
+            ("Rose", Follow::Orbit, 1., Palette::FireEmber),
+            ("Heighway dragon", Follow::Center, 32., Palette::FireEmber),
+            ("Trefoil", Follow::Chase, 64., Palette::FireEmber),
+            ("Sin-Cos Map", Follow::Orbit, 1., Palette::FireEmber),
+            ("Christmas tree", Follow::Chase, 3., Palette::FireEmber),
+            ("Trefoil", Follow::Orbit, 1., Palette::FireMolten),
+            ("Trefoil", Follow::Orbit, 1., Palette::Gold),
+            ("Trefoil", Follow::Orbit, 1., Palette::WaterCaustic),
+        ],
+        Palette::FireEmber,
+        &[(55, Follow::Center)],
+    );
+}
+
+#[test]
+fn fire_molten_optimization_matches_reference() {
+    compare_fire_reference(
+        "Fire Molten",
+        reference_before_molten,
+        &[
+            ("Trefoil", Follow::Orbit, 1., Palette::FireMolten),
+            ("Rose", Follow::Orbit, 1., Palette::FireMolten),
+            ("Heighway dragon", Follow::Center, 32., Palette::FireMolten),
+            ("Trefoil", Follow::Chase, 64., Palette::FireMolten),
+            ("Sin-Cos Map", Follow::Orbit, 1., Palette::FireMolten),
+            ("Christmas tree", Follow::Chase, 3., Palette::FireMolten),
+            ("Trefoil", Follow::Orbit, 1., Palette::FireEmber),
+            ("Trefoil", Follow::Orbit, 1., Palette::Gold),
+            ("Trefoil", Follow::Orbit, 1., Palette::WaterCaustic),
+        ],
+        Palette::FireMolten,
+        &[(55, Follow::Center), (105, Follow::Chase)],
+    );
 }

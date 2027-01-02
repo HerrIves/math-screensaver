@@ -369,6 +369,8 @@ fn vertex(i:u32)->VertexOut{
         width=max(14.0*f,3.8+1.6*f)*bevel;
     }
     let radius=width;
+    // The ribbon carries a signed pixel offset. Interpolating side and
+    // width separately bends the bright centre across a tapered quad.
     out.pos=clip(v,normal*side*width*pixel());
     // Existing ribbon uv.y is otherwise unused. A signed screen-normal
     // projection approximates a distant studio key reflected by the tube;
@@ -378,8 +380,11 @@ fn vertex(i:u32)->VertexOut{
         reflected_key=dot(normal,vec2<f32>(0.66,-0.75));
     } else if p.geometry.w==10.0 || p.geometry.w==11.0 {
         reflected_key=normal.y;
+    } else if p.geometry.w==7.0 {
+        // Keep Nebula's normalized coverage coordinate without a fragment divide.
+        reflected_key=side;
     }
-    out.uv=vec2<f32>(side,reflected_key);out.freshness=freshness;
+    out.uv=vec2<f32>(side*width,reflected_key);out.freshness=freshness;
     out.depth=direction(point).z;out.spot=q;out.kind=kind;out.radius=radius;out.camera_z=v.z;
     return out;
 }
@@ -450,7 +455,7 @@ fn shade_silver_material(v:VertexOut, fade:f32, near_visibility:f32)->vec3<f32> 
     // At freshness <= .07, fade <= .01853 and aa >= .893, all channels
     // <= 1.05 * 2.282 * fade^2 / aa < .00093, below the .002 cutoff.
     let chrome=p.geometry.w==6.0;
-    let distance=v.uv.x*v.radius;
+    let distance=v.uv.x;
     let cross=max(fade,0.00001);
     // Phase is world anchored, including retraced open curves. Reflections
     // vary smoothly with the camera's view-relative depth, not elapsed time.
@@ -526,7 +531,7 @@ fn shade_stardust_material(v:VertexOut, q_pixel:f32, fade:f32, value:f32,
         let width=max(1.1,6.6*fade);
         // Taper inside the original visibility mask: a diffuse cloud
         // must never expose a hard ribbon edge at high magnification.
-        let coverage=(1.0-smoothstep(0.54,0.96,abs(v.uv.x)))
+        let coverage=(1.0-smoothstep(0.54,0.96,abs(v.uv.y)))
             *smoothstep(0.002,0.016,(outer+middle+core)*value);
         let wisp=exp(-offset*offset/(width*width)*2.1)*coverage;
         let mist=ink*(outer*2.15+middle*0.69+wisp*0.43*fade*(0.24+cloud*0.76));
@@ -576,16 +581,19 @@ fn flame_shape(x:f32, center:f32, width:f32)->f32{
     return 1.0-smoothstep(0.1,1.0,abs(x-center)/max(0.07,width));
 }
 fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
-    let x=v.uv.x;
-    let d=x*v.radius;
+    let d=v.uv.x;
     let phase=age*215.0*p.scene.w;
     let time=p.right.w;
     let resolved=1.0-smoothstep(0.14,0.48,fire_footprint);
     // Explicit taper above CPU oldest-tail cutoff (.065). No new
     // old-tail fragments can survive behind that conservative cull.
     let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
-    let edge=1.0-smoothstep(0.76,1.0,abs(x));
     if p.geometry.w==10.0 {
+        // A visible Fire ribbon radius is >= 4.2 * 0.14 = 0.588 px:
+        // both endpoint widths obey the bound, and clipped, fully hidden
+        // primitives never rasterize. The old 0.00001 guard cannot bind.
+        let x=d/v.radius;
+        let edge=1.0-smoothstep(0.76,1.0,abs(x));
         // Flame is shaped by two slowly advected, skewed tongues. The
         // narrow core remains fixed; translucent folds curl outward only
         // where the contiguous plume rises. Screen-up bias is projected
@@ -596,9 +604,11 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
         let pulse=crest*crest*(0.68+0.32*(0.5+0.5*eddy));
         let lean=clamp(0.62*v.uv.y+0.55*eddy*resolved,-0.96,0.96);
         let rise=(0.19+0.64*pulse)*lean;
-        let fold=flame_shape(x,rise,0.14+0.46*pulse)*pulse;
-        let lick=flame_shape(x,rise*1.46,0.08+0.15*pulse)*(0.21+0.79*pulse);
-        let mantle=flame_shape(x,rise*0.64,0.23+0.43*pulse);
+        // Pulse is nonnegative, so each Ember tongue width is already
+        // above flame_shape's 0.07 guard (minima .14, .08, .23).
+        let fold=(1.0-smoothstep(0.1,1.0,abs(x-rise)/(0.14+0.46*pulse)))*pulse;
+        let lick=(1.0-smoothstep(0.1,1.0,abs(x-rise*1.46)/(0.08+0.15*pulse)))*(0.21+0.79*pulse);
+        let mantle=1.0-smoothstep(0.1,1.0,abs(x-rise*0.64)/(0.23+0.43*pulse));
         // Pixel-sized thermal filament through transparent orange vapour;
         // the flame contour, not only the central line, carries light.
         let core_width=max(0.75,1.05*fade);
@@ -613,6 +623,8 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
     // crevices. No new geometry or particle allocation. Grain envelopes
     // go to zero at their cell boundaries; distant subpixels blend to
     // an average instead of blinking when crossing the pixel grid.
+    let x=d/v.radius;
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
     let grain_phase=phase*8.0+0.46*x;
     let cell=floor(grain_phase);
     let frac=fract(grain_phase);
@@ -703,7 +715,7 @@ fn wind_strand(x:f32, center:f32, width:f32, aa:f32)->f32{
 }
 fn shade_wind_material(v:VertexOut, age:f32, fade:f32, frequency:f32,
                        longitudinal_footprint:f32, value:f32)->vec3<f32>{
-    let x=v.uv.x;
+    let x=v.uv.x/max(v.radius,0.00001);
     let aa=0.55/max(v.radius,1.0);
     let time=p.right.w;
     let along=age*frequency;
@@ -857,8 +869,8 @@ fn electric_triangle(x:f32)->f32{
     return 1.0-abs(fract(x)*2.0-1.0);
 }
 fn shade_electric(v:VertexOut, age:f32, fade:f32, near_visibility:f32, electric_footprint:f32)->vec3<f32>{
-    let d=v.uv.x*v.radius;
-    let x=v.uv.x;
+    let d=v.uv.x;
+    let x=v.uv.x/max(v.radius,0.00001);
     let phase=age*145.0*p.scene.w;
     let cell=floor(phase);
     let u=fract(phase);
@@ -922,7 +934,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     var fire_footprint=0.0;
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
-        fire_footprint=clamp(fwidth(v.freshness)*215.0*p.scene.w,0.001,0.5);
+        // Ember's filter saturates at .14/.48, Molten's at .22/8 and 1.35/8.
+        // Neither old footprint clamp can affect either saturated filter.
+        fire_footprint=fwidth(v.freshness)*215.0*p.scene.w;
     }
     var element_footprint=0.0;
     if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
@@ -1108,7 +1122,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
         let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
-        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        // Each nonnegative Fire RGB term has red >= green >= blue;
+        // red is therefore the exact maximum for both materials.
+        if material.r<0.002{discard;}
         return vec4<f32>(material,1.0);
     }
     if p.geometry.w==5.0 || p.geometry.w==6.0 {
@@ -1122,8 +1138,8 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(material,1.0);
     }
     let newest_boost=select(0.32,0.55,p.vertical.w>0.5);
-    let value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
-    let distance=v.uv.x*v.radius;
+    let base_value=(fade*near_light*(1.15+0.28*cos(age*264.0))+newest_boost*exp(-age*420.0))*near_visibility;
+    let distance=v.uv.x;
     let d2=distance*distance;
     // Convolve each Gaussian with a minimum pixel footprint; scale peak
     // inversely with increased width to preserve integrated stripe energy.
@@ -1133,20 +1149,22 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     let r=max(1.2*fade,0.00001);
     let glow_width=sqrt(glow0*glow0+1.44);
     let mid_width=sqrt(mid0*mid0+1.44);
-    let aa=mix(1.2,0.52,smoothstep(0.35,0.8,fade));
+    let aa=1.4;
     let footprint=sqrt(r*r+aa*aa);
     let outer=0.035*exp(-d2/(glow_width*glow_width)*4.0)*(glow0/glow_width);
     let middle=0.18*exp(-d2/(mid_width*mid_width)*4.0)*(mid0/mid_width);
     let core=1.15*exp(-d2/(footprint*footprint)*2.7)*(r/footprint);
     let strength=outer+middle+core;
-    // Preserve the exact R44 visible-fragment mask and oldest-history cull
-    // proof. New optical color can never revive a discarded fragment.
-    if strength*value<0.002{discard;}
+    // The widened core has a lower peak at the oldest-history cutoff.
+    // Keep the 0.002 cutoff before brightness compensation.
+    let visibility=strength*base_value;
+    if visibility<0.002{discard;}
+    let offset=fade-0.75;
+    let gain=1.0+max(0.0,0.075-0.72*offset*offset);
+    let value=base_value*gain;
     if p.geometry.w>0.5 && p.geometry.w<2.5 {
-        // Preserve the exact R44 discard mask; its conservative culling
-        // proof depends on the original strength*value threshold. Smoothly
-        // taper amplified colours at that boundary rather than exposing a cut.
-        let edge=smoothstep(0.002,0.012,strength*value);
+        // Taper amplified colours at the unamplified visibility boundary.
+        let edge=smoothstep(0.002,0.012,visibility);
         return vec4<f32>(shade_neon_material(p.geometry.w,outer,middle,core,v.spot,value)*edge,1.0);
     }
     if p.geometry.w==3.0 || p.geometry.w==4.0 {
@@ -1161,7 +1179,7 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
         return vec4<f32>(shade_yellow_arrow(age,arrow_footprint,outer,middle,core,value),1.0);
     }
     if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
-        let edge=smoothstep(0.002,0.012,strength*value);
+        let edge=smoothstep(0.002,0.012,visibility);
         return vec4<f32>(shade_water(p.geometry.w,age,element_footprint,fade,distance,outer,middle,core,value)*edge,1.0);
     }
     let ink=select(p.tint.xyz,lights(v.spot),p.tint.w>0.5);
