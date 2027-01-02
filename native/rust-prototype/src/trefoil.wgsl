@@ -623,7 +623,7 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
     // crevices. No new geometry or particle allocation. Grain envelopes
     // go to zero at their cell boundaries; distant subpixels blend to
     // an average instead of blinking when crossing the pixel grid.
-    let x=v.uv.x/max(v.radius,0.00001);
+    let x=d/v.radius;
     let edge=1.0-smoothstep(0.76,1.0,abs(x));
     let grain_phase=phase*8.0+0.46*x;
     let cell=floor(grain_phase);
@@ -934,10 +934,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     var fire_footprint=0.0;
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
-        let footprint=fwidth(v.freshness)*215.0*p.scene.w;
-        // Ember's smoothstep(0.14, 0.48, ...) already saturates before
-        // either clamp limit; retain the old mapping for Molten.
-        fire_footprint=select(clamp(footprint,0.001,0.5),footprint,p.geometry.w==10.0);
+        // Ember's filter saturates at .14/.48, Molten's at .22/8 and 1.35/8.
+        // Neither old footprint clamp can affect either saturated filter.
+        fire_footprint=fwidth(v.freshness)*215.0*p.scene.w;
     }
     var element_footprint=0.0;
     if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
@@ -1123,12 +1122,9 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
         let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
-        // Every Ember RGB term is nonnegative, with red >= green >= blue.
-        // The red channel is therefore the exact maximum. Molten retains
-        // its original three-channel test.
-        if p.geometry.w==10.0 {
-            if material.r<0.002{discard;}
-        } else if max(max(material.r,material.g),material.b)<0.002{discard;}
+        // Each nonnegative Fire RGB term has red >= green >= blue;
+        // red is therefore the exact maximum for both materials.
+        if material.r<0.002{discard;}
         return vec4<f32>(material,1.0);
     }
     if p.geometry.w==5.0 || p.geometry.w==6.0 {

@@ -1120,18 +1120,87 @@ fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
     }
 }
 
-/// Compare a same-backend reference with the previous Fire Ember expression,
-/// not just shared and specialized versions of the new shader.
-#[test]
-fn fire_ember_optimization_matches_reference() {
-    let Some(lab) = Lab::new([1280, 720]) else {
-        return;
-    };
-    let reference = |source: &str| {
-        let normalized = source.replace("\r\n", "\n");
-        let specialized = normalized.contains("const RIBBON_MATERIAL:");
-        let mut reference = normalized;
-        for (optimized, original) in [
+/// Reconstruct the previous expression from the actual shader generator,
+/// checking every anchor before changing it. Specialized shaders have one
+/// material constant in place of the shared uniform.
+fn restore_fire_reference(source: &str, expressions: &[(&str, &str)]) -> String {
+    let mut reference = source.replace("\r\n", "\n");
+    let specialized = reference.contains("const RIBBON_MATERIAL:");
+    for (optimized, original) in expressions {
+        let translate = |text: &str| {
+            if specialized {
+                text.replace("p.geometry.w", "RIBBON_MATERIAL")
+            } else {
+                text.to_owned()
+            }
+        };
+        let optimized = translate(optimized);
+        let original = translate(original);
+        assert_eq!(reference.matches(&optimized).count(), 1);
+        reference = reference.replace(&optimized, &original);
+    }
+    reference
+}
+
+/// The exact expressions before the Molten guard elimination (8d4c4756).
+fn reference_before_molten(source: &str) -> String {
+    restore_fire_reference(
+        source,
+        &[
+            (
+                r#"    // an average instead of blinking when crossing the pixel grid.
+    let x=d/v.radius;
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+                r#"    // an average instead of blinking when crossing the pixel grid.
+    let x=v.uv.x/max(v.radius,0.00001);
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+            ),
+            (
+                r#"    var fire_footprint=0.0;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        // Ember's filter saturates at .14/.48, Molten's at .22/8 and 1.35/8.
+        // Neither old footprint clamp can affect either saturated filter.
+        fire_footprint=fwidth(v.freshness)*215.0*p.scene.w;
+    }
+"#,
+                r#"    var fire_footprint=0.0;
+    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let footprint=fwidth(v.freshness)*215.0*p.scene.w;
+        // Ember's smoothstep(0.14, 0.48, ...) already saturates before
+        // either clamp limit; retain the old mapping for Molten.
+        fire_footprint=select(clamp(footprint,0.001,0.5),footprint,p.geometry.w==10.0);
+    }
+"#,
+            ),
+            (
+                r#"    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
+        // Each nonnegative Fire RGB term has red >= green >= blue;
+        // red is therefore the exact maximum for both materials.
+        if material.r<0.002{discard;}
+"#,
+                r#"    if p.geometry.w==10.0 || p.geometry.w==11.0 {
+        let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
+        // Every Ember RGB term is nonnegative, with red >= green >= blue.
+        // The red channel is therefore the exact maximum. Molten retains
+        // its original three-channel test.
+        if p.geometry.w==10.0 {
+            if material.r<0.002{discard;}
+        } else if max(max(material.r,material.g),material.b)<0.002{discard;}
+"#,
+            ),
+        ],
+    )
+}
+
+/// The preceding Ember test must still compare the actual pre-Ember
+/// expressions (ce9b57fe), not a hybrid of old Ember and optimized Molten.
+fn reference_before_ember(source: &str) -> String {
+    restore_fire_reference(
+        &reference_before_molten(source),
+        &[
             (
                 r#"fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
 "#,
@@ -1197,20 +1266,21 @@ fn fire_ember_optimization_matches_reference() {
                 r#"        if max(max(material.r,material.g),material.b)<0.002{discard;}
 "#,
             ),
-        ] {
-            let translate = |text: &str| {
-                if specialized {
-                    text.replace("p.geometry.w", "RIBBON_MATERIAL")
-                } else {
-                    text.to_owned()
-                }
-            };
-            let optimized = translate(optimized);
-            let original = translate(original);
-            assert_eq!(reference.matches(&optimized).count(), 1);
-            reference = reference.replace(&optimized, &original);
-        }
-        reference
+        ],
+    )
+}
+
+/// Compare actual same-backend reference images with unchanged strict byte
+/// equality, using the existing shared, specialized and transition generators.
+fn compare_fire_reference(
+    label: &str,
+    reference: fn(&str) -> String,
+    cases: &[(&str, Follow, f32, Palette)],
+    flight_palette: Palette,
+    flights: &[(u32, Follow)],
+) {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
     };
     let mut scene = SceneGpu::new(&lab.device, FORMAT);
     let reference_module = |label, source: String| {
@@ -1220,31 +1290,20 @@ fn fire_ember_optimization_matches_reference() {
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             })
     };
-    let vertex_and_fragment = reference_module(
-        "Reference Fire Ember",
-        reference(include_str!("trefoil.wgsl")),
-    );
+    let vertex_and_fragment =
+        reference_module("Fire reference", reference(include_str!("trefoil.wgsl")));
     let mut reference_core = ribbon_pipeline(
         &lab.device,
         &scene.pipeline_layout,
         [&vertex_and_fragment; 2],
         FORMAT,
-        "Reference Ember core",
+        "Fire reference core",
         "vs",
     );
     let mut reference_cache = RibbonCache::new();
     let mut frames = 0;
-    for (name, follow, zoom, palette) in [
-        ("Trefoil", Follow::Orbit, 1., Palette::FireEmber),
-        ("Rose", Follow::Orbit, 1., Palette::FireEmber),
-        ("Heighway dragon", Follow::Center, 32., Palette::FireEmber),
-        ("Trefoil", Follow::Chase, 64., Palette::FireEmber),
-        ("Sin-Cos Map", Follow::Orbit, 1., Palette::FireEmber),
-        ("Christmas tree", Follow::Chase, 3., Palette::FireEmber),
-        ("Trefoil", Follow::Orbit, 1., Palette::FireMolten),
-        ("Trefoil", Follow::Orbit, 1., Palette::Gold),
-        ("Trefoil", Follow::Orbit, 1., Palette::WaterCaustic),
-    ] {
+    let mut paths = std::collections::BTreeSet::new();
+    for &(name, follow, zoom, palette) in cases {
         let curve = curve(name);
         let mut camera = Camera::default();
         camera.set_follow(follow);
@@ -1264,30 +1323,33 @@ fn fire_ember_optimization_matches_reference() {
                 PointEffect::Comet,
                 frame as f32 / 60.,
             );
+            let path = draw_path(&scene).expect("nonempty steady ribbon geometry");
+            paths.insert(path);
             scene.specialized_enabled = false;
             let shared = lab.image(&scene);
             assert!(
                 shared
                     .chunks_exact(4)
                     .any(|p| p[0..3].iter().any(|&v| v > 4)),
-                "empty {name} {palette:?} {follow:?}"
+                "empty {label} {name} {palette:?} {follow:?} {path}"
             );
             std::mem::swap(&mut scene.core, &mut reference_core);
             let expected = lab.image(&scene);
             std::mem::swap(&mut scene.core, &mut reference_core);
             assert!(
                 shared == expected,
-                "reference shared image changed: {name} {palette:?} {follow:?} frame {frame}"
+                "{label} reference shared image changed: {name} {palette:?} {follow:?} {path} frame {frame}"
             );
 
             lab.specialize(&mut scene);
+            assert!(scene.specialized_ribbon().is_some());
             let key = scene.specialized_key().expect("specialized material");
             let specialized = lab.image(&scene);
             std::mem::swap(&mut scene.core, &mut reference_core);
             std::mem::swap(&mut scene.specialized, &mut reference_cache);
             scene.specialized.poll(key, Instant::now(), |key| {
                 let module = reference_module(
-                    "Reference Ember specialization",
+                    "Fire reference specialization",
                     reference(&ribbon_program::source(key, is_vulkan(&lab.device))),
                 );
                 let pipeline = ribbon_pipeline(
@@ -1295,7 +1357,7 @@ fn fire_ember_optimization_matches_reference() {
                     &scene.pipeline_layout,
                     [&vertex_and_fragment, &module],
                     FORMAT,
-                    "Reference Ember specialized",
+                    "Fire reference specialized",
                     if key.compact { "compact_vs" } else { "vs" },
                 );
                 let (tx, rx) = mpsc::channel();
@@ -1311,7 +1373,7 @@ fn fire_ember_optimization_matches_reference() {
             std::mem::swap(&mut scene.core, &mut reference_core);
             assert!(
                 specialized == expected,
-                "reference specialized image changed: {name} {palette:?} {follow:?} frame {frame}"
+                "{label} reference specialized image changed: {name} {palette:?} {follow:?} {path} frame {frame}"
             );
         }
         frames += 1;
@@ -1319,7 +1381,7 @@ fn fire_ember_optimization_matches_reference() {
 
     scene.prepare_auto_capture(&lab.device);
     let reference_transition = reference_module(
-        "Reference Ember camera transition",
+        "Fire reference camera transition",
         reference(&transition_program::source()),
     );
     let mut reference_transition = (
@@ -1328,7 +1390,7 @@ fn fire_ember_optimization_matches_reference() {
             &scene.pipeline_layout,
             [&reference_transition; 2],
             FORMAT,
-            "Reference Ember flight",
+            "Fire reference flight",
             "vs",
         ),
         ribbon_pipeline(
@@ -1336,44 +1398,109 @@ fn fire_ember_optimization_matches_reference() {
             &scene.pipeline_layout,
             [&reference_transition; 2],
             FORMAT,
-            "Reference Ember compact flight",
+            "Fire reference compact flight",
             "compact_vs",
         ),
     );
     let curve = curve("Trefoil");
-    let mut camera = Camera::default();
-    camera.capture_zoom(16.);
-    camera.set_auto_interval(5);
-    camera.enable_auto_tracking();
-    for _ in 0..55 {
-        camera.advance(0.1, true);
-    }
-    for i in 0..3 {
-        camera.advance(1. / 60., true);
-        lab.prepare_camera(
-            &mut scene,
-            &curve,
-            frames + 1,
-            &mut camera,
-            Palette::FireEmber,
-            PointEffect::Comet,
-            5.5 + i as f32 / 60.,
-        );
-        assert!(scene.transition_active);
-        let actual = lab.image(&scene);
-        std::mem::swap(
-            scene.transition_core.as_mut().unwrap(),
-            &mut reference_transition,
-        );
-        let expected = lab.image(&scene);
-        std::mem::swap(
-            scene.transition_core.as_mut().unwrap(),
-            &mut reference_transition,
-        );
-        assert!(actual == expected, "reference flight image changed {i}");
+    for &(steps, target) in flights {
+        let mut camera = Camera::default();
+        camera.capture_zoom(16.);
+        camera.set_auto_interval(5);
+        camera.enable_auto_tracking();
+        for _ in 0..steps {
+            camera.advance(0.1, true);
+        }
+        assert_eq!(camera.follow, target);
+        for i in 0..3 {
+            camera.advance(1. / 60., true);
+            lab.prepare_camera(
+                &mut scene,
+                &curve,
+                frames + 1,
+                &mut camera,
+                flight_palette,
+                PointEffect::Comet,
+                steps as f32 / 10. + i as f32 / 60.,
+            );
+            assert!(scene.transition_active);
+            scene.specialized_enabled = true;
+            scene.poll_specialized_ribbon(&lab.device);
+            assert!(scene.specialized_ribbon().is_none());
+            let path = draw_path(&scene).expect("nonempty flight ribbon geometry");
+            paths.insert(path);
+            // A visible ribbon must not be hidden by particles/ambient stars.
+            // Trefoil has no separate static context geometry.
+            scene.ambient_count = 0;
+            scene.head_count = 0;
+            assert!(scene.context_ranges.is_empty());
+            let actual = lab.image(&scene);
+            assert!(
+                actual
+                    .chunks_exact(4)
+                    .any(|p| p[0..3].iter().any(|&v| v > 4)),
+                "empty {label} {target:?} flight ribbon"
+            );
+            std::mem::swap(
+                scene.transition_core.as_mut().unwrap(),
+                &mut reference_transition,
+            );
+            let expected = lab.image(&scene);
+            std::mem::swap(
+                scene.transition_core.as_mut().unwrap(),
+                &mut reference_transition,
+            );
+            assert!(
+                actual == expected,
+                "{label} reference flight image changed {target:?} {path} frame {i}"
+            );
+        }
     }
     eprintln!(
-        "Reference Fire Ember: {} steady shared/specialized and 3 flight images are byte-identical",
-        frames * 3 * 2
+        "Reference {label}: {} steady shared/specialized and {} flight images are byte-identical; paths {paths:?}",
+        frames * 3 * 2,
+        flights.len() * 3
+    );
+}
+
+#[test]
+fn fire_ember_optimization_matches_reference() {
+    compare_fire_reference(
+        "Fire Ember",
+        reference_before_ember,
+        &[
+            ("Trefoil", Follow::Orbit, 1., Palette::FireEmber),
+            ("Rose", Follow::Orbit, 1., Palette::FireEmber),
+            ("Heighway dragon", Follow::Center, 32., Palette::FireEmber),
+            ("Trefoil", Follow::Chase, 64., Palette::FireEmber),
+            ("Sin-Cos Map", Follow::Orbit, 1., Palette::FireEmber),
+            ("Christmas tree", Follow::Chase, 3., Palette::FireEmber),
+            ("Trefoil", Follow::Orbit, 1., Palette::FireMolten),
+            ("Trefoil", Follow::Orbit, 1., Palette::Gold),
+            ("Trefoil", Follow::Orbit, 1., Palette::WaterCaustic),
+        ],
+        Palette::FireEmber,
+        &[(55, Follow::Center)],
+    );
+}
+
+#[test]
+fn fire_molten_optimization_matches_reference() {
+    compare_fire_reference(
+        "Fire Molten",
+        reference_before_molten,
+        &[
+            ("Trefoil", Follow::Orbit, 1., Palette::FireMolten),
+            ("Rose", Follow::Orbit, 1., Palette::FireMolten),
+            ("Heighway dragon", Follow::Center, 32., Palette::FireMolten),
+            ("Trefoil", Follow::Chase, 64., Palette::FireMolten),
+            ("Sin-Cos Map", Follow::Orbit, 1., Palette::FireMolten),
+            ("Christmas tree", Follow::Chase, 3., Palette::FireMolten),
+            ("Trefoil", Follow::Orbit, 1., Palette::FireEmber),
+            ("Trefoil", Follow::Orbit, 1., Palette::Gold),
+            ("Trefoil", Follow::Orbit, 1., Palette::WaterCaustic),
+        ],
+        Palette::FireMolten,
+        &[(55, Follow::Center), (105, Follow::Chase)],
     );
 }
