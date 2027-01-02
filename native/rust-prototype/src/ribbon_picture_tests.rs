@@ -1119,3 +1119,261 @@ fn stripe(@builtin(vertex_index) i:u32)->VertexOut {
         );
     }
 }
+
+/// Compare a same-backend reference with the previous Fire Ember expression,
+/// not just shared and specialized versions of the new shader.
+#[test]
+fn fire_ember_optimization_matches_reference() {
+    let Some(lab) = Lab::new([1280, 720]) else {
+        return;
+    };
+    let reference = |source: &str| {
+        let normalized = source.replace("\r\n", "\n");
+        let specialized = normalized.contains("const RIBBON_MATERIAL:");
+        let mut reference = normalized;
+        for (optimized, original) in [
+            (
+                r#"fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
+"#,
+                r#"fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
+    let x=v.uv.x/max(v.radius,0.00001);
+"#,
+            ),
+            (
+                r#"    let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
+"#,
+                r#"    let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+            ),
+            (
+                r#"    if p.geometry.w==10.0 {
+        // A visible Fire ribbon radius is >= 4.2 * 0.14 = 0.588 px:
+        // both endpoint widths obey the bound, and clipped, fully hidden
+        // primitives never rasterize. The old 0.00001 guard cannot bind.
+        let x=d/v.radius;
+        let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+                r#"    if p.geometry.w==10.0 {
+"#,
+            ),
+            (
+                r#"        // Pulse is nonnegative, so each Ember tongue width is already
+        // above flame_shape's 0.07 guard (minima .14, .08, .23).
+        let fold=(1.0-smoothstep(0.1,1.0,abs(x-rise)/(0.14+0.46*pulse)))*pulse;
+        let lick=(1.0-smoothstep(0.1,1.0,abs(x-rise*1.46)/(0.08+0.15*pulse)))*(0.21+0.79*pulse);
+        let mantle=1.0-smoothstep(0.1,1.0,abs(x-rise*0.64)/(0.23+0.43*pulse));
+"#,
+                r#"        let fold=flame_shape(x,rise,0.14+0.46*pulse)*pulse;
+        let lick=flame_shape(x,rise*1.46,0.08+0.15*pulse)*(0.21+0.79*pulse);
+        let mantle=flame_shape(x,rise*0.64,0.23+0.43*pulse);
+"#,
+            ),
+            (
+                r#"    // an average instead of blinking when crossing the pixel grid.
+    let x=v.uv.x/max(v.radius,0.00001);
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
+"#,
+                r#"    // an average instead of blinking when crossing the pixel grid.
+"#,
+            ),
+            (
+                r#"        let footprint=fwidth(v.freshness)*215.0*p.scene.w;
+        // Ember's smoothstep(0.14, 0.48, ...) already saturates before
+        // either clamp limit; retain the old mapping for Molten.
+        fire_footprint=select(clamp(footprint,0.001,0.5),footprint,p.geometry.w==10.0);
+"#,
+                r#"        fire_footprint=clamp(fwidth(v.freshness)*215.0*p.scene.w,0.001,0.5);
+"#,
+            ),
+            (
+                r#"        // Every Ember RGB term is nonnegative, with red >= green >= blue.
+        // The red channel is therefore the exact maximum. Molten retains
+        // its original three-channel test.
+        if p.geometry.w==10.0 {
+            if material.r<0.002{discard;}
+        } else if max(max(material.r,material.g),material.b)<0.002{discard;}
+"#,
+                r#"        if max(max(material.r,material.g),material.b)<0.002{discard;}
+"#,
+            ),
+        ] {
+            let translate = |text: &str| {
+                if specialized {
+                    text.replace("p.geometry.w", "RIBBON_MATERIAL")
+                } else {
+                    text.to_owned()
+                }
+            };
+            let optimized = translate(optimized);
+            let original = translate(original);
+            assert_eq!(reference.matches(&optimized).count(), 1);
+            reference = reference.replace(&optimized, &original);
+        }
+        reference
+    };
+    let mut scene = SceneGpu::new(&lab.device, FORMAT);
+    let reference_module = |label, source: String| {
+        lab.device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+    };
+    let vertex_and_fragment = reference_module(
+        "Reference Fire Ember",
+        reference(include_str!("trefoil.wgsl")),
+    );
+    let mut reference_core = ribbon_pipeline(
+        &lab.device,
+        &scene.pipeline_layout,
+        [&vertex_and_fragment; 2],
+        FORMAT,
+        "Reference Ember core",
+        "vs",
+    );
+    let mut reference_cache = RibbonCache::new();
+    let mut frames = 0;
+    for (name, follow, zoom, palette) in [
+        ("Trefoil", Follow::Orbit, 1., Palette::FireEmber),
+        ("Rose", Follow::Orbit, 1., Palette::FireEmber),
+        ("Heighway dragon", Follow::Center, 32., Palette::FireEmber),
+        ("Trefoil", Follow::Chase, 64., Palette::FireEmber),
+        ("Sin-Cos Map", Follow::Orbit, 1., Palette::FireEmber),
+        ("Christmas tree", Follow::Chase, 3., Palette::FireEmber),
+        ("Trefoil", Follow::Orbit, 1., Palette::FireMolten),
+        ("Trefoil", Follow::Orbit, 1., Palette::Gold),
+        ("Trefoil", Follow::Orbit, 1., Palette::WaterCaustic),
+    ] {
+        let curve = curve(name);
+        let mut camera = Camera::default();
+        camera.set_follow(follow);
+        camera.capture_zoom(zoom);
+        camera.phase = 320.;
+        if name == "Sin-Cos Map" {
+            camera.view = crate::camera::View::Yz;
+        }
+        for frame in 1..=3 {
+            camera.advance(1. / 60., true);
+            lab.prepare_camera(
+                &mut scene,
+                &curve,
+                frames + 1,
+                &mut camera,
+                palette,
+                PointEffect::Comet,
+                frame as f32 / 60.,
+            );
+            scene.specialized_enabled = false;
+            let shared = lab.image(&scene);
+            assert!(
+                shared
+                    .chunks_exact(4)
+                    .any(|p| p[0..3].iter().any(|&v| v > 4)),
+                "empty {name} {palette:?} {follow:?}"
+            );
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            let expected = lab.image(&scene);
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            assert!(
+                shared == expected,
+                "reference shared image changed: {name} {palette:?} {follow:?} frame {frame}"
+            );
+
+            lab.specialize(&mut scene);
+            let key = scene.specialized_key().expect("specialized material");
+            let specialized = lab.image(&scene);
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            std::mem::swap(&mut scene.specialized, &mut reference_cache);
+            scene.specialized.poll(key, Instant::now(), |key| {
+                let module = reference_module(
+                    "Reference Ember specialization",
+                    reference(&ribbon_program::source(key, is_vulkan(&lab.device))),
+                );
+                let pipeline = ribbon_pipeline(
+                    &lab.device,
+                    &scene.pipeline_layout,
+                    [&vertex_and_fragment, &module],
+                    FORMAT,
+                    "Reference Ember specialized",
+                    if key.compact { "compact_vs" } else { "vs" },
+                );
+                let (tx, rx) = mpsc::channel();
+                tx.send(pipeline).unwrap();
+                Ok(rx)
+            });
+            scene.specialized.poll(key, Instant::now(), |_| {
+                unreachable!("reference channel already filled")
+            });
+            assert!(scene.specialized_ribbon().is_some());
+            let expected = lab.image(&scene);
+            std::mem::swap(&mut scene.specialized, &mut reference_cache);
+            std::mem::swap(&mut scene.core, &mut reference_core);
+            assert!(
+                specialized == expected,
+                "reference specialized image changed: {name} {palette:?} {follow:?} frame {frame}"
+            );
+        }
+        frames += 1;
+    }
+
+    scene.prepare_auto_capture(&lab.device);
+    let reference_transition = reference_module(
+        "Reference Ember camera transition",
+        reference(&transition_program::source()),
+    );
+    let mut reference_transition = (
+        ribbon_pipeline(
+            &lab.device,
+            &scene.pipeline_layout,
+            [&reference_transition; 2],
+            FORMAT,
+            "Reference Ember flight",
+            "vs",
+        ),
+        ribbon_pipeline(
+            &lab.device,
+            &scene.pipeline_layout,
+            [&reference_transition; 2],
+            FORMAT,
+            "Reference Ember compact flight",
+            "compact_vs",
+        ),
+    );
+    let curve = curve("Trefoil");
+    let mut camera = Camera::default();
+    camera.capture_zoom(16.);
+    camera.set_auto_interval(5);
+    camera.enable_auto_tracking();
+    for _ in 0..55 {
+        camera.advance(0.1, true);
+    }
+    for i in 0..3 {
+        camera.advance(1. / 60., true);
+        lab.prepare_camera(
+            &mut scene,
+            &curve,
+            frames + 1,
+            &mut camera,
+            Palette::FireEmber,
+            PointEffect::Comet,
+            5.5 + i as f32 / 60.,
+        );
+        assert!(scene.transition_active);
+        let actual = lab.image(&scene);
+        std::mem::swap(
+            scene.transition_core.as_mut().unwrap(),
+            &mut reference_transition,
+        );
+        let expected = lab.image(&scene);
+        std::mem::swap(
+            scene.transition_core.as_mut().unwrap(),
+            &mut reference_transition,
+        );
+        assert!(actual == expected, "reference flight image changed {i}");
+    }
+    eprintln!(
+        "Reference Fire Ember: {} steady shared/specialized and 3 flight images are byte-identical",
+        frames * 3 * 2
+    );
+}

@@ -581,7 +581,6 @@ fn flame_shape(x:f32, center:f32, width:f32)->f32{
     return 1.0-smoothstep(0.1,1.0,abs(x-center)/max(0.07,width));
 }
 fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire_footprint:f32)->vec3<f32>{
-    let x=v.uv.x/max(v.radius,0.00001);
     let d=v.uv.x;
     let phase=age*215.0*p.scene.w;
     let time=p.right.w;
@@ -589,8 +588,12 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
     // Explicit taper above CPU oldest-tail cutoff (.065). No new
     // old-tail fragments can survive behind that conservative cull.
     let life=smoothstep(0.075,0.24,v.freshness)*sqrt(fade)*near_visibility;
-    let edge=1.0-smoothstep(0.76,1.0,abs(x));
     if p.geometry.w==10.0 {
+        // A visible Fire ribbon radius is >= 4.2 * 0.14 = 0.588 px:
+        // both endpoint widths obey the bound, and clipped, fully hidden
+        // primitives never rasterize. The old 0.00001 guard cannot bind.
+        let x=d/v.radius;
+        let edge=1.0-smoothstep(0.76,1.0,abs(x));
         // Flame is shaped by two slowly advected, skewed tongues. The
         // narrow core remains fixed; translucent folds curl outward only
         // where the contiguous plume rises. Screen-up bias is projected
@@ -601,9 +604,11 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
         let pulse=crest*crest*(0.68+0.32*(0.5+0.5*eddy));
         let lean=clamp(0.62*v.uv.y+0.55*eddy*resolved,-0.96,0.96);
         let rise=(0.19+0.64*pulse)*lean;
-        let fold=flame_shape(x,rise,0.14+0.46*pulse)*pulse;
-        let lick=flame_shape(x,rise*1.46,0.08+0.15*pulse)*(0.21+0.79*pulse);
-        let mantle=flame_shape(x,rise*0.64,0.23+0.43*pulse);
+        // Pulse is nonnegative, so each Ember tongue width is already
+        // above flame_shape's 0.07 guard (minima .14, .08, .23).
+        let fold=(1.0-smoothstep(0.1,1.0,abs(x-rise)/(0.14+0.46*pulse)))*pulse;
+        let lick=(1.0-smoothstep(0.1,1.0,abs(x-rise*1.46)/(0.08+0.15*pulse)))*(0.21+0.79*pulse);
+        let mantle=1.0-smoothstep(0.1,1.0,abs(x-rise*0.64)/(0.23+0.43*pulse));
         // Pixel-sized thermal filament through transparent orange vapour;
         // the flame contour, not only the central line, carries light.
         let core_width=max(0.75,1.05*fade);
@@ -618,6 +623,8 @@ fn shade_physical_fire(v:VertexOut, age:f32, fade:f32, near_visibility:f32, fire
     // crevices. No new geometry or particle allocation. Grain envelopes
     // go to zero at their cell boundaries; distant subpixels blend to
     // an average instead of blinking when crossing the pixel grid.
+    let x=v.uv.x/max(v.radius,0.00001);
+    let edge=1.0-smoothstep(0.76,1.0,abs(x));
     let grain_phase=phase*8.0+0.46*x;
     let cell=floor(grain_phase);
     let frac=fract(grain_phase);
@@ -927,7 +934,10 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     var fire_footprint=0.0;
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
-        fire_footprint=clamp(fwidth(v.freshness)*215.0*p.scene.w,0.001,0.5);
+        let footprint=fwidth(v.freshness)*215.0*p.scene.w;
+        // Ember's smoothstep(0.14, 0.48, ...) already saturates before
+        // either clamp limit; retain the old mapping for Molten.
+        fire_footprint=select(clamp(footprint,0.001,0.5),footprint,p.geometry.w==10.0);
     }
     var element_footprint=0.0;
     if p.geometry.w>=12.0 && p.geometry.w<=13.0 {
@@ -1113,7 +1123,12 @@ fn fs(v:VertexOut)->@location(0) vec4<f32>{
     }
     if p.geometry.w==10.0 || p.geometry.w==11.0 {
         let material=shade_physical_fire(v,age,fade,near_visibility,fire_footprint);
-        if max(max(material.r,material.g),material.b)<0.002{discard;}
+        // Every Ember RGB term is nonnegative, with red >= green >= blue.
+        // The red channel is therefore the exact maximum. Molten retains
+        // its original three-channel test.
+        if p.geometry.w==10.0 {
+            if material.r<0.002{discard;}
+        } else if max(max(material.r,material.g),material.b)<0.002{discard;}
         return vec4<f32>(material,1.0);
     }
     if p.geometry.w==5.0 || p.geometry.w==6.0 {
