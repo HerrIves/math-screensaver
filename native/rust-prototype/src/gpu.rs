@@ -2439,8 +2439,8 @@ impl SceneGpu {
             self.ranges.clear();
             self.ranges.push(0..segments + 1);
         }
-        // The shader discards every fragment when freshness <= .07:
-        // the analytic maximum strength*value is < .00138 (threshold .002).
+        // The ordinary shader discards before brightness compensation.
+        // At freshness <= .07, strength*base_value remains below .00138.
         // Cull only through .065, leaving margin for f32 interpolation.
         let history = if has_context && !self.trajectory_active {
             360.
@@ -3943,8 +3943,10 @@ mod tests {
         let f = 0.07_f32;
         let fade = f.powf(1.5);
         let bound = |width: f32| width / (width * width + 1.44).sqrt();
-        let strength =
-            0.035 * bound(12. * fade) + 0.18 * bound(7. * fade) + 1.15 * bound(1.2 * fade);
+        let r = 1.2 * fade;
+        let strength = 0.035 * bound(12. * fade)
+            + 0.18 * bound(7. * fade)
+            + 1.15 * r / (r * r + 1.4 * 1.4).sqrt();
         let value = fade * 1.1 * 1.43 + 0.55 * (-(1. - f) * 420.).exp();
         assert!(strength * value < 0.0014);
         let cache = PathCache {
@@ -3968,6 +3970,26 @@ mod tests {
             .filter(|&i| (0..100).contains(&i))
             .collect();
         assert_eq!(visible, (0..100).collect::<Vec<_>>());
+    }
+    #[test]
+    fn softened_straight_ribbon_core_fits_the_existing_quad() {
+        // Each term is monotone in its source width and decreases with distance.
+        // Bound the entire fade interval using its largest width/value and
+        // smallest straight-quad radius. This is not a bound for beveled turns.
+        for i in 0..1000 {
+            let lo = f64::from(i) / 1000.;
+            let hi = f64::from(i + 1) / 1000.;
+            let edge = (12. * lo).max(1.2 * lo + 2.4);
+            let bound = |width: f64, aa: f64, power: f64| {
+                let w2 = width * width + aa * aa;
+                (-power * edge * edge / w2).exp() * width / w2.sqrt()
+            };
+            let strength = 0.035 * bound(12. * hi, 1.2, 4.)
+                + 0.18 * bound(7. * hi, 1.2, 4.)
+                + 1.15 * bound(1.2 * hi, 1.4, 2.7);
+            let value = hi * 1.1 * 1.43 + 0.55 * (-(1. - hi.powf(2. / 3.)) * 420.).exp();
+            assert!(strength * value < 0.002, "fade {lo}..{hi}");
+        }
     }
     #[test]
     fn ring_cache_updates_small_batches_without_periodic_rebuilds() {
@@ -4070,8 +4092,7 @@ mod tests {
                 if d.abs() > (12. * fade).max(1.2 * fade + 2.4) {
                     return 0.;
                 }
-                let u = ((fade - 0.35) / 0.45).clamp(0., 1.);
-                let aa = 1.2 + (0.52 - 1.2) * u * u * (3. - 2. * u);
+                let aa = 1.4;
                 let gw = (g * g + 1.44).sqrt();
                 let mw = (m * m + 1.44).sqrt();
                 let rw = (r * r + aa * aa).sqrt();
